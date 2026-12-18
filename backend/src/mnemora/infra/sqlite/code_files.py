@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from mnemora.code_intel.kinds import Language
+from mnemora.infra.sqlite.code_unresolved import convert_removed_target_references
 from mnemora.infra.sqlite.repository import Repository
 
 
@@ -129,25 +130,33 @@ class SqliteCodeFileRepository(Repository):
         )
 
     def delete_file(self, tenant_id: str, project_id: str, relative_path: str) -> bool:
-        """Delete a file row; FKs cascade to symbols, edges and unresolved refs.
+        """Delete a file row and its derived rows inside one atomic savepoint.
 
-        FTS rows have no foreign key, so they are removed explicitly for the
-        symbols of this file in the same atomic savepoint.
+        Incoming edges owned by OTHER files that pointed at a symbol of this
+        file are converted into pending `target_removed` unresolved refs before
+        the FK cascade removes the symbols. FTS rows mirror the
+        `code_symbols` integer rowid and are removed by rowid.
         """
         with self.savepoint():
-            symbol_ids = [
-                str(row[0])
-                for row in self.connection.execute(
-                    """
-                    SELECT id FROM code_symbols
-                    WHERE tenant_id = ? AND project_id = ? AND file_path = ?
-                    """,
-                    (tenant_id, project_id, relative_path),
-                ).fetchall()
-            ]
-            for identifier in symbol_ids:
+            rows = self.connection.execute(
+                """
+                SELECT id, rowid, qualified_name FROM code_symbols
+                WHERE tenant_id = ? AND project_id = ? AND file_path = ?
+                ORDER BY id
+                """,
+                (tenant_id, project_id, relative_path),
+            ).fetchall()
+            for row in rows:
                 self.connection.execute(
-                    "DELETE FROM code_symbol_fts WHERE symbol_id = ?", (identifier,)
+                    "DELETE FROM code_symbol_fts WHERE rowid = ?", (int(row["rowid"]),)
+                )
+            if rows:
+                convert_removed_target_references(
+                    self.connection,
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    removed_symbols={str(row["id"]): str(row["qualified_name"]) for row in rows},
+                    owned_symbol_ids={str(row["id"]) for row in rows},
                 )
             cursor = self.connection.execute(
                 """

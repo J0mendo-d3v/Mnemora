@@ -346,3 +346,120 @@ def test_symbol_id_matches_d4_identity_in_code_symbols(tmp_path: Path) -> None:
         assert str(row[0]) == expected
     finally:
         connection.close()
+
+
+def test_code_graph_rejects_cross_project_and_cross_tenant_symbol_links(tmp_path: Path) -> None:
+    connection = _open(tmp_path / "db.sqlite")
+    try:
+        apply_migrations(connection)
+        save_project(connection)
+        save_project(connection, project_id="proj-2")
+        save_project(connection, tenant_id="other-tenant", project_id="proj-1")
+        save_file(connection, "app/main.py")
+        save_file(connection, "app/main.py", project_id="proj-2")
+        save_file(connection, "app/main.py", tenant_id="other-tenant")
+        main = save_symbol(connection)
+        other_project = save_symbol(
+            connection, project_id="proj-2", qualified_name="app.main.other"
+        )
+        other_tenant = save_symbol(
+            connection, tenant_id="other-tenant", qualified_name="app.main.third"
+        )
+
+        invalid_statements = [
+            # Symbol parent from another project is rejected.
+            (
+                """
+                INSERT INTO code_symbols (
+                    id, tenant_id, project_id, file_path, kind, name, qualified_name,
+                    start_line, start_column, end_line, end_column, parent_symbol_id
+                ) VALUES ('bad-parent', ?, ?, 'app/main.py', 'function', 'p', 'app.main.p',
+                          1, 1, 1, 2, ?)
+                """,
+                (TENANT, "proj-1", other_project),
+            ),
+            # Edge row scoped to proj-1 whose target lives in proj-2.
+            (
+                """
+                INSERT INTO code_edges (
+                    tenant_id, project_id, source_symbol_id, target_symbol_id, edge_kind,
+                    confidence, evidence_source, ref_start_line, ref_start_column,
+                    ref_end_line, ref_end_column, strategy
+                ) VALUES (?, 'proj-1', ?, ?, 'CALLS', 'RESOLVED_EXACT', 'ev',
+                          1, 1, 1, 2, 'import_resolution')
+                """,
+                (TENANT, main, other_project),
+            ),
+            # Edge row scoped to proj-1 whose source lives in another tenant.
+            (
+                """
+                INSERT INTO code_edges (
+                    tenant_id, project_id, source_symbol_id, target_symbol_id, edge_kind,
+                    confidence, evidence_source, ref_start_line, ref_start_column,
+                    ref_end_line, ref_end_column, strategy
+                ) VALUES (?, 'proj-1', ?, ?, 'CALLS', 'RESOLVED_EXACT', 'ev',
+                          2, 1, 2, 2, 'import_resolution')
+                """,
+                (TENANT, other_tenant, main),
+            ),
+            # Edge row whose tenant does not match both symbols.
+            (
+                """
+                INSERT INTO code_edges (
+                    tenant_id, project_id, source_symbol_id, target_symbol_id, edge_kind,
+                    confidence, evidence_source, ref_start_line, ref_start_column,
+                    ref_end_line, ref_end_column, strategy
+                ) VALUES ('other-tenant', 'proj-1', ?, ?, 'CALLS', 'RESOLVED_EXACT', 'ev',
+                          3, 1, 3, 2, 'import_resolution')
+                """,
+                (main, main),
+            ),
+            # Unresolved ref scoped to proj-1 pointing at another project's symbol.
+            (
+                """
+                INSERT INTO code_unresolved_refs (
+                    tenant_id, project_id, source_symbol_id, kind, name, confidence,
+                    reason, candidates, evidence_source, strategy,
+                    ref_start_line, ref_start_column, ref_end_line, ref_end_column
+                ) VALUES (?, 'proj-1', ?, 'CALLS', 'x', 'UNRESOLVED', 'no_definition',
+                          '[]', 'ev', 'name_only', 1, 1, 1, 2)
+                """,
+                (TENANT, other_project),
+            ),
+            # Unresolved ref whose tenant does not match the symbol.
+            (
+                """
+                INSERT INTO code_unresolved_refs (
+                    tenant_id, project_id, source_symbol_id, kind, name, confidence,
+                    reason, candidates, evidence_source, strategy,
+                    ref_start_line, ref_start_column, ref_end_line, ref_end_column
+                ) VALUES ('other-tenant', 'proj-1', ?, 'CALLS', 'y', 'UNRESOLVED',
+                          'no_definition', '[]', 'ev', 'name_only', 1, 1, 1, 2)
+                """,
+                (main,),
+            ),
+        ]
+        for sql, params in invalid_statements:
+            with pytest.raises(sqlite3.IntegrityError):
+                connection.execute(sql, params)
+
+        assert count_rows(connection, "code_symbols") == 3
+        assert count_rows(connection, "code_edges") == 0
+        assert count_rows(connection, "code_unresolved_refs") == 0
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+        # `target_removed` is an accepted unresolved reason for removed targets.
+        save_unresolved(
+            connection,
+            main,
+            "app.callee.fetch",
+            reason="target_removed",
+            candidates='["app.callee.fetch"]',
+        )
+        saved = connection.execute("SELECT reason, candidates FROM code_unresolved_refs").fetchone()
+        assert saved is not None
+        assert str(saved["reason"]) == "target_removed"
+        assert str(saved["candidates"]) == '["app.callee.fetch"]'
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        connection.close()

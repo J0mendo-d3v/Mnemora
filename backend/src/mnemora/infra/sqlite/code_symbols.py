@@ -10,7 +10,10 @@ from mnemora.code_intel.ids import symbol_id as compute_symbol_id
 from mnemora.code_intel.kinds import SymbolKind
 from mnemora.code_intel.resolution import ResolvedEdge, UnresolvedReference
 from mnemora.infra.sqlite.code_edges import SqliteCodeEdgeRepository
-from mnemora.infra.sqlite.code_unresolved import SqliteCodeUnresolvedRefRepository
+from mnemora.infra.sqlite.code_unresolved import (
+    SqliteCodeUnresolvedRefRepository,
+    convert_removed_target_references,
+)
 from mnemora.infra.sqlite.repository import Repository
 from mnemora.ingestion.sanitization import contains_secret_like
 from mnemora.retrieval.query import sanitize_query
@@ -68,6 +71,7 @@ class FileReplaceCounts:
     unresolved: int
     fts_rows: int
     fts_redacted: int
+    duplicates_dropped: int
 
 
 def _symbol_from_row(row: sqlite3.Row) -> StoredCodeSymbol:
@@ -92,8 +96,23 @@ def _symbol_from_row(row: sqlite3.Row) -> StoredCodeSymbol:
     )
 
 
-def _ordered_symbols(symbols: Sequence[ExtractedSymbol]) -> list[ExtractedSymbol]:
-    """Order symbols parents-first and reject missing parents or cycles."""
+def _plan_symbols(
+    symbols: Sequence[ExtractedSymbol],
+    *,
+    tenant_id: str,
+    project_id: str,
+    relative_path: str,
+) -> "_SymbolPlan":
+    """Deduplicate by identity and order kept symbols parents-first.
+
+    D4 symbol ids depend only on `(kind, qualified_name)` inside a file, so two
+    symbols with the same identity (property getter/setter, conditional
+    redefinition, TS overload) would collide on the primary key. The FIRST
+    occurrence by source order is kept deterministically and later duplicates
+    are dropped and counted. A dropped duplicate shares the kept symbol's id,
+    so any edge or reference the caller already bound to that identity resolves
+    to the kept symbol; nothing is re-pointed here.
+    """
     by_key: dict[str, ExtractedSymbol] = {}
     for symbol in symbols:
         if symbol.local_key in by_key:
@@ -104,6 +123,33 @@ def _ordered_symbols(symbols: Sequence[ExtractedSymbol]) -> list[ExtractedSymbol
             raise ValueError(
                 f"symbol {symbol.qualified_name!r} has unknown parent_key {symbol.parent_key!r}"
             )
+
+    winner_by_identity: dict[tuple[SymbolKind, str], str] = {}
+    rank_by_identity: dict[tuple[SymbolKind, str], tuple[int, int, int]] = {}
+    for index, symbol in enumerate(symbols):
+        identity = (symbol.kind, symbol.qualified_name)
+        rank = (symbol.span.start_line, symbol.span.start_column, index)
+        current = rank_by_identity.get(identity)
+        if current is None or rank < current:
+            rank_by_identity[identity] = rank
+            winner_by_identity[identity] = symbol.local_key
+    winner_key = {
+        symbol.local_key: winner_by_identity[(symbol.kind, symbol.qualified_name)]
+        for symbol in symbols
+    }
+    kept = [symbol for symbol in symbols if winner_key[symbol.local_key] == symbol.local_key]
+    kept_by_key = {symbol.local_key: symbol for symbol in kept}
+    ids_by_key = {
+        symbol.local_key: compute_symbol_id(
+            tenant_id,
+            project_id,
+            relative_path,
+            symbol.kind,
+            symbol.qualified_name,
+        )
+        for symbol in symbols
+    }
+
     depths: dict[str, int] = {}
 
     def depth(key: str, visiting: frozenset[str]) -> int:
@@ -111,20 +157,37 @@ def _ordered_symbols(symbols: Sequence[ExtractedSymbol]) -> list[ExtractedSymbol
             return depths[key]
         if key in visiting:
             raise ValueError("symbol parent_key cycle detected")
-        parent_key = by_key[key].parent_key
-        value = 0 if parent_key is None else depth(parent_key, visiting | {key}) + 1
+        symbol = kept_by_key[key]
+        if symbol.parent_key is None:
+            value = 0
+        else:
+            value = depth(winner_key[symbol.parent_key], visiting | {key}) + 1
         depths[key] = value
         return value
 
-    return sorted(
-        symbols,
-        key=lambda symbol: (
-            depth(symbol.local_key, frozenset()),
-            symbol.qualified_name,
-            symbol.kind.value,
-            symbol.local_key,
-        ),
+    ordered = tuple(
+        sorted(
+            kept,
+            key=lambda symbol: (
+                depth(symbol.local_key, frozenset()),
+                symbol.qualified_name,
+                symbol.kind.value,
+                symbol.local_key,
+            ),
+        )
     )
+    return _SymbolPlan(
+        ordered=ordered,
+        ids_by_key=ids_by_key,
+        duplicates_dropped=len(symbols) - len(kept),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _SymbolPlan:
+    ordered: tuple[ExtractedSymbol, ...]
+    ids_by_key: dict[str, str]
+    duplicates_dropped: int
 
 
 def _fts_redacted(symbol: ExtractedSymbol) -> bool:
@@ -159,50 +222,82 @@ class SqliteCodeSymbolRepository(Repository):
     ) -> FileReplaceCounts:
         """Replace all derived rows of one file inside the caller's transaction.
 
-        A SAVEPOINT makes the replacement atomic even if a later insert fails
-        mid-way: old symbols, edges, unresolved refs and FTS rows stay intact.
+        Symbols are upserted by their deterministic D4 id, so incoming edges
+        owned by OTHER files stay attached whenever the target symbol id still
+        exists. Only symbols that disappeared are deleted, only edges and
+        unresolved refs whose SOURCE is owned by this file are replaced, and
+        incoming edges to a removed target are converted into pending
+        `target_removed` unresolved refs in the same transaction. A SAVEPOINT
+        makes the replacement atomic even if a later insert fails mid-way.
         """
-        ordered = _ordered_symbols(symbols)
-        ids_by_key = {
-            symbol.local_key: compute_symbol_id(
-                tenant_id,
-                project_id,
-                relative_path,
-                symbol.kind,
-                symbol.qualified_name,
-            )
-            for symbol in ordered
-        }
+        plan = _plan_symbols(
+            symbols,
+            tenant_id=tenant_id,
+            project_id=project_id,
+            relative_path=relative_path,
+        )
+        new_ids = {plan.ids_by_key[symbol.local_key] for symbol in plan.ordered}
         edge_count = 0
         unresolved_count = 0
         fts_rows = 0
         fts_redacted = 0
+        edges_repo = SqliteCodeEdgeRepository(self.connection)
+        unresolved_repo = SqliteCodeUnresolvedRefRepository(self.connection)
         with self.savepoint():
-            old_ids = [
-                str(row[0])
-                for row in self.connection.execute(
-                    """
-                    SELECT id FROM code_symbols
-                    WHERE tenant_id = ? AND project_id = ? AND file_path = ?
-                    """,
-                    (tenant_id, project_id, relative_path),
-                ).fetchall()
-            ]
-            for identifier in old_ids:
-                self.connection.execute(
-                    "DELETE FROM code_symbol_fts WHERE symbol_id = ?", (identifier,)
-                )
-            self.connection.execute(
+            existing_rows = self.connection.execute(
                 """
-                DELETE FROM code_symbols
+                SELECT id, rowid, qualified_name FROM code_symbols
                 WHERE tenant_id = ? AND project_id = ? AND file_path = ?
+                ORDER BY id
                 """,
                 (tenant_id, project_id, relative_path),
-            )
-            for symbol in ordered:
-                identifier = ids_by_key[symbol.local_key]
+            ).fetchall()
+            existing = {
+                str(row["id"]): (int(row["rowid"]), str(row["qualified_name"]))
+                for row in existing_rows
+            }
+            owned_ids = set(existing) | new_ids
+            removed = {
+                identifier: qualified_name
+                for identifier, (_, qualified_name) in existing.items()
+                if identifier not in new_ids
+            }
+            # FTS rows mirror the code_symbols integer rowid; drop this file's
+            # old rows by rowid (updated symbols are reinserted below).
+            for rowid_value, _ in existing.values():
+                self.connection.execute(
+                    "DELETE FROM code_symbol_fts WHERE rowid = ?", (rowid_value,)
+                )
+            if removed:
+                convert_removed_target_references(
+                    self.connection,
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    removed_symbols=removed,
+                    owned_symbol_ids=owned_ids,
+                )
+            if existing:
+                placeholders = ", ".join("?" for _ in existing)
+                self.connection.execute(
+                    f"""
+                    DELETE FROM code_edges
+                    WHERE tenant_id = ? AND project_id = ?
+                      AND source_symbol_id IN ({placeholders})
+                    """,
+                    (tenant_id, project_id, *existing.keys()),
+                )
+                self.connection.execute(
+                    f"""
+                    DELETE FROM code_unresolved_refs
+                    WHERE tenant_id = ? AND project_id = ?
+                      AND source_symbol_id IN ({placeholders})
+                    """,
+                    (tenant_id, project_id, *existing.keys()),
+                )
+            for symbol in plan.ordered:
+                identifier = plan.ids_by_key[symbol.local_key]
                 parent_identifier = (
-                    None if symbol.parent_key is None else ids_by_key[symbol.parent_key]
+                    None if symbol.parent_key is None else plan.ids_by_key[symbol.parent_key]
                 )
                 self.connection.execute(
                     """
@@ -212,6 +307,21 @@ class SqliteCodeSymbolRepository(Repository):
                         start_column, end_line, end_column, exported,
                         parent_symbol_id
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (id) DO UPDATE SET
+                        tenant_id = excluded.tenant_id,
+                        project_id = excluded.project_id,
+                        file_path = excluded.file_path,
+                        kind = excluded.kind,
+                        name = excluded.name,
+                        qualified_name = excluded.qualified_name,
+                        signature = excluded.signature,
+                        docstring = excluded.docstring,
+                        start_line = excluded.start_line,
+                        start_column = excluded.start_column,
+                        end_line = excluded.end_line,
+                        end_column = excluded.end_column,
+                        exported = excluded.exported,
+                        parent_symbol_id = excluded.parent_symbol_id
                     """,
                     (
                         identifier,
@@ -231,25 +341,40 @@ class SqliteCodeSymbolRepository(Repository):
                         parent_identifier,
                     ),
                 )
-            edge_count = SqliteCodeEdgeRepository(self.connection).add_many(
-                tenant_id, project_id, edges
-            )
-            unresolved_count = SqliteCodeUnresolvedRefRepository(self.connection).add_many(
-                tenant_id, project_id, unresolved
-            )
-            for symbol in ordered:
-                identifier = ids_by_key[symbol.local_key]
+            for identifier in removed:
+                self.connection.execute(
+                    """
+                    DELETE FROM code_symbols
+                    WHERE tenant_id = ? AND project_id = ? AND id = ?
+                    """,
+                    (tenant_id, project_id, identifier),
+                )
+            rowid_by_id = {
+                str(row["id"]): int(row["rowid"])
+                for row in self.connection.execute(
+                    """
+                    SELECT id, rowid FROM code_symbols
+                    WHERE tenant_id = ? AND project_id = ? AND file_path = ?
+                    """,
+                    (tenant_id, project_id, relative_path),
+                ).fetchall()
+            }
+            edge_count = edges_repo.add_many(tenant_id, project_id, edges)
+            unresolved_count = unresolved_repo.add_many(tenant_id, project_id, unresolved)
+            for symbol in plan.ordered:
+                identifier = plan.ids_by_key[symbol.local_key]
                 if _fts_redacted(symbol):
                     fts_redacted += 1
                     continue
                 self.connection.execute(
                     """
                     INSERT INTO code_symbol_fts (
-                        symbol_id, tenant_id, project_id, name, qualified_name,
-                        signature, docstring, path
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        rowid, symbol_id, tenant_id, project_id, name,
+                        qualified_name, signature, docstring, path
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
+                        rowid_by_id[identifier],
                         identifier,
                         tenant_id,
                         project_id,
@@ -262,11 +387,12 @@ class SqliteCodeSymbolRepository(Repository):
                 )
                 fts_rows += 1
         return FileReplaceCounts(
-            symbols=len(ordered),
+            symbols=len(plan.ordered),
             edges=edge_count,
             unresolved=unresolved_count,
             fts_rows=fts_rows,
             fts_redacted=fts_redacted,
+            duplicates_dropped=plan.duplicates_dropped,
         )
 
     def get_symbol(
@@ -310,7 +436,7 @@ class SqliteCodeSymbolRepository(Repository):
         rows = self.connection.execute(
             """
             SELECT
-                code_symbol_fts.symbol_id AS symbol_id,
+                code_symbols.id AS symbol_id,
                 code_symbol_fts.tenant_id AS tenant_id,
                 code_symbol_fts.project_id AS project_id,
                 code_symbols.kind AS kind,
@@ -321,11 +447,11 @@ class SqliteCodeSymbolRepository(Repository):
                 code_symbol_fts.path AS path,
                 -bm25(code_symbol_fts) AS score
             FROM code_symbol_fts
-            JOIN code_symbols ON code_symbols.id = code_symbol_fts.symbol_id
+            JOIN code_symbols ON code_symbols.rowid = code_symbol_fts.rowid
             WHERE code_symbol_fts MATCH ?
               AND code_symbol_fts.tenant_id = ?
               AND code_symbol_fts.project_id = ?
-            ORDER BY bm25(code_symbol_fts), code_symbol_fts.symbol_id
+            ORDER BY bm25(code_symbol_fts), code_symbols.id
             LIMIT ?
             """,
             (match, tenant_id, project_id, limit),

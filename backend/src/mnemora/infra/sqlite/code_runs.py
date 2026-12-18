@@ -93,6 +93,8 @@ class SqliteCodeIndexRunRepository(Repository):
         self,
         run_id: str,
         *,
+        tenant_id: str,
+        project_id: str,
         status: str,
         finished_at: str,
         counts: CodeIndexRunCounts | None = None,
@@ -113,7 +115,7 @@ class SqliteCodeIndexRunRepository(Repository):
                 edges_indexed = ?,
                 unresolved_indexed = ?,
                 error_summary = ?
-            WHERE id = ?
+            WHERE id = ? AND tenant_id = ? AND project_id = ?
             """,
             (
                 status,
@@ -128,13 +130,18 @@ class SqliteCodeIndexRunRepository(Repository):
                 effective.unresolved_indexed,
                 error_summary,
                 run_id,
+                tenant_id,
+                project_id,
             ),
         )
 
-    def get_run(self, run_id: str) -> StoredCodeIndexRun | None:
+    def get_run(self, run_id: str, *, tenant_id: str, project_id: str) -> StoredCodeIndexRun | None:
         row = self.connection.execute(
-            f"SELECT {_RUN_COLUMNS} FROM code_index_runs WHERE id = ?",
-            (run_id,),
+            f"""
+            SELECT {_RUN_COLUMNS} FROM code_index_runs
+            WHERE id = ? AND tenant_id = ? AND project_id = ?
+            """,
+            (run_id, tenant_id, project_id),
         ).fetchone()
         return None if row is None else _run_from_row(row)
 

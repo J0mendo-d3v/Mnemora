@@ -34,6 +34,7 @@ _UNRESOLVED_REASONS = frozenset(
         UnresolvedReason.NO_DEFINITION,
         UnresolvedReason.EXTERNAL_DEPENDENCY,
         UnresolvedReason.TSCONFIG_PATH,
+        UnresolvedReason.TARGET_REMOVED,
     }
 )
 
@@ -120,7 +121,7 @@ class UnresolvedReference:
         else:
             if self.reason not in _UNRESOLVED_REASONS:
                 raise ValueError("UNRESOLVED references must use an unresolved reason code")
-            if self.candidates:
+            if self.candidates and self.reason is not UnresolvedReason.TARGET_REMOVED:
                 raise ValueError("UNRESOLVED references carry no candidates")
 
 

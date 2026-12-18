@@ -19,6 +19,11 @@ _EDGE_COLUMNS = (
     "ref_end_line, ref_end_column, strategy"
 )
 
+_EDGE_CONFLICT_COLUMNS = (
+    "source_symbol_id, target_symbol_id, edge_kind, ref_start_line, "
+    "ref_start_column, ref_end_line, ref_end_column"
+)
+
 
 @dataclass(frozen=True, slots=True)
 class StoredCodeEdge:
@@ -70,8 +75,9 @@ class SqliteCodeEdgeRepository(Repository):
         for edge in edges:
             cursor = self.connection.execute(
                 f"""
-                INSERT OR IGNORE INTO code_edges ({_EDGE_COLUMNS})
+                INSERT INTO code_edges ({_EDGE_COLUMNS})
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT ({_EDGE_CONFLICT_COLUMNS}) DO NOTHING
                 """,
                 (
                     tenant_id,

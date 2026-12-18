@@ -126,6 +126,9 @@ class UnresolvedReason(StrEnum):
     TSCONFIG_PATH = "tsconfig_path"
     DYNAMIC_DISPATCH = "dynamic_dispatch"
     UNSUPPORTED_SYNTAX = "unsupported_syntax"
+    # A previously resolved target symbol disappeared during a later re-index.
+    # Persistence converts the stale edge into this pending unresolved ref.
+    TARGET_REMOVED = "target_removed"
 
 
 # S4 MVP extension map. Keys are lowercase extensions including the leading dot.

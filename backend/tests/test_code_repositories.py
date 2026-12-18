@@ -607,7 +607,7 @@ def test_index_runs_lifecycle_and_project_cascade(tmp_path: Path) -> None:
             kind="index",
             started_at="2026-02-03T00:00:00+00:00",
         )
-        started = runs.get_run("run-1")
+        started = runs.get_run("run-1", tenant_id=TENANT, project_id=PROJECT)
         assert started is not None
         assert started.kind == "index"
         assert started.status == "RUNNING"
@@ -627,11 +627,13 @@ def test_index_runs_lifecycle_and_project_cascade(tmp_path: Path) -> None:
         )
         runs.finish_run(
             "run-1",
+            tenant_id=TENANT,
+            project_id=PROJECT,
             status="SUCCEEDED",
             finished_at="2026-02-03T00:00:05+00:00",
             counts=counts,
         )
-        finished = runs.get_run("run-1")
+        finished = runs.get_run("run-1", tenant_id=TENANT, project_id=PROJECT)
         assert finished is not None
         assert finished.status == "SUCCEEDED"
         assert finished.finished_at == "2026-02-03T00:00:05+00:00"
@@ -646,6 +648,8 @@ def test_index_runs_lifecycle_and_project_cascade(tmp_path: Path) -> None:
         )
         runs.finish_run(
             "run-2",
+            tenant_id=TENANT,
+            project_id=PROJECT,
             status="FAILED",
             finished_at="2026-02-03T01:00:01+00:00",
             error_summary="one file failed to parse",
@@ -670,5 +674,65 @@ def test_index_runs_lifecycle_and_project_cascade(tmp_path: Path) -> None:
         )
         assert count_rows(connection, "code_index_runs") == 0
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        connection.close()
+
+
+def test_index_runs_are_scoped_by_tenant_and_project(tmp_path: Path) -> None:
+    connection = open_database(tmp_path / "db.sqlite")
+    try:
+        SqliteCodeProjectRepository(connection).upsert_project(_project_record())
+        SqliteCodeProjectRepository(connection).upsert_project(_project_record(project_id="proj-2"))
+        SqliteCodeProjectRepository(connection).upsert_project(
+            _project_record(tenant_id="other-tenant", project_id=PROJECT)
+        )
+        runs = SqliteCodeIndexRunRepository(connection)
+        runs.start_run(
+            run_id="run-1",
+            tenant_id=TENANT,
+            project_id=PROJECT,
+            kind="index",
+            started_at="2026-02-03T00:00:00+00:00",
+        )
+
+        # Another tenant or project can neither read nor overwrite this run.
+        assert runs.get_run("run-1", tenant_id="other-tenant", project_id=PROJECT) is None
+        assert runs.get_run("run-1", tenant_id=TENANT, project_id="proj-2") is None
+        cross_counts = CodeIndexRunCounts(files_seen=99)
+        runs.finish_run(
+            "run-1",
+            tenant_id="other-tenant",
+            project_id=PROJECT,
+            status="FAILED",
+            finished_at="2026-02-03T00:00:09+00:00",
+            counts=cross_counts,
+            error_summary="cross-tenant overwrite",
+        )
+        runs.finish_run(
+            "run-1",
+            tenant_id=TENANT,
+            project_id="proj-2",
+            status="FAILED",
+            finished_at="2026-02-03T00:00:09+00:00",
+            counts=cross_counts,
+            error_summary="cross-project overwrite",
+        )
+        unchanged = runs.get_run("run-1", tenant_id=TENANT, project_id=PROJECT)
+        assert unchanged is not None
+        assert unchanged.status == "RUNNING"
+        assert unchanged.finished_at is None
+        assert unchanged.counts == CodeIndexRunCounts()
+        assert unchanged.error_summary is None
+
+        runs.finish_run(
+            "run-1",
+            tenant_id=TENANT,
+            project_id=PROJECT,
+            status="SUCCEEDED",
+            finished_at="2026-02-03T00:00:05+00:00",
+        )
+        finished = runs.get_run("run-1", tenant_id=TENANT, project_id=PROJECT)
+        assert finished is not None
+        assert finished.status == "SUCCEEDED"
     finally:
         connection.close()

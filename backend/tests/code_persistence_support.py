@@ -349,14 +349,28 @@ def save_fts_row(
     qualified_name: str = "app.main.main",
     path: str = "app/main.py",
 ) -> None:
+    symbol_row = connection.execute(
+        "SELECT rowid FROM code_symbols WHERE id = ?", (symbol_id_value,)
+    ).fetchone()
+    if symbol_row is None:
+        connection.execute(
+            """
+            INSERT INTO code_symbol_fts (
+                symbol_id, tenant_id, project_id, name, qualified_name,
+                signature, docstring, path
+            ) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?)
+            """,
+            (symbol_id_value, tenant_id, project_id, name, qualified_name, path),
+        )
+        return
     connection.execute(
         """
         INSERT INTO code_symbol_fts (
-            symbol_id, tenant_id, project_id, name, qualified_name,
+            rowid, symbol_id, tenant_id, project_id, name, qualified_name,
             signature, docstring, path
-        ) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?)
         """,
-        (symbol_id_value, tenant_id, project_id, name, qualified_name, path),
+        (int(symbol_row[0]), symbol_id_value, tenant_id, project_id, name, qualified_name, path),
     )
 
 

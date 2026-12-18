@@ -73,10 +73,16 @@ CREATE TABLE code_symbols (
     end_line INTEGER NOT NULL CHECK (end_line >= start_line),
     end_column INTEGER NOT NULL CHECK (end_column >= 1),
     exported INTEGER NOT NULL DEFAULT 0 CHECK (exported IN (0, 1)),
-    parent_symbol_id TEXT REFERENCES code_symbols(id) ON DELETE CASCADE,
+    parent_symbol_id TEXT,
     FOREIGN KEY (tenant_id, project_id, file_path)
         REFERENCES code_files(tenant_id, project_id, relative_path) ON DELETE CASCADE,
-    UNIQUE (tenant_id, project_id, file_path, kind, qualified_name)
+    -- Composite parent key so a tenant/project can never link another scope's
+    -- symbol. The table stays a rowid table (`id` is TEXT PRIMARY KEY), and
+    -- `code_symbol_fts.rowid` mirrors this implicit integer rowid.
+    FOREIGN KEY (tenant_id, project_id, parent_symbol_id)
+        REFERENCES code_symbols(tenant_id, project_id, id) ON DELETE CASCADE,
+    UNIQUE (tenant_id, project_id, file_path, kind, qualified_name),
+    UNIQUE (tenant_id, project_id, id)
 );
 
 CREATE INDEX idx_code_symbols_file
@@ -97,8 +103,8 @@ CREATE INDEX idx_code_symbols_parent
 CREATE TABLE code_edges (
     tenant_id TEXT NOT NULL DEFAULT 'default',
     project_id TEXT NOT NULL,
-    source_symbol_id TEXT NOT NULL REFERENCES code_symbols(id) ON DELETE CASCADE,
-    target_symbol_id TEXT NOT NULL REFERENCES code_symbols(id) ON DELETE CASCADE,
+    source_symbol_id TEXT NOT NULL,
+    target_symbol_id TEXT NOT NULL,
     edge_kind TEXT NOT NULL CHECK (edge_kind IN (
         'CONTAINS',
         'IMPORTS',
@@ -137,7 +143,11 @@ CREATE TABLE code_edges (
         ref_start_column,
         ref_end_line,
         ref_end_column
-    )
+    ),
+    FOREIGN KEY (tenant_id, project_id, source_symbol_id)
+        REFERENCES code_symbols(tenant_id, project_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, project_id, target_symbol_id)
+        REFERENCES code_symbols(tenant_id, project_id, id) ON DELETE CASCADE
 );
 
 CREATE INDEX idx_code_edges_source
@@ -152,7 +162,7 @@ CREATE INDEX idx_code_edges_kind
 CREATE TABLE code_unresolved_refs (
     tenant_id TEXT NOT NULL DEFAULT 'default',
     project_id TEXT NOT NULL,
-    source_symbol_id TEXT NOT NULL REFERENCES code_symbols(id) ON DELETE CASCADE,
+    source_symbol_id TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN (
         'CALLS',
         'IMPORTS',
@@ -174,7 +184,8 @@ CREATE TABLE code_unresolved_refs (
         'external_dependency',
         'tsconfig_path',
         'dynamic_dispatch',
-        'unsupported_syntax'
+        'unsupported_syntax',
+        'target_removed'
     )),
     candidates TEXT NOT NULL DEFAULT '[]',
     evidence_source TEXT NOT NULL,
@@ -197,7 +208,9 @@ CREATE TABLE code_unresolved_refs (
     )),
     retry_count INTEGER NOT NULL DEFAULT 0 CHECK (retry_count >= 0),
     last_attempt_at TEXT,
-    PRIMARY KEY (source_symbol_id, kind, name, confidence, reason)
+    PRIMARY KEY (source_symbol_id, kind, name, confidence, reason),
+    FOREIGN KEY (tenant_id, project_id, source_symbol_id)
+        REFERENCES code_symbols(tenant_id, project_id, id) ON DELETE CASCADE
 );
 
 CREATE INDEX idx_code_unresolved_source
