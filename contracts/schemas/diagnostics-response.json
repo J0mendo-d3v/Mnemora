@@ -1,0 +1,102 @@
+{
+  "$defs": {
+    "MigrationsDiagnostics": {
+      "description": "Applied migration summary.",
+      "properties": {
+        "applied": {
+          "minimum": 0,
+          "title": "Applied",
+          "type": "integer"
+        },
+        "latest_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latest Name"
+        },
+        "latest_version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latest Version"
+        }
+      },
+      "required": [
+        "applied"
+      ],
+      "title": "MigrationsDiagnostics",
+      "type": "object"
+    }
+  },
+  "description": "Response contract for `GET /diagnostics`.",
+  "properties": {
+    "busy_timeout_ms": {
+      "minimum": 0,
+      "title": "Busy Timeout Ms",
+      "type": "integer"
+    },
+    "foreign_keys": {
+      "title": "Foreign Keys",
+      "type": "boolean"
+    },
+    "fts5_available": {
+      "title": "Fts5 Available",
+      "type": "boolean"
+    },
+    "integrity_check": {
+      "title": "Integrity Check",
+      "type": "string"
+    },
+    "journal_mode": {
+      "title": "Journal Mode",
+      "type": "string"
+    },
+    "migrations": {
+      "$ref": "#/$defs/MigrationsDiagnostics"
+    },
+    "sqlite_version": {
+      "title": "Sqlite Version",
+      "type": "string"
+    },
+    "vector_extension_available": {
+      "title": "Vector Extension Available",
+      "type": "boolean"
+    },
+    "vector_version": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Vector Version"
+    }
+  },
+  "required": [
+    "sqlite_version",
+    "journal_mode",
+    "foreign_keys",
+    "busy_timeout_ms",
+    "integrity_check",
+    "migrations",
+    "fts5_available",
+    "vector_extension_available"
+  ],
+  "title": "DiagnosticsResponse",
+  "type": "object"
+}

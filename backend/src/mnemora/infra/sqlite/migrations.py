@@ -1,0 +1,182 @@
+"""Numbered SQL migrations runner with checksum verification (S4, S7)."""
+
+import hashlib
+import re
+import sqlite3
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from mnemora.infra.sqlite.connection import connect, transaction
+
+MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
+_FILENAME_PATTERN = re.compile(r"^(\d{4,})_([a-z0-9_]+)\.sql$")
+
+_CREATE_SCHEMA_MIGRATIONS = """
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    checksum TEXT NOT NULL,
+    applied_at TEXT NOT NULL
+)
+"""
+
+
+class MigrationError(RuntimeError):
+    """Raised when a migration is malformed, drifts or fails to apply."""
+
+
+@dataclass(frozen=True)
+class Migration:
+    """One numbered SQL migration file."""
+
+    version: int
+    name: str
+    path: Path
+
+    @property
+    def checksum(self) -> str:
+        return hashlib.sha256(self.path.read_bytes()).hexdigest()
+
+    @property
+    def sql(self) -> str:
+        return self.path.read_text(encoding="utf-8")
+
+
+@dataclass(frozen=True)
+class MigrationState:
+    """Applied migration summary."""
+
+    applied_count: int
+    latest_version: int | None = None
+    latest_name: str | None = None
+
+
+def discover_migrations(migrations_dir: Path = MIGRATIONS_DIR) -> list[Migration]:
+    """List the numbered migration files in order, rejecting malformed names."""
+    migrations: list[Migration] = []
+    seen: dict[int, str] = {}
+    for path in sorted(migrations_dir.glob("*.sql")):
+        match = _FILENAME_PATTERN.match(path.name)
+        if match is None:
+            raise MigrationError(f"migration filename {path.name!r} does not match NNNN_name.sql")
+        version = int(match.group(1))
+        if version in seen:
+            raise MigrationError(
+                f"duplicate migration version {version}: {seen[version]!r} and {path.name!r}"
+            )
+        seen[version] = path.name
+        migrations.append(Migration(version=version, name=match.group(2), path=path))
+    migrations.sort(key=lambda migration: migration.version)
+    return migrations
+
+
+def _is_comment_only(text: str) -> bool:
+    return all(not line.strip() or line.strip().startswith("--") for line in text.splitlines())
+
+
+def _split_statements(sql: str) -> list[str]:
+    """Split a SQL script into statements without using `executescript`.
+
+    `executescript` commits any open transaction first, which would break the
+    one-transaction-per-migration guarantee.
+    """
+    statements: list[str] = []
+    buffer = ""
+    for line in sql.splitlines(keepends=True):
+        buffer += line
+        if buffer.strip() and sqlite3.complete_statement(buffer):
+            if not _is_comment_only(buffer):
+                statements.append(buffer.strip())
+            buffer = ""
+    if buffer.strip() and not _is_comment_only(buffer):
+        raise MigrationError("migration SQL ends with an incomplete statement")
+    return statements
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _read_applied(connection: sqlite3.Connection) -> dict[int, tuple[str, str]]:
+    rows = connection.execute("SELECT version, name, checksum FROM schema_migrations")
+    return {int(row[0]): (str(row[1]), str(row[2])) for row in rows}
+
+
+def read_migration_state(connection: sqlite3.Connection) -> MigrationState:
+    """Read applied migration count and latest version, tolerating a fresh database."""
+    exists = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+    ).fetchone()
+    if exists is None:
+        return MigrationState(applied_count=0)
+    rows = connection.execute(
+        "SELECT version, name FROM schema_migrations ORDER BY version"
+    ).fetchall()
+    if not rows:
+        return MigrationState(applied_count=0)
+    latest = rows[-1]
+    return MigrationState(
+        applied_count=len(rows),
+        latest_version=int(latest[0]),
+        latest_name=str(latest[1]),
+    )
+
+
+def apply_migrations(
+    connection: sqlite3.Connection, migrations_dir: Path = MIGRATIONS_DIR
+) -> MigrationState:
+    """Apply pending migrations, verifying the checksum of every applied one.
+
+    Re-running is idempotent. Each pending migration runs in one transaction
+    together with its `schema_migrations` row.
+    """
+    migrations = discover_migrations(migrations_dir)
+
+    with transaction(connection):
+        connection.execute(_CREATE_SCHEMA_MIGRATIONS)
+
+    applied = _read_applied(connection)
+    discovered = {migration.version: migration for migration in migrations}
+    for version, (name, checksum) in sorted(applied.items()):
+        migration = discovered.get(version)
+        if migration is None:
+            raise MigrationError(
+                f"applied migration {version:04d}_{name} is missing from {migrations_dir}"
+            )
+        if migration.checksum != checksum:
+            raise MigrationError(
+                f"checksum drift for migration {version:04d}_{migration.name}: "
+                f"applied {checksum} != current {migration.checksum}"
+            )
+
+    pending = [migration for migration in migrations if migration.version not in applied]
+    for migration in pending:
+        try:
+            statements = _split_statements(migration.sql)
+        except MigrationError as exc:
+            raise MigrationError(f"migration {migration.path.name}: {exc}") from exc
+        try:
+            with transaction(connection):
+                for statement in statements:
+                    connection.execute(statement)
+                connection.execute(
+                    """
+                    INSERT INTO schema_migrations (version, name, checksum, applied_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (migration.version, migration.name, migration.checksum, _utc_now()),
+                )
+        except sqlite3.Error as exc:
+            raise MigrationError(f"migration {migration.path.name} failed: {exc}") from exc
+
+    return read_migration_state(connection)
+
+
+def initialize_database(database_path: Path, *, busy_timeout_ms: int) -> MigrationState:
+    """Open the database with the runtime pragmas and apply pending migrations."""
+    connection = connect(database_path, busy_timeout_ms=busy_timeout_ms)
+    try:
+        return apply_migrations(connection)
+    finally:
+        connection.close()
