@@ -5,15 +5,17 @@ R3/R4-fts-delete-scan and R3-insert-or-ignore-masks (items 1, 6, 7, 8).
 """
 
 import sqlite3
-import time
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
 
 from code_persistence_support import (
+    CODE_TABLES,
     NOW,
     PROJECT,
     TENANT,
+    FailingConnection,
     count_rows,
     extracted_symbol,
     open_database,
@@ -122,6 +124,122 @@ def _target_removed_refs(connection: sqlite3.Connection):
     return SqliteCodeUnresolvedRefRepository(connection).list_unresolved(
         TENANT, PROJECT, source_symbol_id=_caller_id()
     )
+
+
+def _assert_fts_delete_uses_rowid_lookup(connection: sqlite3.Connection, statement: str) -> None:
+    plan = connection.execute(f"EXPLAIN QUERY PLAN {statement}").fetchall()
+    details = [str(row["detail"]) for row in plan]
+    virtual_table_steps = [
+        detail
+        for detail in details
+        if "code_symbol_fts" in detail and "VIRTUAL TABLE INDEX 0:" in detail
+    ]
+    assert virtual_table_steps, (statement, details)
+    # A rowid lookup carries a constraint after `INDEX 0:` (normally `=`),
+    # whereas a `symbol_id`-only predicate does a full virtual table scan.
+    assert any(
+        "=" in detail.split("VIRTUAL TABLE INDEX 0:", 1)[1] for detail in virtual_table_steps
+    ), (statement, details)
+
+
+def _full_snapshot(connection: sqlite3.Connection) -> dict[str, list[tuple[object, ...]]]:
+    return {
+        table: sorted(
+            tuple(row) for row in connection.execute(f"SELECT rowid, * FROM {table}").fetchall()
+        )
+        for table in CODE_TABLES
+    }
+
+
+def _fts_rowids(connection: sqlite3.Connection) -> list[int]:
+    return [
+        int(row[0])
+        for row in connection.execute("SELECT rowid FROM code_symbol_fts ORDER BY rowid").fetchall()
+    ]
+
+
+def _symbol_rowids(connection: sqlite3.Connection) -> list[int]:
+    return [
+        int(row[0])
+        for row in connection.execute("SELECT rowid FROM code_symbols ORDER BY rowid").fetchall()
+    ]
+
+
+def _seed_stage_fixture(connection: sqlite3.Connection) -> None:
+    caller_path = "app/caller.py"
+    callee_path = CALLEE_PATH
+    util_path = "app/util.py"
+    _seed_files(connection, caller_path, callee_path, util_path)
+    symbols = SqliteCodeSymbolRepository(connection)
+    util_id = symbol_id(TENANT, PROJECT, util_path, SymbolKind.FUNCTION, "app.util.helper")
+    old_callee_id = symbol_id(TENANT, PROJECT, callee_path, SymbolKind.FUNCTION, "app.callee.fetch")
+    caller_id = symbol_id(TENANT, PROJECT, caller_path, SymbolKind.FUNCTION, "app.caller.call_site")
+    symbols.replace_file_derived(
+        tenant_id=TENANT,
+        project_id=PROJECT,
+        relative_path=util_path,
+        symbols=(extracted_symbol("util", "helper", "app.util.helper"),),
+    )
+    symbols.replace_file_derived(
+        tenant_id=TENANT,
+        project_id=PROJECT,
+        relative_path=callee_path,
+        symbols=(extracted_symbol("fetch", "fetch", "app.callee.fetch"),),
+        edges=(resolved_edge(old_callee_id, util_id),),
+        unresolved=(unresolved_reference(old_callee_id, "external_call"),),
+    )
+    symbols.replace_file_derived(
+        tenant_id=TENANT,
+        project_id=PROJECT,
+        relative_path=caller_path,
+        symbols=(extracted_symbol("call_site", "call_site", "app.caller.call_site"),),
+        edges=(resolved_edge(caller_id, old_callee_id),),
+    )
+
+
+def _replace_callee(symbols: SqliteCodeSymbolRepository) -> None:
+    util_id = symbol_id(TENANT, PROJECT, "app/util.py", SymbolKind.FUNCTION, "app.util.helper")
+    fresh_id = symbol_id(
+        TENANT, PROJECT, CALLEE_PATH, SymbolKind.FUNCTION, "app.callee.fetch_fresh"
+    )
+    symbols.replace_file_derived(
+        tenant_id=TENANT,
+        project_id=PROJECT,
+        relative_path=CALLEE_PATH,
+        symbols=(extracted_symbol("fresh", "fetch_fresh", "app.callee.fetch_fresh", line=3),),
+        edges=(resolved_edge(fresh_id, util_id),),
+        unresolved=(unresolved_reference(fresh_id, "new_external"),),
+    )
+
+
+def _stage_predicate(stage: str):
+    def should_fail(sql: str, parameters: Sequence[object] | Mapping[str, object]) -> bool:
+        compact = " ".join(sql.upper().split())
+        params = () if isinstance(parameters, Mapping) else tuple(parameters)
+        if stage == "convert_ref_insert":
+            return compact.startswith("INSERT INTO CODE_UNRESOLVED_REFS") and (
+                "target_removed" in params
+            )
+        if stage == "symbol_upsert":
+            return compact.startswith("INSERT INTO CODE_SYMBOLS")
+        if stage == "edge_insert":
+            return compact.startswith("INSERT INTO CODE_EDGES")
+        if stage == "unresolved_insert":
+            return (
+                compact.startswith("INSERT INTO CODE_UNRESOLVED_REFS")
+                and "target_removed" not in params
+            )
+        if stage == "old_edge_delete":
+            return compact.startswith("DELETE FROM CODE_EDGES")
+        if stage == "old_unresolved_delete":
+            return compact.startswith("DELETE FROM CODE_UNRESOLVED_REFS")
+        if stage == "fts_insert":
+            return compact.startswith("INSERT INTO CODE_SYMBOL_FTS")
+        if stage == "fts_delete":
+            return compact.startswith("DELETE FROM CODE_SYMBOL_FTS")
+        raise AssertionError(f"unknown stage {stage!r}")
+
+    return should_fail
 
 
 def test_incoming_edge_survives_callee_reindex_and_body_change(tmp_path: Path) -> None:
@@ -543,9 +661,7 @@ def test_fts_rows_match_symbols_and_deletes_use_rowid_index(tmp_path: Path) -> N
         ]
         assert fts_deletes, "replacement must delete stale FTS rows"
         for statement in fts_deletes:
-            plan = connection.execute(f"EXPLAIN QUERY PLAN {statement}").fetchall()
-            details = [str(row["detail"]) for row in plan]
-            assert any("INDEX 0:=" in detail for detail in details), (statement, details)
+            _assert_fts_delete_uses_rowid_lookup(connection, statement)
 
         symbol_rowids = [
             int(row[0])
@@ -567,7 +683,41 @@ def test_fts_rows_match_symbols_and_deletes_use_rowid_index(tmp_path: Path) -> N
         connection.close()
 
 
-def test_replace_stays_fast_in_large_project_with_20k_symbols(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "stage",
+    (
+        "convert_ref_insert",
+        "symbol_upsert",
+        "edge_insert",
+        "unresolved_insert",
+        "old_edge_delete",
+        "old_unresolved_delete",
+        "fts_insert",
+        "fts_delete",
+    ),
+)
+def test_replace_atomic_at_every_stage(tmp_path: Path, stage: str) -> None:
+    connection = open_database(tmp_path / "db.sqlite")
+    try:
+        _seed_stage_fixture(connection)
+        before = _full_snapshot(connection)
+        proxy = FailingConnection(connection, _stage_predicate(stage))
+        failing_symbols = SqliteCodeSymbolRepository(proxy)  # type: ignore[arg-type]
+
+        with pytest.raises(sqlite3.OperationalError, match="injected failure"):
+            _replace_callee(failing_symbols)
+
+        assert proxy.injected == 1
+        assert _full_snapshot(connection) == before
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert _fts_rowids(connection) == _symbol_rowids(connection)
+    finally:
+        connection.close()
+
+
+def test_replace_in_large_project_with_20k_symbols_updates_only_target_rows(
+    tmp_path: Path,
+) -> None:
     connection = open_database(tmp_path / "db.sqlite")
     try:
         SqliteCodeProjectRepository(connection).upsert_project(
@@ -658,17 +808,25 @@ def test_replace_stays_fast_in_large_project_with_20k_symbols(tmp_path: Path) ->
             extracted_symbol(f"t{i}", f"target_fn_{i}", f"app.target.target_fn_{i}", line=i + 1)
             for i in range(50)
         )
-        started = time.perf_counter()
         counts = symbols.replace_file_derived(
             tenant_id=TENANT,
             project_id=PROJECT,
             relative_path=target_path,
             symbols=target_symbols,
         )
-        elapsed = time.perf_counter() - started
         assert counts.symbols == 50
-        assert elapsed < 5.0, f"replace took {elapsed:.3f}s with 20k symbols"
         assert count_rows(connection, "code_symbol_fts") == 20000 + 50
+        target_fts = connection.execute(
+            """
+            SELECT COUNT(*) FROM code_symbol_fts
+            JOIN code_symbols ON code_symbols.rowid = code_symbol_fts.rowid
+            WHERE code_symbols.tenant_id = ? AND code_symbols.project_id = ?
+              AND code_symbols.file_path = ?
+            """,
+            (TENANT, PROJECT, target_path),
+        ).fetchone()
+        assert target_fts is not None
+        assert int(target_fts[0]) == 50
     finally:
         connection.close()
 

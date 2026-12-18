@@ -148,7 +148,11 @@ class SqliteCodeFileRepository(Repository):
             ).fetchall()
             for row in rows:
                 self.connection.execute(
-                    "DELETE FROM code_symbol_fts WHERE rowid = ?", (int(row["rowid"]),)
+                    """
+                    DELETE FROM code_symbol_fts
+                    WHERE rowid = ? AND symbol_id = ?
+                    """,
+                    (int(row["rowid"]), str(row["id"])),
                 )
             if rows:
                 convert_removed_target_references(

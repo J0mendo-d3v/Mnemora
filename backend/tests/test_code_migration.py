@@ -57,6 +57,17 @@ def _open(path: Path) -> sqlite3.Connection:
     return connect(path, busy_timeout_ms=1000)
 
 
+def _code_schema_sql(connection: sqlite3.Connection) -> dict[str, str]:
+    rows = connection.execute(
+        """
+        SELECT type, name, sql FROM sqlite_master
+        WHERE name LIKE 'code_%' AND sql IS NOT NULL
+        ORDER BY type, name
+        """
+    ).fetchall()
+    return {f"{row['type']}:{row['name']}": str(row["sql"]) for row in rows}
+
+
 def test_code_migration_applies_from_empty_database(tmp_path: Path) -> None:
     connection = _open(tmp_path / "db.sqlite")
     try:
@@ -129,6 +140,34 @@ def test_code_migration_applies_over_0008_base_and_preserves_data(tmp_path: Path
         assert audit_ids == ["evt-1"]
     finally:
         connection.close()
+
+
+def test_code_migration_0009_schema_is_identical_from_empty_and_0008_base(
+    tmp_path: Path,
+) -> None:
+    base_dir = tmp_path / "base-migrations"
+    base_dir.mkdir()
+    for name in BASE_MIGRATIONS:
+        shutil.copyfile(MIGRATIONS_DIR / name, base_dir / name)
+
+    fresh = _open(tmp_path / "fresh.sqlite")
+    upgraded = _open(tmp_path / "upgraded.sqlite")
+    try:
+        apply_migrations(fresh)
+        fresh_schema = _code_schema_sql(fresh)
+
+        base_state = apply_migrations(upgraded, migrations_dir=base_dir)
+        assert base_state.latest_version == 8
+        upgraded_state = apply_migrations(upgraded)
+        assert upgraded_state.latest_version == 9
+        assert _code_schema_sql(upgraded) == fresh_schema
+        assert any(key.startswith("table:code_") for key in fresh_schema)
+
+        # Fresh-DB checksum recording remains stable on a repeated apply.
+        assert apply_migrations(fresh).applied_count == 9
+    finally:
+        fresh.close()
+        upgraded.close()
 
 
 def test_code_graph_cascade_deletes_derived_rows_without_orphans(tmp_path: Path) -> None:

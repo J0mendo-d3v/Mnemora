@@ -8,6 +8,8 @@ import os
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
+import pytest
+
 from mnemora.code_intel.discovery import (
     DEFAULT_MAX_IGNORE_FILE_BYTES,
     FileDiscovery,
@@ -121,7 +123,7 @@ def test_ignore_file_at_cap_is_read_and_applied() -> None:
     assert f"{ROOT}/.gitignore" in file_system.reads
 
 
-def test_ignore_file_streaming_stops_reading_once_cap_is_exceeded() -> None:
+def test_ignore_file_oversize_by_content_is_stream_capped() -> None:
     file_system = FakeFileSystem()
     file_system.chunk_size = 512
     # Metadata claims a small file, but the streamed content is larger than the cap.
@@ -276,7 +278,32 @@ def test_symlink_race_outside_root_is_skipped_not_fatal() -> None:
     assert result.skipped == (SkippedEntry("raced.py", SkipReason.SYMLINK_OUTSIDE_ROOT),)
 
 
-def test_local_filesystem_oserror_does_not_abort_walk(tmp_path: Path) -> None:
+def test_injected_oserror_does_not_abort_walk() -> None:
+    file_system = FakeFileSystem()
+    file_system.directories[ROOT] = [
+        _directory("blocked"),
+        _file("unreadable.py"),
+        _file("kept.py"),
+    ]
+    file_system.directories[f"{ROOT}/blocked"] = [_file("hidden.py")]
+    file_system.list_errors[f"{ROOT}/blocked"] = OSError("injected I/O failure")
+    file_system.read_errors[f"{ROOT}/unreadable.py"] = OSError("injected read failure")
+    file_system.contents[f"{ROOT}/kept.py"] = b"KEPT = 1\n"
+
+    result = FileDiscovery(file_system).discover(_register(file_system))
+
+    assert [item.relative_path for item in result.files] == ["kept.py"]
+    assert result.skipped == (
+        SkippedEntry("blocked", SkipReason.UNREADABLE),
+        SkippedEntry("unreadable.py", SkipReason.UNREADABLE),
+    )
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0,
+    reason="requires non-root POSIX permissions",
+)
+def test_local_filesystem_chmod_000_directory_is_skipped(tmp_path: Path) -> None:
     root = tmp_path / "repo"
     root.mkdir()
     blocked = root / "blocked"

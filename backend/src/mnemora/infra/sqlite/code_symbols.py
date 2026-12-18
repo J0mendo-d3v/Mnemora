@@ -74,6 +74,15 @@ class FileReplaceCounts:
     duplicates_dropped: int
 
 
+@dataclass(frozen=True, slots=True)
+class SymbolFtsRebuildCounts:
+    """Counts returned by rebuilding one project's FTS rows from its symbols."""
+
+    symbols: int
+    fts_rows: int
+    fts_redacted: int
+
+
 def _symbol_from_row(row: sqlite3.Row) -> StoredCodeSymbol:
     return StoredCodeSymbol(
         id=str(row["id"]),
@@ -190,14 +199,23 @@ class _SymbolPlan:
     duplicates_dropped: int
 
 
+def _fts_redacted_values(
+    name: str,
+    qualified_name: str,
+    signature: str | None,
+    docstring: str | None,
+) -> bool:
+    values: tuple[str | None, ...] = (name, qualified_name, signature, docstring)
+    return any(value is not None and contains_secret_like(value) for value in values)
+
+
 def _fts_redacted(symbol: ExtractedSymbol) -> bool:
-    values: tuple[str | None, ...] = (
+    return _fts_redacted_values(
         symbol.name,
         symbol.qualified_name,
         symbol.signature,
         symbol.docstring,
     )
-    return any(value is not None and contains_secret_like(value) for value in values)
 
 
 class SqliteCodeSymbolRepository(Repository):
@@ -263,10 +281,15 @@ class SqliteCodeSymbolRepository(Repository):
                 if identifier not in new_ids
             }
             # FTS rows mirror the code_symbols integer rowid; drop this file's
-            # old rows by rowid (updated symbols are reinserted below).
-            for rowid_value, _ in existing.values():
+            # old rows only when the id also matches (updated symbols are
+            # reinserted below).
+            for identifier, (rowid_value, _) in existing.items():
                 self.connection.execute(
-                    "DELETE FROM code_symbol_fts WHERE rowid = ?", (rowid_value,)
+                    """
+                    DELETE FROM code_symbol_fts
+                    WHERE rowid = ? AND symbol_id = ?
+                    """,
+                    (rowid_value, identifier),
                 )
             if removed:
                 convert_removed_target_references(
@@ -420,6 +443,68 @@ class SqliteCodeSymbolRepository(Repository):
         ).fetchall()
         return tuple(_symbol_from_row(row) for row in rows)
 
+    def rebuild_symbol_fts(self, tenant_id: str, project_id: str) -> SymbolFtsRebuildCounts:
+        """Rebuild one project's FTS rows from `code_symbols` atomically."""
+        with self.savepoint():
+            rows = self.connection.execute(
+                """
+                SELECT rowid, id, name, qualified_name, signature, docstring,
+                       file_path
+                FROM code_symbols
+                WHERE tenant_id = ? AND project_id = ?
+                ORDER BY rowid
+                """,
+                (tenant_id, project_id),
+            ).fetchall()
+            self.connection.execute(
+                """
+                DELETE FROM code_symbol_fts
+                WHERE (tenant_id = ? AND project_id = ?)
+                   OR rowid IN (
+                       SELECT rowid FROM code_symbols
+                       WHERE tenant_id = ? AND project_id = ?
+                   )
+                   OR symbol_id IN (
+                       SELECT id FROM code_symbols
+                       WHERE tenant_id = ? AND project_id = ?
+                   )
+                """,
+                (tenant_id, project_id) * 3,
+            )
+            fts_rows = 0
+            fts_redacted = 0
+            for row in rows:
+                name = str(row["name"])
+                qualified_name = str(row["qualified_name"])
+                signature = None if row["signature"] is None else str(row["signature"])
+                docstring = None if row["docstring"] is None else str(row["docstring"])
+                if _fts_redacted_values(name, qualified_name, signature, docstring):
+                    fts_redacted += 1
+                    continue
+                self.connection.execute(
+                    """
+                    INSERT INTO code_symbol_fts (
+                        rowid, symbol_id, tenant_id, project_id, name,
+                        qualified_name, signature, docstring, path
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        int(row["rowid"]),
+                        str(row["id"]),
+                        tenant_id,
+                        project_id,
+                        name,
+                        qualified_name,
+                        signature,
+                        docstring,
+                        str(row["file_path"]),
+                    ),
+                )
+                fts_rows += 1
+        return SymbolFtsRebuildCounts(
+            symbols=len(rows), fts_rows=fts_rows, fts_redacted=fts_redacted
+        )
+
     def search_symbols(
         self,
         query: str,
@@ -437,17 +522,21 @@ class SqliteCodeSymbolRepository(Repository):
             """
             SELECT
                 code_symbols.id AS symbol_id,
-                code_symbol_fts.tenant_id AS tenant_id,
-                code_symbol_fts.project_id AS project_id,
+                code_symbols.tenant_id AS tenant_id,
+                code_symbols.project_id AS project_id,
                 code_symbols.kind AS kind,
-                code_symbol_fts.name AS name,
-                code_symbol_fts.qualified_name AS qualified_name,
-                code_symbol_fts.signature AS signature,
-                code_symbol_fts.docstring AS docstring,
-                code_symbol_fts.path AS path,
+                code_symbols.name AS name,
+                code_symbols.qualified_name AS qualified_name,
+                code_symbols.signature AS signature,
+                code_symbols.docstring AS docstring,
+                code_symbols.file_path AS path,
                 -bm25(code_symbol_fts) AS score
             FROM code_symbol_fts
-            JOIN code_symbols ON code_symbols.rowid = code_symbol_fts.rowid
+            JOIN code_symbols
+              ON code_symbols.rowid = code_symbol_fts.rowid
+             AND code_symbols.id = code_symbol_fts.symbol_id
+             AND code_symbols.tenant_id = code_symbol_fts.tenant_id
+             AND code_symbols.project_id = code_symbol_fts.project_id
             WHERE code_symbol_fts MATCH ?
               AND code_symbol_fts.tenant_id = ?
               AND code_symbol_fts.project_id = ?

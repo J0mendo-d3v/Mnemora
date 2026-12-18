@@ -1,8 +1,9 @@
 """Shared builders for code intelligence persistence tests (S8, D4, D6)."""
 
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from mnemora.code_intel import (
     EdgeKind,
@@ -372,6 +373,32 @@ def save_fts_row(
         """,
         (int(symbol_row[0]), symbol_id_value, tenant_id, project_id, name, qualified_name, path),
     )
+
+
+class FailingConnection:
+    """Connection proxy that raises before executing a matching SQL statement."""
+
+    def __init__(
+        self,
+        connection: sqlite3.Connection,
+        should_fail: Callable[[str, Sequence[object] | Mapping[str, object]], bool],
+    ) -> None:
+        self._connection = connection
+        self._should_fail = should_fail
+        self.injected = 0
+
+    def execute(
+        self,
+        sql: str,
+        parameters: Sequence[object] | Mapping[str, object] = (),
+    ) -> sqlite3.Cursor:
+        if self._should_fail(sql, parameters):
+            self.injected += 1
+            raise sqlite3.OperationalError("injected failure")
+        return self._connection.execute(sql, parameters)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._connection, name)
 
 
 def count_rows(connection: sqlite3.Connection, table: str) -> int:

@@ -1,3 +1,5 @@
+-- 0009 was amended before its first release; from the first release on,
+-- schema changes require a new numbered migration.
 -- Phase 3 code intelligence graph schema (S8, S9, S12; decisions D4, D5, D6).
 -- Stores only metadata, spans, hashes and derived relations: never file
 -- content. Soft-coded tenant_id/project_id scope on every table; deleting a
