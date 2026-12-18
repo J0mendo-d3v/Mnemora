@@ -190,13 +190,14 @@ def save_file(
     error: str | None = None,
     mtime_ns: int | None = 123,
     indexed_at: str = NOW,
+    resolution_pending: bool = False,
 ) -> None:
     connection.execute(
         """
         INSERT INTO code_files (
             tenant_id, project_id, relative_path, language, size, sha256,
-            status, error, mtime_ns, indexed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            status, error, mtime_ns, indexed_at, resolution_pending
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (tenant_id, project_id, relative_path) DO UPDATE SET
             language = excluded.language,
             size = excluded.size,
@@ -204,7 +205,8 @@ def save_file(
             status = excluded.status,
             error = excluded.error,
             mtime_ns = excluded.mtime_ns,
-            indexed_at = excluded.indexed_at
+            indexed_at = excluded.indexed_at,
+            resolution_pending = excluded.resolution_pending
         """,
         (
             tenant_id,
@@ -217,6 +219,7 @@ def save_file(
             error,
             mtime_ns,
             indexed_at,
+            1 if resolution_pending else 0,
         ),
     )
 

@@ -168,7 +168,7 @@ def test_index_end_to_end_matches_expected_manifest(project: str, tmp_path: Path
             SELECT status, files_seen, files_created, files_modified, files_unchanged,
                    files_deleted, files_moved, files_skipped, files_errored,
                    symbols_indexed, edges_indexed, unresolved_indexed,
-                   duplicates_dropped, duration_ms, error_summary
+                   duplicates_dropped, unsupported_constructs, duration_ms, error_summary
             FROM code_index_runs
             """
         ).fetchone()
@@ -186,6 +186,7 @@ def test_index_end_to_end_matches_expected_manifest(project: str, tmp_path: Path
         assert int(run_row["edges_indexed"]) == result.counts.edges
         assert int(run_row["unresolved_indexed"]) == result.counts.unresolved
         assert int(run_row["duplicates_dropped"]) == result.counts.duplicates_dropped
+        assert int(run_row["unsupported_constructs"]) == result.counts.unsupported_constructs
         assert int(run_row["duration_ms"]) == int(result.duration_ms)
         assert run_row["error_summary"]
     finally:
@@ -285,5 +286,146 @@ def test_index_records_failed_root_discovery_without_touching_index(
         assert str(row["status"]) == "FAILED"
         assert row["finished_at"] is not None
         assert "discovery" in str(row["error_summary"]).lower()
+    finally:
+        connection.close()
+
+
+def test_sync_before_any_index_behaves_like_full_index(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    (root / "app").mkdir(parents=True)
+    (root / "app" / "__init__.py").write_text("", encoding="utf-8")
+    (root / "app" / "callee.py").write_text("def fetch():\n    return 1\n", encoding="utf-8")
+    (root / "app" / "caller.py").write_text(
+        "from app.callee import fetch\n\ndef call_site():\n    return fetch()\n",
+        encoding="utf-8",
+    )
+    registered = register_project(root, project_id="proj", languages=(Language.PYTHON,))
+    connection = open_database(tmp_path / "index.db")
+    try:
+        indexer, _ = build_services(connection, clock=FixedClock())
+
+        result = indexer.sync(registered)
+
+        assert result.kind == "sync"
+        assert result.counts.discovered == 3
+        assert result.counts.created == result.counts.discovered
+        assert result.counts.modified == 0
+        assert result.counts.unchanged == 0
+        assert result.counts.deleted == 0
+        assert result.status == "SUCCEEDED"
+        assert any(
+            edge["kind"] == "CALLS" and edge["target"] == "app.callee.fetch"
+            for edge in indexed_edge_rows(connection)
+        )
+        second = indexer.sync(registered)
+        assert second.counts.created == 0
+        assert second.counts.modified == 0
+        assert second.counts.edges == 0
+    finally:
+        connection.close()
+
+
+def _tenant_rows(connection: Any, tenant_id: str) -> dict[str, list[tuple[object, ...]]]:
+    rows: dict[str, list[tuple[object, ...]]] = {}
+    for table in (
+        "code_files",
+        "code_symbols",
+        "code_edges",
+        "code_unresolved_refs",
+        "code_index_runs",
+    ):
+        fetched = connection.execute(
+            f"SELECT * FROM {table} WHERE tenant_id = ?", (tenant_id,)
+        ).fetchall()
+        rows[table] = sorted(tuple(row) for row in fetched)
+    return rows
+
+
+def test_index_is_scoped_by_tenant_even_with_same_project_id(tmp_path: Path) -> None:
+    root_a = tmp_path / "root-a"
+    root_b = tmp_path / "root-b"
+    (root_a / "app").mkdir(parents=True)
+    (root_b / "app").mkdir(parents=True)
+    (root_a / "app" / "shared.py").write_text("def only_a():\n    return 1\n", encoding="utf-8")
+    (root_b / "app" / "shared.py").write_text("def only_b():\n    return 2\n", encoding="utf-8")
+    project_a = register_project(
+        root_a, project_id="shared", tenant_id="tenant-a", languages=(Language.PYTHON,)
+    )
+    spy_b = SpyFileSystem()
+    project_b = register_project(
+        root_b,
+        project_id="shared",
+        tenant_id="tenant-b",
+        languages=(Language.PYTHON,),
+        file_system=spy_b,
+    )
+    connection = open_database(tmp_path / "index.db")
+    try:
+        indexer_a, freshness_a = build_services(connection, clock=FixedClock())
+        indexer_a.index(project_a)
+        before_a = _tenant_rows(connection, "tenant-a")
+
+        indexer_b, freshness_b = build_services(connection, file_system=spy_b, clock=FixedClock())
+        result_b = indexer_b.index(project_b)
+
+        assert result_b.counts.discovered == 1
+        assert result_b.counts.created == 1
+        assert result_b.counts.unchanged == 0
+        assert _tenant_rows(connection, "tenant-a") == before_a
+        assert all(str(root_a.resolve()) not in read_path for read_path in spy_b.reads)
+        assert freshness_a.check(project_a).status == "SYNCED"
+        assert freshness_b.check(project_b).status == "SYNCED"
+        b_symbols = connection.execute(
+            "SELECT qualified_name FROM code_symbols WHERE tenant_id = 'tenant-b'"
+        ).fetchall()
+        assert sorted(str(row[0]) for row in b_symbols) == ["app.shared", "app.shared.only_b"]
+    finally:
+        connection.close()
+
+
+def test_index_run_persists_unsupported_constructs_separately(tmp_path: Path) -> None:
+    from mnemora.code_intel.extraction import ExtractionResult
+    from mnemora.infra.sqlite.code_uow import SqliteCodeUnitOfWork
+
+    assert (
+        ExtractionResult(
+            relative_path="src/mod.ts", language=Language.TYPESCRIPT
+        ).unsupported_constructs
+        == 0
+    )
+    root = tmp_path / "repo"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "mod.ts").write_text(
+        "export function parse(x: string): void;\n"
+        "export function parse(x: any): void {}\n"
+        "export namespace Legacy {\n"
+        "  export function helper(): void {}\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    registered = register_project(root, project_id="proj", languages=(Language.TYPESCRIPT,))
+    connection = open_database(tmp_path / "index.db")
+    try:
+        clock = FixedClock()
+        indexer, _ = build_services(connection, clock=clock)
+        result = indexer.index(registered)
+
+        assert result.counts.duplicates_dropped == 1
+        assert result.counts.unsupported_constructs == 1
+        row = connection.execute(
+            "SELECT duplicates_dropped, unsupported_constructs FROM code_index_runs"
+        ).fetchone()
+        assert row is not None
+        assert int(row["duplicates_dropped"]) == 1
+        assert int(row["unsupported_constructs"]) == 1
+        with SqliteCodeUnitOfWork(connection).read() as repos:
+            stored = repos.runs.get_run(
+                result.run_id,
+                tenant_id=registered.tenant_id,
+                project_id=registered.project_id,
+            )
+        assert stored is not None
+        assert stored.counts.unsupported_constructs == 1
+        assert stored.counts == result.counts
     finally:
         connection.close()

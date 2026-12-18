@@ -45,6 +45,7 @@ class StoredFile:
     indexed_at: str
     error: str | None = None
     mtime_ns: int | None = None
+    resolution_pending: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +76,7 @@ class RunCounts:
     edges: int = 0
     unresolved: int = 0
     duplicates_dropped: int = 0
+    unsupported_constructs: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +129,15 @@ class CodeFileRepository(Protocol):
     ) -> StoredFile | None: ...
 
     def save_file(self, tenant_id: str, project_id: str, record: StoredFile) -> None: ...
+
+    def set_resolution_pending(
+        self,
+        tenant_id: str,
+        project_id: str,
+        relative_path: str,
+        *,
+        pending: bool,
+    ) -> None: ...
 
     def delete_file(self, tenant_id: str, project_id: str, relative_path: str) -> bool: ...
 

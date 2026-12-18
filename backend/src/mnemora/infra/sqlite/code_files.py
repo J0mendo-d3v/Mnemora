@@ -22,6 +22,7 @@ class CodeFileRecord:
     indexed_at: str
     error: str | None = None
     mtime_ns: int | None = None
+    resolution_pending: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +37,7 @@ class CodeFileFingerprint:
     error: str | None
     mtime_ns: int | None
     indexed_at: str
+    resolution_pending: bool = False
 
 
 class SqliteCodeFileRepository(Repository):
@@ -52,8 +54,8 @@ class SqliteCodeFileRepository(Repository):
             """
             INSERT INTO code_files (
                 tenant_id, project_id, relative_path, language, size, sha256,
-                status, error, mtime_ns, indexed_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                status, error, mtime_ns, indexed_at, resolution_pending
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (tenant_id, project_id, relative_path) DO UPDATE SET
                 language = excluded.language,
                 size = excluded.size,
@@ -61,7 +63,8 @@ class SqliteCodeFileRepository(Repository):
                 status = excluded.status,
                 error = excluded.error,
                 mtime_ns = excluded.mtime_ns,
-                indexed_at = excluded.indexed_at
+                indexed_at = excluded.indexed_at,
+                resolution_pending = excluded.resolution_pending
             """,
             (
                 record.tenant_id,
@@ -74,6 +77,7 @@ class SqliteCodeFileRepository(Repository):
                 record.error,
                 record.mtime_ns,
                 record.indexed_at,
+                1 if record.resolution_pending else 0,
             ),
         )
 
@@ -83,7 +87,7 @@ class SqliteCodeFileRepository(Repository):
         row = self.connection.execute(
             """
             SELECT tenant_id, project_id, relative_path, language, size, sha256,
-                   status, error, mtime_ns, indexed_at
+                   status, error, mtime_ns, indexed_at, resolution_pending
             FROM code_files
             WHERE tenant_id = ? AND project_id = ? AND relative_path = ?
             """,
@@ -102,13 +106,31 @@ class SqliteCodeFileRepository(Repository):
             error=None if row["error"] is None else str(row["error"]),
             mtime_ns=None if row["mtime_ns"] is None else int(row["mtime_ns"]),
             indexed_at=str(row["indexed_at"]),
+            resolution_pending=bool(int(row["resolution_pending"])),
+        )
+
+    def set_resolution_pending(
+        self,
+        tenant_id: str,
+        project_id: str,
+        relative_path: str,
+        *,
+        pending: bool,
+    ) -> None:
+        self.connection.execute(
+            """
+            UPDATE code_files
+            SET resolution_pending = ?
+            WHERE tenant_id = ? AND project_id = ? AND relative_path = ?
+            """,
+            (1 if pending else 0, tenant_id, project_id, relative_path),
         )
 
     def list_fingerprints(self, tenant_id: str, project_id: str) -> tuple[CodeFileFingerprint, ...]:
         rows = self.connection.execute(
             """
             SELECT relative_path, language, size, sha256, status, error,
-                   mtime_ns, indexed_at
+                   mtime_ns, indexed_at, resolution_pending
             FROM code_files
             WHERE tenant_id = ? AND project_id = ?
             ORDER BY relative_path
@@ -125,6 +147,7 @@ class SqliteCodeFileRepository(Repository):
                 error=None if row["error"] is None else str(row["error"]),
                 mtime_ns=None if row["mtime_ns"] is None else int(row["mtime_ns"]),
                 indexed_at=str(row["indexed_at"]),
+                resolution_pending=bool(int(row["resolution_pending"])),
             )
             for row in rows
         )

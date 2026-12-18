@@ -1,6 +1,8 @@
 -- 0009 was amended before its first release (code_index_runs status and
--- count/duration parity with the index run result); from the first release
--- on, schema changes require a new numbered migration.
+-- count/duration parity with the index run result; code_files
+-- resolution_pending marker for atomic per-file resolution; separate
+-- code_index_runs.unsupported_constructs counter); from the first release on,
+-- schema changes require a new numbered migration.
 -- Phase 3 code intelligence graph schema (S8, S9, S12; decisions D4, D5, D6).
 -- Stores only metadata, spans, hashes and derived relations: never file
 -- content. Soft-coded tenant_id/project_id scope on every table; deleting a
@@ -37,6 +39,7 @@ CREATE TABLE code_files (
     error TEXT,
     mtime_ns INTEGER,
     indexed_at TEXT NOT NULL,
+    resolution_pending INTEGER NOT NULL DEFAULT 0 CHECK (resolution_pending IN (0, 1)),
     PRIMARY KEY (tenant_id, project_id, relative_path),
     FOREIGN KEY (tenant_id, project_id)
         REFERENCES code_projects(tenant_id, project_id) ON DELETE CASCADE
@@ -247,6 +250,7 @@ CREATE TABLE code_index_runs (
     edges_indexed INTEGER NOT NULL DEFAULT 0 CHECK (edges_indexed >= 0),
     unresolved_indexed INTEGER NOT NULL DEFAULT 0 CHECK (unresolved_indexed >= 0),
     duplicates_dropped INTEGER NOT NULL DEFAULT 0 CHECK (duplicates_dropped >= 0),
+    unsupported_constructs INTEGER NOT NULL DEFAULT 0 CHECK (unsupported_constructs >= 0),
     duration_ms INTEGER NOT NULL DEFAULT 0 CHECK (duration_ms >= 0),
     error_summary TEXT,
     FOREIGN KEY (tenant_id, project_id)

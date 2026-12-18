@@ -29,6 +29,9 @@ class SpyFileSystem:
     def is_directory(self, path: str) -> bool:
         return self._inner.is_directory(path)
 
+    def is_symlink(self, path: str) -> bool:
+        return self._inner.is_symlink(path)
+
     def list_directory(self, path: str) -> tuple[DirectoryEntry, ...]:
         return self._inner.list_directory(path)
 

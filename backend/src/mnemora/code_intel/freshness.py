@@ -10,10 +10,12 @@ from pathlib import PurePosixPath
 from mnemora.code_intel.discovery import (
     DiscoveredFile,
     FileDiscovery,
+    ReadPathRejected,
     SkippedEntry,
     SkipReason,
     _IgnoreMatcher,
     is_secret_repository_path,
+    resolve_source_path,
 )
 from mnemora.code_intel.extraction import SourceSpan
 from mnemora.code_intel.filesystem import (
@@ -27,11 +29,7 @@ from mnemora.code_intel.index_ports import (
     StoredRun,
 )
 from mnemora.code_intel.kinds import language_for_path
-from mnemora.code_intel.registration import (
-    PathContainmentError,
-    RegisteredProject,
-    resolve_contained_path,
-)
+from mnemora.code_intel.registration import RegisteredProject
 
 STALE = "STALE"
 STALE_MARKER = STALE
@@ -174,6 +172,7 @@ class FreshnessService:
             1 for item in stored.values() if item.status in ("PARSE_ERROR", "PARTIAL")
         )
         stored_skipped = [item for item in stored.values() if item.status.startswith("SKIPPED_")]
+        pending_resolution = [item for item in stored.values() if item.resolution_pending]
         hard_discovery_skips = [
             entry
             for entry in discovery.skipped
@@ -182,6 +181,8 @@ class FreshnessService:
         reasons: list[str] = []
         if parse_errors:
             reasons.append(f"parse_errors:{parse_errors}")
+        if pending_resolution:
+            reasons.append(f"resolution_pending:{len(pending_resolution)}")
         if stored_skipped:
             reasons.append(f"skipped_files:{len(stored_skipped)}")
         if hard_discovery_skips:
@@ -228,10 +229,8 @@ class FreshnessService:
         if stored is None:
             return STALE
         try:
-            resolved = resolve_contained_path(
-                project.canonical_root, relative_path, self._file_system
-            )
-        except (PathContainmentError, ValueError, OSError):
+            resolved = resolve_source_path(project, relative_path, self._file_system)
+        except (ReadPathRejected, ValueError, OSError):
             return STALE
         chunks: list[bytes] = []
         try:
@@ -246,7 +245,7 @@ class FreshnessService:
             text = content.decode("utf-8")
         except UnicodeDecodeError:
             return STALE
-        lines = text.splitlines()
+        lines = text.split("\n")
         if span.start_line < 1 or span.end_line > len(lines):
             return STALE
         if span.end_line < span.start_line:
@@ -255,10 +254,8 @@ class FreshnessService:
 
     def _hash_current(self, project: RegisteredProject, relative_path: str) -> str | None:
         try:
-            resolved = resolve_contained_path(
-                project.canonical_root, relative_path, self._file_system
-            )
-        except (PathContainmentError, ValueError, OSError):
+            resolved = resolve_source_path(project, relative_path, self._file_system)
+        except (ReadPathRejected, ValueError, OSError):
             return None
         digest = hashlib.sha256()
         try:

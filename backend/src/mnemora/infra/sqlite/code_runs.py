@@ -23,6 +23,7 @@ class CodeIndexRunCounts:
     edges_indexed: int = 0
     unresolved_indexed: int = 0
     duplicates_dropped: int = 0
+    unsupported_constructs: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +64,7 @@ def _run_from_row(row: sqlite3.Row) -> StoredCodeIndexRun:
             edges_indexed=int(row["edges_indexed"]),
             unresolved_indexed=int(row["unresolved_indexed"]),
             duplicates_dropped=int(row["duplicates_dropped"]),
+            unsupported_constructs=int(row["unsupported_constructs"]),
         ),
         error_summary=(None if row["error_summary"] is None else str(row["error_summary"])),
         duration_ms=int(row["duration_ms"]),
@@ -73,7 +75,8 @@ _RUN_COLUMNS = (
     "id, tenant_id, project_id, kind, status, started_at, finished_at, "
     "files_seen, files_created, files_modified, files_unchanged, files_deleted, "
     "files_moved, files_skipped, files_errored, symbols_indexed, edges_indexed, "
-    "unresolved_indexed, duplicates_dropped, duration_ms, error_summary"
+    "unresolved_indexed, duplicates_dropped, unsupported_constructs, duration_ms, "
+    "error_summary"
 )
 
 
@@ -130,6 +133,7 @@ class SqliteCodeIndexRunRepository(Repository):
                 edges_indexed = ?,
                 unresolved_indexed = ?,
                 duplicates_dropped = ?,
+                unsupported_constructs = ?,
                 duration_ms = ?,
                 error_summary = ?
             WHERE id = ? AND tenant_id = ? AND project_id = ?
@@ -149,6 +153,7 @@ class SqliteCodeIndexRunRepository(Repository):
                 effective.edges_indexed,
                 effective.unresolved_indexed,
                 effective.duplicates_dropped,
+                effective.unsupported_constructs,
                 duration_ms,
                 error_summary,
                 run_id,

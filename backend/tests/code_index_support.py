@@ -12,6 +12,12 @@ from typing import Any
 from mnemora.code_intel.discovery import FileDiscovery
 from mnemora.code_intel.filesystem import DirectoryEntry, LocalFileSystem
 from mnemora.code_intel.freshness import FreshnessService
+from mnemora.code_intel.index_ports import (
+    CodeDiscovery,
+    CodeUnitOfWork,
+    ExtractorRegistry,
+    ResolverRegistry,
+)
 from mnemora.code_intel.indexer import CodeIndexerService
 from mnemora.code_intel.registration import ProjectRegistration, RegisteredProject
 from mnemora.infra.codeintel.registry import DefaultCodeLanguageRegistry
@@ -51,6 +57,7 @@ class SpyFileSystem:
         self._inner = delegate or LocalFileSystem()
         self.reads: list[str] = []
         self.fail_on_read_number: dict[str, int] = {}
+        self.fail_errors: dict[str, BaseException] = {}
         self._read_counts: dict[str, int] = {}
 
     def canonicalize(self, path: str) -> str:
@@ -58,6 +65,9 @@ class SpyFileSystem:
 
     def is_directory(self, path: str) -> bool:
         return self._inner.is_directory(path)
+
+    def is_symlink(self, path: str) -> bool:
+        return self._inner.is_symlink(path)
 
     def list_directory(self, path: str) -> tuple[DirectoryEntry, ...]:
         return self._inner.list_directory(path)
@@ -67,6 +77,9 @@ class SpyFileSystem:
         count = self._read_counts.get(path, 0) + 1
         self._read_counts[path] = count
         if self.fail_on_read_number.get(path) == count:
+            error = self.fail_errors.get(path)
+            if error is not None:
+                raise error
             raise FileNotFoundError(f"simulated vanished file: {path}")
         return self._inner.read_chunks(path)
 
@@ -102,14 +115,18 @@ def build_services(
     file_system: SpyFileSystem | LocalFileSystem | None = None,
     clock: FixedClock | None = None,
     stale_run_timeout: timedelta = DEFAULT_TIMEOUT,
+    discovery: CodeDiscovery | None = None,
+    unit_of_work: CodeUnitOfWork | None = None,
+    extractors: ExtractorRegistry | None = None,
+    resolvers: ResolverRegistry | None = None,
 ) -> tuple[CodeIndexerService, FreshnessService]:
     fs = file_system or LocalFileSystem()
     registry = DefaultCodeLanguageRegistry()
-    uow = SqliteCodeUnitOfWork(connection)
+    uow = unit_of_work or SqliteCodeUnitOfWork(connection)
     indexer = CodeIndexerService(
-        discovery=FileDiscovery(fs),
-        extractors=registry,
-        resolvers=registry,
+        discovery=discovery or FileDiscovery(fs),
+        extractors=extractors or registry,
+        resolvers=resolvers or registry,
         unit_of_work=uow,
         file_system=fs,
         clock=clock or FixedClock(),

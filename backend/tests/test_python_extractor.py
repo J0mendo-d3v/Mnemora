@@ -322,3 +322,26 @@ def test_overload_duplicate_identities_keep_first_and_count_drops() -> None:
     parses = [symbol for symbol in result.symbols if symbol.qualified_name == "pkg.parse.parse"]
     assert len(parses) == 1
     assert parses[0].span.start_line == 3
+
+
+def test_declaration_signature_stops_at_head_and_excludes_comments() -> None:
+    source = (
+        "def compute() -> int:  # trailing comment\n"
+        "    # leading body comment\n"
+        "    return 1\n"
+        "\n"
+        "\n"
+        "class Box:  # type comment\n"
+        "    # class body comment\n"
+        "    def method(self) -> None:\n"
+        "        # method body comment\n"
+        "        return None\n"
+    )
+    result = PythonExtractor().extract(source.encode(), "pkg/mod.py")
+    assert result.errors == ()
+    by_qualified = {symbol.qualified_name: symbol for symbol in result.symbols}
+    assert by_qualified["pkg.mod.compute"].signature == "def compute() -> int"
+    assert by_qualified["pkg.mod.Box"].signature == "class Box"
+    assert by_qualified["pkg.mod.Box.method"].signature == "def method(self) -> None"
+    for symbol in result.symbols:
+        assert symbol.signature is None or "#" not in symbol.signature

@@ -121,6 +121,7 @@ class _ExtractionBuilder:
         self.references: list[ExtractedReference] = []
         self.errors: list[ExtractionError] = []
         self.duplicates_dropped = 0
+        self.unsupported_constructs = 0
         self._lines = source.split(b"\n")
         self._symbol_index: dict[str, int] = {}
         self._top_level_names: set[str] = set()
@@ -397,6 +398,7 @@ class _ExtractionBuilder:
                 language=self.language,
                 errors=tuple(self.errors),
                 duplicates_dropped=self.duplicates_dropped,
+                unsupported_constructs=self.unsupported_constructs,
             )
         ordered_symbols = tuple(symbols)
         ordered_references = tuple(
@@ -423,6 +425,7 @@ class _ExtractionBuilder:
             errors=tuple(self.errors),
             partial=bool(self.errors) and bool(ordered_symbols),
             duplicates_dropped=self.duplicates_dropped,
+            unsupported_constructs=self.unsupported_constructs,
         )
 
     def _first_error(self, node: Node) -> Node | None:
@@ -520,7 +523,7 @@ class _ExtractionBuilder:
 
     def _handle_namespace(self, node: Node, span_node: Node | None = None) -> None:
         del node, span_node
-        self.duplicates_dropped += 1
+        self.unsupported_constructs += 1
 
     def _handle_import(self, node: Node) -> None:
         string_node = self._first_child_of_type(node, "string")

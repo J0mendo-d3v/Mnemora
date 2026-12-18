@@ -55,6 +55,9 @@ class FakeFileSystem:
     def is_directory(self, path: str) -> bool:
         return path in self.directories
 
+    def is_symlink(self, path: str) -> bool:
+        return False
+
     def list_directory(self, path: str) -> Sequence[DirectoryEntry]:
         if path in self.list_errors:
             raise self.list_errors[path]
@@ -161,6 +164,9 @@ class _SpyLocalFileSystem:
 
     def is_directory(self, path: str) -> bool:
         return self._inner.is_directory(path)
+
+    def is_symlink(self, path: str) -> bool:
+        return self._inner.is_symlink(path)
 
     def list_directory(self, path: str) -> tuple[DirectoryEntry, ...]:
         return self._inner.list_directory(path)
@@ -321,3 +327,50 @@ def test_local_filesystem_chmod_000_directory_is_skipped(tmp_path: Path) -> None
 
     assert [item.relative_path for item in result.files] == ["kept.py"]
     assert result.skipped == (SkippedEntry("blocked", SkipReason.UNREADABLE),)
+
+
+def test_directory_symlink_outside_root_is_never_listed_read_or_indexed(
+    tmp_path: Path,
+) -> None:
+    from code_index_support import FixedClock, build_services, open_database
+
+    root = tmp_path / "repo"
+    (root / "app").mkdir(parents=True)
+    (root / "app" / "main.py").write_text("def main():\n    return 1\n", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    marker = "OUTSIDE_DIRECTORY_MARKER_93ab"
+    (outside / "leak.py").write_text(
+        f'def leak():\n    """{marker}"""\n    return 1\n', encoding="utf-8"
+    )
+    os.symlink(outside, root / "linked")
+    spy = _SpyLocalFileSystem()
+    registered = ProjectRegistration(spy).register(
+        tenant_id=TENANT, project_id=PROJECT, root=str(root)
+    )
+
+    discovery = FileDiscovery(spy).discover(registered)
+
+    assert [item.relative_path for item in discovery.files] == ["app/main.py"]
+    assert SkippedEntry("linked", SkipReason.SYMLINK_OUTSIDE_ROOT) in discovery.skipped
+    assert all(
+        "linked" not in Path(path).parts and "outside" not in Path(path).parts for path in spy.reads
+    )
+
+    connection = open_database(tmp_path / "index.db")
+    try:
+        spy.reads.clear()
+        indexer, _ = build_services(connection, file_system=spy, clock=FixedClock())
+        result = indexer.index(registered)
+        assert result.counts.discovered == 1
+        assert set(spy.reads) == {str((root / "app" / "main.py").resolve())}
+        file_paths = {
+            str(row["relative_path"])
+            for row in connection.execute("SELECT relative_path FROM code_files").fetchall()
+        }
+        assert file_paths == {"app/main.py"}
+        for table in ("code_symbols", "code_symbol_fts"):
+            rows = connection.execute(f"SELECT * FROM {table}").fetchall()
+            assert all(marker not in " ".join(str(value) for value in row) for row in rows)
+    finally:
+        connection.close()

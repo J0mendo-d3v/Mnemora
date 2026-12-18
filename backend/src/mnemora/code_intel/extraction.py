@@ -114,11 +114,14 @@ class ExtractionResult:
     errors: tuple[ExtractionError, ...] = ()
     partial: bool = False
     duplicates_dropped: int = 0
+    unsupported_constructs: int = 0
 
     def __post_init__(self) -> None:
         validate_relative_path(self.relative_path)
         if self.duplicates_dropped < 0:
             raise ValueError("duplicates_dropped must be non-negative")
+        if self.unsupported_constructs < 0:
+            raise ValueError("unsupported_constructs must be non-negative")
         expected_language = language_for_path(self.relative_path)
         if expected_language is None:
             raise ValueError(f"unsupported language extension for path {self.relative_path!r}")

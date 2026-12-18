@@ -53,6 +53,7 @@ def _stored_file_from_record(record: CodeFileRecord) -> StoredFile:
         indexed_at=record.indexed_at,
         error=record.error,
         mtime_ns=record.mtime_ns,
+        resolution_pending=record.resolution_pending,
     )
 
 
@@ -68,6 +69,7 @@ def _record_from_stored_file(tenant_id: str, project_id: str, record: StoredFile
         indexed_at=record.indexed_at,
         error=record.error,
         mtime_ns=record.mtime_ns,
+        resolution_pending=record.resolution_pending,
     )
 
 
@@ -87,6 +89,7 @@ class _SqliteFileRepository:
                 indexed_at=item.indexed_at,
                 error=item.error,
                 mtime_ns=item.mtime_ns,
+                resolution_pending=item.resolution_pending,
             )
             for item in fingerprints
         )
@@ -97,6 +100,18 @@ class _SqliteFileRepository:
 
     def save_file(self, tenant_id: str, project_id: str, record: StoredFile) -> None:
         self._repository.save_file(_record_from_stored_file(tenant_id, project_id, record))
+
+    def set_resolution_pending(
+        self,
+        tenant_id: str,
+        project_id: str,
+        relative_path: str,
+        *,
+        pending: bool,
+    ) -> None:
+        self._repository.set_resolution_pending(
+            tenant_id, project_id, relative_path, pending=pending
+        )
 
     def delete_file(self, tenant_id: str, project_id: str, relative_path: str) -> bool:
         return self._repository.delete_file(tenant_id, project_id, relative_path)
@@ -214,6 +229,7 @@ def _stored_run_from_row(run: StoredCodeIndexRun) -> StoredRun:
             edges=run.counts.edges_indexed,
             unresolved=run.counts.unresolved_indexed,
             duplicates_dropped=run.counts.duplicates_dropped,
+            unsupported_constructs=run.counts.unsupported_constructs,
         ),
         error_summary=run.error_summary,
         duration_ms=run.duration_ms,
@@ -234,6 +250,7 @@ def _persisted_run_counts(counts: RunCounts) -> CodeIndexRunCounts:
         edges_indexed=counts.edges,
         unresolved_indexed=counts.unresolved,
         duplicates_dropped=counts.duplicates_dropped,
+        unsupported_constructs=counts.unsupported_constructs,
     )
 
 

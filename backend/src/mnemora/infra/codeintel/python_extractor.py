@@ -572,12 +572,33 @@ class _PythonExtractorBuilder:
         return name == "property" or name.endswith((".setter", ".deleter", ".getter"))
 
     def _declaration_signature(self, node: Node, body: Node | None) -> str | None:
-        raw = self._text(node)
-        if body is not None:
-            body_offset = body.start_byte - node.start_byte
-            if 0 < body_offset <= len(self._text(node).encode("utf-8")):
-                prefix_bytes = self._source[node.start_byte : body.start_byte]
-                raw = prefix_bytes.decode("utf-8", errors="replace")
+        limit = body.start_byte if body is not None else node.end_byte
+        head_end = limit
+        for child in node.children:
+            if child.type == ":" and child.end_byte <= limit:
+                head_end = child.end_byte
+        if not (node.start_byte <= head_end <= node.end_byte):
+            head_end = node.end_byte
+        comment_ranges: list[tuple[int, int]] = []
+        stack = [node]
+        while stack:
+            current = stack.pop()
+            if current.start_byte >= head_end:
+                continue
+            if current.type == "comment":
+                comment_ranges.append((current.start_byte, current.end_byte))
+                continue
+            stack.extend(current.children)
+        pieces: list[bytes] = []
+        cursor = node.start_byte
+        for start, end in sorted(comment_ranges):
+            if start > cursor:
+                pieces.append(self._source[cursor:start])
+            pieces.append(b" ")
+            cursor = max(cursor, end)
+        if cursor < head_end:
+            pieces.append(self._source[cursor:head_end])
+        raw = b"".join(pieces).decode("utf-8", errors="replace")
         signature = " ".join(raw.strip().split())
         signature = signature.rstrip(":").strip()
         return signature or None

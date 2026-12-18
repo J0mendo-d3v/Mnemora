@@ -326,6 +326,14 @@ def test_code_graph_check_constraints_reject_invalid_kinds_and_keep_data(tmp_pat
                 """,
                 (TENANT, "proj-1", main),
             ),
+            # resolution_pending only accepts 0/1.
+            (
+                """
+                UPDATE code_files SET resolution_pending = 2
+                WHERE tenant_id = ? AND project_id = ? AND relative_path = 'app/main.py'
+                """,
+                (TENANT, "proj-1"),
+            ),
             # Unknown run kind and status.
             (
                 """
@@ -377,8 +385,13 @@ def test_code_index_runs_supports_partial_status_and_count_constraints(tmp_path:
             "files_moved",
             "files_errored",
             "duplicates_dropped",
+            "unsupported_constructs",
             "duration_ms",
         } <= columns
+        file_columns = {
+            str(row[1]) for row in connection.execute("PRAGMA table_info(code_files)").fetchall()
+        }
+        assert "resolution_pending" in file_columns
 
         connection.execute(
             """
@@ -387,9 +400,9 @@ def test_code_index_runs_supports_partial_status_and_count_constraints(tmp_path:
                 files_seen, files_created, files_modified, files_unchanged,
                 files_deleted, files_moved, files_skipped, files_errored,
                 symbols_indexed, edges_indexed, unresolved_indexed,
-                duplicates_dropped, duration_ms, error_summary
+                duplicates_dropped, unsupported_constructs, duration_ms, error_summary
             ) VALUES ('run-partial', ?, ?, 'index', 'PARTIAL', ?, ?, 9, 4, 2, 1, 1, 1, 3,
-                      1, 20, 10, 2, 1, 250, 'one file failed')
+                      1, 20, 10, 2, 1, 2, 250, 'one file failed')
             """,
             (TENANT, "proj-1", NOW, NOW),
         )
@@ -417,6 +430,7 @@ def test_code_index_runs_supports_partial_status_and_count_constraints(tmp_path:
             "edges_indexed",
             "unresolved_indexed",
             "duplicates_dropped",
+            "unsupported_constructs",
             "duration_ms",
         ):
             with pytest.raises(sqlite3.IntegrityError):

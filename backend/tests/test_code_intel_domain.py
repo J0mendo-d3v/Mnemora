@@ -243,6 +243,14 @@ def test_extraction_result_validates_invariants() -> None:
             partial=True,
         )
 
+    with pytest.raises(ValueError):
+        ExtractionResult(
+            relative_path="app/models.py",
+            language=Language.PYTHON,
+            unsupported_constructs=-1,
+        )
+    assert clean.unsupported_constructs == 0
+
     partial = ExtractionResult(
         relative_path="app/partial.py",
         language=Language.PYTHON,

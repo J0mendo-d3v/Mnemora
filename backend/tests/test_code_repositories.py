@@ -628,6 +628,7 @@ def test_index_runs_lifecycle_and_project_cascade(tmp_path: Path) -> None:
             edges_indexed=17,
             unresolved_indexed=3,
             duplicates_dropped=2,
+            unsupported_constructs=1,
         )
         runs.finish_run(
             "run-1",
@@ -709,6 +710,7 @@ def test_index_run_partial_status_all_counts_and_duration_round_trip(tmp_path: P
             edges_indexed=12,
             unresolved_indexed=4,
             duplicates_dropped=6,
+            unsupported_constructs=5,
         )
         runs.finish_run(
             "run-partial",

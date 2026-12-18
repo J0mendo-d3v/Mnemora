@@ -306,7 +306,8 @@ export namespace Merged {
     )
     assert result.errors == ()
     assert result.partial is False
-    assert result.duplicates_dropped == 4
+    assert result.duplicates_dropped == 3
+    assert result.unsupported_constructs == 1
 
 
 def test_duplicate_property_setter_and_field_are_counted_not_errors() -> None:

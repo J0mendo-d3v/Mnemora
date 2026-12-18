@@ -194,3 +194,80 @@ def test_verify_span_text_returns_lines_and_stale_after_edit(tmp_path: Path) -> 
         assert freshness.verify_span_text(registered, "app/a.py", SourceSpan(99, 1, 99, 2)) == STALE
     finally:
         connection.close()
+
+
+def test_verify_span_text_refuses_symlinked_file_without_reading_secret(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    source = "def greet():\n    return 'hi'\n"
+    target = root / "app" / "a.py"
+    _write(target, source)
+    secret_target = root / "secrets" / "hidden.py"
+    _write(secret_target, source)
+    spy = SpyFileSystem()
+    registered = register_project(
+        root, project_id="proj", languages=(Language.PYTHON,), file_system=spy
+    )
+    connection = open_database(tmp_path / "index.db")
+    try:
+        indexer, freshness = build_services(connection, file_system=spy, clock=FixedClock())
+        indexer.index(registered)
+        target.unlink()
+        os.symlink(secret_target, target)
+        spy.reads.clear()
+
+        result = freshness.verify_span_text(registered, "app/a.py", SourceSpan(1, 1, 2, 1))
+
+        assert result == STALE
+        assert spy.reads == []
+    finally:
+        connection.close()
+
+
+def test_verify_span_text_indexes_lines_by_newline_only(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    source = (
+        "def first():\n"
+        '    marker = "ff:\x0c vt:\x0b ls:\u2028 ps:\u2029 cr:\r end"\n'
+        "    return 1\n"
+        "\n"
+        "def second():\n"
+        "    return 2\n"
+    )
+    _write(root / "app" / "special.py", source)
+    registered = register_project(root, project_id="proj", languages=(Language.PYTHON,))
+    connection = open_database(tmp_path / "index.db")
+    try:
+        indexer, freshness = build_services(connection, clock=FixedClock())
+        indexer.index(registered)
+        lines = source.split("\n")
+        spans = {
+            str(row["qualified_name"]): SourceSpan(
+                int(row["start_line"]),
+                int(row["start_column"]),
+                int(row["end_line"]),
+                int(row["end_column"]),
+            )
+            for row in connection.execute(
+                "SELECT qualified_name, start_line, start_column, end_line, end_column "
+                "FROM code_symbols WHERE file_path = 'app/special.py'"
+            ).fetchall()
+        }
+
+        for qualified in ("app.special.first", "app.special.second"):
+            span = spans[qualified]
+            expected = "\n".join(lines[span.start_line - 1 : span.end_line])
+            actual = freshness.verify_span_text(registered, "app/special.py", span)
+            assert actual != STALE
+            assert actual == expected
+        assert "def second" in freshness.verify_span_text(
+            registered, "app/special.py", spans["app.special.second"]
+        )
+
+        shorter = SourceSpan(
+            spans["app.special.second"].start_line, 1, spans["app.special.second"].start_line, 2
+        )
+        assert freshness.verify_span_text(registered, "app/special.py", shorter) == "def second():"
+    finally:
+        connection.close()

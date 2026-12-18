@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
+import structlog
+
 from mnemora.code_intel.discovery import (
     DiscoveredFile,
     DiscoveryResult,
+    ReadPathRejected,
     SkippedEntry,
     SkipReason,
+    resolve_source_path,
 )
 from mnemora.code_intel.extraction import (
     ExtractionError,
@@ -31,17 +36,15 @@ from mnemora.code_intel.index_ports import (
 )
 from mnemora.code_intel.kinds import Language
 from mnemora.code_intel.ports import ReferenceResolver
-from mnemora.code_intel.registration import (
-    PathContainmentError,
-    RegisteredProject,
-    resolve_contained_path,
-)
+from mnemora.code_intel.registration import RegisteredProject
 from mnemora.code_intel.resolution import (
     ProjectIndex,
     ResolutionResult,
     ResolvedEdge,
     UnresolvedReference,
 )
+
+logger = structlog.get_logger("mnemora.code_intel.indexer")
 
 
 class IndexRunKind(StrEnum):
@@ -108,6 +111,7 @@ class _Classification:
     unchanged: tuple[str, ...]
     deleted: tuple[str, ...]
     moved: tuple[tuple[str, str], ...]
+    pending_resolution: tuple[str, ...] = ()
 
     @property
     def moved_old(self) -> tuple[str, ...]:
@@ -128,6 +132,10 @@ class _Classification:
     @property
     def has_changes(self) -> bool:
         return bool(self.created or self.modified or self.deleted or self.moved)
+
+    @property
+    def has_work(self) -> bool:
+        return self.has_changes or bool(self.pending_resolution)
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,6 +159,7 @@ class _Counters:
     edges: int = 0
     unresolved: int = 0
     duplicates_dropped: int = 0
+    unsupported_constructs: int = 0
     mid_run_skips: int = 0
 
     def freeze(self) -> RunCounts:
@@ -167,6 +176,7 @@ class _Counters:
             edges=self.edges,
             unresolved=self.unresolved,
             duplicates_dropped=self.duplicates_dropped,
+            unsupported_constructs=self.unsupported_constructs,
         )
 
 
@@ -224,14 +234,23 @@ def _classify(
         sorted(
             path
             for path, file in discovered.items()
-            if path in stored and stored[path].sha256 != file.sha256
+            if path in stored
+            and (stored[path].sha256 != file.sha256 or stored[path].status.startswith("SKIPPED_"))
         )
     )
+    modified_set = set(modified)
     unchanged = tuple(
         sorted(
             path
             for path, file in discovered.items()
-            if path in stored and stored[path].sha256 == file.sha256
+            if path in stored and path not in modified_set and stored[path].sha256 == file.sha256
+        )
+    )
+    pending_resolution = tuple(
+        sorted(
+            path
+            for path in discovered
+            if path in stored and path not in modified_set and stored[path].resolution_pending
         )
     )
     return _Classification(
@@ -240,6 +259,7 @@ def _classify(
         unchanged=unchanged,
         deleted=deleted,
         moved=tuple(moved),
+        pending_resolution=pending_resolution,
     )
 
 
@@ -318,23 +338,35 @@ class CodeIndexerService:
             return self._run(project, kind, run_id, started, discovery)
         except IndexRootDiscoveryError:
             raise
-        except Exception as exc:
-            finished = self._clock.now()
-            summary = f"index run failed: {type(exc).__name__}: {exc}"
-            try:
-                with self._unit_of_work.transaction() as repos:
-                    repos.runs.finish_run(
-                        run_id=run_id,
-                        tenant_id=project.tenant_id,
-                        project_id=project.project_id,
-                        status=IndexRunStatus.FAILED.value,
-                        finished_at=_iso(finished),
-                        counts=RunCounts(),
-                        error_summary=summary,
-                    )
-            except Exception:
-                pass
+        except BaseException as exc:
+            self._mark_run_failed_best_effort(project, run_id, exc)
             raise
+
+    def _mark_run_failed_best_effort(
+        self, project: RegisteredProject, run_id: str, exc: BaseException
+    ) -> None:
+        finished = self._clock.now()
+        summary = f"index run failed: {type(exc).__name__}: {exc}"
+        try:
+            with self._unit_of_work.transaction() as repos:
+                repos.runs.finish_run(
+                    run_id=run_id,
+                    tenant_id=project.tenant_id,
+                    project_id=project.project_id,
+                    status=IndexRunStatus.FAILED.value,
+                    finished_at=_iso(finished),
+                    counts=RunCounts(),
+                    error_summary=summary,
+                )
+        except BaseException as finish_exc:
+            logger.warning(
+                "code_index_run_mark_failed_error",
+                tenant_id=project.tenant_id,
+                project_id=project.project_id,
+                run_id=run_id,
+                error_type=type(finish_exc).__name__,
+                error=str(finish_exc),
+            )
 
     def _discover_or_fail(
         self, project: RegisteredProject, run_id: str, started: datetime
@@ -387,7 +419,7 @@ class CodeIndexerService:
         counters.moved = len(classification.moved)
 
         affected_unchanged: set[str] = set()
-        if kind is IndexRunKind.SYNC and classification.has_changes:
+        if kind is IndexRunKind.SYNC and classification.has_work:
             targets = sorted({*classification.changed, *classification.deleted_all})
             with self._unit_of_work.read() as repos:
                 edge_owners = repos.edges.source_files_with_edges_into(
@@ -399,6 +431,7 @@ class CodeIndexerService:
             affected_unchanged = (
                 (set(edge_owners) | set(unresolved_owners)) - changed_set - deleted_set
             ) & set(discovered)
+            affected_unchanged |= set(classification.pending_resolution)
 
         for old_path in classification.deleted_all:
             with self._unit_of_work.transaction() as repos:
@@ -441,7 +474,7 @@ class CodeIndexerService:
             )
             extractions[path] = extraction
 
-        if kind is IndexRunKind.SYNC and not classification.has_changes:
+        if kind is IndexRunKind.SYNC and not classification.has_work:
             return self._finish(
                 project,
                 kind,
@@ -455,7 +488,11 @@ class CodeIndexerService:
         resolution_targets = (
             set(discovered)
             if kind is IndexRunKind.INDEX
-            else (set(classification.changed) | affected_unchanged)
+            else (
+                set(classification.changed)
+                | set(classification.pending_resolution)
+                | affected_unchanged
+            )
         )
         resolution_targets -= skipped_paths
         resolution_targets &= set(discovered)
@@ -489,11 +526,9 @@ class CodeIndexerService:
 
     def _read_source(self, project: RegisteredProject, relative_path: str) -> _ReadOutcome:
         try:
-            resolved = resolve_contained_path(
-                project.canonical_root, relative_path, self._file_system
-            )
-        except PathContainmentError as exc:
-            return _ReadOutcome(None, SkipReason.SYMLINK_OUTSIDE_ROOT, str(exc))
+            resolved = resolve_source_path(project, relative_path, self._file_system)
+        except ReadPathRejected as exc:
+            return _ReadOutcome(None, exc.reason, str(exc))
         except ValueError as exc:
             return _ReadOutcome(None, SkipReason.UNREADABLE, str(exc) or "invalid path")
         except OSError as exc:
@@ -508,7 +543,12 @@ class CodeIndexerService:
         except FileNotFoundError as exc:
             return _ReadOutcome(None, SkipReason.VANISHED, str(exc) or "file vanished")
         except OSError as exc:
-            return _ReadOutcome(None, SkipReason.UNREADABLE, str(exc) or type(exc).__name__)
+            reason = (
+                SkipReason.SYMLINK_NOT_FOLLOWED
+                if exc.errno == errno.ELOOP
+                else SkipReason.UNREADABLE
+            )
+            return _ReadOutcome(None, reason, str(exc) or type(exc).__name__)
         return _ReadOutcome(b"".join(chunks))
 
     def _extract(self, relative_path: str, language: Language, source: bytes) -> ExtractionResult:
@@ -549,6 +589,7 @@ class CodeIndexerService:
                     indexed_at=now,
                     error=error,
                     mtime_ns=file.mtime_ns,
+                    resolution_pending=False,
                 ),
             )
             repos.symbols.replace_file_derived(
@@ -597,6 +638,7 @@ class CodeIndexerService:
             indexed_at=indexed_at,
             error=error,
             mtime_ns=file.mtime_ns,
+            resolution_pending=True,
         )
         with self._unit_of_work.transaction() as repos:
             repos.files.save_file(project.tenant_id, project.project_id, record)
@@ -611,6 +653,7 @@ class CodeIndexerService:
         counters.symbols += replace_counts.symbols
         counters.duplicates_dropped += replace_counts.duplicates_dropped
         counters.duplicates_dropped += extraction.duplicates_dropped
+        counters.unsupported_constructs += extraction.unsupported_constructs
         if extraction.errors:
             counters.errors += 1
             error_files.append((file.relative_path, status))
@@ -708,11 +751,13 @@ class CodeIndexerService:
                     edges=edges,
                     unresolved=unresolved,
                 )
+                repos.files.set_resolution_pending(tenant_id, project_id, path, pending=False)
             counters.edges += replace_counts.edges
             counters.unresolved += replace_counts.unresolved
             if path not in already_stored:
                 counters.symbols += replace_counts.symbols
                 counters.duplicates_dropped += replace_counts.duplicates_dropped
+                counters.unsupported_constructs += extraction.unsupported_constructs
 
     # -- run completion ------------------------------------------------------
 

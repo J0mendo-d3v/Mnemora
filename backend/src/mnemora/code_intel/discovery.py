@@ -1,5 +1,6 @@
 """Read-only deterministic file discovery under an authorized root (S12, D5)."""
 
+import errno
 import fnmatch
 import hashlib
 from collections.abc import Sequence
@@ -16,11 +17,10 @@ from mnemora.code_intel.filesystem import (
     RepositoryFileSystem,
 )
 from mnemora.code_intel.kinds import Language, language_for_path
+from mnemora.code_intel.paths import validate_relative_path
 from mnemora.code_intel.registration import (
-    PathContainmentError,
     RegisteredProject,
     is_within_root,
-    resolve_contained_path,
 )
 
 DEFAULT_MAX_FILE_BYTES = 1024 * 1024
@@ -44,6 +44,7 @@ class SkipReason(StrEnum):
     IGNORED_BY_MNEMORAIGNORE = "ignored_by_mnemoraignore"
     SYMLINK_OUTSIDE_ROOT = "symlink_outside_root"
     SYMLINK_NOT_FOLLOWED = "symlink_not_followed"
+    CHANGED_DURING_RUN = "changed_during_run"
     BINARY_FILE = "binary_file"
     MINIFIED_OR_GENERATED = "minified_or_generated"
     UNSUPPORTED_LANGUAGE = "unsupported_language"
@@ -59,6 +60,8 @@ def _skip_reason_for_oserror(error: OSError) -> SkipReason:
     """Map a filesystem error to a deterministic skip reason."""
     if isinstance(error, FileNotFoundError):
         return SkipReason.VANISHED
+    if error.errno == errno.ELOOP:
+        return SkipReason.SYMLINK_NOT_FOLLOWED
     return SkipReason.UNREADABLE
 
 
@@ -75,6 +78,84 @@ def is_secret_repository_path(relative_path: str) -> bool:
         return True
     name = parts[-1].lower()
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in _SECRET_FILE_PATTERNS)
+
+
+class ReadPathRejected(ValueError):
+    """Raised when a source read path is unsafe, secret or no longer canonical."""
+
+    def __init__(self, reason: SkipReason, message: str) -> None:
+        self.reason = reason
+        super().__init__(message)
+
+
+def _lstat_is_symlink(file_system: RepositoryFileSystem, path: str) -> bool:
+    checker = getattr(file_system, "is_symlink", None)
+    if callable(checker):
+        return bool(checker(path))
+    try:
+        return file_system.canonicalize(path) != path
+    except OSError:
+        return False
+
+
+def _reapply_path_policy(relative_path: str) -> SkipReason | None:
+    if is_secret_repository_path(relative_path):
+        return SkipReason.SECRET_FILE
+    if any(part in EXCLUDED_DIRECTORIES for part in relative_path.split("/")):
+        return SkipReason.EXCLUDED_DIRECTORY
+    return None
+
+
+def resolve_source_path(
+    project: RegisteredProject,
+    relative_path: str,
+    file_system: RepositoryFileSystem,
+) -> str:
+    """Resolve a source path for reading without following any symlink.
+
+    Unlike `resolve_contained_path` (which canonicalizes to prove containment),
+    source reads must open the canonical join itself. Any symlink component
+    inside the root (including the final component), or any resolved path that
+    differs from the canonical join, is rejected before the caller opens it.
+    """
+    checked = validate_relative_path(relative_path)
+    policy_reason = _reapply_path_policy(checked)
+    if policy_reason is not None:
+        raise ReadPathRejected(policy_reason, f"path {checked!r} is excluded by policy")
+    root = PurePosixPath(project.canonical_root)
+    candidate_path = root / checked
+    candidate = str(candidate_path)
+    try:
+        resolved = file_system.canonicalize(candidate)
+    except FileNotFoundError as exc:
+        raise ReadPathRejected(SkipReason.VANISHED, str(exc) or "file vanished") from exc
+    except OSError as exc:
+        raise ReadPathRejected(SkipReason.UNREADABLE, str(exc) or type(exc).__name__) from exc
+    if not is_within_root(project.canonical_root, resolved):
+        raise ReadPathRejected(
+            SkipReason.SYMLINK_OUTSIDE_ROOT,
+            f"path {checked!r} resolves outside the authorized root",
+        )
+    current = root
+    for part in checked.split("/"):
+        current = current / part
+        if _lstat_is_symlink(file_system, str(current)):
+            raise ReadPathRejected(
+                SkipReason.SYMLINK_NOT_FOLLOWED,
+                f"path {checked!r} traverses or names a symlink",
+            )
+    if resolved != candidate:
+        raise ReadPathRejected(
+            SkipReason.CHANGED_DURING_RUN,
+            f"path {checked!r} changed during the run",
+        )
+    resolved_relative = PurePosixPath(resolved).relative_to(root).as_posix()
+    resolved_reason = _reapply_path_policy(resolved_relative)
+    if resolved_reason is not None:
+        raise ReadPathRejected(
+            resolved_reason, f"resolved path {resolved_relative!r} is excluded by policy"
+        )
+    return candidate
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,11 +338,13 @@ class FileDiscovery:
     ) -> list[str] | None:
         """Read an ignore file with a hard byte cap, returning None when skipped."""
         try:
-            resolved = resolve_contained_path(
-                project.canonical_root, relative_path, self._file_system
-            )
-        except PathContainmentError:
-            skipped.append(SkippedEntry(relative_path, SkipReason.SYMLINK_OUTSIDE_ROOT))
+            resolved = resolve_source_path(project, relative_path, self._file_system)
+        except ReadPathRejected as error:
+            skipped.append(SkippedEntry(relative_path, error.reason))
+            return None
+        except ValueError as error:
+            skipped.append(SkippedEntry(relative_path, SkipReason.UNREADABLE))
+            del error
             return None
         except OSError as error:
             skipped.append(SkippedEntry(relative_path, _skip_reason_for_oserror(error)))
@@ -417,9 +500,13 @@ class FileDiscovery:
         skipped: list[SkippedEntry],
     ) -> str | None:
         try:
-            return resolve_contained_path(project.canonical_root, relative_path, self._file_system)
-        except PathContainmentError:
-            skipped.append(SkippedEntry(relative_path, SkipReason.SYMLINK_OUTSIDE_ROOT))
+            return resolve_source_path(project, relative_path, self._file_system)
+        except ReadPathRejected as error:
+            skipped.append(SkippedEntry(relative_path, error.reason))
+            return None
+        except ValueError as error:
+            del error
+            skipped.append(SkippedEntry(relative_path, SkipReason.UNREADABLE))
             return None
         except OSError as error:
             skipped.append(SkippedEntry(relative_path, _skip_reason_for_oserror(error)))

@@ -41,6 +41,10 @@ class RepositoryFileSystem(Protocol):
         """Return True when `path` exists and is a directory."""
         ...
 
+    def is_symlink(self, path: str) -> bool:
+        """Return True when `path` itself is a symlink (lstat, never following)."""
+        ...
+
     def list_directory(self, path: str) -> Sequence[DirectoryEntry]:
         """List `path` without following symlinks, sorted deterministically."""
         ...
@@ -60,6 +64,9 @@ class LocalFileSystem:
 
     def is_directory(self, path: str) -> bool:
         return os.path.isdir(path)
+
+    def is_symlink(self, path: str) -> bool:
+        return os.path.islink(path)
 
     def list_directory(self, path: str) -> tuple[DirectoryEntry, ...]:
         entries: list[DirectoryEntry] = []
@@ -86,7 +93,9 @@ class LocalFileSystem:
         return tuple(entries)
 
     def read_chunks(self, path: str) -> Iterator[bytes]:
-        with open(path, "rb") as handle:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(path, flags)
+        with os.fdopen(descriptor, "rb") as handle:
             while True:
                 chunk = handle.read(self.chunk_size)
                 if not chunk:
