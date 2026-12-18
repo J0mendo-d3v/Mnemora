@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import gc
 import json
-import math
 import time
 from collections import defaultdict
 from typing import Any
@@ -27,11 +26,9 @@ from embedding_common import (
     runtime_info,
 )
 
+from mnemora.retrieval.quality import mean_metrics, query_metrics, rank_document_ids
+
 BATCH_SIZE = 32
-
-
-def _gain(relevance: int) -> float:
-    return float((2**relevance) - 1) if relevance > 0 else 0.0
 
 
 def metrics_for_queries(
@@ -41,46 +38,14 @@ def metrics_for_queries(
     query_vectors: np.ndarray,
 ) -> dict[str, float]:
     if not queries:
-        return {"recall@5": 0.0, "recall@10": 0.0, "mrr": 0.0, "ndcg@10": 0.0}
+        return mean_metrics([])
     scores_matrix = query_vectors @ doc_vectors.T
-    recalls_5: list[float] = []
-    recalls_10: list[float] = []
-    reciprocal_ranks: list[float] = []
-    ndcgs: list[float] = []
+    per_query: list[dict[str, float]] = []
     for row, query in enumerate(queries):
+        ranked_ids = rank_document_ids(doc_ids, scores_matrix[row].tolist())
         relevance: dict[str, int] = query["relevance"]
-        relevant_total = sum(1 for value in relevance.values() if value > 0)
-        order = np.argsort(-scores_matrix[row], kind="stable")
-        ranked_ids = [doc_ids[int(index)] for index in order]
-        recalled_5 = sum(1 for doc_id in ranked_ids[:5] if relevance.get(doc_id, 0) > 0)
-        recalled_10 = sum(1 for doc_id in ranked_ids[:10] if relevance.get(doc_id, 0) > 0)
-        recalls_5.append(recalled_5 / relevant_total)
-        recalls_10.append(recalled_10 / relevant_total)
-        reciprocal_ranks.append(
-            next(
-                (
-                    1.0 / (rank + 1)
-                    for rank, doc_id in enumerate(ranked_ids)
-                    if relevance.get(doc_id, 0) > 0
-                ),
-                0.0,
-            )
-        )
-        dcg = sum(
-            _gain(relevance.get(doc_id, 0)) / math.log2(rank + 2)
-            for rank, doc_id in enumerate(ranked_ids[:10])
-        )
-        ideal_labels = sorted((value for value in relevance.values() if value > 0), reverse=True)[
-            :10
-        ]
-        idcg = sum(_gain(label) / math.log2(rank + 2) for rank, label in enumerate(ideal_labels))
-        ndcgs.append(dcg / idcg if idcg > 0 else 0.0)
-    return {
-        "recall@5": round(float(np.mean(recalls_5)), 4),
-        "recall@10": round(float(np.mean(recalls_10)), 4),
-        "mrr": round(float(np.mean(reciprocal_ranks)), 4),
-        "ndcg@10": round(float(np.mean(ndcgs)), 4),
-    }
+        per_query.append(query_metrics(ranked_ids, relevance))
+    return {key: round(value, 4) for key, value in mean_metrics(per_query).items()}
 
 
 def metrics_by_language(

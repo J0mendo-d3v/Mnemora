@@ -27,3 +27,7 @@ class EmbeddingModelUnavailableError(EmbeddingProviderUnavailableError):
 
 class EmbeddingRuntimeUnavailableError(EmbeddingProviderUnavailableError):
     """Raised when the optional embedding runtime packages are not installed."""
+
+
+class NoActiveEmbeddingProfileError(EmbeddingDomainError):
+    """Raised when semantic search has no active embedding profile to use."""

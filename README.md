@@ -70,6 +70,58 @@ parameters return `422`. When SQLite is locked or busy, the memory endpoints ret
 `503` with a `Retry-After` header so clients can retry; rejected or unavailable
 requests write no rows, versions, sources, evidence, events or search-index entries.
 
+### Embeddings (Phase 2)
+
+Phase 2 adds the embedding foundation: deterministic profiles, an exact (hash-keyed)
+embedding cache, a local Granite 97M Multilingual R2 provider on ONNX Runtime CPU, a
+SQLite-Vector exact-search store over `embedding_*` tables, Curator deletion of vectors
+and unshared cache entries, the retrieval quality harness and semantic search service
+(domain-only in this phase; no HTTP endpoint), plus non-sensitive embedding fields in
+`GET /diagnostics`. `GET /v1/memory/search` remains BM25-only. See
+[`docs/embeddings.md`](docs/embeddings.md) for profiles, cache key, deletion rules and
+measured baselines.
+
+The optional `embeddings` dependency group is never part of the base install; the base
+test suite passes without it, and real-model tests are marked `model` and skip when the
+model or extras are absent:
+
+```bash
+cd backend
+uv sync --extra embeddings
+```
+
+Model files live outside the repository at
+`~/.local/share/mnemora/models/granite-embedding-97m-multilingual-r2/<revision>/` with the
+revision pinned in `backend/embedding-manifest.json`; no model binaries are committed.
+Fetch exactly the manifest-pinned files with size and sha256 verification:
+
+```bash
+cd backend
+uv run --extra embeddings python -m mnemora.infra.embeddings.download
+```
+
+The command exits non-zero if any downloaded file fails manifest size/sha256 verification
+(`--manifest` and `--model-root` override the defaults).
+
+Run the benchmarks and real-model tests:
+
+```bash
+# Retrieval quality on the committed es / technical en / code corpus
+uv run --project backend --extra embeddings python backend/benchmarks/run_quality_benchmark.py
+# Runtime load/memory/latency comparison (ONNX FP32, ONNX INT8, OpenVINO INT8)
+uv run --project backend --extra embeddings python backend/benchmarks/run_runtime_benchmark.py
+# Vector-store scale benchmark
+uv run --project backend --extra embeddings python backend/benchmarks/run_vector_scale_benchmark.py --size 10000
+# Real-model tests (skipped without model files or the optional group)
+cd backend && uv run --extra embeddings pytest -m model -q
+```
+
+Measured reports live in [`docs/benchmarks/embedding-phase2.md`](docs/benchmarks/embedding-phase2.md)
+and [`docs/benchmarks/vector-store-phase2.md`](docs/benchmarks/vector-store-phase2.md).
+`GET /diagnostics` reports embedding table presence, profile/vector/cache counts, model
+manifest verification (without loading the model), the model directory name and the
+active runtime/precision when configured; it exposes no memory content or private paths.
+
 ### Contracts
 
 Regenerate the OpenAPI document, JSON Schemas (including the memory API request,

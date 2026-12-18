@@ -201,3 +201,34 @@ the manifest and verified on disk.
   benchmark caches.
 - This task covers S1, S3, S4 and the S10 benchmark/dimension/normalization/quality
   portion only; SQLite-Vector, cache key, scale benchmark and deletion remain in T2–T4.
+
+## T4 end-to-end semantic search pipeline baseline (batch-invariant provider)
+
+Date: 2026-12-18 (T4, same branch). Command:
+
+```bash
+cd backend && .venv/bin/pytest -m model tests/test_semantic_search_pipeline.py -q
+```
+
+The T4 pipeline indexes the committed D8 corpus through `EmbeddingIndexService` +
+`SqliteEmbeddingVectorStore` with the real ONNX INT8 provider
+(`int8-dynamic-quint8-avx2`), runs all 42 judged queries through `SemanticSearchService`,
+and scores the ranked memory versions with the shared metrics in
+`mnemora.retrieval.quality`. All 60 indexed vectors are 384 dimensions.
+
+| Scope | Recall@5 | Recall@10 | MRR | nDCG@10 |
+| --- | ---: | ---: | ---: | ---: |
+| Overall | 0.9524 | 0.9881 | 1.0000 | 0.9800 |
+| es | 1.0000 | 1.0000 | 1.0000 | 0.9821 |
+| en | 0.8571 | 0.9643 | 1.0000 | 0.9670 |
+| code | 1.0000 | 1.0000 | 1.0000 | 0.9909 |
+
+The T1 table above was measured with batch-of-32 encoding. T2 changed
+`OnnxEmbeddingProvider` to encode one text at a time because the quantized model's
+output depends on batch padding width (see "Batch invariance of ONNX vectors" above).
+With the batch-invariant provider, overall Recall@5/@10, MRR, nDCG@10 and all
+per-language nDCG@10/MRR remain within 0.02 absolute of both T1 FP32 and INT8 numbers;
+per-language Recall@5/@10 shifts by up to 0.036 (for example es Recall@5 1.0000 vs
+0.9643 and en Recall@5 0.8571 vs 0.8929), which is the measured batch-composition
+effect rather than an int8 quality regression. The T4 model test pins the measured
+batch-invariant baseline within 0.02 absolute.

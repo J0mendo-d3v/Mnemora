@@ -11,6 +11,19 @@ class MigrationsDiagnostics(BaseModel):
     latest_name: str | None = None
 
 
+class EmbeddingDiagnostics(BaseModel):
+    """Non-sensitive embedding index, cache and model manifest status."""
+
+    tables_present: bool
+    profile_count: int = Field(ge=0)
+    vector_count: int = Field(ge=0)
+    cache_entries: int = Field(ge=0)
+    manifest_verified: bool
+    model_directory: str | None = None
+    active_runtime: str | None = None
+    active_precision: str | None = None
+
+
 class DiagnosticsResponse(BaseModel):
     """Response contract for `GET /diagnostics`."""
 
@@ -23,3 +36,4 @@ class DiagnosticsResponse(BaseModel):
     fts5_available: bool
     vector_extension_available: bool
     vector_version: str | None = None
+    embeddings: EmbeddingDiagnostics

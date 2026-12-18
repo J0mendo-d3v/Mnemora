@@ -1,7 +1,10 @@
 """Retrieval contracts: search query, ranking hits and hydrated memories (D7)."""
 
+from dataclasses import dataclass
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from mnemora.embeddings.profile import EmbeddingProfile
 from mnemora.memory.entities import MemoryItem, MemoryVersion
 from mnemora.memory.enums import Confidence, MemoryState, MemoryType
 
@@ -50,3 +53,42 @@ class RetrievedMemory(BaseModel):
 
     item: MemoryItem
     version: MemoryVersion
+
+
+class SemanticSearchQuery(BaseModel):
+    """Validated semantic search request scoped to one tenant and project."""
+
+    model_config = ConfigDict(frozen=True)
+
+    tenant_id: str = Field(default="default", min_length=1)
+    project_id: str = Field(min_length=1)
+    query: str = Field(min_length=1, max_length=MAX_SEARCH_QUERY_LENGTH)
+    states: tuple[MemoryState, ...] = (MemoryState.ACTIVE,)
+    limit: int = Field(default=10, ge=1, le=50)
+
+    @field_validator("query")
+    @classmethod
+    def _require_non_blank_query(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("query must not be blank")
+        return value
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticSearchResult:
+    """One semantic hit with its memory identity, score and profile."""
+
+    memory_id: str
+    memory_version_id: str
+    tenant_id: str
+    project_id: str
+    profile_id: str
+    score: float
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticSearchResponse:
+    """Semantic hits together with the embedding profile that scored them."""
+
+    profile: EmbeddingProfile
+    results: tuple[SemanticSearchResult, ...]

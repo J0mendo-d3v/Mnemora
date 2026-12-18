@@ -25,7 +25,11 @@ from mnemora.api.schemas import (
 )
 from mnemora.config.pip import ProjectProfile
 from mnemora.config.settings import Settings
-from mnemora.core.diagnostics import DiagnosticsResponse, MigrationsDiagnostics
+from mnemora.core.diagnostics import (
+    DiagnosticsResponse,
+    EmbeddingDiagnostics,
+    MigrationsDiagnostics,
+)
 from mnemora.core.health import HealthResponse
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -33,6 +37,7 @@ CONTRACTS_DIR = REPO_ROOT / "contracts"
 
 SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "diagnostics-response.json": DiagnosticsResponse,
+    "embedding-diagnostics.json": EmbeddingDiagnostics,
     "error-response.json": ErrorResponse,
     "health-response.json": HealthResponse,
     "memory-detail-response.json": MemoryDetailResponse,
