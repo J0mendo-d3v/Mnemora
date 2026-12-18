@@ -3,6 +3,7 @@
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+import structlog
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
@@ -10,6 +11,7 @@ from pydantic import ValidationError
 
 from mnemora.memory.errors import MemoryStorageUnavailableError
 
+logger = structlog.get_logger("mnemora.api")
 RETRY_AFTER_SECONDS = "1"
 
 
@@ -56,3 +58,9 @@ async def storage_unavailable_exception_handler(_request: Request, exc: Exceptio
         content={"detail": str(exc)},
         headers={"Retry-After": RETRY_AFTER_SECONDS},
     )
+
+
+async def unexpected_exception_handler(_request: Request, exc: Exception) -> Response:
+    """Log unexpected failures without leaking paths/content and return generic 500."""
+    logger.error("unhandled_request_error", error_type=type(exc).__name__)
+    return JSONResponse(status_code=500, content={"detail": "internal error"})
