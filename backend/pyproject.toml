@@ -14,6 +14,14 @@ dependencies = [
     "numpy>=2.1.0",
 ]
 
+[project.optional-dependencies]
+embeddings = [
+    "huggingface-hub>=2.8.0",
+    "onnxruntime>=1.32.0",
+    "openvino>=2026.5.1",
+    "tokenizers>=1.0.0",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=8.3.0",
@@ -36,6 +44,9 @@ testpaths = ["tests"]
 addopts = "-q"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "model: tests that require the downloaded embedding model on disk",
+]
 
 [tool.ruff]
 line-length = 100

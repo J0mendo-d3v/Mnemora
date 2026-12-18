@@ -1,0 +1,86 @@
+[
+  {
+    "id": "q-es-01",
+    "lang": "es",
+    "text": "¿Cómo convierte un panel solar la luz del sol en electricidad?",
+    "relevance": {"es-01": 2}
+  },
+  {
+    "id": "q-es-02",
+    "lang": "es",
+    "text": "almacenamiento de energía con baterías de litio",
+    "relevance": {"es-02": 2}
+  },
+  {
+    "id": "q-es-03",
+    "lang": "es",
+    "text": "reciclaje de basura electrónica y metales pesados",
+    "relevance": {"es-03": 2, "es-16": 1}
+  },
+  {
+    "id": "q-es-04",
+    "lang": "es",
+    "text": "sequías causadas por el cambio climático",
+    "relevance": {"es-04": 2}
+  },
+  {
+    "id": "q-es-05",
+    "lang": "es",
+    "text": "riego por goteo para ahorrar agua en cultivos",
+    "relevance": {"es-05": 2, "es-04": 1}
+  },
+  {
+    "id": "q-es-06",
+    "lang": "es",
+    "text": "ética y transparencia en sistemas de inteligencia artificial",
+    "relevance": {"es-08": 2, "es-09": 1}
+  },
+  {
+    "id": "q-es-07",
+    "lang": "es",
+    "text": "cómo proteger mis datos personales y contraseñas en internet",
+    "relevance": {"es-09": 2, "es-10": 2}
+  },
+  {
+    "id": "q-es-08",
+    "lang": "es",
+    "text": "autenticación en dos pasos código temporal",
+    "relevance": {"es-10": 2}
+  },
+  {
+    "id": "q-es-09",
+    "lang": "es",
+    "text": "receta tradicional de paella valenciana con arroz",
+    "relevance": {"es-11": 2}
+  },
+  {
+    "id": "q-es-10",
+    "lang": "es",
+    "text": "edificios sostenibles con eficiencia energética y ventilación natural",
+    "relevance": {"es-13": 2, "es-01": 1}
+  },
+  {
+    "id": "q-es-11",
+    "lang": "es",
+    "text": "historia del imperio inca y caminos andinos",
+    "relevance": {"es-14": 2}
+  },
+  {
+    "id": "q-es-12",
+    "lang": "es",
+    "text": "contaminación de océanos por plásticos y microplásticos",
+    "relevance": {"es-16": 2, "es-03": 1}
+  },
+  {
+    "id": "q-es-13",
+    "lang": "es",
+    "text": "redes neuronales transformer y similitud semántica con embeddings",
+    "relevance": {"es-19": 2}
+  },
+  {
+    "id": "q-es-14",
+    "lang": "es",
+    "text": "copias de seguridad y mantenimiento de bases de datos",
+    "relevance": {"es-20": 2}
+  }
+]
