@@ -13,6 +13,10 @@ class InvalidMemoryScopeError(MemoryValidationError):
     """Raised when a memory's project scope does not match its type."""
 
 
+class SecretContentError(MemoryValidationError):
+    """Raised when content looks like a secret and must not be stored (S8)."""
+
+
 class MemoryNotFoundError(MemoryDomainError):
     """Raised when a referenced memory or lineage row does not exist."""
 

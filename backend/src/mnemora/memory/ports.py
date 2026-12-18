@@ -1,15 +1,19 @@
 """Repository ports for the memory context (hexagonal boundary)."""
 
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from typing import Protocol
 
 from mnemora.memory.entities import (
     MemoryEvent,
     MemoryEvidence,
+    MemoryIdempotencyRecord,
     MemoryItem,
     MemorySource,
     MemoryVersion,
 )
 from mnemora.memory.enums import MemoryType
+from mnemora.memory.ingest import IngestRequest, IngestResult
 
 
 class MemoryItemRepository(Protocol):
@@ -63,3 +67,37 @@ class MemoryEventRepository(Protocol):
     def append(self, event: MemoryEvent) -> None: ...
 
     def list_for_memory(self, memory_id: str) -> list[MemoryEvent]: ...
+
+
+class IdempotencyRepository(Protocol):
+    """Persistence port for stored ingest results keyed by idempotency key (D4)."""
+
+    def get(
+        self, *, tenant_id: str, project_id: str, idempotency_key: str
+    ) -> MemoryIdempotencyRecord | None: ...
+
+    def add(self, record: MemoryIdempotencyRecord) -> None: ...
+
+
+@dataclass(frozen=True)
+class MemoryRepositories:
+    """All memory repositories bound to one open transaction."""
+
+    items: MemoryItemRepository
+    versions: MemoryVersionRepository
+    sources: MemorySourceRepository
+    evidence: MemoryEvidenceRepository
+    events: MemoryEventRepository
+    idempotency: IdempotencyRepository
+
+
+class MemoryUnitOfWork(Protocol):
+    """Transactional boundary the Curator writes through (S6)."""
+
+    def transaction(self) -> AbstractContextManager[MemoryRepositories]: ...
+
+
+class CuratorPort(Protocol):
+    """Write port the Ingestion Gateway calls after deterministic processing."""
+
+    def ingest(self, request: IngestRequest) -> IngestResult: ...

@@ -6,6 +6,7 @@ Written only by Curator through governed services.
 from mnemora.memory.entities import (
     MemoryEvent,
     MemoryEvidence,
+    MemoryIdempotencyRecord,
     MemoryItem,
     MemorySource,
     MemoryVersion,
@@ -19,6 +20,7 @@ from mnemora.memory.errors import (
     MemoryDomainError,
     MemoryNotFoundError,
     MemoryValidationError,
+    SecretContentError,
 )
 
 __all__ = [
@@ -30,6 +32,7 @@ __all__ = [
     "MemoryDomainError",
     "MemoryEvent",
     "MemoryEvidence",
+    "MemoryIdempotencyRecord",
     "MemoryItem",
     "MemoryNotFoundError",
     "MemorySource",
@@ -37,4 +40,5 @@ __all__ = [
     "MemoryType",
     "MemoryValidationError",
     "MemoryVersion",
+    "SecretContentError",
 ]

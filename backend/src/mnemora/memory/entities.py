@@ -7,9 +7,18 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from mnemora.memory.enums import Confidence, MemoryState, MemoryType
+from mnemora.memory.errors import InvalidMemoryScopeError
 
 _GLOBAL_TYPES = (MemoryType.PERSONAL_GLOBAL_KNOWLEDGE, MemoryType.USER_MEMORY)
 _GLOBAL_PROJECT_ID = "*"
+
+
+def ensure_memory_scope(memory_type: MemoryType, project_id: str) -> None:
+    """Raise `InvalidMemoryScopeError` when project scope contradicts the type."""
+    if memory_type in _GLOBAL_TYPES and project_id != _GLOBAL_PROJECT_ID:
+        raise InvalidMemoryScopeError(
+            f"{memory_type.value} requires project_id={_GLOBAL_PROJECT_ID!r}"
+        )
 
 
 def _new_id() -> str:
@@ -41,13 +50,10 @@ class MemoryItem(_FrozenEntity):
 
     @model_validator(mode="after")
     def _validate_scope(self) -> Self:
-        if (
-            self.memory_type in _GLOBAL_TYPES
-            and self.project_id != _GLOBAL_PROJECT_ID
-        ):
-            raise ValueError(
-                f"{self.memory_type.value} requires project_id={_GLOBAL_PROJECT_ID!r}"
-            )
+        try:
+            ensure_memory_scope(self.memory_type, self.project_id)
+        except InvalidMemoryScopeError as exc:
+            raise ValueError(str(exc)) from exc
         return self
 
 
@@ -104,4 +110,16 @@ class MemoryEvent(_FrozenEntity):
     confidence: Confidence = Confidence.MEDIUM
     evidence_refs: tuple[str, ...] = ()
     payload: dict[str, object] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=_utc_now)
+
+
+class MemoryIdempotencyRecord(_FrozenEntity):
+    """Stored ingest result replayed for a repeated idempotency key (D4, S6)."""
+
+    tenant_id: str = Field(default="default", min_length=1)
+    project_id: str = Field(min_length=1)
+    idempotency_key: str = Field(min_length=1)
+    memory_id: str = Field(min_length=1)
+    version_id: str | None = None
+    created: bool
     created_at: datetime = Field(default_factory=_utc_now)

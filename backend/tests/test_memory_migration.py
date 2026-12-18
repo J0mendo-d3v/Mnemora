@@ -62,9 +62,9 @@ def test_memory_migration_applies_from_empty_database(tmp_path: Path) -> None:
     try:
         state = apply_migrations(connection)
 
-        assert state.applied_count == 2
-        assert state.latest_version == 2
-        assert state.latest_name == "memory"
+        assert state.applied_count == 3
+        assert state.latest_version == 3
+        assert state.latest_name == "memory_idempotency"
         assert set(MEMORY_TABLES) <= _table_names(connection)
 
         for table in MEMORY_TABLES:
@@ -109,9 +109,9 @@ def test_memory_migration_applies_over_0001_base_and_preserves_data(tmp_path: Pa
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 2
-        assert state.latest_version == 2
-        assert state.latest_name == "memory"
+        assert state.applied_count == 3
+        assert state.latest_version == 3
+        assert state.latest_name == "memory_idempotency"
         assert set(MEMORY_TABLES) <= _table_names(connection)
         audit_ids = [
             str(row[0])
