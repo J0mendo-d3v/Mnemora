@@ -430,6 +430,18 @@ class SqliteCodeSymbolRepository(Repository):
         ).fetchone()
         return None if row is None else _symbol_from_row(row)
 
+    def list_symbols(self, tenant_id: str, project_id: str) -> tuple[StoredCodeSymbol, ...]:
+        """List every stored symbol of one project in deterministic order."""
+        rows = self.connection.execute(
+            f"""
+            SELECT {_SYMBOL_COLUMNS} FROM code_symbols
+            WHERE tenant_id = ? AND project_id = ?
+            ORDER BY file_path, id
+            """,
+            (tenant_id, project_id),
+        ).fetchall()
+        return tuple(_symbol_from_row(row) for row in rows)
+
     def find_symbols_by_qualified_name(
         self, qualified_name: str, *, tenant_id: str, project_id: str
     ) -> tuple[StoredCodeSymbol, ...]:

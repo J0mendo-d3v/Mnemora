@@ -1,0 +1,764 @@
+"""Code indexer service: full `index` and incremental `sync` (S9, S14, D7)."""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+
+from mnemora.code_intel.discovery import (
+    DiscoveredFile,
+    DiscoveryResult,
+    SkippedEntry,
+    SkipReason,
+)
+from mnemora.code_intel.extraction import (
+    ExtractionError,
+    ExtractionResult,
+)
+from mnemora.code_intel.filesystem import RepositoryFileSystem
+from mnemora.code_intel.ids import symbol_id
+from mnemora.code_intel.index_ports import (
+    Clock,
+    CodeDiscovery,
+    CodeUnitOfWork,
+    ExtractorRegistry,
+    ResolverRegistry,
+    RunCounts,
+    StoredFile,
+)
+from mnemora.code_intel.kinds import Language
+from mnemora.code_intel.ports import ReferenceResolver
+from mnemora.code_intel.registration import (
+    PathContainmentError,
+    RegisteredProject,
+    resolve_contained_path,
+)
+from mnemora.code_intel.resolution import (
+    ProjectIndex,
+    ResolutionResult,
+    ResolvedEdge,
+    UnresolvedReference,
+)
+
+
+class IndexRunKind(StrEnum):
+    """Run kind persisted in `code_index_runs`."""
+
+    INDEX = "index"
+    SYNC = "sync"
+
+
+class IndexRunStatus(StrEnum):
+    """Terminal status reported for one run (FAILED/PARTIAL/SUCCEEDED)."""
+
+    RUNNING = "RUNNING"
+    SUCCEEDED = "SUCCEEDED"
+    PARTIAL = "PARTIAL"
+    FAILED = "FAILED"
+
+
+class IndexRunBusyError(RuntimeError):
+    """Raised when another non-stale RUNNING run exists for the project."""
+
+    def __init__(self, project_id: str, active_run_id: str) -> None:
+        self.project_id = project_id
+        self.active_run_id = active_run_id
+        super().__init__(
+            f"code index run already active for project {project_id!r}: {active_run_id}"
+        )
+
+
+class IndexRootDiscoveryError(RuntimeError):
+    """Raised when discovery of the authorized project root itself fails."""
+
+    def __init__(self, message: str, *, run_id: str) -> None:
+        self.run_id = run_id
+        super().__init__(message)
+
+
+@dataclass(frozen=True, slots=True)
+class IndexRunResult:
+    """Result of one `index` or `sync` run."""
+
+    run_id: str
+    tenant_id: str
+    project_id: str
+    kind: IndexRunKind
+    status: IndexRunStatus
+    started_at: str
+    finished_at: str
+    duration_seconds: float
+    counts: RunCounts
+    error_summary: str | None = None
+    skipped_entries: tuple[SkippedEntry, ...] = ()
+    error_files: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def duration_ms(self) -> float:
+        return self.duration_seconds * 1000.0
+
+
+@dataclass(frozen=True, slots=True)
+class _Classification:
+    created: tuple[str, ...]
+    modified: tuple[str, ...]
+    unchanged: tuple[str, ...]
+    deleted: tuple[str, ...]
+    moved: tuple[tuple[str, str], ...]
+
+    @property
+    def moved_old(self) -> tuple[str, ...]:
+        return tuple(old for old, _ in self.moved)
+
+    @property
+    def moved_new(self) -> tuple[str, ...]:
+        return tuple(new for _, new in self.moved)
+
+    @property
+    def changed(self) -> tuple[str, ...]:
+        return tuple(sorted((*self.created, *self.modified, *self.moved_new)))
+
+    @property
+    def deleted_all(self) -> tuple[str, ...]:
+        return tuple(sorted((*self.deleted, *self.moved_old)))
+
+    @property
+    def has_changes(self) -> bool:
+        return bool(self.created or self.modified or self.deleted or self.moved)
+
+
+@dataclass(frozen=True, slots=True)
+class _ReadOutcome:
+    source: bytes | None
+    skip_reason: SkipReason | None = None
+    error: str | None = None
+
+
+@dataclass
+class _Counters:
+    discovered: int = 0
+    created: int = 0
+    modified: int = 0
+    unchanged: int = 0
+    deleted: int = 0
+    moved: int = 0
+    skipped: int = 0
+    errors: int = 0
+    symbols: int = 0
+    edges: int = 0
+    unresolved: int = 0
+    duplicates_dropped: int = 0
+    mid_run_skips: int = 0
+
+    def freeze(self) -> RunCounts:
+        return RunCounts(
+            discovered=self.discovered,
+            created=self.created,
+            modified=self.modified,
+            unchanged=self.unchanged,
+            deleted=self.deleted,
+            moved=self.moved,
+            skipped=self.skipped,
+            errors=self.errors,
+            symbols=self.symbols,
+            edges=self.edges,
+            unresolved=self.unresolved,
+            duplicates_dropped=self.duplicates_dropped,
+        )
+
+
+def _iso(value: datetime) -> str:
+    return value.isoformat()
+
+
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _parse_timestamp(value: str) -> datetime:
+    return _as_utc(datetime.fromisoformat(value))
+
+
+def _error_text(extraction: ExtractionResult) -> str | None:
+    if not extraction.errors:
+        return None
+    return "; ".join(error.message for error in extraction.errors)
+
+
+def _file_status(extraction: ExtractionResult) -> tuple[str, str | None]:
+    if extraction.errors:
+        status = "PARTIAL" if extraction.symbols else "PARSE_ERROR"
+        return status, _error_text(extraction) or "extraction error"
+    return "INDEXED", None
+
+
+def _classify(
+    discovered: dict[str, DiscoveredFile],
+    stored: dict[str, StoredFile],
+) -> _Classification:
+    created_candidates = sorted(set(discovered) - set(stored))
+    deleted_candidates = sorted(set(stored) - set(discovered))
+    deleted_by_key: dict[tuple[str, str], list[str]] = {}
+    for path in deleted_candidates:
+        item = stored[path]
+        deleted_by_key.setdefault((item.sha256, item.language.value), []).append(path)
+    moved: list[tuple[str, str]] = []
+    moved_new: set[str] = set()
+    moved_old: set[str] = set()
+    for new_path in created_candidates:
+        file = discovered[new_path]
+        bucket = deleted_by_key.get((file.sha256, file.language.value))
+        if bucket:
+            old_path = bucket.pop(0)
+            moved.append((old_path, new_path))
+            moved_old.add(old_path)
+            moved_new.add(new_path)
+    created = tuple(path for path in created_candidates if path not in moved_new)
+    deleted = tuple(path for path in deleted_candidates if path not in moved_old)
+    modified = tuple(
+        sorted(
+            path
+            for path, file in discovered.items()
+            if path in stored and stored[path].sha256 != file.sha256
+        )
+    )
+    unchanged = tuple(
+        sorted(
+            path
+            for path, file in discovered.items()
+            if path in stored and stored[path].sha256 == file.sha256
+        )
+    )
+    return _Classification(
+        created=created,
+        modified=modified,
+        unchanged=unchanged,
+        deleted=deleted,
+        moved=tuple(moved),
+    )
+
+
+class CodeIndexerService:
+    """Pure index/sync orchestration over discovery, extraction, persistence and clock ports."""
+
+    def __init__(
+        self,
+        *,
+        discovery: CodeDiscovery,
+        extractors: ExtractorRegistry,
+        resolvers: ResolverRegistry,
+        unit_of_work: CodeUnitOfWork,
+        file_system: RepositoryFileSystem,
+        clock: Clock,
+        stale_run_timeout: timedelta = timedelta(minutes=30),
+    ) -> None:
+        if stale_run_timeout <= timedelta(0):
+            raise ValueError("stale_run_timeout must be positive")
+        self._discovery = discovery
+        self._extractors = extractors
+        self._resolvers = resolvers
+        self._unit_of_work = unit_of_work
+        self._file_system = file_system
+        self._clock = clock
+        self._stale_run_timeout = stale_run_timeout
+
+    def index(self, project: RegisteredProject) -> IndexRunResult:
+        """Full rebuild: process every discovered file and remove missing files."""
+        return self._execute(project, IndexRunKind.INDEX)
+
+    def sync(self, project: RegisteredProject) -> IndexRunResult:
+        """Incremental sync driven by content hashes and retryable references."""
+        return self._execute(project, IndexRunKind.SYNC)
+
+    # -- run lifecycle -------------------------------------------------------
+
+    def _begin_run(self, project: RegisteredProject, kind: IndexRunKind) -> tuple[str, datetime]:
+        started = self._clock.now()
+        started_at = _iso(started)
+        run_id = uuid.uuid4().hex
+        now_utc = _as_utc(started)
+        with self._unit_of_work.transaction() as repos:
+            repos.projects.ensure(project, now=started_at)
+            running = repos.runs.list_running(project.tenant_id, project.project_id)
+            active: list[str] = []
+            for run in running:
+                age = now_utc - _parse_timestamp(run.started_at)
+                if age > self._stale_run_timeout:
+                    repos.runs.finish_run(
+                        run_id=run.id,
+                        tenant_id=project.tenant_id,
+                        project_id=project.project_id,
+                        status=IndexRunStatus.FAILED.value,
+                        finished_at=started_at,
+                        counts=run.counts,
+                        error_summary="stale RUNNING run marked FAILED",
+                    )
+                else:
+                    active.append(run.id)
+            if active:
+                raise IndexRunBusyError(project.project_id, active[0])
+            repos.runs.start_run(
+                run_id=run_id,
+                tenant_id=project.tenant_id,
+                project_id=project.project_id,
+                kind=kind.value,
+                started_at=started_at,
+            )
+        return run_id, started
+
+    def _execute(self, project: RegisteredProject, kind: IndexRunKind) -> IndexRunResult:
+        run_id, started = self._begin_run(project, kind)
+        try:
+            discovery = self._discover_or_fail(project, run_id, started)
+            return self._run(project, kind, run_id, started, discovery)
+        except IndexRootDiscoveryError:
+            raise
+        except Exception as exc:
+            finished = self._clock.now()
+            summary = f"index run failed: {type(exc).__name__}: {exc}"
+            try:
+                with self._unit_of_work.transaction() as repos:
+                    repos.runs.finish_run(
+                        run_id=run_id,
+                        tenant_id=project.tenant_id,
+                        project_id=project.project_id,
+                        status=IndexRunStatus.FAILED.value,
+                        finished_at=_iso(finished),
+                        counts=RunCounts(),
+                        error_summary=summary,
+                    )
+            except Exception:
+                pass
+            raise
+
+    def _discover_or_fail(
+        self, project: RegisteredProject, run_id: str, started: datetime
+    ) -> DiscoveryResult:
+        try:
+            return self._discovery.discover(project)
+        except Exception as exc:
+            finished = self._clock.now()
+            summary = f"discovery failed for root {project.canonical_root!r}: {exc}"
+            with self._unit_of_work.transaction() as repos:
+                repos.runs.finish_run(
+                    run_id=run_id,
+                    tenant_id=project.tenant_id,
+                    project_id=project.project_id,
+                    status=IndexRunStatus.FAILED.value,
+                    finished_at=_iso(finished),
+                    counts=RunCounts(),
+                    error_summary=summary,
+                )
+            if isinstance(exc, OSError):
+                raise IndexRootDiscoveryError(summary, run_id=run_id) from exc
+            raise
+
+    # -- run body ------------------------------------------------------------
+
+    def _run(
+        self,
+        project: RegisteredProject,
+        kind: IndexRunKind,
+        run_id: str,
+        started: datetime,
+        discovery: DiscoveryResult,
+    ) -> IndexRunResult:
+        tenant_id = project.tenant_id
+        project_id = project.project_id
+        discovered = {item.relative_path: item for item in discovery.files}
+        skipped_entries = list(discovery.skipped)
+        error_files: list[tuple[str, str]] = []
+        counters = _Counters(discovered=len(discovered), skipped=len(skipped_entries))
+
+        with self._unit_of_work.read() as repos:
+            stored = {
+                item.relative_path: item for item in repos.files.list_files(tenant_id, project_id)
+            }
+        classification = _classify(discovered, stored)
+        counters.created = len(classification.created)
+        counters.modified = len(classification.modified)
+        counters.unchanged = len(classification.unchanged)
+        counters.deleted = len(classification.deleted)
+        counters.moved = len(classification.moved)
+
+        affected_unchanged: set[str] = set()
+        if kind is IndexRunKind.SYNC and classification.has_changes:
+            targets = sorted({*classification.changed, *classification.deleted_all})
+            with self._unit_of_work.read() as repos:
+                edge_owners = repos.edges.source_files_with_edges_into(
+                    tenant_id, project_id, targets
+                )
+                unresolved_owners = repos.unresolved.retryable_source_files(tenant_id, project_id)
+            changed_set = set(classification.changed)
+            deleted_set = set(classification.deleted_all)
+            affected_unchanged = (
+                (set(edge_owners) | set(unresolved_owners)) - changed_set - deleted_set
+            ) & set(discovered)
+
+        for old_path in classification.deleted_all:
+            with self._unit_of_work.transaction() as repos:
+                repos.files.delete_file(tenant_id, project_id, old_path)
+
+        process_paths = (
+            sorted(discovered) if kind is IndexRunKind.INDEX else list(classification.changed)
+        )
+        extractions: dict[str, ExtractionResult] = {}
+        skipped_paths: set[str] = set()
+        for path in sorted(process_paths):
+            file = discovered[path]
+            existing = stored.get(path)
+            outcome = self._read_source(project, path)
+            if outcome.source is None:
+                self._record_skip(
+                    project,
+                    file,
+                    outcome,
+                    counters,
+                    skipped_entries,
+                    skipped_paths,
+                )
+                if path in classification.created:
+                    counters.created -= 1
+                elif path in classification.modified:
+                    counters.modified -= 1
+                elif path in classification.moved_new:
+                    counters.moved -= 1
+                continue
+            extraction = self._extract(path, file.language, outcome.source)
+            self._store_extracted_file(
+                project,
+                file,
+                outcome.source,
+                extraction,
+                existing,
+                counters,
+                error_files,
+            )
+            extractions[path] = extraction
+
+        if kind is IndexRunKind.SYNC and not classification.has_changes:
+            return self._finish(
+                project,
+                kind,
+                run_id,
+                started,
+                counters,
+                error_files,
+                skipped_entries,
+            )
+
+        resolution_targets = (
+            set(discovered)
+            if kind is IndexRunKind.INDEX
+            else (set(classification.changed) | affected_unchanged)
+        )
+        resolution_targets -= skipped_paths
+        resolution_targets &= set(discovered)
+        context = self._build_resolution_context(
+            project,
+            discovered,
+            extractions,
+            counters,
+            skipped_entries,
+            skipped_paths,
+        )
+        resolution_targets &= set(context)
+        self._resolve_and_store(
+            project,
+            context,
+            sorted(resolution_targets),
+            already_stored=set(extractions),
+            counters=counters,
+        )
+        return self._finish(
+            project,
+            kind,
+            run_id,
+            started,
+            counters,
+            error_files,
+            skipped_entries,
+        )
+
+    # -- file helpers --------------------------------------------------------
+
+    def _read_source(self, project: RegisteredProject, relative_path: str) -> _ReadOutcome:
+        try:
+            resolved = resolve_contained_path(
+                project.canonical_root, relative_path, self._file_system
+            )
+        except PathContainmentError as exc:
+            return _ReadOutcome(None, SkipReason.SYMLINK_OUTSIDE_ROOT, str(exc))
+        except ValueError as exc:
+            return _ReadOutcome(None, SkipReason.UNREADABLE, str(exc) or "invalid path")
+        except OSError as exc:
+            reason = (
+                SkipReason.VANISHED if isinstance(exc, FileNotFoundError) else SkipReason.UNREADABLE
+            )
+            return _ReadOutcome(None, reason, str(exc) or type(exc).__name__)
+        chunks: list[bytes] = []
+        try:
+            for chunk in self._file_system.read_chunks(resolved):
+                chunks.append(chunk)
+        except FileNotFoundError as exc:
+            return _ReadOutcome(None, SkipReason.VANISHED, str(exc) or "file vanished")
+        except OSError as exc:
+            return _ReadOutcome(None, SkipReason.UNREADABLE, str(exc) or type(exc).__name__)
+        return _ReadOutcome(b"".join(chunks))
+
+    def _extract(self, relative_path: str, language: Language, source: bytes) -> ExtractionResult:
+        try:
+            extractor = self._extractors.extractor_for(language)
+            return extractor.extract(source, relative_path)
+        except Exception as exc:
+            message = f"extraction failed: {type(exc).__name__}: {exc}"
+            return ExtractionResult(
+                relative_path=relative_path,
+                language=language,
+                errors=(ExtractionError(message or "extraction failed"),),
+            )
+
+    def _record_skip(
+        self,
+        project: RegisteredProject,
+        file: DiscoveredFile,
+        outcome: _ReadOutcome,
+        counters: _Counters,
+        skipped_entries: list[SkippedEntry],
+        skipped_paths: set[str],
+    ) -> None:
+        reason = outcome.skip_reason or SkipReason.UNREADABLE
+        error = outcome.error or reason.value
+        status = f"SKIPPED_{reason.value.upper()}"
+        now = _iso(self._clock.now())
+        with self._unit_of_work.transaction() as repos:
+            repos.files.save_file(
+                project.tenant_id,
+                project.project_id,
+                StoredFile(
+                    relative_path=file.relative_path,
+                    language=file.language,
+                    size=file.size,
+                    sha256=file.sha256,
+                    status=status,
+                    indexed_at=now,
+                    error=error,
+                    mtime_ns=file.mtime_ns,
+                ),
+            )
+            repos.symbols.replace_file_derived(
+                tenant_id=project.tenant_id,
+                project_id=project.project_id,
+                relative_path=file.relative_path,
+                symbols=(),
+                edges=(),
+                unresolved=(),
+            )
+        counters.skipped += 1
+        counters.mid_run_skips += 1
+        skipped_paths.add(file.relative_path)
+        skipped_entries.append(SkippedEntry(file.relative_path, reason))
+
+    def _store_extracted_file(
+        self,
+        project: RegisteredProject,
+        file: DiscoveredFile,
+        source: bytes,
+        extraction: ExtractionResult,
+        existing: StoredFile | None,
+        counters: _Counters,
+        error_files: list[tuple[str, str]],
+    ) -> None:
+        status, error = _file_status(extraction)
+        digest = hashlib.sha256(source).hexdigest()
+        now = _iso(self._clock.now())
+        indexed_at = now
+        if (
+            existing is not None
+            and existing.sha256 == digest
+            and existing.status == status
+            and existing.error == error
+            and existing.language is file.language
+            and existing.size == len(source)
+            and existing.mtime_ns == file.mtime_ns
+        ):
+            indexed_at = existing.indexed_at
+        record = StoredFile(
+            relative_path=file.relative_path,
+            language=file.language,
+            size=len(source),
+            sha256=digest,
+            status=status,
+            indexed_at=indexed_at,
+            error=error,
+            mtime_ns=file.mtime_ns,
+        )
+        with self._unit_of_work.transaction() as repos:
+            repos.files.save_file(project.tenant_id, project.project_id, record)
+            replace_counts = repos.symbols.replace_file_derived(
+                tenant_id=project.tenant_id,
+                project_id=project.project_id,
+                relative_path=file.relative_path,
+                symbols=extraction.symbols,
+                edges=(),
+                unresolved=(),
+            )
+        counters.symbols += replace_counts.symbols
+        counters.duplicates_dropped += replace_counts.duplicates_dropped
+        if extraction.errors:
+            counters.errors += 1
+            error_files.append((file.relative_path, status))
+
+    # -- resolution ----------------------------------------------------------
+
+    def _build_resolution_context(
+        self,
+        project: RegisteredProject,
+        discovered: dict[str, DiscoveredFile],
+        extractions: dict[str, ExtractionResult],
+        counters: _Counters,
+        skipped_entries: list[SkippedEntry],
+        skipped_paths: set[str],
+    ) -> dict[str, ExtractionResult]:
+        context = dict(extractions)
+        for path in sorted(discovered):
+            if path in context or path in skipped_paths:
+                continue
+            file = discovered[path]
+            outcome = self._read_source(project, path)
+            if outcome.source is None:
+                self._record_skip(
+                    project,
+                    file,
+                    outcome,
+                    counters,
+                    skipped_entries,
+                    skipped_paths,
+                )
+                continue
+            context[path] = self._extract(path, file.language, outcome.source)
+        return context
+
+    def _resolve_and_store(
+        self,
+        project: RegisteredProject,
+        context: dict[str, ExtractionResult],
+        resolution_targets: list[str],
+        *,
+        already_stored: set[str],
+        counters: _Counters,
+    ) -> None:
+        tenant_id = project.tenant_id
+        project_id = project.project_id
+        with self._unit_of_work.read() as repos:
+            project_index: ProjectIndex = repos.project_index.build(tenant_id, project_id)
+
+        source_to_path: dict[str, str] = {}
+        for extraction in context.values():
+            for symbol in extraction.symbols:
+                source_to_path[
+                    symbol_id(
+                        tenant_id,
+                        project_id,
+                        extraction.relative_path,
+                        symbol.kind,
+                        symbol.qualified_name,
+                    )
+                ] = extraction.relative_path
+
+        edges_by_path: dict[str, list[ResolvedEdge]] = {}
+        unresolved_by_path: dict[str, list[UnresolvedReference]] = {}
+        groups: list[tuple[ReferenceResolver, list[ExtractionResult]]] = []
+        for path in sorted(context):
+            extraction = context[path]
+            resolver = self._resolvers.resolver_for(extraction.language)
+            for existing_resolver, items in groups:
+                if existing_resolver is resolver:
+                    items.append(extraction)
+                    break
+            else:
+                groups.append((resolver, [extraction]))
+        for resolver, items in groups:
+            result: ResolutionResult = resolver.resolve(tuple(items), project_index)
+            for edge in result.edges:
+                source_path = source_to_path.get(edge.source_symbol_id)
+                if source_path is not None:
+                    edges_by_path.setdefault(source_path, []).append(edge)
+            for reference in result.unresolved:
+                source_path = source_to_path.get(reference.source_symbol_id)
+                if source_path is not None:
+                    unresolved_by_path.setdefault(source_path, []).append(reference)
+
+        for path in resolution_targets:
+            extraction = context[path]
+            edges = tuple(edges_by_path.get(path, ()))
+            unresolved = tuple(unresolved_by_path.get(path, ()))
+            with self._unit_of_work.transaction() as repos:
+                replace_counts = repos.symbols.replace_file_derived(
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    relative_path=path,
+                    symbols=extraction.symbols,
+                    edges=edges,
+                    unresolved=unresolved,
+                )
+            counters.edges += replace_counts.edges
+            counters.unresolved += replace_counts.unresolved
+            if path not in already_stored:
+                counters.symbols += replace_counts.symbols
+                counters.duplicates_dropped += replace_counts.duplicates_dropped
+
+    # -- run completion ------------------------------------------------------
+
+    def _finish(
+        self,
+        project: RegisteredProject,
+        kind: IndexRunKind,
+        run_id: str,
+        started: datetime,
+        counters: _Counters,
+        error_files: list[tuple[str, str]],
+        skipped_entries: list[SkippedEntry],
+    ) -> IndexRunResult:
+        finished = self._clock.now()
+        finished_at = _iso(finished)
+        duration = max((_as_utc(finished) - _as_utc(started)).total_seconds(), 0.0)
+        partial = counters.errors > 0 or counters.mid_run_skips > 0
+        status = IndexRunStatus.PARTIAL if partial else IndexRunStatus.SUCCEEDED
+        summary_parts: list[str] = []
+        if counters.errors:
+            details = "; ".join(f"{path} ({file_status})" for path, file_status in error_files)
+            summary_parts.append(f"{counters.errors} file(s) with errors: {details}")
+        if counters.mid_run_skips:
+            summary_parts.append(f"{counters.mid_run_skips} file(s) skipped mid-run")
+        error_summary = "; ".join(summary_parts) if summary_parts else None
+        counts = counters.freeze()
+        with self._unit_of_work.transaction() as repos:
+            repos.runs.finish_run(
+                run_id=run_id,
+                tenant_id=project.tenant_id,
+                project_id=project.project_id,
+                status=status.value,
+                finished_at=finished_at,
+                counts=counts,
+                error_summary=error_summary,
+            )
+        return IndexRunResult(
+            run_id=run_id,
+            tenant_id=project.tenant_id,
+            project_id=project.project_id,
+            kind=kind,
+            status=status,
+            started_at=_iso(started),
+            finished_at=finished_at,
+            duration_seconds=duration,
+            counts=counts,
+            error_summary=error_summary,
+            skipped_entries=tuple(skipped_entries),
+            error_files=tuple(error_files),
+        )

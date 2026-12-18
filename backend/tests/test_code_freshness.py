@@ -1,0 +1,159 @@
+"""Freshness check and span verification tests (S9, S11, D8)."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+from pathlib import Path
+
+from code_index_support import (
+    FixedClock,
+    SpyFileSystem,
+    build_services,
+    open_database,
+    register_project,
+    table_snapshot,
+)
+from mnemora.code_intel.extraction import SourceSpan
+from mnemora.code_intel.freshness import STALE, FreshnessStatus
+from mnemora.code_intel.kinds import Language
+
+
+def _write(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+
+def test_freshness_lifecycle_synced_pending_synced_degraded(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    source_a = "def greet():\n    return 'hi'\n\nVALUE = 1\n"
+    _write(root / "app" / "a.py", source_a)
+    _write(root / "app" / "b.py", "def other():\n    return 2\n")
+    spy = SpyFileSystem()
+    registered = register_project(
+        root, project_id="proj", languages=(Language.PYTHON,), file_system=spy
+    )
+    connection = open_database(tmp_path / "index.db")
+    try:
+        indexer, freshness = build_services(connection, file_system=spy, clock=FixedClock())
+        indexer.index(registered)
+        spy.reads.clear()
+
+        synced = freshness.check(registered)
+        assert synced.status == FreshnessStatus.SYNCED
+        assert synced.last_run is not None
+        assert synced.last_run.kind == "index"
+        assert spy.reads == []
+        before_check = table_snapshot(connection)
+
+        _write(root / "app" / "a.py", "def greet():\n    return 'bye'\n\nVALUE = 1\n")
+        spy.reads.clear()
+        pending = freshness.check(registered)
+        assert pending.status == FreshnessStatus.PENDING
+        assert pending.modified == 1
+        assert pending.created == 0
+        assert pending.deleted == 0
+        assert "app/a.py" in pending.sample_paths
+        assert [Path(path).as_posix() for path in spy.reads] == [
+            str((root / "app" / "a.py").resolve()).replace("\\", "/")
+        ]
+        assert table_snapshot(connection) == before_check
+
+        indexer.sync(registered)
+        spy.reads.clear()
+        synced_again = freshness.check(registered)
+        assert synced_again.status == FreshnessStatus.SYNCED
+        assert spy.reads == []
+
+        path_b = root / "app" / "b.py"
+        stat = path_b.stat()
+        os.utime(path_b, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+        spy.reads.clear()
+        mtime_only = freshness.check(registered)
+        assert mtime_only.status == FreshnessStatus.SYNCED
+        assert [Path(path).as_posix() for path in spy.reads] == [
+            str(path_b.resolve()).replace("\\", "/")
+        ]
+
+        _write(root / "app" / "c.py", "def fresh():\n    return 3\n")
+        created = freshness.check(registered)
+        assert created.status == FreshnessStatus.PENDING
+        assert created.created == 1
+        assert "app/c.py" in created.sample_paths
+        indexer.sync(registered)
+        assert freshness.check(registered).status == FreshnessStatus.SYNCED
+
+        (root / "app" / "c.py").unlink()
+        deleted = freshness.check(registered)
+        assert deleted.status == FreshnessStatus.PENDING
+        assert deleted.deleted == 1
+        assert "app/c.py" in deleted.sample_paths
+        indexer.sync(registered)
+        assert freshness.check(registered).status == FreshnessStatus.SYNCED
+
+        _write(root / "app" / "a.py", "def greet(:\n    return 'broken'\n")
+        indexer.sync(registered)
+        degraded = freshness.check(registered)
+        assert degraded.status == FreshnessStatus.DEGRADED
+        assert degraded.parse_errors >= 1
+        assert degraded.reasons
+        assert degraded.last_run is not None
+    finally:
+        connection.close()
+
+
+def test_freshness_reports_last_run_failure(tmp_path: Path) -> None:
+    from mnemora.code_intel.indexer import IndexRootDiscoveryError
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write(root / "app" / "mod.py", "def value():\n    return 1\n")
+    registered = register_project(root, project_id="proj", languages=(Language.PYTHON,))
+    connection = open_database(tmp_path / "index.db")
+    try:
+        clock = FixedClock()
+        indexer, freshness = build_services(connection, clock=clock)
+        indexer.index(registered)
+        clock.advance(1)
+        root.rename(tmp_path / "gone")
+        with contextlib.suppress(IndexRootDiscoveryError):
+            indexer.sync(registered)
+        # Restore a valid root so the freshness discovery itself succeeds while
+        # the last recorded run is still FAILED.
+        root.mkdir()
+        _write(root / "app" / "mod.py", "def value():\n    return 1\n")
+        report = freshness.check(registered)
+        assert report.last_run is not None
+        assert report.last_run.status == "FAILED"
+        assert report.status == FreshnessStatus.DEGRADED
+    finally:
+        connection.close()
+
+
+def test_verify_span_text_returns_lines_and_stale_after_edit(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    source = "def greet():\n    return 'hi'\n\nVALUE = 1\n"
+    _write(root / "app" / "a.py", source)
+    registered = register_project(root, project_id="proj", languages=(Language.PYTHON,))
+    connection = open_database(tmp_path / "index.db")
+    try:
+        indexer, freshness = build_services(connection, clock=FixedClock())
+        indexer.index(registered)
+
+        span = SourceSpan(1, 1, 2, 1)
+        assert freshness.verify_span_text(registered, "app/a.py", span) == (
+            "def greet():\n    return 'hi'"
+        )
+        assert freshness.verify_span_text(registered, "app/missing.py", span) == STALE
+        assert freshness.verify_span_text(registered, "../outside.py", span) == STALE
+
+        _write(root / "app" / "a.py", source + "# changed\n")
+        assert freshness.verify_span_text(registered, "app/a.py", span) == STALE
+
+        indexer.sync(registered)
+        assert freshness.verify_span_text(registered, "app/a.py", span) == (
+            "def greet():\n    return 'hi'"
+        )
+        assert freshness.verify_span_text(registered, "app/a.py", SourceSpan(99, 1, 99, 2)) == STALE
+    finally:
+        connection.close()

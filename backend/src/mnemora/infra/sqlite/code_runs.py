@@ -135,6 +135,18 @@ class SqliteCodeIndexRunRepository(Repository):
             ),
         )
 
+    def list_running(self, tenant_id: str, project_id: str) -> tuple[StoredCodeIndexRun, ...]:
+        """List RUNNING runs of one project ordered by start time and id."""
+        rows = self.connection.execute(
+            f"""
+            SELECT {_RUN_COLUMNS} FROM code_index_runs
+            WHERE tenant_id = ? AND project_id = ? AND status = 'RUNNING'
+            ORDER BY started_at, id
+            """,
+            (tenant_id, project_id),
+        ).fetchall()
+        return tuple(_run_from_row(row) for row in rows)
+
     def get_run(self, run_id: str, *, tenant_id: str, project_id: str) -> StoredCodeIndexRun | None:
         row = self.connection.execute(
             f"""
