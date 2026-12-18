@@ -136,12 +136,15 @@ def test_lineage_round_trip_and_item_update(connection: sqlite3.Connection) -> N
     events.append(event)
 
     assert items.get(item.id) == item
-    assert items.find_by_content_hash(
-        tenant_id="default",
-        project_id="proj-1",
-        memory_type=MemoryType.PROJECT_MEMORY,
-        content_hash=item.content_hash,
-    ) == item
+    assert (
+        items.find_by_content_hash(
+            tenant_id="default",
+            project_id="proj-1",
+            memory_type=MemoryType.PROJECT_MEMORY,
+            content_hash=item.content_hash,
+        )
+        == item
+    )
     assert versions.get(version.id) == version
     assert versions.list_for_memory(item.id) == [version]
     assert sources.list_for_memory(item.id) == [source]

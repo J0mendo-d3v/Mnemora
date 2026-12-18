@@ -129,9 +129,7 @@ def test_duplicate_hash_with_identical_lineage_adds_no_rows_or_events(
     assert second.created is False
     after = _counts(connection)
     lineage = [table for table in TABLES if table != "memory_idempotency"]
-    assert {table: after[table] for table in lineage} == {
-        table: before[table] for table in lineage
-    }
+    assert {table: after[table] for table in lineage} == {table: before[table] for table in lineage}
     assert after["memory_idempotency"] == 2
     assert after["memory_events"] == 1
 

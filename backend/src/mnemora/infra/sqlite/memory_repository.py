@@ -21,16 +21,14 @@ _ITEM_COLUMNS = (
     "current_version_id, created_at, updated_at"
 )
 _VERSION_COLUMNS = (
-    "id, tenant_id, project_id, memory_id, version_number, content, content_hash, "
-    "actor, created_at"
+    "id, tenant_id, project_id, memory_id, version_number, content, content_hash, actor, created_at"
 )
 _SOURCE_COLUMNS = (
     "id, tenant_id, project_id, memory_id, source_type, actor, session_id, "
     "harness, artifact_ref, created_at"
 )
 _EVIDENCE_COLUMNS = (
-    "id, tenant_id, project_id, memory_id, source_id, evidence_type, reference, "
-    "excerpt, created_at"
+    "id, tenant_id, project_id, memory_id, source_id, evidence_type, reference, excerpt, created_at"
 )
 _EVENT_COLUMNS = (
     "id, tenant_id, project_id, memory_id, event_type, actor, session_id, "
@@ -51,9 +49,7 @@ def _optional_text(value: object) -> str | None:
 
 
 def _require_memory(connection: sqlite3.Connection, memory_id: str) -> None:
-    row = connection.execute(
-        "SELECT 1 FROM memory_items WHERE id = ?", (memory_id,)
-    ).fetchone()
+    row = connection.execute("SELECT 1 FROM memory_items WHERE id = ?", (memory_id,)).fetchone()
     if row is None:
         raise MemoryNotFoundError(f"memory {memory_id!r} does not exist")
 

@@ -119,8 +119,7 @@ def test_memory_migration_applies_over_0001_base_and_preserves_data(tmp_path: Pa
         assert set(MEMORY_TABLES) <= _table_names(connection)
         assert "memory_fts" in _table_names(connection)
         audit_ids = [
-            str(row[0])
-            for row in connection.execute("SELECT id FROM audit_events").fetchall()
+            str(row[0]) for row in connection.execute("SELECT id FROM audit_events").fetchall()
         ]
         assert audit_ids == ["evt-1"]
     finally:

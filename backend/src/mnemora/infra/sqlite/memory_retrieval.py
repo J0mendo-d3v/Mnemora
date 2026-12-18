@@ -58,11 +58,7 @@ class SqliteMemoryRetrievalRepository(Repository):
 
     def get_by_id(self, memory_id: str) -> RetrievedMemory | None:
         item = SqliteMemoryItemRepository(self.connection).get(memory_id)
-        if (
-            item is None
-            or item.state is MemoryState.DELETED
-            or item.current_version_id is None
-        ):
+        if item is None or item.state is MemoryState.DELETED or item.current_version_id is None:
             return None
         version = SqliteMemoryVersionRepository(self.connection).get(item.current_version_id)
         if version is None:

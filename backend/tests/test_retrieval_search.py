@@ -129,9 +129,7 @@ def test_search_sanitizes_user_text_and_ignores_punctuation_only(
 
     for query in ("***", "   ...   ", '""', "AND OR NOT"):
         assert (
-            retrieval.search(
-                SearchQuery(tenant_id="default", project_id="proj-1", query=query)
-            )
+            retrieval.search(SearchQuery(tenant_id="default", project_id="proj-1", query=query))
             == []
         )
 
@@ -166,9 +164,7 @@ def test_default_state_filter_is_active_only_and_explicit_states_work(
 
     curator.delete(active, actor="reviewer")
     assert (
-        retrieval.search(
-            SearchQuery(tenant_id="default", project_id="proj-1", query="statefilter")
-        )
+        retrieval.search(SearchQuery(tenant_id="default", project_id="proj-1", query="statefilter"))
         == []
     )
     for states in (
@@ -192,9 +188,7 @@ def test_search_isolates_tenant_and_project(
 ) -> None:
     same = _active(curator, "isolationtoken", tenant_id="default", project_id="proj-1")
     other_project = _active(curator, "isolationtoken", tenant_id="default", project_id="proj-2")
-    other_tenant = _active(
-        curator, "isolationtoken", tenant_id="tenant-b", project_id="proj-1"
-    )
+    other_tenant = _active(curator, "isolationtoken", tenant_id="tenant-b", project_id="proj-1")
 
     default_project = retrieval.search(
         SearchQuery(tenant_id="default", project_id="proj-1", query="isolationtoken")
@@ -211,27 +205,19 @@ def test_search_isolates_tenant_and_project(
 def test_search_applies_limit_offset_and_validates_bounds(
     curator: CuratorService, retrieval: RetrievalService
 ) -> None:
-    created = [
-        _active(curator, f"pagetoken item {index}") for index in range(3)
-    ]
+    created = [_active(curator, f"pagetoken item {index}") for index in range(3)]
     expected_ids = {result.memory_id for result in created}
 
-    default_query = SearchQuery(
-        tenant_id="default", project_id="proj-1", query="pagetoken"
-    )
+    default_query = SearchQuery(tenant_id="default", project_id="proj-1", query="pagetoken")
     assert default_query.limit == 20
     assert default_query.offset == 0
     assert default_query.states == (MemoryState.ACTIVE,)
 
     first_page = retrieval.search(
-        SearchQuery(
-            tenant_id="default", project_id="proj-1", query="pagetoken", limit=2, offset=0
-        )
+        SearchQuery(tenant_id="default", project_id="proj-1", query="pagetoken", limit=2, offset=0)
     )
     second_page = retrieval.search(
-        SearchQuery(
-            tenant_id="default", project_id="proj-1", query="pagetoken", limit=2, offset=2
-        )
+        SearchQuery(tenant_id="default", project_id="proj-1", query="pagetoken", limit=2, offset=2)
     )
     assert len(first_page) == 2
     assert len(second_page) == 1
