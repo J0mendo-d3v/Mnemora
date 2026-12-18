@@ -122,6 +122,66 @@ and [`docs/benchmarks/vector-store-phase2.md`](docs/benchmarks/vector-store-phas
 manifest verification (without loading the model), the model directory name and the
 active runtime/precision when configured; it exposes no memory content or private paths.
 
+### Code Intelligence API (Phase 3)
+
+Phase 3 adds a static code intelligence graph for Python and
+TypeScript/TSX/JavaScript/JSX: Tree-sitter extraction and resolution, SQLite
+persistence (migration 0009), authorized-root registration, explicit `index` and
+incremental `sync`, freshness checks, bounded graph queries and structured
+`code.explore` context packaging. Code embeddings are postponed (S15, ADR-015).
+Full architecture, node/edge kinds, confidence semantics, limits and known
+limitations are documented in [`docs/code-intelligence.md`](docs/code-intelligence.md).
+
+All endpoints live under `/v1/projects/{project_id}/code` and accept an optional
+`tenant_id` query parameter (default `default`).
+
+- `PUT /v1/projects/{project_id}/code` — register or update the authorized root
+  (canonicalized realpath, must exist and be a directory), optional `languages`
+  and `extra_ignores`. Invalid input returns `422`; dangerous roots (`/`, system
+  directories, the home directory itself, sensitive `~/.ssh`-style directories,
+  the SQLite database directory, or roots outside a configured allowlist) return
+  `422` with `{"detail": "project root not allowed: <reason>"}`. Registration and
+  its first freshness check are atomic, so a failed request leaves no project
+  row. Discovery/freshness walks are bounded by `MNEMORA_CODE_MAX_WALK_ENTRIES`
+  (default `500000`) and `MNEMORA_CODE_MAX_FILES_PER_PROJECT` (default `100000`);
+  over-cap `PUT`/`index`/`sync` return `422`, while `status`/queries/`explore`
+  report freshness `DEGRADED` with reason `walk_limit_exceeded`. Optional
+  `MNEMORA_CODE_ALLOWED_ROOTS` is a colon-separated allowlist (empty = none).
+- `POST .../code/index` and `POST .../code/sync` — synchronous full rebuild and
+  incremental content-hash sync; sync retries only unresolved refs plausibly
+  affected by changed/created/deleted/moved files (external-dependency and dynamic
+  refs require a full index or a matching new module) and returns run status, all
+  counts, error/skip lists and freshness. Unknown project `404`, busy run `409`,
+  unlistable root `422`.
+- `GET .../code/status` — freshness block (`SYNCED`/`PENDING`/`DEGRADED` with
+  counts) plus the last run.
+- `GET .../code/search` — BM25 symbol search with `kind`, `language`,
+  `path_prefix`, `limit` and `offset` filters; `path_prefix` uses the same
+  relative-path validation as `focus_paths` (`422` on traversal or absolute
+  values).
+- `GET .../code/symbol`, `/callers`, `/callees`, `/dependencies`,
+  `/inheritance`, `/implementations`, `/neighborhood` and `/impact` — bounded
+  traversals (default `max_depth=2`/max 4, `max_nodes=200`/max 500,
+  `max_edges=500`/max 1000) over definitive edges only; ambiguous/unresolved/
+  dynamic refs are reported separately and never traversed as edges.
+- `POST .../code/explore` — structured S11 response with an overall serialized
+  JSON budget (`max_bytes`, default 65536, max 262144; section caps 30 relevant
+  symbols, 60 call paths, 60 dependency edges, 30 unresolved refs, 20 x 40-line
+  snippets): summary, relevant symbols, call paths/dependencies, hash-verified
+  bounded snippets (character budget, `STALE` marker when changed, `[REDACTED]`
+  for secret-like content), impact with assumptions, unresolved refs, freshness,
+  evidence/provenance and context limits reporting `response_bytes` and trunca-
+  tion flags. Deterministic tail-first shrinking keeps the response within budget.
+
+Errors always use `{"detail": "..."}`. Unexpected failures return `500` with the
+generic body `{"detail": "internal error"}` (logged without paths or file content).
+SQLite lock/busy returns `503` with `Retry-After: 1` via the shared translation,
+and rejected requests write no rows. POSIX filenames with backslashes, spaces,
+unicode or leading dashes are indexed normally; undecodable names are skipped and
+counted as `invalid_name`.
+See the measured D12 benchmark numbers in
+[`docs/benchmarks/code-intel-phase3.md`](docs/benchmarks/code-intel-phase3.md).
+
 ### Contracts
 
 Regenerate the OpenAPI document, JSON Schemas (including the memory API request,

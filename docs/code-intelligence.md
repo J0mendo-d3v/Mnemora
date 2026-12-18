@@ -1,0 +1,247 @@
+# Mnemora — Code Intelligence Graph (Phase 3)
+
+Phase 3 implements the code intelligence graph described by specs 11, 16.1, 17.2-D,
+18.2/18.3 and 19.3 (S1–S15, decisions D1–D12). It adds static extraction and
+resolution for Python and TypeScript/TSX/JavaScript/JSX, SQLite persistence,
+authorized-root discovery, explicit `index`/`sync` runs, freshness checks, bounded
+queries, structured `code.explore` context packaging and the HTTP surface. Code
+embeddings are postponed (S15, ADR-015): FTS5 search and graph relations are the
+only code-intelligence mechanisms, and vector similarity never produces edges.
+
+## Architecture and boundaries (S2, D1)
+
+- Domain (`backend/src/mnemora/code_intel/`): `kinds`, `ids`, `extraction`,
+  `resolution`, `ports`, `index_ports`, `registration`, `filesystem`, `discovery`,
+  `freshness`, `indexer`, `query_ports`, `queries` and `explore`. It never imports
+  SQLite, Tree-sitter or FastAPI (`tests/test_architecture.py` enforces this).
+- Extractors and resolvers (`backend/src/mnemora/infra/codeintel/`): Tree-sitter
+  grammars are pinned base dependencies loaded lazily from the installed wheels
+  (nothing is downloaded at index time). `registry.py` maps each language to its
+  extractor and resolver.
+- SQLite adapters (`backend/src/mnemora/infra/sqlite/code_*.py`): migration 0009
+  owns `code_projects`, `code_files`, `code_symbols`, `code_edges`,
+  `code_unresolved_refs`, `code_index_runs` and `code_symbol_fts`. Only metadata,
+  spans, hashes and derived relations are stored — never file content.
+- HTTP (`backend/src/mnemora/api/`): `routers/code.py`, `code_schemas.py` and the
+  per-request `CodeServices` wiring in `dependencies.py`. Endpoints validate and
+  delegate to the pure services; they contain no indexing or graph logic.
+
+## Nodes, edges and confidence (S5–S7, D3)
+
+Implemented node kinds produced by extractors: `module`, `class`, `interface`
+(Python `Protocol`), `function`, `method`, `property`, `variable`, `constant`,
+`type_alias` and `enum`. Every successfully parsed file has one `module` symbol at
+line 1; `parent_symbol_id` records lexical containment. `parameter` nodes are not
+produced in V1, and `project`/`file` are reserved structural kinds in the schema
+that extractors do not emit.
+
+Implemented persisted edge kinds: `IMPORTS`, `EXPORTS`, `CALLS`, `REFERENCES`,
+`EXTENDS` and `IMPLEMENTS`. `CONTAINS` is schema-allowed and queryable but V1
+extractors do not emit it; containment is represented by `parent_symbol_id`.
+`TYPE_OF`, `RETURNS`, `INSTANTIATES` and `OVERRIDES` are not produced and are not
+faked (D3). `CALLS` edges are never created by name-only matching.
+
+Confidence values:
+
+- `RESOLVED_EXACT` and `RESOLVED_STATIC` are definitive and stored in `code_edges`.
+  `RESOLVED_STATIC` marks deterministic indirection (barrel/re-export chains,
+  package re-exports, inherited member lookup).
+- `AMBIGUOUS`, `UNRESOLVED` and `UNSUPPORTED_DYNAMIC` are stored only in
+  `code_unresolved_refs` with a reason code and optional sorted candidates. They
+  are returned separately from relations and never traversed as edges. Each edge
+  keeps its syntactic evidence source, reference span and resolution strategy.
+
+## Authorized root and exclusions (S12, D5)
+
+`PUT /v1/projects/{project_id}/code` canonicalizes the supplied root (`realpath`)
+after requiring it to exist and be a directory. The canonical root is stored in
+`code_projects`; every later file access re-checks containment under that root, so
+symlinks resolving outside it are skipped and counted. Discovery, indexer source
+reads and freshness/span checks use descriptor-relative rooted reads
+(`list_directory_in_root`/`read_chunks_in_root`), which also refuse files whose
+`st_dev` differs from the authorized root device.
+
+A canonicalized root is refused with `422` and detail
+`project root not allowed: <reason>` (the path is never echoed) when it is:
+
+- the filesystem root `/` or a system directory (`/etc`, `/proc`, `/sys`, `/dev`,
+  `/boot`, `/run`, `/var`, `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/root`, or a
+  descendant of one);
+- the user's home directory itself (a project must be a strict subdirectory of
+  home or live outside it, but not be a system directory);
+- a sensitive dot-directory directly under home (`~/.ssh`, `~/.gnupg`, `~/.aws`,
+  `~/.config`, `~/.local/share/mnemora`, or a descendant of one);
+- the directory containing the configured SQLite database; or
+- outside `code_allowed_roots` when that allowlist is non-empty.
+
+Checks run after `realpath` canonicalization, so symlinks cannot bypass them.
+The root policy is enforced by `ProjectRegistration`; settings are wired into
+the HTTP dependency composition.
+
+### Configuration
+
+`Settings` (`backend/src/mnemora/config/settings.py`, `MNEMORA_*` environment
+variables; see `backend/src/mnemora/config/settings.py` and README):
+
+| Setting                      | Environment variable                 | Default                             | Meaning                                                   |
+| ---------------------------- | ------------------------------------ | ----------------------------------- | --------------------------------------------------------- |
+| `code_allowed_roots`         | `MNEMORA_CODE_ALLOWED_ROOTS`         | empty (no allowlist)                | Colon-separated canonical allowlist roots when non-empty  |
+| `code_max_files_per_project` | `MNEMORA_CODE_MAX_FILES_PER_PROJECT` | `100000`                            | Maximum discovered source files per project walk          |
+| `code_max_walk_entries`      | `MNEMORA_CODE_MAX_WALK_ENTRIES`      | `500000`                            | Maximum directory entries visited per discovery/freshness |
+| `database_path`              | `MNEMORA_DATABASE_PATH`              | `~/.local/share/mnemora/mnemora.db` | SQLite database path; its directory is refused as a root  |
+
+Discovery and freshness stop at either cap with a typed `ProjectTooLargeError`.
+`PUT`, `index` and `sync` return `422`; `status`, queries and `explore` report
+freshness `DEGRADED` with reason `walk_limit_exceeded` instead of walking
+unbounded trees.
+
+Repository-relative paths in the domain accept any legal POSIX filename,
+including backslashes, spaces, unicode and leading dashes; only NUL bytes,
+absolute paths, empty segments and `..` segments are rejected. An entry whose
+undecodable name cannot be represented as UTF-8 (POSIX surrogateescape bytes) is
+skipped and counted with reason `invalid_name` instead of aborting the walk.
+
+Exclusions: `.git`, `node_modules`, `.venv`, `dist`, `build`, `vendor`, binary
+files, minified/generated heuristics (`.min.`, `.generated.`, very long lines),
+`.gitignore`, `.mnemoraignore`, configured extra ignore patterns, and secret-looking
+paths such as `.env*`, `*.pem`, `*.key`, `id_rsa*`, `*.p12`, `*.pfx`, `secrets/`
+and `auth.json`. Symbol names, signatures and docstrings that match the ingestion
+secret sanitizer are kept out of FTS; snippets matching it are replaced by a
+counted `[REDACTED]` snippet, and responses never include secret file contents.
+Indexing is read-only and never executes repository code.
+
+## Index, sync and freshness (S9, D8)
+
+- `POST .../code/index` rebuilds the project from scratch for all discovered files.
+- `POST .../code/sync` is explicit and incremental: content sha256 decides
+  created/modified/unchanged, moved files are delete + add, deleted files cascade
+  to symbols/edges/unresolved refs, per-file derived rows and resolution are
+  replaced atomically, and affected files are re-resolved. An unchanged file's
+  unresolved reference is retried only when its reason is `target_removed`,
+  `module_not_found`, `no_definition` or `multiple_candidates` and its
+  name/module specifier or candidate qualified names match a module name,
+  exported symbol name or qualified name of a file created, modified with a changed
+  symbol set, deleted or moved in that run. References whose reason is
+  `external_dependency`, dynamic dispatch, `tsconfig_path` or unsupported syntax
+  are not retried by sync (only a full `index`, or a newly added project module
+  matching the specifier, can change them), and unrelated unchanged files are not
+  re-extracted. A file with a parse error is recorded (`PARSE_ERROR` or `PARTIAL`)
+  without stopping the run. Watchers are deferred; there is no background loop.
+- `GET .../code/status` and every query response carry a `freshness` block from
+  `FreshnessService`: status `SYNCED`, `PENDING` (created/modified/deleted files)
+  or `DEGRADED` (parse errors/partial files, skipped files, pending resolution,
+  unreadable paths, `walk_limit_exceeded` or a failed/partial last run), with
+  counts, sample paths, reasons and the last run summary. `is_current` is true only for `SYNCED`;
+  `PENDING`/`DEGRADED` data is never presented as current. Snippet text is read at
+  query time and verified against the stored file hash; a mismatch returns the
+  `STALE` marker and `stale: true` instead of stale code.
+
+## Bounded queries and `code.explore` (S10, S11, D10)
+
+Every graph traversal accepts `max_depth` (default 2, hard max 4), `max_nodes`
+(default 200, hard max 500) and `max_edges` (default 500, hard max 1000), is scoped
+to one tenant and project, uses only definitive edges, dedupes edges by their full
+edge identity, orders nodes/edges deterministically and reports
+`truncated_nodes`/`truncated_edges`/`truncated_depth` plus returned counts and
+applied bounds. Traversals supported by `CodeQueryService`:
+`callers`/`callees` (incoming/outgoing `CALLS`), `dependencies`
+(module-to-module `IMPORTS`/`EXPORTS`, direct and transitive), `inheritance`
+(`EXTENDS`) and `implementations` (`IMPLEMENTS`) in either/both directions,
+`neighborhood` (all definitive kinds) and `impact` (incoming `CALLS` and
+`REFERENCES`, direct and transitive, with assumptions such as `dynamic dispatch
+unresolved` and relevant unresolved references listed separately).
+
+`POST .../code/explore` (`CodeExploreService`) takes a query, optional focus
+symbols/paths and budgets; it runs FTS5 candidates -> ranking -> bounded graph
+expansion -> hash-verified snippets and returns:
+`summary`, `relevant_symbols`, `relations`, `call_paths`, `dependencies`,
+`snippets`, `impact`, `unresolved_refs`, `evidence`, `freshness` and
+`context_limits`. Snippets are at most 40 lines and 20 snippets, skip module/file
+symbols so whole files are never returned, respect the total character budget
+(default 8000), are marked `stale` with text `STALE` when the stored hash differs,
+and are replaced by `[REDACTED]` with `redacted: true` when secret-like. The
+serialized response obeys an overall budget (`max_bytes`, default 65536 bytes of
+compact JSON, configurable per request up to hard max 262144; above the hard max
+returns `422`), together with section caps of 30 relevant symbols, 60 call paths,
+60 dependency edges and 30 unresolved refs. When over budget it shrinks
+deterministically by dropping the lowest-ranked symbols, call paths, dependency
+edges, graph/impact edges, unresolved refs and snippet tails/entries first, and
+reports in `context_limits` the final `response_bytes` and every truncation flag;
+`freshness`, `summary` and `context_limits` are never dropped. Graph query
+endpoints still use the D10 traversal bounds. Results are deterministic for the
+same index state.
+
+## HTTP endpoints (S13)
+
+All endpoints are under `/v1/projects/{project_id}/code` and take an optional
+`tenant_id` query parameter (default `default`); `project_id` is explicit and every
+query is isolated by tenant and project. Errors use `{"detail": "..."}`.
+
+| Method | Path                             | Purpose                                                                                     | Success |
+| ------ | -------------------------------- | ------------------------------------------------------------------------------------------- | ------: |
+| PUT    | `/v1/projects/{project_id}/code` | Register/update authorized root (`root`, optional `languages`, `extra_ignores`)             |     200 |
+| POST   | `.../code/index`                 | Full synchronous rebuild                                                                    |     200 |
+| POST   | `.../code/sync`                  | Incremental synchronous sync                                                                |     200 |
+| GET    | `.../code/status`                | Freshness block plus last run                                                               |     200 |
+| GET    | `.../code/search`                | FTS5/BM25 search (`q`, repeated `kind`, `language`, `path_prefix`, `limit` 1–100, `offset`) |     200 |
+| GET    | `.../code/symbol`                | Definition by `symbol_id` or `qualified_name`                                               |     200 |
+| GET    | `.../code/callers`               | Bounded incoming `CALLS`                                                                    |     200 |
+| GET    | `.../code/callees`               | Bounded outgoing `CALLS`                                                                    |     200 |
+| GET    | `.../code/dependencies`          | Bounded module `IMPORTS`/`EXPORTS` (`direction`)                                            |     200 |
+| GET    | `.../code/inheritance`           | Bounded `EXTENDS` (`direction` both/outgoing/incoming)                                      |     200 |
+| GET    | `.../code/implementations`       | Bounded `IMPLEMENTS` (`direction`)                                                          |     200 |
+| GET    | `.../code/neighborhood`          | Bounded all definitive edges (`direction`)                                                  |     200 |
+| GET    | `.../code/impact`                | Bounded direct/transitive impact plus assumptions                                           |     200 |
+| POST   | `.../code/explore`               | Structured bounded context package                                                          |     200 |
+
+Error codes:
+
+- `404` unknown project (or the project of another tenant) or unknown symbol.
+- `409` another non-stale `RUNNING` index/sync run exists for the project.
+- `422` invalid body/query/bounds/focus path/explore response budget, invalid
+  `search` `path_prefix` (validated like `focus_paths`), root missing or not a
+  directory on `PUT`, refused root (`project root not allowed: <reason>`),
+  walk/file cap exceeded (`ProjectTooLargeError`), or an authorized root that can
+  no longer be listed by `index`/`sync`.
+- `500` unexpected internal failure mapped to the generic body
+  `{"detail": "internal error"}` (no stack trace, path or file content) and logged
+  with structlog by error type; `PUT` registration and its first freshness check
+  share one transaction so a failed registration leaves `code_projects` unchanged.
+- `503` SQLite busy/locked, with `Retry-After: 1` and the shared memory storage
+  translation detail (`memory storage is busy; retry later`). Rejected requests
+  leave stored rows unchanged; a busy run returns `409` without writing a run row.
+
+Example:
+
+```bash
+curl -X PUT "http://127.0.0.1:8000/v1/projects/demo/code" \
+  -H "content-type: application/json" \
+  -d '{"root": "/abs/path/to/project", "languages": ["python", "typescript"]}'
+curl -X POST "http://127.0.0.1:8000/v1/projects/demo/code/index"
+curl "http://127.0.0.1:8000/v1/projects/demo/code/search?q=User&kind=class&limit=10"
+curl "http://127.0.0.1:8000/v1/projects/demo/code/impact?qualified_name=app.models.User&max_depth=2"
+curl -X POST "http://127.0.0.1:8000/v1/projects/demo/code/explore" \
+  -H "content-type: application/json" \
+  -d '{"query": "UserService", "max_snippets": 10, "max_chars": 4000, "max_bytes": 32768}'
+```
+
+## Known limitations (measured/observed)
+
+- tsconfig `paths`, `node_modules` and package imports remain `UNRESOLVED`
+  (`tsconfig_path`/`external_dependency`); no path alias expansion.
+- Python dynamic dispatch (`getattr`, `eval`, `exec`, `__import__`,
+  `importlib.import_module`) remains `UNSUPPORTED_DYNAMIC`; ambiguous calls stay
+  `AMBIGUOUS`. Tree-sitter is not a type checker.
+- `CONTAINS`, `TYPE_OF`, `RETURNS`, `INSTANTIATES`, `OVERRIDES` and `parameter`
+  nodes are not produced in V1 (D3).
+- Code embeddings are postponed (S15, ADR-015); search is FTS5/BM25 plus graph
+  relations only.
+- Sync retries only precisely affected unresolved references; external-dependency,
+  dynamic, tsconfig and unsupported references still require a full `index` (or a
+  newly added project module matching the specifier) to change (see
+  `docs/benchmarks/code-intel-phase3.md`).
+- No authentication/permission layer beyond explicit tenant/project scoping; no
+  file watcher; one authorized root per `(tenant_id, project_id)`.
+- Benchmark and test evidence are recorded only for the committed fixture corpora,
+  this repository's `backend/src`+`apps/web/src`, and a synthetic ~1k-file project;
+  no absolute latency targets are claimed (19.5).

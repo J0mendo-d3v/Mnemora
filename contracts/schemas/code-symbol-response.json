@@ -1,0 +1,496 @@
+{
+  "$defs": {
+    "CodeFreshnessModel": {
+      "description": "Freshness block attached to every code query response (D8).",
+      "properties": {
+        "created": {
+          "title": "Created",
+          "type": "integer"
+        },
+        "deleted": {
+          "title": "Deleted",
+          "type": "integer"
+        },
+        "is_current": {
+          "title": "Is Current",
+          "type": "boolean"
+        },
+        "last_run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodeRunSummaryModel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "modified": {
+          "title": "Modified",
+          "type": "integer"
+        },
+        "parse_errors": {
+          "title": "Parse Errors",
+          "type": "integer"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "sample_paths": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sample Paths",
+          "type": "array"
+        },
+        "skipped": {
+          "title": "Skipped",
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/FreshnessStatus"
+        },
+        "unchanged": {
+          "title": "Unchanged",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "is_current",
+        "created",
+        "modified",
+        "deleted",
+        "unchanged",
+        "skipped",
+        "parse_errors",
+        "sample_paths",
+        "reasons",
+        "last_run"
+      ],
+      "title": "CodeFreshnessModel",
+      "type": "object"
+    },
+    "CodeRunCountsModel": {
+      "description": "All counters of one index or sync run.",
+      "properties": {
+        "created": {
+          "default": 0,
+          "title": "Created",
+          "type": "integer"
+        },
+        "deleted": {
+          "default": 0,
+          "title": "Deleted",
+          "type": "integer"
+        },
+        "discovered": {
+          "default": 0,
+          "title": "Discovered",
+          "type": "integer"
+        },
+        "duplicates_dropped": {
+          "default": 0,
+          "title": "Duplicates Dropped",
+          "type": "integer"
+        },
+        "edges": {
+          "default": 0,
+          "title": "Edges",
+          "type": "integer"
+        },
+        "errors": {
+          "default": 0,
+          "title": "Errors",
+          "type": "integer"
+        },
+        "modified": {
+          "default": 0,
+          "title": "Modified",
+          "type": "integer"
+        },
+        "moved": {
+          "default": 0,
+          "title": "Moved",
+          "type": "integer"
+        },
+        "skipped": {
+          "default": 0,
+          "title": "Skipped",
+          "type": "integer"
+        },
+        "symbols": {
+          "default": 0,
+          "title": "Symbols",
+          "type": "integer"
+        },
+        "unchanged": {
+          "default": 0,
+          "title": "Unchanged",
+          "type": "integer"
+        },
+        "unresolved": {
+          "default": 0,
+          "title": "Unresolved",
+          "type": "integer"
+        },
+        "unsupported_constructs": {
+          "default": 0,
+          "title": "Unsupported Constructs",
+          "type": "integer"
+        }
+      },
+      "title": "CodeRunCountsModel",
+      "type": "object"
+    },
+    "CodeRunSummaryModel": {
+      "description": "Persisted run summary exposed in freshness/status responses.",
+      "properties": {
+        "counts": {
+          "$ref": "#/$defs/CodeRunCountsModel"
+        },
+        "duration_ms": {
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error_summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Error Summary"
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Finished At"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "started_at": {
+          "title": "Started At",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "kind",
+        "status",
+        "started_at",
+        "finished_at",
+        "duration_ms",
+        "error_summary",
+        "counts"
+      ],
+      "title": "CodeRunSummaryModel",
+      "type": "object"
+    },
+    "CodeSymbolModel": {
+      "description": "Public symbol fields.",
+      "properties": {
+        "end_column": {
+          "title": "End Column",
+          "type": "integer"
+        },
+        "end_line": {
+          "title": "End Line",
+          "type": "integer"
+        },
+        "exported": {
+          "title": "Exported",
+          "type": "boolean"
+        },
+        "file_path": {
+          "title": "File Path",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/SymbolKind"
+        },
+        "language": {
+          "$ref": "#/$defs/Language"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "qualified_name": {
+          "title": "Qualified Name",
+          "type": "string"
+        },
+        "signature": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Signature"
+        },
+        "start_column": {
+          "title": "Start Column",
+          "type": "integer"
+        },
+        "start_line": {
+          "title": "Start Line",
+          "type": "integer"
+        },
+        "tenant_id": {
+          "title": "Tenant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "tenant_id",
+        "project_id",
+        "kind",
+        "name",
+        "qualified_name",
+        "file_path",
+        "language",
+        "start_line",
+        "start_column",
+        "end_line",
+        "end_column",
+        "signature",
+        "exported"
+      ],
+      "title": "CodeSymbolModel",
+      "type": "object"
+    },
+    "CodeUnresolvedModel": {
+      "description": "A non-definitive reference listed separately from graph relations.",
+      "properties": {
+        "candidates": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Candidates",
+          "type": "array"
+        },
+        "confidence": {
+          "$ref": "#/$defs/ResolutionConfidence"
+        },
+        "evidence_source": {
+          "title": "Evidence Source",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ReferenceKind"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/UnresolvedReason"
+        },
+        "ref_end_column": {
+          "title": "Ref End Column",
+          "type": "integer"
+        },
+        "ref_end_line": {
+          "title": "Ref End Line",
+          "type": "integer"
+        },
+        "ref_start_column": {
+          "title": "Ref Start Column",
+          "type": "integer"
+        },
+        "ref_start_line": {
+          "title": "Ref Start Line",
+          "type": "integer"
+        },
+        "retry_state": {
+          "title": "Retry State",
+          "type": "string"
+        },
+        "source_file_path": {
+          "title": "Source File Path",
+          "type": "string"
+        },
+        "source_id": {
+          "title": "Source Id",
+          "type": "string"
+        },
+        "source_qualified_name": {
+          "title": "Source Qualified Name",
+          "type": "string"
+        },
+        "strategy": {
+          "$ref": "#/$defs/ResolutionStrategy"
+        }
+      },
+      "required": [
+        "source_id",
+        "source_qualified_name",
+        "source_file_path",
+        "kind",
+        "name",
+        "confidence",
+        "reason",
+        "candidates",
+        "evidence_source",
+        "strategy",
+        "ref_start_line",
+        "ref_start_column",
+        "ref_end_line",
+        "ref_end_column",
+        "retry_state"
+      ],
+      "title": "CodeUnresolvedModel",
+      "type": "object"
+    },
+    "FreshnessStatus": {
+      "description": "Freshness state reported at query start (D8).",
+      "enum": [
+        "SYNCED",
+        "PENDING",
+        "DEGRADED"
+      ],
+      "title": "FreshnessStatus",
+      "type": "string"
+    },
+    "Language": {
+      "description": "Source languages indexed in V1 (S4).",
+      "enum": [
+        "python",
+        "typescript",
+        "tsx",
+        "javascript",
+        "jsx"
+      ],
+      "title": "Language",
+      "type": "string"
+    },
+    "ReferenceKind": {
+      "description": "Reference kinds emitted by extractors and consumed by resolvers (S6).",
+      "enum": [
+        "CALLS",
+        "IMPORTS",
+        "EXTENDS",
+        "IMPLEMENTS",
+        "REFERENCES",
+        "EXPORTS"
+      ],
+      "title": "ReferenceKind",
+      "type": "string"
+    },
+    "ResolutionConfidence": {
+      "description": "Confidence of a reference resolution (S7).\n\n`RESOLVED_EXACT` binds through a direct definition in the same module/scope or a\nsingle explicit import/export binding (including aliases and relative paths).\n`RESOLVED_STATIC` resolves deterministically through at least one indirection:\na barrel/re-export chain, a package re-export, or an inherited member lookup.",
+      "enum": [
+        "RESOLVED_EXACT",
+        "RESOLVED_STATIC",
+        "AMBIGUOUS",
+        "UNRESOLVED",
+        "UNSUPPORTED_DYNAMIC"
+      ],
+      "title": "ResolutionConfidence",
+      "type": "string"
+    },
+    "ResolutionStrategy": {
+      "description": "How a reference was resolved (S6 evidence strategy).",
+      "enum": [
+        "declaration",
+        "local_definition",
+        "import_resolution",
+        "member_lookup",
+        "name_only"
+      ],
+      "title": "ResolutionStrategy",
+      "type": "string"
+    },
+    "SymbolKind": {
+      "description": "Symbol kinds persisted in `code_symbols` (S5, D3).\n\n`project` and `file` are structural node kinds owned by the query layer;\nextractors emit `module` as the root symbol of every source file.",
+      "enum": [
+        "project",
+        "file",
+        "module",
+        "class",
+        "interface",
+        "function",
+        "method",
+        "property",
+        "variable",
+        "constant",
+        "type_alias",
+        "enum"
+      ],
+      "title": "SymbolKind",
+      "type": "string"
+    },
+    "UnresolvedReason": {
+      "description": "Deterministic reason codes for references that are not definitive edges (S7, D9).",
+      "enum": [
+        "module_not_found",
+        "no_definition",
+        "multiple_candidates",
+        "external_dependency",
+        "tsconfig_path",
+        "dynamic_dispatch",
+        "unsupported_syntax",
+        "target_removed"
+      ],
+      "title": "UnresolvedReason",
+      "type": "string"
+    }
+  },
+  "description": "Response contract for `GET .../code/symbol`.",
+  "properties": {
+    "freshness": {
+      "$ref": "#/$defs/CodeFreshnessModel"
+    },
+    "symbol": {
+      "$ref": "#/$defs/CodeSymbolModel"
+    },
+    "unresolved_refs": {
+      "items": {
+        "$ref": "#/$defs/CodeUnresolvedModel"
+      },
+      "title": "Unresolved Refs",
+      "type": "array"
+    }
+  },
+  "required": [
+    "symbol",
+    "unresolved_refs",
+    "freshness"
+  ],
+  "title": "CodeSymbolResponseModel",
+  "type": "object"
+}

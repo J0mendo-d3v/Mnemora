@@ -1,0 +1,1140 @@
+{
+  "$defs": {
+    "CodeCallPathModel": {
+      "description": "A bounded chain of CALLS edges starting from an explore seed.",
+      "properties": {
+        "edges": {
+          "items": {
+            "$ref": "#/$defs/CodeEdgeModel"
+          },
+          "title": "Edges",
+          "type": "array"
+        },
+        "nodes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Nodes",
+          "type": "array"
+        },
+        "symbol_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Symbol Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "nodes",
+        "symbol_ids",
+        "edges"
+      ],
+      "title": "CodeCallPathModel",
+      "type": "object"
+    },
+    "CodeEdgeModel": {
+      "description": "A definitive edge with evidence and provenance.",
+      "properties": {
+        "confidence": {
+          "$ref": "#/$defs/ResolutionConfidence"
+        },
+        "depth": {
+          "title": "Depth",
+          "type": "integer"
+        },
+        "edge_kind": {
+          "$ref": "#/$defs/EdgeKind"
+        },
+        "evidence_source": {
+          "title": "Evidence Source",
+          "type": "string"
+        },
+        "ref_end_column": {
+          "title": "Ref End Column",
+          "type": "integer"
+        },
+        "ref_end_line": {
+          "title": "Ref End Line",
+          "type": "integer"
+        },
+        "ref_start_column": {
+          "title": "Ref Start Column",
+          "type": "integer"
+        },
+        "ref_start_line": {
+          "title": "Ref Start Line",
+          "type": "integer"
+        },
+        "source_file_path": {
+          "title": "Source File Path",
+          "type": "string"
+        },
+        "source_id": {
+          "title": "Source Id",
+          "type": "string"
+        },
+        "source_kind": {
+          "$ref": "#/$defs/SymbolKind"
+        },
+        "source_qualified_name": {
+          "title": "Source Qualified Name",
+          "type": "string"
+        },
+        "strategy": {
+          "$ref": "#/$defs/ResolutionStrategy"
+        },
+        "target_file_path": {
+          "title": "Target File Path",
+          "type": "string"
+        },
+        "target_id": {
+          "title": "Target Id",
+          "type": "string"
+        },
+        "target_kind": {
+          "$ref": "#/$defs/SymbolKind"
+        },
+        "target_qualified_name": {
+          "title": "Target Qualified Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "edge_kind",
+        "source_id",
+        "source_qualified_name",
+        "source_file_path",
+        "source_kind",
+        "target_id",
+        "target_qualified_name",
+        "target_file_path",
+        "target_kind",
+        "confidence",
+        "strategy",
+        "evidence_source",
+        "ref_start_line",
+        "ref_start_column",
+        "ref_end_line",
+        "ref_end_column",
+        "depth"
+      ],
+      "title": "CodeEdgeModel",
+      "type": "object"
+    },
+    "CodeEvidenceModel": {
+      "description": "Provenance for one definitive relation.",
+      "properties": {
+        "confidence": {
+          "$ref": "#/$defs/ResolutionConfidence"
+        },
+        "evidence_source": {
+          "title": "Evidence Source",
+          "type": "string"
+        },
+        "file_path": {
+          "title": "File Path",
+          "type": "string"
+        },
+        "ref_end_line": {
+          "title": "Ref End Line",
+          "type": "integer"
+        },
+        "ref_start_line": {
+          "title": "Ref Start Line",
+          "type": "integer"
+        },
+        "relation_kind": {
+          "$ref": "#/$defs/EdgeKind"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "strategy": {
+          "$ref": "#/$defs/ResolutionStrategy"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "relation_kind",
+        "source",
+        "target",
+        "confidence",
+        "strategy",
+        "evidence_source",
+        "file_path",
+        "ref_start_line",
+        "ref_end_line"
+      ],
+      "title": "CodeEvidenceModel",
+      "type": "object"
+    },
+    "CodeExploreContextLimitsModel": {
+      "description": "Budgets applied and truncation counters for `code.explore`.",
+      "properties": {
+        "max_bytes": {
+          "title": "Max Bytes",
+          "type": "integer"
+        },
+        "max_chars": {
+          "title": "Max Chars",
+          "type": "integer"
+        },
+        "max_depth": {
+          "title": "Max Depth",
+          "type": "integer"
+        },
+        "max_edges": {
+          "title": "Max Edges",
+          "type": "integer"
+        },
+        "max_nodes": {
+          "title": "Max Nodes",
+          "type": "integer"
+        },
+        "max_snippet_lines": {
+          "title": "Max Snippet Lines",
+          "type": "integer"
+        },
+        "max_snippets": {
+          "title": "Max Snippets",
+          "type": "integer"
+        },
+        "redacted_snippets": {
+          "title": "Redacted Snippets",
+          "type": "integer"
+        },
+        "response_bytes": {
+          "title": "Response Bytes",
+          "type": "integer"
+        },
+        "returned_chars": {
+          "title": "Returned Chars",
+          "type": "integer"
+        },
+        "returned_edges": {
+          "title": "Returned Edges",
+          "type": "integer"
+        },
+        "returned_nodes": {
+          "title": "Returned Nodes",
+          "type": "integer"
+        },
+        "returned_snippets": {
+          "title": "Returned Snippets",
+          "type": "integer"
+        },
+        "stale_snippets": {
+          "title": "Stale Snippets",
+          "type": "integer"
+        },
+        "truncated": {
+          "title": "Truncated",
+          "type": "boolean"
+        },
+        "truncated_call_paths": {
+          "title": "Truncated Call Paths",
+          "type": "boolean"
+        },
+        "truncated_chars": {
+          "title": "Truncated Chars",
+          "type": "boolean"
+        },
+        "truncated_dependencies": {
+          "title": "Truncated Dependencies",
+          "type": "boolean"
+        },
+        "truncated_depth": {
+          "title": "Truncated Depth",
+          "type": "boolean"
+        },
+        "truncated_edges": {
+          "title": "Truncated Edges",
+          "type": "boolean"
+        },
+        "truncated_evidence": {
+          "title": "Truncated Evidence",
+          "type": "boolean"
+        },
+        "truncated_impact": {
+          "title": "Truncated Impact",
+          "type": "boolean"
+        },
+        "truncated_nodes": {
+          "title": "Truncated Nodes",
+          "type": "boolean"
+        },
+        "truncated_relations": {
+          "title": "Truncated Relations",
+          "type": "boolean"
+        },
+        "truncated_relevant_symbols": {
+          "title": "Truncated Relevant Symbols",
+          "type": "boolean"
+        },
+        "truncated_response_budget": {
+          "title": "Truncated Response Budget",
+          "type": "boolean"
+        },
+        "truncated_snippets": {
+          "title": "Truncated Snippets",
+          "type": "boolean"
+        },
+        "truncated_unresolved_refs": {
+          "title": "Truncated Unresolved Refs",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "max_depth",
+        "max_nodes",
+        "max_edges",
+        "max_snippets",
+        "max_snippet_lines",
+        "max_chars",
+        "max_bytes",
+        "returned_nodes",
+        "returned_edges",
+        "returned_snippets",
+        "returned_chars",
+        "response_bytes",
+        "redacted_snippets",
+        "stale_snippets",
+        "truncated",
+        "truncated_nodes",
+        "truncated_edges",
+        "truncated_depth",
+        "truncated_snippets",
+        "truncated_chars",
+        "truncated_call_paths",
+        "truncated_relevant_symbols",
+        "truncated_relations",
+        "truncated_dependencies",
+        "truncated_unresolved_refs",
+        "truncated_evidence",
+        "truncated_impact",
+        "truncated_response_budget"
+      ],
+      "title": "CodeExploreContextLimitsModel",
+      "type": "object"
+    },
+    "CodeFreshnessModel": {
+      "description": "Freshness block attached to every code query response (D8).",
+      "properties": {
+        "created": {
+          "title": "Created",
+          "type": "integer"
+        },
+        "deleted": {
+          "title": "Deleted",
+          "type": "integer"
+        },
+        "is_current": {
+          "title": "Is Current",
+          "type": "boolean"
+        },
+        "last_run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodeRunSummaryModel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "modified": {
+          "title": "Modified",
+          "type": "integer"
+        },
+        "parse_errors": {
+          "title": "Parse Errors",
+          "type": "integer"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "sample_paths": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sample Paths",
+          "type": "array"
+        },
+        "skipped": {
+          "title": "Skipped",
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/FreshnessStatus"
+        },
+        "unchanged": {
+          "title": "Unchanged",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "is_current",
+        "created",
+        "modified",
+        "deleted",
+        "unchanged",
+        "skipped",
+        "parse_errors",
+        "sample_paths",
+        "reasons",
+        "last_run"
+      ],
+      "title": "CodeFreshnessModel",
+      "type": "object"
+    },
+    "CodeGraphNodeModel": {
+      "description": "A reached symbol with its traversal depth.",
+      "properties": {
+        "depth": {
+          "title": "Depth",
+          "type": "integer"
+        },
+        "symbol": {
+          "$ref": "#/$defs/CodeSymbolModel"
+        }
+      },
+      "required": [
+        "depth",
+        "symbol"
+      ],
+      "title": "CodeGraphNodeModel",
+      "type": "object"
+    },
+    "CodeImpactSummaryModel": {
+      "description": "Impact section embedded in `code.explore`.",
+      "properties": {
+        "assumptions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Assumptions",
+          "type": "array"
+        },
+        "direct": {
+          "items": {
+            "$ref": "#/$defs/CodeGraphNodeModel"
+          },
+          "title": "Direct",
+          "type": "array"
+        },
+        "relations": {
+          "items": {
+            "$ref": "#/$defs/CodeEdgeModel"
+          },
+          "title": "Relations",
+          "type": "array"
+        },
+        "roots": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Roots",
+          "type": "array"
+        },
+        "transitive": {
+          "items": {
+            "$ref": "#/$defs/CodeGraphNodeModel"
+          },
+          "title": "Transitive",
+          "type": "array"
+        },
+        "truncated": {
+          "title": "Truncated",
+          "type": "boolean"
+        },
+        "truncated_depth": {
+          "title": "Truncated Depth",
+          "type": "boolean"
+        },
+        "truncated_edges": {
+          "title": "Truncated Edges",
+          "type": "boolean"
+        },
+        "truncated_nodes": {
+          "title": "Truncated Nodes",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "roots",
+        "direct",
+        "transitive",
+        "relations",
+        "assumptions",
+        "truncated",
+        "truncated_nodes",
+        "truncated_edges",
+        "truncated_depth"
+      ],
+      "title": "CodeImpactSummaryModel",
+      "type": "object"
+    },
+    "CodeRelevantSymbolModel": {
+      "description": "A ranked explore candidate with score and focus flag.",
+      "properties": {
+        "end_column": {
+          "title": "End Column",
+          "type": "integer"
+        },
+        "end_line": {
+          "title": "End Line",
+          "type": "integer"
+        },
+        "exported": {
+          "title": "Exported",
+          "type": "boolean"
+        },
+        "file_path": {
+          "title": "File Path",
+          "type": "string"
+        },
+        "focus": {
+          "title": "Focus",
+          "type": "boolean"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/SymbolKind"
+        },
+        "language": {
+          "$ref": "#/$defs/Language"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "qualified_name": {
+          "title": "Qualified Name",
+          "type": "string"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Score"
+        },
+        "signature": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Signature"
+        },
+        "start_column": {
+          "title": "Start Column",
+          "type": "integer"
+        },
+        "start_line": {
+          "title": "Start Line",
+          "type": "integer"
+        },
+        "tenant_id": {
+          "title": "Tenant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "tenant_id",
+        "project_id",
+        "kind",
+        "name",
+        "qualified_name",
+        "file_path",
+        "language",
+        "start_line",
+        "start_column",
+        "end_line",
+        "end_column",
+        "signature",
+        "exported",
+        "score",
+        "focus"
+      ],
+      "title": "CodeRelevantSymbolModel",
+      "type": "object"
+    },
+    "CodeRunCountsModel": {
+      "description": "All counters of one index or sync run.",
+      "properties": {
+        "created": {
+          "default": 0,
+          "title": "Created",
+          "type": "integer"
+        },
+        "deleted": {
+          "default": 0,
+          "title": "Deleted",
+          "type": "integer"
+        },
+        "discovered": {
+          "default": 0,
+          "title": "Discovered",
+          "type": "integer"
+        },
+        "duplicates_dropped": {
+          "default": 0,
+          "title": "Duplicates Dropped",
+          "type": "integer"
+        },
+        "edges": {
+          "default": 0,
+          "title": "Edges",
+          "type": "integer"
+        },
+        "errors": {
+          "default": 0,
+          "title": "Errors",
+          "type": "integer"
+        },
+        "modified": {
+          "default": 0,
+          "title": "Modified",
+          "type": "integer"
+        },
+        "moved": {
+          "default": 0,
+          "title": "Moved",
+          "type": "integer"
+        },
+        "skipped": {
+          "default": 0,
+          "title": "Skipped",
+          "type": "integer"
+        },
+        "symbols": {
+          "default": 0,
+          "title": "Symbols",
+          "type": "integer"
+        },
+        "unchanged": {
+          "default": 0,
+          "title": "Unchanged",
+          "type": "integer"
+        },
+        "unresolved": {
+          "default": 0,
+          "title": "Unresolved",
+          "type": "integer"
+        },
+        "unsupported_constructs": {
+          "default": 0,
+          "title": "Unsupported Constructs",
+          "type": "integer"
+        }
+      },
+      "title": "CodeRunCountsModel",
+      "type": "object"
+    },
+    "CodeRunSummaryModel": {
+      "description": "Persisted run summary exposed in freshness/status responses.",
+      "properties": {
+        "counts": {
+          "$ref": "#/$defs/CodeRunCountsModel"
+        },
+        "duration_ms": {
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error_summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Error Summary"
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Finished At"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "started_at": {
+          "title": "Started At",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "kind",
+        "status",
+        "started_at",
+        "finished_at",
+        "duration_ms",
+        "error_summary",
+        "counts"
+      ],
+      "title": "CodeRunSummaryModel",
+      "type": "object"
+    },
+    "CodeSnippetModel": {
+      "description": "One bounded, hash-verified source snippet.",
+      "properties": {
+        "end_line": {
+          "title": "End Line",
+          "type": "integer"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "qualified_name": {
+          "title": "Qualified Name",
+          "type": "string"
+        },
+        "redacted": {
+          "title": "Redacted",
+          "type": "boolean"
+        },
+        "stale": {
+          "title": "Stale",
+          "type": "boolean"
+        },
+        "start_line": {
+          "title": "Start Line",
+          "type": "integer"
+        },
+        "symbol_id": {
+          "title": "Symbol Id",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "truncated": {
+          "title": "Truncated",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "symbol_id",
+        "qualified_name",
+        "path",
+        "start_line",
+        "end_line",
+        "text",
+        "stale",
+        "redacted",
+        "truncated"
+      ],
+      "title": "CodeSnippetModel",
+      "type": "object"
+    },
+    "CodeSymbolModel": {
+      "description": "Public symbol fields.",
+      "properties": {
+        "end_column": {
+          "title": "End Column",
+          "type": "integer"
+        },
+        "end_line": {
+          "title": "End Line",
+          "type": "integer"
+        },
+        "exported": {
+          "title": "Exported",
+          "type": "boolean"
+        },
+        "file_path": {
+          "title": "File Path",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/SymbolKind"
+        },
+        "language": {
+          "$ref": "#/$defs/Language"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "qualified_name": {
+          "title": "Qualified Name",
+          "type": "string"
+        },
+        "signature": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Signature"
+        },
+        "start_column": {
+          "title": "Start Column",
+          "type": "integer"
+        },
+        "start_line": {
+          "title": "Start Line",
+          "type": "integer"
+        },
+        "tenant_id": {
+          "title": "Tenant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "tenant_id",
+        "project_id",
+        "kind",
+        "name",
+        "qualified_name",
+        "file_path",
+        "language",
+        "start_line",
+        "start_column",
+        "end_line",
+        "end_column",
+        "signature",
+        "exported"
+      ],
+      "title": "CodeSymbolModel",
+      "type": "object"
+    },
+    "CodeUnresolvedModel": {
+      "description": "A non-definitive reference listed separately from graph relations.",
+      "properties": {
+        "candidates": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Candidates",
+          "type": "array"
+        },
+        "confidence": {
+          "$ref": "#/$defs/ResolutionConfidence"
+        },
+        "evidence_source": {
+          "title": "Evidence Source",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ReferenceKind"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/UnresolvedReason"
+        },
+        "ref_end_column": {
+          "title": "Ref End Column",
+          "type": "integer"
+        },
+        "ref_end_line": {
+          "title": "Ref End Line",
+          "type": "integer"
+        },
+        "ref_start_column": {
+          "title": "Ref Start Column",
+          "type": "integer"
+        },
+        "ref_start_line": {
+          "title": "Ref Start Line",
+          "type": "integer"
+        },
+        "retry_state": {
+          "title": "Retry State",
+          "type": "string"
+        },
+        "source_file_path": {
+          "title": "Source File Path",
+          "type": "string"
+        },
+        "source_id": {
+          "title": "Source Id",
+          "type": "string"
+        },
+        "source_qualified_name": {
+          "title": "Source Qualified Name",
+          "type": "string"
+        },
+        "strategy": {
+          "$ref": "#/$defs/ResolutionStrategy"
+        }
+      },
+      "required": [
+        "source_id",
+        "source_qualified_name",
+        "source_file_path",
+        "kind",
+        "name",
+        "confidence",
+        "reason",
+        "candidates",
+        "evidence_source",
+        "strategy",
+        "ref_start_line",
+        "ref_start_column",
+        "ref_end_line",
+        "ref_end_column",
+        "retry_state"
+      ],
+      "title": "CodeUnresolvedModel",
+      "type": "object"
+    },
+    "EdgeKind": {
+      "description": "Edge kinds named by S6.",
+      "enum": [
+        "CONTAINS",
+        "IMPORTS",
+        "EXPORTS",
+        "CALLS",
+        "REFERENCES",
+        "EXTENDS",
+        "IMPLEMENTS",
+        "TYPE_OF",
+        "RETURNS",
+        "INSTANTIATES",
+        "OVERRIDES"
+      ],
+      "title": "EdgeKind",
+      "type": "string"
+    },
+    "FreshnessStatus": {
+      "description": "Freshness state reported at query start (D8).",
+      "enum": [
+        "SYNCED",
+        "PENDING",
+        "DEGRADED"
+      ],
+      "title": "FreshnessStatus",
+      "type": "string"
+    },
+    "Language": {
+      "description": "Source languages indexed in V1 (S4).",
+      "enum": [
+        "python",
+        "typescript",
+        "tsx",
+        "javascript",
+        "jsx"
+      ],
+      "title": "Language",
+      "type": "string"
+    },
+    "ReferenceKind": {
+      "description": "Reference kinds emitted by extractors and consumed by resolvers (S6).",
+      "enum": [
+        "CALLS",
+        "IMPORTS",
+        "EXTENDS",
+        "IMPLEMENTS",
+        "REFERENCES",
+        "EXPORTS"
+      ],
+      "title": "ReferenceKind",
+      "type": "string"
+    },
+    "ResolutionConfidence": {
+      "description": "Confidence of a reference resolution (S7).\n\n`RESOLVED_EXACT` binds through a direct definition in the same module/scope or a\nsingle explicit import/export binding (including aliases and relative paths).\n`RESOLVED_STATIC` resolves deterministically through at least one indirection:\na barrel/re-export chain, a package re-export, or an inherited member lookup.",
+      "enum": [
+        "RESOLVED_EXACT",
+        "RESOLVED_STATIC",
+        "AMBIGUOUS",
+        "UNRESOLVED",
+        "UNSUPPORTED_DYNAMIC"
+      ],
+      "title": "ResolutionConfidence",
+      "type": "string"
+    },
+    "ResolutionStrategy": {
+      "description": "How a reference was resolved (S6 evidence strategy).",
+      "enum": [
+        "declaration",
+        "local_definition",
+        "import_resolution",
+        "member_lookup",
+        "name_only"
+      ],
+      "title": "ResolutionStrategy",
+      "type": "string"
+    },
+    "SymbolKind": {
+      "description": "Symbol kinds persisted in `code_symbols` (S5, D3).\n\n`project` and `file` are structural node kinds owned by the query layer;\nextractors emit `module` as the root symbol of every source file.",
+      "enum": [
+        "project",
+        "file",
+        "module",
+        "class",
+        "interface",
+        "function",
+        "method",
+        "property",
+        "variable",
+        "constant",
+        "type_alias",
+        "enum"
+      ],
+      "title": "SymbolKind",
+      "type": "string"
+    },
+    "UnresolvedReason": {
+      "description": "Deterministic reason codes for references that are not definitive edges (S7, D9).",
+      "enum": [
+        "module_not_found",
+        "no_definition",
+        "multiple_candidates",
+        "external_dependency",
+        "tsconfig_path",
+        "dynamic_dispatch",
+        "unsupported_syntax",
+        "target_removed"
+      ],
+      "title": "UnresolvedReason",
+      "type": "string"
+    }
+  },
+  "description": "Structured `code.explore` response (S11).",
+  "properties": {
+    "call_paths": {
+      "items": {
+        "$ref": "#/$defs/CodeCallPathModel"
+      },
+      "title": "Call Paths",
+      "type": "array"
+    },
+    "context_limits": {
+      "$ref": "#/$defs/CodeExploreContextLimitsModel"
+    },
+    "dependencies": {
+      "items": {
+        "$ref": "#/$defs/CodeEdgeModel"
+      },
+      "title": "Dependencies",
+      "type": "array"
+    },
+    "evidence": {
+      "items": {
+        "$ref": "#/$defs/CodeEvidenceModel"
+      },
+      "title": "Evidence",
+      "type": "array"
+    },
+    "freshness": {
+      "$ref": "#/$defs/CodeFreshnessModel"
+    },
+    "impact": {
+      "$ref": "#/$defs/CodeImpactSummaryModel"
+    },
+    "query": {
+      "title": "Query",
+      "type": "string"
+    },
+    "relations": {
+      "items": {
+        "$ref": "#/$defs/CodeEdgeModel"
+      },
+      "title": "Relations",
+      "type": "array"
+    },
+    "relevant_symbols": {
+      "items": {
+        "$ref": "#/$defs/CodeRelevantSymbolModel"
+      },
+      "title": "Relevant Symbols",
+      "type": "array"
+    },
+    "snippets": {
+      "items": {
+        "$ref": "#/$defs/CodeSnippetModel"
+      },
+      "title": "Snippets",
+      "type": "array"
+    },
+    "summary": {
+      "title": "Summary",
+      "type": "string"
+    },
+    "unresolved_refs": {
+      "items": {
+        "$ref": "#/$defs/CodeUnresolvedModel"
+      },
+      "title": "Unresolved Refs",
+      "type": "array"
+    }
+  },
+  "required": [
+    "query",
+    "summary",
+    "relevant_symbols",
+    "relations",
+    "call_paths",
+    "dependencies",
+    "snippets",
+    "impact",
+    "unresolved_refs",
+    "evidence",
+    "freshness",
+    "context_limits"
+  ],
+  "title": "CodeExploreResponseModel",
+  "type": "object"
+}

@@ -1,0 +1,60 @@
+{
+  "$defs": {
+    "Language": {
+      "description": "Source languages indexed in V1 (S4).",
+      "enum": [
+        "python",
+        "typescript",
+        "tsx",
+        "javascript",
+        "jsx"
+      ],
+      "title": "Language",
+      "type": "string"
+    }
+  },
+  "description": "Request body for `PUT /v1/projects/{project_id}/code` (D5).",
+  "properties": {
+    "extra_ignores": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Extra Ignores"
+    },
+    "languages": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/Language"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Languages"
+    },
+    "root": {
+      "maxLength": 4096,
+      "minLength": 1,
+      "title": "Root",
+      "type": "string"
+    }
+  },
+  "required": [
+    "root"
+  ],
+  "title": "CodeProjectRegistrationRequest",
+  "type": "object"
+}
