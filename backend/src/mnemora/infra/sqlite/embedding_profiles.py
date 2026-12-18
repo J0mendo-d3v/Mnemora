@@ -65,3 +65,9 @@ class SqliteEmbeddingProfileRepository(Repository):
             (profile_id,),
         ).fetchone()
         return None if row is None else _profile_from_row(row)
+
+    def list_all(self) -> list[EmbeddingProfile]:
+        rows = self.connection.execute(
+            f"SELECT {_PROFILE_COLUMNS} FROM embedding_profiles ORDER BY profile_id"
+        ).fetchall()
+        return [_profile_from_row(row) for row in rows]

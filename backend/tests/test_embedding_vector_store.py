@@ -187,6 +187,22 @@ def test_search_ranks_exactly_like_numpy_brute_force_on_fixed_seed_vectors(
         assert math.isclose(hit.score, float(reference_scores[index]), abs_tol=1e-5)
 
 
+def test_search_only_returns_the_current_version_of_each_memory(
+    connection: sqlite3.Connection, store: SqliteEmbeddingVectorStore
+) -> None:
+    profile = make_profile()
+    query = _basis(profile, 0)
+    memory, old_version = _add_memory(connection, memory_id="memory-current")
+    new_version = _add_version(connection, memory, version_number=2)
+    store.upsert(memory_version_id=old_version, vector=_basis(profile, 0), profile=profile)
+    store.upsert(memory_version_id=new_version, vector=_basis(profile, 1), profile=profile)
+
+    hits = store.search(query_vector=query, profile=profile, project_id="proj-1", limit=10)
+
+    assert [(hit.memory_id, hit.memory_version_id) for hit in hits] == [(memory, new_version)]
+    assert store.get(memory_version_id=old_version, profile=profile) is not None
+
+
 def test_search_filters_by_state_and_tenant_and_project(
     connection: sqlite3.Connection, store: SqliteEmbeddingVectorStore
 ) -> None:

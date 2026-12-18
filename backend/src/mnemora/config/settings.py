@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     database_path: Path = _DEFAULT_DATABASE_PATH
     sqlite_busy_timeout_ms: int = 5000
+    embedding_indexing_enabled: bool = False
 
 
 @lru_cache(maxsize=1)

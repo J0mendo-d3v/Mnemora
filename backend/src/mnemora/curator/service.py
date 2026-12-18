@@ -15,7 +15,7 @@ from mnemora.memory.entities import (
 from mnemora.memory.enums import MemoryState
 from mnemora.memory.errors import MemoryNotFoundError
 from mnemora.memory.ingest import IngestRequest, IngestResult
-from mnemora.memory.ports import MemoryRepositories, MemoryUnitOfWork
+from mnemora.memory.ports import MemoryRepositories, MemoryUnitOfWork, MemoryVersionIndexer
 from mnemora.memory.transitions import EVENT_TYPES, ensure_transition
 
 CREATED_EVENT = "MEMORY_CREATED"
@@ -56,8 +56,14 @@ def _event(
 class CuratorService:
     """Applies memory decisions and records one lineage event per change."""
 
-    def __init__(self, unit_of_work: MemoryUnitOfWork) -> None:
+    def __init__(
+        self,
+        unit_of_work: MemoryUnitOfWork,
+        *,
+        embedding_index: MemoryVersionIndexer | None = None,
+    ) -> None:
         self._unit_of_work = unit_of_work
+        self._embedding_index = embedding_index
 
     def ingest(self, request: IngestRequest) -> IngestResult:
         ensure_memory_scope(request.memory_type, request.project_id)
@@ -201,6 +207,8 @@ class CuratorService:
             state=item.state,
             content=version.content,
         )
+        if self._embedding_index is not None:
+            self._embedding_index.index_version(version)
 
         source = MemorySource(
             tenant_id=request.tenant_id,
@@ -354,6 +362,7 @@ class CuratorService:
             repos.items.update(updated)
             if target is MemoryState.DELETED:
                 repos.search_index.remove(item.id)
+                repos.embeddings.remove_for_memory(item.id)
             else:
                 repos.search_index.update_state(item.id, target)
             repos.events.append(

@@ -20,7 +20,11 @@ class VectorSearchHit:
 
 
 class VectorStore(Protocol):
-    """Exact vector persistence and search boundary hidden behind the port."""
+    """Exact vector persistence and search boundary hidden behind the port.
+
+    Search considers only each memory's current version (`memory_items.current_version_id`);
+    superseded version vectors remain stored so an idempotent delete can remove them all.
+    """
 
     def upsert(
         self,

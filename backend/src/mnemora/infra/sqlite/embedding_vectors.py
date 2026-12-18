@@ -147,6 +147,7 @@ class SqliteEmbeddingVectorStore(Repository):
                   AND mi.project_id = ?
                   AND mi.state IN ({placeholders})
                   AND mi.state <> 'DELETED'
+                  AND mi.current_version_id = mv.id
                 ORDER BY scan.distance ASC, ev.memory_version_id ASC
                 LIMIT ?
                 """,
