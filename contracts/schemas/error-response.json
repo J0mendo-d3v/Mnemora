@@ -1,0 +1,14 @@
+{
+  "description": "Uniform error payload returned by the memory endpoints.",
+  "properties": {
+    "detail": {
+      "title": "Detail",
+      "type": "string"
+    }
+  },
+  "required": [
+    "detail"
+  ],
+  "title": "ErrorResponse",
+  "type": "object"
+}

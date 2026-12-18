@@ -1,0 +1,126 @@
+{
+  "$defs": {
+    "Confidence": {
+      "description": "Confidence level, a dimension separate from memory state.",
+      "enum": [
+        "LOW",
+        "MEDIUM",
+        "HIGH",
+        "VERIFIED"
+      ],
+      "title": "Confidence",
+      "type": "string"
+    },
+    "MemoryType": {
+      "description": "Supported memory scopes/types.",
+      "enum": [
+        "PROJECT_MEMORY",
+        "PERSONAL_GLOBAL_KNOWLEDGE",
+        "USER_MEMORY"
+      ],
+      "title": "MemoryType",
+      "type": "string"
+    }
+  },
+  "description": "Request contract for `POST /v1/memory/ingest`.",
+  "properties": {
+    "actor": {
+      "minLength": 1,
+      "title": "Actor",
+      "type": "string"
+    },
+    "artifact_ref": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Artifact Ref"
+    },
+    "confidence": {
+      "$ref": "#/$defs/Confidence",
+      "default": "MEDIUM"
+    },
+    "content": {
+      "minLength": 1,
+      "title": "Content",
+      "type": "string"
+    },
+    "event_type": {
+      "minLength": 1,
+      "title": "Event Type",
+      "type": "string"
+    },
+    "evidence_refs": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Evidence Refs",
+      "type": "array"
+    },
+    "evidence_type": {
+      "default": "artifact",
+      "minLength": 1,
+      "title": "Evidence Type",
+      "type": "string"
+    },
+    "harness": {
+      "minLength": 1,
+      "title": "Harness",
+      "type": "string"
+    },
+    "idempotency_key": {
+      "minLength": 1,
+      "title": "Idempotency Key",
+      "type": "string"
+    },
+    "memory_type": {
+      "$ref": "#/$defs/MemoryType"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "session_id": {
+      "minLength": 1,
+      "title": "Session Id",
+      "type": "string"
+    },
+    "source_type": {
+      "default": "session",
+      "minLength": 1,
+      "title": "Source Type",
+      "type": "string"
+    },
+    "tenant_id": {
+      "default": "default",
+      "minLength": 1,
+      "title": "Tenant Id",
+      "type": "string"
+    },
+    "timestamp": {
+      "format": "date-time",
+      "title": "Timestamp",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project_id",
+    "memory_type",
+    "content",
+    "actor",
+    "session_id",
+    "harness",
+    "timestamp",
+    "event_type",
+    "idempotency_key"
+  ],
+  "title": "MemoryIngestRequest",
+  "type": "object"
+}

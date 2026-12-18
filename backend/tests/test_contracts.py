@@ -31,6 +31,15 @@ def test_generated_openapi_includes_system_endpoints() -> None:
     assert "get" in paths["/diagnostics"]
 
 
+def test_generated_openapi_includes_memory_endpoints() -> None:
+    document: dict[str, Any] = build_openapi_document()
+
+    paths = document["paths"]
+    assert "post" in paths["/v1/memory/ingest"]
+    assert "get" in paths["/v1/memory/search"]
+    assert "get" in paths["/v1/memory/{memory_id}"]
+
+
 def test_openapi_export_does_not_use_default_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     def fail() -> None:
         raise AssertionError("export must pass temporary settings, not process settings")

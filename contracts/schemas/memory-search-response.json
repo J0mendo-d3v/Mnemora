@@ -1,0 +1,101 @@
+{
+  "$defs": {
+    "Confidence": {
+      "description": "Confidence level, a dimension separate from memory state.",
+      "enum": [
+        "LOW",
+        "MEDIUM",
+        "HIGH",
+        "VERIFIED"
+      ],
+      "title": "Confidence",
+      "type": "string"
+    },
+    "MemorySearchResult": {
+      "description": "One ranked hit with the memory's current version content and state.",
+      "properties": {
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "memory_id": {
+          "minLength": 1,
+          "title": "Memory Id",
+          "type": "string"
+        },
+        "memory_type": {
+          "$ref": "#/$defs/MemoryType"
+        },
+        "project_id": {
+          "minLength": 1,
+          "title": "Project Id",
+          "type": "string"
+        },
+        "score": {
+          "title": "Score",
+          "type": "number"
+        },
+        "state": {
+          "$ref": "#/$defs/MemoryState"
+        },
+        "tenant_id": {
+          "minLength": 1,
+          "title": "Tenant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "memory_id",
+        "tenant_id",
+        "project_id",
+        "memory_type",
+        "state",
+        "confidence",
+        "content",
+        "score"
+      ],
+      "title": "MemorySearchResult",
+      "type": "object"
+    },
+    "MemoryState": {
+      "description": "Memory lifecycle states; DELETED is terminal.",
+      "enum": [
+        "CANDIDATE",
+        "ACTIVE",
+        "UNCERTAIN",
+        "DEPRECATED",
+        "DELETED"
+      ],
+      "title": "MemoryState",
+      "type": "string"
+    },
+    "MemoryType": {
+      "description": "Supported memory scopes/types.",
+      "enum": [
+        "PROJECT_MEMORY",
+        "PERSONAL_GLOBAL_KNOWLEDGE",
+        "USER_MEMORY"
+      ],
+      "title": "MemoryType",
+      "type": "string"
+    }
+  },
+  "description": "Response contract for `GET /v1/memory/search`.",
+  "properties": {
+    "results": {
+      "items": {
+        "$ref": "#/$defs/MemorySearchResult"
+      },
+      "title": "Results",
+      "type": "array"
+    }
+  },
+  "required": [
+    "results"
+  ],
+  "title": "MemorySearchResponse",
+  "type": "object"
+}
