@@ -11,19 +11,19 @@ the latency/size baseline without inventing absolute latency targets (19.5).
 
 ## Machine and environment
 
-| Item | Value |
-| --- | --- |
-| CPU | Intel Core i5-4200M @ 2.50 GHz (Haswell, AVX2, no AVX-512/VNNI), 2 cores / 4 threads |
-| RAM | ~11.6 GiB total (12,445,396,992 bytes) |
-| GPU/NPU | none used (CPU-only) |
-| OS / kernel | Linux 7.3.8-300.fc45.x86_64 (glibc 2.44) |
-| Python | 3.12.16 (backend `.venv`) |
-| SQLite | 3.55.0 |
-| SQLite-Vector | 1.2.0 (`vector_full_scan`, `distance=COSINE`, `type=FLOAT32`) |
-| NumPy | 2.5.5 |
-| Benchmark profile | `FAKE_PROFILE` (`fake-hash-embedding`, 384 dimensions, L2-normalized, float32) |
-| Seed | `20260203` (fixed-seed random float32 384-d unit vectors) |
-| Queries | 60 exact top-10 queries per size (>= 50); 10 sample queries checked against NumPy |
+| Item              | Value                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------ |
+| CPU               | Intel Core i5-4200M @ 2.50 GHz (Haswell, AVX2, no AVX-512/VNNI), 2 cores / 4 threads |
+| RAM               | ~11.6 GiB total (12,445,396,992 bytes)                                               |
+| GPU/NPU           | none used (CPU-only)                                                                 |
+| OS / kernel       | Linux 7.3.8-300.fc45.x86_64 (glibc 2.44)                                             |
+| Python            | 3.12.16 (backend `.venv`)                                                            |
+| SQLite            | 3.55.0                                                                               |
+| SQLite-Vector     | 1.2.0 (`vector_full_scan`, `distance=COSINE`, `type=FLOAT32`)                        |
+| NumPy             | 2.5.5                                                                                |
+| Benchmark profile | `FAKE_PROFILE` (`fake-hash-embedding`, 384 dimensions, L2-normalized, float32)       |
+| Seed              | `20260203` (fixed-seed random float32 384-d unit vectors)                            |
+| Queries           | 60 exact top-10 queries per size (>= 50); 10 sample queries checked against NumPy    |
 
 ## Commands
 
@@ -44,10 +44,10 @@ seeding `memory_items`/`memory_versions` rows. `insert_seconds` is the vector up
 ## Results
 
 | Vectors | Seed s | Insert s | Insert vectors/s | Search p50 ms | Search p95 ms | Search mean ms | Peak RSS MiB | DB file MiB | Total s |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 10,000 | 0.250 | 2.009 | 4,978.05 | 25.654 | 29.300 | 26.462 | 89.5 | 27.02 | 4.379 |
-| 100,000 | 2.649 | 20.361 | 4,911.26 | 281.217 | 290.686 | 281.652 | 485.6 | 269.26 | 44.386 |
-| 500,000 | 13.493 | 104.217 | 4,797.67 | 1,413.148 | 1,434.367 | 1,415.420 | 2,246.4 | 1,348.72 | 224.362 |
+| ------: | -----: | -------: | ---------------: | ------------: | ------------: | -------------: | -----------: | ----------: | ------: |
+|  10,000 |  0.250 |    2.009 |         4,978.05 |        25.654 |        29.300 |         26.462 |         89.5 |       27.02 |   4.379 |
+| 100,000 |  2.649 |   20.361 |         4,911.26 |       281.217 |       290.686 |        281.652 |        485.6 |      269.26 |  44.386 |
+| 500,000 | 13.493 |  104.217 |         4,797.67 |     1,413.148 |     1,434.367 |      1,415.420 |      2,246.4 |    1,348.72 | 224.362 |
 
 Exact top-10 query latency is measured per query in-process over 60 queries after 3 warmups.
 The 500k run was attempted because the 100k run finished in 44.386 s (under 10 minutes) and
@@ -61,10 +61,10 @@ For 10 sample queries per size, the store's exact top-10 was compared with a Num
 cosine reference (`vectors @ query`, `lexsort` by descending score then version id):
 
 | Vectors | Sample queries | Top-10 order match | Max abs score difference |
-| ---: | ---: | --- | ---: |
-| 10,000 | 10 | exact | 6e-08 |
-| 100,000 | 10 | exact | 9e-08 |
-| 500,000 | 10 | exact | 6e-08 |
+| ------: | -------------: | ------------------ | -----------------------: |
+|  10,000 |             10 | exact              |                    6e-08 |
+| 100,000 |             10 | exact              |                    9e-08 |
+| 500,000 |             10 | exact              |                    6e-08 |
 
 ## Notes and baseline interpretation
 

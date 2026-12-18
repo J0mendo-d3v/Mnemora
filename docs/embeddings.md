@@ -74,11 +74,11 @@ documents and 42 judged queries across Spanish, technical English and code.
 
 T1 measured baselines (batch-of-32 encoding, `docs/benchmarks/embedding-phase2.md`):
 
-| Runtime | Recall@5 | Recall@10 | MRR | nDCG@10 |
-| --- | ---: | ---: | ---: | ---: |
-| ONNX FP32 | 0.9524 | 0.9762 | 1.0000 | 0.9797 |
-| ONNX INT8 | 0.9524 | 0.9762 | 1.0000 | 0.9788 |
-| OpenVINO INT8 | 0.9524 | 0.9762 | 1.0000 | 0.9797 |
+| Runtime       | Recall@5 | Recall@10 |    MRR | nDCG@10 |
+| ------------- | -------: | --------: | -----: | ------: |
+| ONNX FP32     |   0.9524 |    0.9762 | 1.0000 |  0.9797 |
+| ONNX INT8     |   0.9524 |    0.9762 | 1.0000 |  0.9788 |
+| OpenVINO INT8 |   0.9524 |    0.9762 | 1.0000 |  0.9797 |
 
 T4 end-to-end pipeline baseline with the batch-invariant ONNX INT8 provider
 (`SemanticSearchService` over `EmbeddingIndexService` + SQLite-Vector,

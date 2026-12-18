@@ -10,14 +10,14 @@ Spanish, technical English and code). Cache/SQLite-Vector/scale/delete work belo
 
 ## Machine and environment
 
-| Item | Value |
-| --- | --- |
-| CPU | Intel Core i5-4200M (Haswell, family 6 model 60), 2 cores / 4 threads |
-| SIMD | AVX2 + FMA; no AVX-512, no VNNI |
-| RAM | ~11.6 GiB total |
-| GPU/NPU | none usable (CPU-only benchmark) |
-| OS / kernel | Linux 7.3.8-300.fc45.x86_64 |
-| Python | 3.12.16 (uv 0.14.0) |
+| Item                                  | Value                                                                     |
+| ------------------------------------- | ------------------------------------------------------------------------- |
+| CPU                                   | Intel Core i5-4200M (Haswell, family 6 model 60), 2 cores / 4 threads     |
+| SIMD                                  | AVX2 + FMA; no AVX-512, no VNNI                                           |
+| RAM                                   | ~11.6 GiB total                                                           |
+| GPU/NPU                               | none usable (CPU-only benchmark)                                          |
+| OS / kernel                           | Linux 7.3.8-300.fc45.x86_64                                               |
+| Python                                | 3.12.16 (uv 0.14.0)                                                       |
 | Threads used in all benchmark configs | 2 (`intra_op=2` for ONNX Runtime, `INFERENCE_NUM_THREADS=2` for OpenVINO) |
 
 ## Model selection, download and manifest
@@ -38,15 +38,15 @@ Spanish, technical English and code). Cache/SQLite-Vector/scale/delete work belo
 
 14 files, **612,090,414 bytes total (583.7 MiB; 584 MiB on disk)**:
 
-| File | Bytes | Role |
-| --- | ---: | --- |
-| `onnx/model.onnx` | 390,004,608 | ONNX FP32 |
-| `onnx/model_quint8_avx2.onnx` | 98,247,878 | ONNX INT8 (quint8 AVX2) |
-| `openvino/openvino_model_qint8_quantized.bin` | 97,950,112 | OpenVINO INT8 weights |
-| `openvino/openvino_model_qint8_quantized.xml` | 537,315 | OpenVINO INT8 graph |
-| `tokenizer.json` | 25,301,672 | tokenizer |
-| `README.md`, `LICENSE` | 32,877 | model card, license |
-| `config.json`, `tokenizer_config.json`, `special_tokens_map.json`, `modules.json`, `1_Pooling/config.json`, `sentence_bert_config.json`, `config_sentence_transformers.json` | 15,916 | config/metadata |
+| File                                                                                                                                                                         |       Bytes | Role                    |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------: | ----------------------- |
+| `onnx/model.onnx`                                                                                                                                                            | 390,004,608 | ONNX FP32               |
+| `onnx/model_quint8_avx2.onnx`                                                                                                                                                |  98,247,878 | ONNX INT8 (quint8 AVX2) |
+| `openvino/openvino_model_qint8_quantized.bin`                                                                                                                                |  97,950,112 | OpenVINO INT8 weights   |
+| `openvino/openvino_model_qint8_quantized.xml`                                                                                                                                |     537,315 | OpenVINO INT8 graph     |
+| `tokenizer.json`                                                                                                                                                             |  25,301,672 | tokenizer               |
+| `README.md`, `LICENSE`                                                                                                                                                       |      32,877 | model card, license     |
+| `config.json`, `tokenizer_config.json`, `special_tokens_map.json`, `modules.json`, `1_Pooling/config.json`, `sentence_bert_config.json`, `config_sentence_transformers.json` |      15,916 | config/metadata         |
 
 The full repo is **1,197,208,703 bytes (1,141.7 MiB)**, so the selective download avoids
 558 MiB (48.9%) by excluding `model.safetensors` (195 MB), the FP32 OpenVINO pair (390 MB),
@@ -86,11 +86,11 @@ for 512-token texts; batch throughput uses batch 16 short texts (10 iterations) 
 L2 normalize. Peak RSS is `ru_maxrss` of the child process (includes Python/tokenizer
 baseline ~314 MiB before runtime load).
 
-| Runtime | Model load s ↓ | Peak RSS MiB ↓ | Short p50 ms ↓ | Short p95 ms ↓ | 512-tok p50 ms ↓ | 512-tok p95 ms ↓ | Short batch texts/s ↑ | 512-tok batch texts/s ↑ |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| ONNX FP32 (`onnx/model.onnx`) | 0.807 | 946.0 | 12.58 | 14.84 | 382.55 | 402.27 | 127.06 | 2.27 |
-| ONNX INT8 (`onnx/model_quint8_avx2.onnx`) | **0.303** | **640.1** | **9.85** | **12.01** | 400.59 | 410.19 | 121.31 | **2.35** |
-| OpenVINO INT8 (`openvino_model_qint8_quantized.xml`) | 0.594 | 837.4 | 14.24 | 17.37 | 412.17 | 431.86 | 96.35 | 2.33 |
+| Runtime                                              | Model load s ↓ | Peak RSS MiB ↓ | Short p50 ms ↓ | Short p95 ms ↓ | 512-tok p50 ms ↓ | 512-tok p95 ms ↓ | Short batch texts/s ↑ | 512-tok batch texts/s ↑ |
+| ---------------------------------------------------- | -------------: | -------------: | -------------: | -------------: | ---------------: | ---------------: | --------------------: | ----------------------: |
+| ONNX FP32 (`onnx/model.onnx`)                        |          0.807 |          946.0 |          12.58 |          14.84 |           382.55 |           402.27 |                127.06 |                    2.27 |
+| ONNX INT8 (`onnx/model_quint8_avx2.onnx`)            |      **0.303** |      **640.1** |       **9.85** |      **12.01** |           400.59 |           410.19 |                121.31 |                **2.35** |
+| OpenVINO INT8 (`openvino_model_qint8_quantized.xml`) |          0.594 |          837.4 |          14.24 |          17.37 |           412.17 |           431.86 |                 96.35 |                    2.33 |
 
 Tokenizer load time was ~1.19 s in each child. All three configs returned exactly **384
 dimensions** with max L2-norm error ≤ `1.2e-07`.
@@ -108,18 +108,18 @@ judged queries (14 each for `es`, `en`, `code`, graded relevance labels 1/2), co
 under `backend/benchmarks/data/`. Rankings are cosine similarity over L2-normalized
 vectors; Recall@5/@10 and nDCG@10 use the graded relevance labels.
 
-| Runtime | Recall@5 | Recall@10 | MRR | nDCG@10 | Δ nDCG@10 vs FP32 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| ONNX FP32 | 0.9524 | 0.9762 | 1.0000 | 0.9797 | — |
-| ONNX INT8 | 0.9524 | 0.9762 | 1.0000 | 0.9788 | -0.0009 |
-| OpenVINO INT8 | 0.9524 | 0.9762 | 1.0000 | 0.9797 | 0.0000 |
+| Runtime       | Recall@5 | Recall@10 |    MRR | nDCG@10 | Δ nDCG@10 vs FP32 |
+| ------------- | -------: | --------: | -----: | ------: | ----------------: |
+| ONNX FP32     |   0.9524 |    0.9762 | 1.0000 |  0.9797 |                 — |
+| ONNX INT8     |   0.9524 |    0.9762 | 1.0000 |  0.9788 |           -0.0009 |
+| OpenVINO INT8 |   0.9524 |    0.9762 | 1.0000 |  0.9797 |            0.0000 |
 
 Per-language breakdown:
 
-| Runtime | Lang | Recall@5 | Recall@10 | MRR | nDCG@10 |
-| --- | --- | ---: | ---: | ---: | ---: |
-| ONNX FP32 | es / en / code | 0.9643 / 0.8929 / 1.0 | 0.9643 / 0.9643 / 1.0 | 1.0 / 1.0 / 1.0 | 0.9793 / 0.9689 / 0.9909 |
-| ONNX INT8 | es / en / code | 0.9643 / 0.8929 / 1.0 | 1.0 / 0.9286 / 1.0 | 1.0 / 1.0 / 1.0 | 0.9797 / 0.9672 / 0.9895 |
+| Runtime       | Lang           |              Recall@5 |             Recall@10 |             MRR |                  nDCG@10 |
+| ------------- | -------------- | --------------------: | --------------------: | --------------: | -----------------------: |
+| ONNX FP32     | es / en / code | 0.9643 / 0.8929 / 1.0 | 0.9643 / 0.9643 / 1.0 | 1.0 / 1.0 / 1.0 | 0.9793 / 0.9689 / 0.9909 |
+| ONNX INT8     | es / en / code | 0.9643 / 0.8929 / 1.0 |    1.0 / 0.9286 / 1.0 | 1.0 / 1.0 / 1.0 | 0.9797 / 0.9672 / 0.9895 |
 | OpenVINO INT8 | es / en / code | 0.9643 / 0.8929 / 1.0 | 0.9643 / 0.9643 / 1.0 | 1.0 / 1.0 / 1.0 | 0.9793 / 0.9689 / 0.9909 |
 
 D8 working tolerance is at most 0.02 absolute nDCG@10 loss for INT8 versus FP32; ONNX INT8
@@ -130,11 +130,11 @@ is within tolerance (-0.0009) and OpenVINO has no measurable loss.
 Cosine agreement over the same 102 texts (60 documents + 42 queries), plus mean overlap
 of each query's top-10 document set:
 
-| Pair | Mean cosine | Min cosine | p05 cosine | Top-10 overlap |
-| --- | ---: | ---: | ---: | ---: |
-| ONNX FP32 ↔ ONNX INT8 | 0.95860 | 0.93110 | 0.93930 | 0.8000 |
-| ONNX FP32 ↔ OpenVINO INT8 | 0.99985 | 0.99972 | 0.99980 | 0.9905 |
-| ONNX INT8 ↔ OpenVINO INT8 | 0.95875 | 0.93160 | 0.93910 | 0.8024 |
+| Pair                      | Mean cosine | Min cosine | p05 cosine | Top-10 overlap |
+| ------------------------- | ----------: | ---------: | ---------: | -------------: |
+| ONNX FP32 ↔ ONNX INT8     |     0.95860 |    0.93110 |    0.93930 |         0.8000 |
+| ONNX FP32 ↔ OpenVINO INT8 |     0.99985 |    0.99972 |    0.99980 |         0.9905 |
+| ONNX INT8 ↔ OpenVINO INT8 |     0.95875 |    0.93160 |    0.93910 |         0.8024 |
 
 OpenVINO's INT8 model stays very close to the FP32 reference vectors; the ONNX
 `quint8_avx2` model differs more in raw vector space (mean cosine 0.959) while keeping
@@ -145,10 +145,10 @@ retrieval metrics within 0.001 nDCG.
 Measured on 20 mixed-length short texts (2 to ~30 tokens), comparing each text alone
 against the same text inside one 20-item batch, both model files on this machine:
 
-| Model file | Max cosine distance | Mean cosine distance | Identical float32 bytes |
-| --- | ---: | ---: | --- |
-| `onnx/model_quint8_avx2.onnx` (INT8) | 3.280e-02 | 2.189e-02 | no |
-| `onnx/model.onnx` (FP32) | 1.788e-07 | -2.384e-08 | yes |
+| Model file                           | Max cosine distance | Mean cosine distance | Identical float32 bytes |
+| ------------------------------------ | ------------------: | -------------------: | ----------------------- |
+| `onnx/model_quint8_avx2.onnx` (INT8) |           3.280e-02 |            2.189e-02 | no                      |
+| `onnx/model.onnx` (FP32)             |           1.788e-07 |           -2.384e-08 | yes                     |
 
 The INT8 quantized model's padded batched output depends on the longest text in the
 batch (3.3e-2 cosine distance, far above the 1e-5 invariant threshold). FP32 stays
@@ -159,9 +159,9 @@ vectors depend only on the text and profile. Throughput measured over the same 2
 texts with 5 passes after warmup (threads=2):
 
 | Model file | Batched texts/s | Per-text texts/s | Wall-time ratio (per-text / batched) |
-| --- | ---: | ---: | ---: |
-| INT8 | 68.9 | 100.5 | 0.69x |
-| FP32 | 68.8 | 72.6 | 0.95x |
+| ---------- | --------------: | ---------------: | -----------------------------------: |
+| INT8       |            68.9 |            100.5 |                                0.69x |
+| FP32       |            68.8 |             72.6 |                                0.95x |
 
 Mixed-length batches pay padding cost up to the longest sequence, so per-text encoding
 is not slower here; equal-length batches would lose the vectorised batch gain. The
@@ -216,12 +216,12 @@ The T4 pipeline indexes the committed D8 corpus through `EmbeddingIndexService` 
 and scores the ranked memory versions with the shared metrics in
 `mnemora.retrieval.quality`. All 60 indexed vectors are 384 dimensions.
 
-| Scope | Recall@5 | Recall@10 | MRR | nDCG@10 |
-| --- | ---: | ---: | ---: | ---: |
-| Overall | 0.9524 | 0.9881 | 1.0000 | 0.9800 |
-| es | 1.0000 | 1.0000 | 1.0000 | 0.9821 |
-| en | 0.8571 | 0.9643 | 1.0000 | 0.9670 |
-| code | 1.0000 | 1.0000 | 1.0000 | 0.9909 |
+| Scope   | Recall@5 | Recall@10 |    MRR | nDCG@10 |
+| ------- | -------: | --------: | -----: | ------: |
+| Overall |   0.9524 |    0.9881 | 1.0000 |  0.9800 |
+| es      |   1.0000 |    1.0000 | 1.0000 |  0.9821 |
+| en      |   0.8571 |    0.9643 | 1.0000 |  0.9670 |
+| code    |   1.0000 |    1.0000 | 1.0000 |  0.9909 |
 
 The T1 table above was measured with batch-of-32 encoding. T2 changed
 `OnnxEmbeddingProvider` to encode one text at a time because the quantized model's

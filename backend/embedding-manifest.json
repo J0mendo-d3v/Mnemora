@@ -99,36 +99,28 @@
       "size_bytes": 390004608,
       "sha256": "68e592b160673d30250824c1116bc6ab33f70efb22b97c9e1d7ce1e69c1c9d70",
       "role": "onnx-fp32",
-      "runtimes": [
-        "onnx_fp32"
-      ]
+      "runtimes": ["onnx_fp32"]
     },
     {
       "path": "onnx/model_quint8_avx2.onnx",
       "size_bytes": 98247878,
       "sha256": "a6022dd8220ea6f6595562a1328ee216f4a94faa55362f2f4747c80f1e78772e",
       "role": "onnx-int8",
-      "runtimes": [
-        "onnx_int8"
-      ]
+      "runtimes": ["onnx_int8"]
     },
     {
       "path": "openvino/openvino_model_qint8_quantized.bin",
       "size_bytes": 97950112,
       "sha256": "6a2d84b6c1b09d24af2a10c4cc5dd374d305f5e98bed3ca3db016797753f6d37",
       "role": "openvino-int8-weights",
-      "runtimes": [
-        "openvino_int8"
-      ]
+      "runtimes": ["openvino_int8"]
     },
     {
       "path": "openvino/openvino_model_qint8_quantized.xml",
       "size_bytes": 537315,
       "sha256": "9762e8dd805054518a1fea9cd17158b443533999e4c5e0b005e530b0ce6b8786",
       "role": "openvino-int8-xml",
-      "runtimes": [
-        "openvino_int8"
-      ]
+      "runtimes": ["openvino_int8"]
     },
     {
       "path": "sentence_bert_config.json",
