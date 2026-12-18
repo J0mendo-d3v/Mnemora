@@ -20,6 +20,9 @@
             "title": "Busy Timeout Ms",
             "type": "integer"
           },
+          "embeddings": {
+            "$ref": "#/components/schemas/EmbeddingDiagnostics"
+          },
           "foreign_keys": {
             "title": "Foreign Keys",
             "type": "boolean"
@@ -67,9 +70,80 @@
           "integrity_check",
           "migrations",
           "fts5_available",
-          "vector_extension_available"
+          "vector_extension_available",
+          "embeddings"
         ],
         "title": "DiagnosticsResponse",
+        "type": "object"
+      },
+      "EmbeddingDiagnostics": {
+        "description": "Non-sensitive embedding index, cache and model manifest status.",
+        "properties": {
+          "active_precision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Precision"
+          },
+          "active_runtime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Runtime"
+          },
+          "cache_entries": {
+            "minimum": 0.0,
+            "title": "Cache Entries",
+            "type": "integer"
+          },
+          "manifest_verified": {
+            "title": "Manifest Verified",
+            "type": "boolean"
+          },
+          "model_directory": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Directory"
+          },
+          "profile_count": {
+            "minimum": 0.0,
+            "title": "Profile Count",
+            "type": "integer"
+          },
+          "tables_present": {
+            "title": "Tables Present",
+            "type": "boolean"
+          },
+          "vector_count": {
+            "minimum": 0.0,
+            "title": "Vector Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tables_present",
+          "profile_count",
+          "vector_count",
+          "cache_entries",
+          "manifest_verified"
+        ],
+        "title": "EmbeddingDiagnostics",
         "type": "object"
       },
       "ErrorResponse": {

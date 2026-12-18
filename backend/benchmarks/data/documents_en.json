@@ -1,0 +1,102 @@
+[
+  {
+    "id": "en-01",
+    "lang": "en",
+    "text": "HTTP caching uses response headers such as ETag and Cache-Control to let clients reuse stored representations. A conditional request sends If-None-Match with the stored ETag and the server replies 304 Not Modified when the resource is unchanged."
+  },
+  {
+    "id": "en-02",
+    "lang": "en",
+    "text": "A database index is a B-tree structure that speeds up lookups and range queries by reducing full table scans. Indexes trade extra write cost and storage for faster reads on the indexed columns."
+  },
+  {
+    "id": "en-03",
+    "lang": "en",
+    "text": "Containers package an application and its libraries and share the host operating system kernel. Virtual machines include a full guest operating system and need a hypervisor, so containers start faster and use less memory."
+  },
+  {
+    "id": "en-04",
+    "lang": "en",
+    "text": "A Kubernetes readiness probe checks whether a pod can receive traffic before adding it to a service endpoint. Liveness probes restart unhealthy containers, while readiness probes only remove the pod from load balancing until it recovers."
+  },
+  {
+    "id": "en-05",
+    "lang": "en",
+    "text": "The TLS handshake negotiates a cipher suite, validates the server certificate chain and derives session keys. During the handshake the client verifies that the certificate is signed by a trusted authority and matches the hostname."
+  },
+  {
+    "id": "en-06",
+    "lang": "en",
+    "text": "DNS resolution maps a hostname to IP addresses using recursive resolvers and authoritative name servers. Record TTL values control how long a resolver may cache an answer before querying again."
+  },
+  {
+    "id": "en-07",
+    "lang": "en",
+    "text": "A JSON Web Token contains header, payload and signature sections encoded as base64url strings. The server validates the signature before trusting claims such as the subject and expiration time."
+  },
+  {
+    "id": "en-08",
+    "lang": "en",
+    "text": "Database transactions provide ACID guarantees: atomicity, consistency, isolation and durability. A commit persists all statements together, while a rollback undoes every change made in the transaction."
+  },
+  {
+    "id": "en-09",
+    "lang": "en",
+    "text": "An idempotent message consumer processes each message safely even when the queue delivers it more than once. Consumers store a deduplication key or use conditional writes so retries do not create duplicate side effects."
+  },
+  {
+    "id": "en-10",
+    "lang": "en",
+    "text": "Cursor pagination returns a page of REST resources plus an opaque next cursor pointing at the last item. Unlike offset pagination, it stays stable when new rows are inserted and avoids expensive large-offset scans."
+  },
+  {
+    "id": "en-11",
+    "lang": "en",
+    "text": "Python asyncio runs an event loop that schedules coroutines cooperatively on a single thread. Awaiting I/O yields control to other tasks, while asyncio.gather runs several coroutines concurrently."
+  },
+  {
+    "id": "en-12",
+    "lang": "en",
+    "text": "Git rebase rewrites commits onto a new base to produce a linear history, whereas merge preserves the branch topology with a merge commit. Rebase is useful for cleaning local feature branches before review."
+  },
+  {
+    "id": "en-13",
+    "lang": "en",
+    "text": "OAuth2 authorization code flow with PKCE lets a public client obtain tokens without a client secret. The client sends a code challenge, and the authorization server requires the matching verifier when exchanging the code."
+  },
+  {
+    "id": "en-14",
+    "lang": "en",
+    "text": "A load balancer health check periodically probes backend instances and stops sending traffic to unhealthy ones. Active checks send HTTP or TCP requests, while passive checks observe real request failures."
+  },
+  {
+    "id": "en-15",
+    "lang": "en",
+    "text": "Token bucket rate limiting allows bursts up to a configured capacity while refilling tokens at a steady rate. Requests are rejected with HTTP 429 when the bucket is empty."
+  },
+  {
+    "id": "en-16",
+    "lang": "en",
+    "text": "Observability relies on structured logs, metrics and distributed traces with consistent correlation identifiers. Metrics show aggregate trends, traces follow a request across services and logs explain individual events."
+  },
+  {
+    "id": "en-17",
+    "lang": "en",
+    "text": "SQLite WAL mode writes changes to a separate write-ahead log so readers can continue while a writer appends frames. Checkpointing merges the WAL back into the main database file."
+  },
+  {
+    "id": "en-18",
+    "lang": "en",
+    "text": "Vector embeddings map texts into dense float vectors so semantic search can rank documents by cosine similarity. L2 normalization makes the dot product equal to cosine similarity and keeps distances comparable."
+  },
+  {
+    "id": "en-19",
+    "lang": "en",
+    "text": "Linux cgroups limit and account for CPU, memory and I/O usage of process groups. A memory limit causes the kernel OOM killer to terminate processes in a cgroup that exceed the configured ceiling."
+  },
+  {
+    "id": "en-20",
+    "lang": "en",
+    "text": "gRPC uses Protocol Buffers to define services and messages and supports unary and streaming RPCs over HTTP/2. Server streaming sends multiple protobuf messages on one call while client streaming uploads a sequence of messages."
+  }
+]

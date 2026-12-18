@@ -87,6 +87,18 @@ class MemoryIndexRepository(Protocol):
     def remove(self, memory_id: str) -> None: ...
 
 
+class MemoryEmbeddingCleanupRepository(Protocol):
+    """Vector and cache cleanup kept inside the Curator delete transaction (S9, D6)."""
+
+    def remove_for_memory(self, memory_id: str) -> None: ...
+
+
+class MemoryVersionIndexer(Protocol):
+    """Optional hook that indexes one immutable memory version (D6, D9)."""
+
+    def index_version(self, version: MemoryVersion) -> object: ...
+
+
 class IdempotencyRepository(Protocol):
     """Persistence port for stored ingest results keyed by idempotency key (D4)."""
 
@@ -108,6 +120,7 @@ class MemoryRepositories:
     events: MemoryEventRepository
     idempotency: IdempotencyRepository
     search_index: MemoryIndexRepository
+    embeddings: MemoryEmbeddingCleanupRepository
 
 
 class MemoryUnitOfWork(Protocol):

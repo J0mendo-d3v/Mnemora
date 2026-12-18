@@ -8,6 +8,7 @@ from typing import ClassVar
 
 from mnemora.infra.sqlite.connection import transaction
 from mnemora.infra.sqlite.error_translation import translate_storage_errors
+from mnemora.infra.sqlite.memory_embeddings import SqliteMemoryEmbeddingCleanup
 from mnemora.infra.sqlite.memory_index import SqliteMemoryIndexRepository
 from mnemora.infra.sqlite.memory_repository import (
     SqliteMemoryEventRepository,
@@ -106,6 +107,7 @@ class SqliteMemoryUnitOfWork:
                 events=SqliteMemoryEventRepository(self._connection),
                 idempotency=SqliteIdempotencyRepository(self._connection),
                 search_index=SqliteMemoryIndexRepository(self._connection),
+                embeddings=SqliteMemoryEmbeddingCleanup(self._connection),
             )
 
     def transaction(self) -> AbstractContextManager[MemoryRepositories]:

@@ -1,0 +1,102 @@
+[
+  {
+    "id": "es-01",
+    "lang": "es",
+    "text": "Un panel solar fotovoltaico convierte la luz del sol directamente en electricidad mediante celdas de silicio. Los paneles se conectan a un inversor que transforma la corriente continua en corriente alterna para el hogar o la red eléctrica."
+  },
+  {
+    "id": "es-02",
+    "lang": "es",
+    "text": "Las baterías de litio almacenan energía eléctrica para usarla cuando no hay sol o viento. Su alta densidad energética permite equilibrar la oferta y la demanda en instalaciones renovables y vehículos eléctricos."
+  },
+  {
+    "id": "es-03",
+    "lang": "es",
+    "text": "El reciclaje de residuos electrónicos recupera cobre, oro, aluminio y tierras raras de computadoras y teléfonos viejos. Un tratamiento adecuado evita que metales pesados contaminen el suelo y el agua."
+  },
+  {
+    "id": "es-04",
+    "lang": "es",
+    "text": "El cambio climático aumenta la frecuencia e intensidad de las sequías en muchas regiones. La menor precipitación reduce la humedad del suelo, afecta los cultivos y disminuye la disponibilidad de agua potable."
+  },
+  {
+    "id": "es-05",
+    "lang": "es",
+    "text": "El riego por goteo lleva agua directamente a las raíces de las plantas mediante tubos y goteros. Este método ahorra hasta un cuarenta por ciento de agua frente al riego por inundación y reduce las malas hierbas."
+  },
+  {
+    "id": "es-06",
+    "lang": "es",
+    "text": "Los autobuses eléctricos urbanos reducen el ruido y las emisiones contaminantes en las ciudades. Su autonomía depende de la capacidad de las baterías y de la infraestructura de recarga en las terminales."
+  },
+  {
+    "id": "es-07",
+    "lang": "es",
+    "text": "Las vacunas entrenan al sistema inmunitario para reconocer un patógeno sin provocar la enfermedad. Gracias a la vacunación se han controlado enfermedades graves como el sarampión, la polio y la tuberculosis."
+  },
+  {
+    "id": "es-08",
+    "lang": "es",
+    "text": "La ética de la inteligencia artificial exige transparencia, rendición de cuentas y equidad en los sistemas automáticos. Los equipos deben evaluar sesgos, proteger la privacidad y permitir la revisión humana de decisiones críticas."
+  },
+  {
+    "id": "es-09",
+    "lang": "es",
+    "text": "Para proteger los datos personales en línea conviene usar contraseñas únicas, revisar los permisos de las aplicaciones y evitar compartir información sensible en redes públicas. La minimización de datos reduce el impacto de una filtración."
+  },
+  {
+    "id": "es-10",
+    "lang": "es",
+    "text": "La autenticación en dos pasos añade un segundo factor al inicio de sesión, como un código temporal o una llave física. Aunque alguien descubra la contraseña, no podrá entrar sin ese segundo factor."
+  },
+  {
+    "id": "es-11",
+    "lang": "es",
+    "text": "La paella valenciana se prepara con arroz bomba, pollo, conejo, judía verde y garrofó en una paellera amplia. El caldo se añade caliente y el arroz no se remueve durante la cocción para lograr el socarrat."
+  },
+  {
+    "id": "es-12",
+    "lang": "es",
+    "text": "El ejercicio cardiovascular regular fortalece el corazón y mejora la circulación sanguínea. Caminar rápido, nadar o correr durante treinta minutos al día reduce el riesgo de hipertensión y enfermedades cardíacas."
+  },
+  {
+    "id": "es-13",
+    "lang": "es",
+    "text": "La arquitectura sostenible diseña edificios con eficiencia energética, ventilación natural y materiales de baja huella de carbono. Los techos verdes y la orientación solar reducen el consumo de calefacción y aire acondicionado."
+  },
+  {
+    "id": "es-14",
+    "lang": "es",
+    "text": "El imperio inca se extendió por los Andes con una red de caminos llamada Qhapaq Ñan y un sistema administrativo basado en quipus y tambos. Su capital fue Cusco y su organización combinaba autoridades locales con el estado central."
+  },
+  {
+    "id": "es-15",
+    "lang": "es",
+    "text": "La astronomía estudia los agujeros negros, regiones donde la gravedad es tan intensa que ni la luz puede escapar. Los telescopios observan la materia que gira alrededor del horizonte de sucesos y emite radiación."
+  },
+  {
+    "id": "es-16",
+    "lang": "es",
+    "text": "La contaminación de los océanos por plásticos afecta a peces, aves y mamíferos marinos. Los microplásticos entran en la cadena alimentaria y tardan siglos en degradarse en el ambiente marino."
+  },
+  {
+    "id": "es-17",
+    "lang": "es",
+    "text": "El aprendizaje activo anima al estudiante a resolver problemas y explicar conceptos en lugar de solo memorizar. La retroalimentación frecuente mejora la comprensión y la retención a largo plazo."
+  },
+  {
+    "id": "es-18",
+    "lang": "es",
+    "text": "La inflación es el aumento general y sostenido de los precios de bienes y servicios en una economía. Los bancos centrales ajustan las tasas de interés para intentar mantener la inflación en un rango objetivo."
+  },
+  {
+    "id": "es-19",
+    "lang": "es",
+    "text": "Una red neuronal transformer utiliza mecanismos de atención para procesar texto en paralelo. Los vectores de embedding representan el significado de las frases y permiten medir similitud semántica mediante el coseno entre vectores."
+  },
+  {
+    "id": "es-20",
+    "lang": "es",
+    "text": "El mantenimiento de bases de datos incluye copias de seguridad periódicas, verificación de integridad y pruebas de restauración. Una estrategia de respaldo 3-2-1 recomienda tres copias, dos medios distintos y una fuera del sitio."
+  }
+]

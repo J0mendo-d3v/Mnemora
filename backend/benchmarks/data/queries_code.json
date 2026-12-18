@@ -1,0 +1,86 @@
+[
+  {
+    "id": "q-code-01",
+    "lang": "code",
+    "text": "Python code to query a SQLite database with parameters",
+    "relevance": { "code-01": 2 }
+  },
+  {
+    "id": "q-code-02",
+    "lang": "code",
+    "text": "async HTTP request using httpx AsyncClient",
+    "relevance": { "code-02": 2 }
+  },
+  {
+    "id": "q-code-03",
+    "lang": "code",
+    "text": "Python frozen dataclass definition",
+    "relevance": { "code-03": 2 }
+  },
+  {
+    "id": "q-code-04",
+    "lang": "code",
+    "text": "run multiple async coroutines concurrently with asyncio gather",
+    "relevance": { "code-04": 2 }
+  },
+  {
+    "id": "q-code-05",
+    "lang": "code",
+    "text": "pytest fixture returning a test client",
+    "relevance": { "code-05": 2 }
+  },
+  {
+    "id": "q-code-06",
+    "lang": "code",
+    "text": "FastAPI GET endpoint with path parameter returning JSON",
+    "relevance": { "code-06": 2 }
+  },
+  {
+    "id": "q-code-07",
+    "lang": "code",
+    "text": "JavaScript fetch async await with error check",
+    "relevance": { "code-07": 2 }
+  },
+  {
+    "id": "q-code-08",
+    "lang": "code",
+    "text": "JavaScript filter and map array of objects",
+    "relevance": { "code-08": 2 }
+  },
+  {
+    "id": "q-code-09",
+    "lang": "code",
+    "text": "SQL create index on table column",
+    "relevance": { "code-10": 2, "code-11": 1 }
+  },
+  {
+    "id": "q-code-10",
+    "lang": "code",
+    "text": "SQL JOIN tables and GROUP BY count rows",
+    "relevance": { "code-11": 2, "code-10": 1 }
+  },
+  {
+    "id": "q-code-11",
+    "lang": "code",
+    "text": "SQL transaction with commit and rollback",
+    "relevance": { "code-12": 2 }
+  },
+  {
+    "id": "q-code-12",
+    "lang": "code",
+    "text": "Go goroutine sending value to a channel",
+    "relevance": { "code-14": 2, "code-13": 1 }
+  },
+  {
+    "id": "q-code-13",
+    "lang": "code",
+    "text": "bash loop over log files printing line counts",
+    "relevance": { "code-15": 2 }
+  },
+  {
+    "id": "q-code-14",
+    "lang": "code",
+    "text": "Dockerfile to build and run a Python application",
+    "relevance": { "code-19": 2, "code-20": 1 }
+  }
+]
