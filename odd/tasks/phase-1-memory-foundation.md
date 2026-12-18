@@ -22,7 +22,7 @@ Branch: feat/phase-1-memory-foundation (chained on feat/phase-0-foundation). Exi
 - D7 Search: BM25 ranked, filters `tenant_id`, `project_id`, `states` (default `ACTIVE`), `limit`(≤50)/`offset`; `DELETED` never returned; `GET /v1/memory/{id}` returns DELETED as 404.
 
 ## Tasks
-- [x] T1 (S1,S2,S4,S8) route: gentle-ai-worker — memory domain model (`memory/`: enums, entities, errors, ports), migration `0002_memory.sql` (items, versions, sources, evidence, append-only events via triggers), SQLite repositories in `infra/sqlite`. Tests incl. migration from empty and from 0001 base. Commit: pending
+- [x] T1 (S1,S2,S4,S8) route: gentle-ai-worker — memory domain model (`memory/`: enums, entities, errors, ports), migration `0002_memory.sql` (items, versions, sources, evidence, append-only events via triggers), SQLite repositories in `infra/sqlite`. Tests incl. migration from empty and from 0001 base. Commit: ade0a55
 - [ ] T2 (S3,S4,S5,S6) route: gentle-ai-worker — Ingestion Gateway + Curator service + deterministic dedup + idempotency (D3-D5). Depends T1.
 - [ ] T3 (S1,S7,S8) route: gentle-ai-worker — FTS5 migration `0003`, index sync in Curator transaction, retrieval service (D6-D7). Depends T2.
 - [ ] T4 (S7,S8) route: gentle-ai-worker — API endpoints, OpenAPI/JSON Schema regeneration, TS types, README/docs. Depends T3.
