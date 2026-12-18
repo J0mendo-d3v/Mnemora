@@ -3,10 +3,12 @@
 import hashlib
 import re
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from mnemora.embeddings.normalization import embedding_content_hash
 from mnemora.infra.sqlite.connection import connect, transaction
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
@@ -98,6 +100,23 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _backfill_memory_version_embedding_hashes(connection: sqlite3.Connection) -> None:
+    rows = connection.execute(
+        "SELECT id, content FROM memory_versions WHERE embedding_content_hash = ''"
+    ).fetchall()
+    if not rows:
+        return
+    connection.executemany(
+        "UPDATE memory_versions SET embedding_content_hash = ? WHERE id = ?",
+        ((embedding_content_hash(str(row[1])), str(row[0])) for row in rows),
+    )
+
+
+_POST_MIGRATION_STEPS: dict[tuple[int, str], Callable[[sqlite3.Connection], None]] = {
+    (8, "memory_version_embedding_hash"): _backfill_memory_version_embedding_hashes,
+}
+
+
 def _read_applied(connection: sqlite3.Connection) -> dict[int, tuple[str, str]]:
     rows = connection.execute("SELECT version, name, checksum FROM schema_migrations")
     return {int(row[0]): (str(row[1]), str(row[2])) for row in rows}
@@ -160,6 +179,9 @@ def apply_migrations(
             with transaction(connection):
                 for statement in statements:
                     connection.execute(statement)
+                step = _POST_MIGRATION_STEPS.get((migration.version, migration.name))
+                if step is not None:
+                    step(connection)
                 connection.execute(
                     """
                     INSERT INTO schema_migrations (version, name, checksum, applied_at)

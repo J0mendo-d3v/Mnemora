@@ -3,7 +3,7 @@
 from typing import ClassVar
 
 from mnemora.embeddings.cache_key import embedding_cache_key
-from mnemora.embeddings.normalization import normalize_text
+from mnemora.embeddings.normalization import embedding_content_hash
 from mnemora.infra.sqlite.embedding_cache import SqliteEmbeddingCacheRepository
 from mnemora.infra.sqlite.embedding_profiles import SqliteEmbeddingProfileRepository
 from mnemora.infra.sqlite.embedding_vectors import SqliteEmbeddingVectorStore
@@ -22,36 +22,35 @@ class SqliteMemoryEmbeddingCleanup(Repository):
     def remove_for_memory(self, memory_id: str) -> None:
         """Delete all versions/profiles vectors and cache keys only this memory reaches."""
         SqliteEmbeddingVectorStore(self.connection).delete_by_memory(memory_id)
-        contents = [
-            str(row["content"])
-            for row in self.connection.execute(
-                """
-                SELECT content FROM memory_versions
-                WHERE memory_id = ? ORDER BY version_number, rowid
-                """,
-                (memory_id,),
-            ).fetchall()
-        ]
-        if not contents:
+        versions = self.connection.execute(
+            """
+            SELECT content, embedding_content_hash FROM memory_versions
+            WHERE memory_id = ? ORDER BY version_number, rowid
+            """,
+            (memory_id,),
+        ).fetchall()
+        if not versions:
             return
         profiles = SqliteEmbeddingProfileRepository(self.connection).list_all()
         if not profiles:
             return
-        other_normalized = {
-            normalize_text(str(row["content"]))
-            for row in self.connection.execute(
+        cache = SqliteEmbeddingCacheRepository(self.connection)
+        for row in versions:
+            content = str(row["content"])
+            content_hash = str(row["embedding_content_hash"]) or embedding_content_hash(content)
+            shared = self.connection.execute(
                 """
-                SELECT DISTINCT mv.content
+                SELECT 1
                 FROM memory_versions AS mv
                 JOIN memory_items AS mi ON mi.id = mv.memory_id
-                WHERE mv.memory_id <> ? AND mi.state <> 'DELETED'
+                WHERE mv.embedding_content_hash = ?
+                  AND mv.memory_id <> ?
+                  AND mi.state <> 'DELETED'
+                LIMIT 1
                 """,
-                (memory_id,),
-            ).fetchall()
-        }
-        cache = SqliteEmbeddingCacheRepository(self.connection)
-        for content in contents:
-            if normalize_text(content) in other_normalized:
+                (content_hash, memory_id),
+            ).fetchone()
+            if shared is not None:
                 continue
             for profile in profiles:
                 cache.delete(embedding_cache_key(content, profile))

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,10 +15,12 @@ from mnemora.curator.service import CuratorService
 from mnemora.embeddings.cache_key import embedding_cache_key
 from mnemora.embeddings.fake import FAKE_PROFILE, FakeEmbeddingProvider
 from mnemora.embeddings.indexing import EmbeddingIndexService
+from mnemora.embeddings.normalization import normalize_text
 from mnemora.embeddings.profile import EmbeddingProfile
 from mnemora.embeddings.service import CachedEmbeddingService
-from mnemora.infra.sqlite.connection import connect
+from mnemora.infra.sqlite.connection import connect, transaction
 from mnemora.infra.sqlite.embedding_cache import SqliteEmbeddingCacheRepository
+from mnemora.infra.sqlite.embedding_profiles import SqliteEmbeddingProfileRepository
 from mnemora.infra.sqlite.embedding_vectors import SqliteEmbeddingVectorStore
 from mnemora.infra.sqlite.memory_repository import (
     SqliteMemoryEventRepository,
@@ -310,3 +314,125 @@ def test_replayed_delete_changes_nothing(connection: sqlite3.Connection) -> None
         curator.delete(memory, actor="reviewer")
 
     assert _snapshot(connection) == before
+
+
+def _local_embedding_hash(text: str) -> str:
+    return hashlib.sha256(normalize_text(text).encode("utf-8")).hexdigest()
+
+
+def test_delete_keeps_shared_whitespace_variant_case_variant_unrelated_and_vectorless_profile(
+    connection: sqlite3.Connection,
+) -> None:
+    curator = CuratorService(SqliteMemoryUnitOfWork(connection))
+    memory_a, _version_a = _ingest_and_index(
+        connection, curator, project_id="proj-1", content="Alpha Unique"
+    )
+    memory_b, _version_b = _ingest_and_index(
+        connection, curator, project_id="proj-2", content="Alpha Unique  \n"
+    )
+    _memory_c, _version_c = _ingest_and_index(
+        connection, curator, project_id="proj-3", content="alpha unique"
+    )
+    _memory_u, _version_u = _ingest_and_index(
+        connection, curator, project_id="proj-4", content="unrelated content"
+    )
+    vectorless_profile = _make_profile(precision="fp16")
+    SqliteEmbeddingProfileRepository(connection).save(vectorless_profile)
+    vectorless_provider = FakeEmbeddingProvider(vectorless_profile)
+    vectorless_vector = vectorless_provider.embed_documents(["Alpha Unique"], vectorless_profile)[0]
+    cache = SqliteEmbeddingCacheRepository(connection)
+    shared_key = embedding_cache_key("Alpha Unique", FAKE_PROFILE)
+    case_key = embedding_cache_key("alpha unique", FAKE_PROFILE)
+    unrelated_key = embedding_cache_key("unrelated content", FAKE_PROFILE)
+    vectorless_key = embedding_cache_key("Alpha Unique", vectorless_profile)
+    assert embedding_cache_key("Alpha Unique  \n", FAKE_PROFILE) == shared_key
+    cache.put(vectorless_key, vectorless_vector)
+    assert all(
+        cache.get(key) is not None for key in (shared_key, case_key, unrelated_key, vectorless_key)
+    )
+
+    curator.delete(memory_a, actor="reviewer")
+
+    assert cache.get(shared_key) is not None
+    assert cache.get(case_key) is not None
+    assert cache.get(unrelated_key) is not None
+    assert cache.get(vectorless_key) is not None
+
+    curator.delete(memory_b, actor="reviewer")
+
+    assert cache.get(shared_key) is None
+    assert cache.get(vectorless_key) is None
+    assert cache.get(case_key) is not None
+    assert cache.get(unrelated_key) is not None
+
+
+def test_delete_uses_indexed_content_hash_lookup_at_scale(
+    connection: sqlite3.Connection,
+) -> None:
+    total = 20000
+    now = "2026-01-01T00:00:00+00:00"
+    with transaction(connection):
+        connection.executemany(
+            """
+            INSERT INTO memory_items (
+                id, tenant_id, project_id, memory_type, state, confidence,
+                content_hash, current_version_id, created_at, updated_at
+            ) VALUES (?, 'default', 'bulk', 'PROJECT_MEMORY', 'ACTIVE', 'MEDIUM', ?, NULL, ?, ?)
+            """,
+            ((f"other-memory-{index}", f"hash-{index}", now, now) for index in range(total)),
+        )
+        connection.executemany(
+            """
+            INSERT INTO memory_versions (
+                id, tenant_id, project_id, memory_id, version_number,
+                content, content_hash, embedding_content_hash, actor, created_at
+            ) VALUES (?, 'default', 'bulk', ?, 1, ?, ?, ?, 'bulk', ?)
+            """,
+            (
+                (
+                    f"other-version-{index}",
+                    f"other-memory-{index}",
+                    f"corpus content {index}",
+                    f"hash-{index}",
+                    _local_embedding_hash(f"corpus content {index}"),
+                    now,
+                )
+                for index in range(total)
+            ),
+        )
+        connection.executemany(
+            "UPDATE memory_items SET current_version_id = ? WHERE id = ?",
+            ((f"other-version-{index}", f"other-memory-{index}") for index in range(total)),
+        )
+    curator = CuratorService(SqliteMemoryUnitOfWork(connection))
+    memory_id, _version_id = _ingest_and_index(
+        connection, curator, project_id="bulk", content="target unique content"
+    )
+    target_hash = _local_embedding_hash("target unique content")
+    plan_rows = connection.execute(
+        """
+        EXPLAIN QUERY PLAN
+        SELECT 1 FROM memory_versions AS mv
+        JOIN memory_items AS mi ON mi.id = mv.memory_id
+        WHERE mv.embedding_content_hash = ?
+          AND mv.memory_id <> ?
+          AND mi.state <> 'DELETED'
+        LIMIT 1
+        """,
+        (target_hash, memory_id),
+    ).fetchall()
+    plan = " ".join(str(row["detail"]) for row in plan_rows)
+    assert "idx_memory_versions_embedding_hash" in plan
+
+    started = time.perf_counter()
+    deleted = curator.delete(memory_id, actor="reviewer")
+    elapsed = time.perf_counter() - started
+
+    assert deleted.state is MemoryState.DELETED
+    assert elapsed < 2.0
+    assert (
+        connection.execute(
+            "SELECT COUNT(*) FROM memory_versions WHERE memory_id = ?", (memory_id,)
+        ).fetchone()[0]
+        == 1
+    )

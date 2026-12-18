@@ -3,6 +3,8 @@
 from datetime import UTC, datetime
 from uuid import uuid4
 
+import structlog
+
 from mnemora.memory.entities import (
     MemoryEvent,
     MemoryEvidence,
@@ -20,6 +22,8 @@ from mnemora.memory.transitions import EVENT_TYPES, ensure_transition
 
 CREATED_EVENT = "MEMORY_CREATED"
 SOURCE_ADDED_EVENT = "MEMORY_SOURCE_ADDED"
+
+logger = structlog.get_logger("mnemora.curator.service")
 
 
 def _evidence_refs(request: IngestRequest) -> tuple[str, ...]:
@@ -67,6 +71,7 @@ class CuratorService:
 
     def ingest(self, request: IngestRequest) -> IngestResult:
         ensure_memory_scope(request.memory_type, request.project_id)
+        new_version: MemoryVersion | None = None
         with self._unit_of_work.transaction() as repos:
             replay = repos.idempotency.get(
                 tenant_id=request.tenant_id,
@@ -74,38 +79,55 @@ class CuratorService:
                 idempotency_key=request.idempotency_key,
             )
             if replay is not None:
-                return IngestResult(
+                result = IngestResult(
                     memory_id=replay.memory_id,
                     version_id=replay.version_id,
                     created=replay.created,
                     state=replay.state,
                     replayed=True,
                 )
-
-            existing = repos.items.find_by_content_hash(
-                tenant_id=request.tenant_id,
-                project_id=request.project_id,
-                memory_type=request.memory_type,
-                content_hash=request.content_hash,
-            )
-            if existing is None:
-                result = self._create_candidate(repos, request)
             else:
-                result = self._record_duplicate(repos, request, existing)
-
-            repos.idempotency.add(
-                MemoryIdempotencyRecord(
+                existing = repos.items.find_by_content_hash(
                     tenant_id=request.tenant_id,
                     project_id=request.project_id,
-                    idempotency_key=request.idempotency_key,
-                    memory_id=result.memory_id,
-                    version_id=result.version_id,
-                    created=result.created,
-                    state=result.state,
-                    created_at=request.observed_at,
+                    memory_type=request.memory_type,
+                    content_hash=request.content_hash,
                 )
+                if existing is None:
+                    result, new_version = self._create_candidate(repos, request)
+                else:
+                    result = self._record_duplicate(repos, request, existing)
+
+                repos.idempotency.add(
+                    MemoryIdempotencyRecord(
+                        tenant_id=request.tenant_id,
+                        project_id=request.project_id,
+                        idempotency_key=request.idempotency_key,
+                        memory_id=result.memory_id,
+                        version_id=result.version_id,
+                        created=result.created,
+                        state=result.state,
+                        created_at=request.observed_at,
+                    )
+                )
+        if new_version is not None:
+            self._index_version_best_effort(new_version)
+        return result
+
+    def _index_version_best_effort(self, version: MemoryVersion) -> None:
+        indexer = self._embedding_index
+        if indexer is None:
+            return
+        try:
+            with self._unit_of_work.transaction():
+                indexer.index_version(version)
+        except Exception as exc:
+            logger.warning(
+                "embedding.index_failed",
+                memory_id=version.memory_id,
+                version_id=version.id,
+                error_type=type(exc).__name__,
             )
-            return result
 
     def promote(
         self,
@@ -171,7 +193,9 @@ class CuratorService:
             harness=harness,
         )
 
-    def _create_candidate(self, repos: MemoryRepositories, request: IngestRequest) -> IngestResult:
+    def _create_candidate(
+        self, repos: MemoryRepositories, request: IngestRequest
+    ) -> tuple[IngestResult, MemoryVersion]:
         observed_at = request.observed_at
         item = MemoryItem(
             tenant_id=request.tenant_id,
@@ -207,8 +231,6 @@ class CuratorService:
             state=item.state,
             content=version.content,
         )
-        if self._embedding_index is not None:
-            self._embedding_index.index_version(version)
 
         source = MemorySource(
             tenant_id=request.tenant_id,
@@ -249,11 +271,14 @@ class CuratorService:
                 },
             )
         )
-        return IngestResult(
-            memory_id=item.id,
-            version_id=version.id,
-            created=True,
-            state=item.state,
+        return (
+            IngestResult(
+                memory_id=item.id,
+                version_id=version.id,
+                created=True,
+                state=item.state,
+            ),
+            version,
         )
 
     def _record_duplicate(

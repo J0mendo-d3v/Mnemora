@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from structlog.testing import capture_logs
 
 from mnemora.config.settings import Settings
 from mnemora.curator.service import CuratorService
@@ -55,6 +56,22 @@ class CountingProvider:
 
     def health_check(self) -> EmbeddingHealth:
         return self.inner.health_check()
+
+
+class FailingProvider(CountingProvider):
+    """Fails document embedding until explicitly re-enabled for catch-up."""
+
+    def __init__(self, inner: FakeEmbeddingProvider) -> None:
+        super().__init__(inner)
+        self.fail = True
+
+    def embed_documents(
+        self, items: Sequence[str], profile: EmbeddingProfile
+    ) -> list[EmbeddingVector]:
+        self.document_calls.append(list(items))
+        if self.fail:
+            raise RuntimeError("provider offline")
+        return self.inner.embed_documents(items, profile)
 
 
 def _request(*, project_id: str = "proj-1", content: str = "deploy uses wal mode") -> IngestRequest:
@@ -172,4 +189,119 @@ def test_optional_ingest_wiring_indexes_new_versions_when_setting_is_on(
     assert provider.document_calls == [["wired ingest"]]
     assert result.version_id is not None
     assert vector_store.get(memory_version_id=result.version_id, profile=profile) is not None
+    assert connection.execute("SELECT COUNT(*) FROM embedding_cache").fetchone()[0] == 1
+
+
+def test_provider_failure_does_not_abort_ingest_and_can_reindex_later(
+    connection: sqlite3.Connection,
+) -> None:
+    settings = Settings(embedding_indexing_enabled=True)
+    provider = FailingProvider(FakeEmbeddingProvider())
+    profile = provider.get_profile()
+    cache_repository = SqliteEmbeddingCacheRepository(connection)
+    vector_store = SqliteEmbeddingVectorStore(connection)
+    embedding_service = CachedEmbeddingService(provider, cache_repository)
+    indexer = build_embedding_index_service(
+        settings, embeddings=embedding_service, vectors=vector_store
+    )
+    assert indexer is not None
+    curator = CuratorService(SqliteMemoryUnitOfWork(connection), embedding_index=indexer)
+
+    with capture_logs() as logs:
+        result = curator.ingest(_request(project_id="proj-1", content="provider failure content"))
+
+    assert result.created is True
+    assert result.version_id is not None
+    assert (
+        connection.execute(
+            "SELECT COUNT(*) FROM memory_fts WHERE memory_id = ?", (result.memory_id,)
+        ).fetchone()[0]
+        == 1
+    )
+    assert vector_store.get(memory_version_id=result.version_id, profile=profile) is None
+    assert connection.execute("SELECT COUNT(*) FROM embedding_vectors").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM embedding_cache").fetchone()[0] == 0
+    failure = next(entry for entry in logs if entry["event"] == "embedding.index_failed")
+    assert failure["log_level"] == "warning"
+    assert failure["memory_id"] == result.memory_id
+    assert "provider failure content" not in str(logs)
+
+    provider.fail = False
+    version = SqliteMemoryVersionRepository(connection).get(result.version_id)
+    assert version is not None
+    indexer.index_version(version)
+
+    assert vector_store.get(memory_version_id=version.id, profile=profile) is not None
+    assert connection.execute("SELECT COUNT(*) FROM embedding_vectors").fetchone()[0] == 1
+    assert connection.execute("SELECT COUNT(*) FROM embedding_cache").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("vector store offline"),
+        sqlite3.OperationalError("database is locked"),
+    ],
+    ids=["runtime", "sqlite_busy"],
+)
+def test_vector_store_failure_does_not_abort_ingest_or_leave_partial_cache(
+    connection: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    settings = Settings(embedding_indexing_enabled=True)
+    provider = CountingProvider(FakeEmbeddingProvider())
+    cache_repository = SqliteEmbeddingCacheRepository(connection)
+    vector_store = SqliteEmbeddingVectorStore(connection)
+    embedding_service = CachedEmbeddingService(provider, cache_repository)
+    indexer = build_embedding_index_service(
+        settings, embeddings=embedding_service, vectors=vector_store
+    )
+    assert indexer is not None
+    curator = CuratorService(SqliteMemoryUnitOfWork(connection), embedding_index=indexer)
+
+    def fail_upsert(self: object, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(SqliteEmbeddingVectorStore, "upsert", fail_upsert)
+    with capture_logs() as logs:
+        result = curator.ingest(_request(project_id="proj-1", content="vector failure content"))
+
+    assert result.created is True
+    assert result.version_id is not None
+    assert (
+        connection.execute(
+            "SELECT COUNT(*) FROM memory_fts WHERE memory_id = ?", (result.memory_id,)
+        ).fetchone()[0]
+        == 1
+    )
+    assert connection.execute("SELECT COUNT(*) FROM embedding_vectors").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM embedding_cache").fetchone()[0] == 0
+    failure = next(entry for entry in logs if entry["event"] == "embedding.index_failed")
+    assert failure["memory_id"] == result.memory_id
+    assert "vector failure content" not in str(logs)
+
+
+def test_idempotent_replay_does_not_reembed_with_indexing_enabled(
+    connection: sqlite3.Connection,
+) -> None:
+    settings = Settings(embedding_indexing_enabled=True)
+    provider = CountingProvider(FakeEmbeddingProvider())
+    cache_repository = SqliteEmbeddingCacheRepository(connection)
+    vector_store = SqliteEmbeddingVectorStore(connection)
+    embedding_service = CachedEmbeddingService(provider, cache_repository)
+    indexer = build_embedding_index_service(
+        settings, embeddings=embedding_service, vectors=vector_store
+    )
+    assert indexer is not None
+    curator = CuratorService(SqliteMemoryUnitOfWork(connection), embedding_index=indexer)
+    request = _request(project_id="proj-1", content="replay keeps one embedding")
+
+    first = curator.ingest(request)
+    replay = curator.ingest(request)
+
+    assert replay.replayed is True
+    assert replay.memory_id == first.memory_id
+    assert provider.document_calls == [["replay keeps one embedding"]]
+    assert connection.execute("SELECT COUNT(*) FROM embedding_vectors").fetchone()[0] == 1
     assert connection.execute("SELECT COUNT(*) FROM embedding_cache").fetchone()[0] == 1
