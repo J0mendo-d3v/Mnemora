@@ -6,3 +6,4 @@ pnpm-lock.yaml
 odd/
 .atl/
 apps/web/next-env.d.ts
+backend/tests/fixtures/code_corpus/
