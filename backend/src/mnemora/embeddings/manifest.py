@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,15 @@ class ManifestFile:
 
 
 @dataclass(frozen=True, slots=True)
+class ManifestRuntime:
+    runtime_id: str
+    engine: str
+    version: str
+    model_file: str
+    precision: str
+
+
+@dataclass(frozen=True, slots=True)
 class EmbeddingManifest:
     model_id: str
     repo_id: str
@@ -30,6 +40,9 @@ class EmbeddingManifest:
     dimensions: int
     files: tuple[ManifestFile, ...]
     installed_size_bytes: int
+    normalization: str = "l2"
+    preprocessing_version: str = ""
+    runtimes: tuple[ManifestRuntime, ...] = ()
 
 
 def _require_field(mapping: dict[str, Any], key: str, kind: type[Any], context: str) -> Any:
@@ -51,6 +64,30 @@ def _require_int(mapping: dict[str, Any], key: str, context: str) -> int:
     if value < 0:
         raise ValueError(f"{context}.{key} must be non-negative")
     return int(value)
+
+
+def _optional_str(mapping: dict[str, Any], key: str, default: str, context: str) -> str:
+    value = mapping.get(key, default)
+    if not isinstance(value, str):
+        raise ValueError(f"{context}.{key} must be str")
+    return value
+
+
+def _parse_runtime(runtime_id: str, raw: object) -> ManifestRuntime:
+    if not isinstance(raw, dict):
+        raise ValueError(f"runtimes.{runtime_id} must be an object")
+    context = f"runtimes.{runtime_id}"
+    model_file = _require_str(raw, "model_file", context)
+    relative = Path(model_file)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ValueError(f"{context}.model_file must stay inside the model directory")
+    return ManifestRuntime(
+        runtime_id=runtime_id,
+        engine=_require_str(raw, "engine", context),
+        version=_require_str(raw, "version", context),
+        model_file=model_file,
+        precision=_require_str(raw, "precision", context),
+    )
 
 
 def _parse_file(raw: object, index: int) -> ManifestFile:
@@ -93,6 +130,9 @@ def load_manifest(path: Path = DEFAULT_MANIFEST_PATH) -> EmbeddingManifest:
     revision = _require_str(model_raw, "revision", "model")
     if len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision):
         raise ValueError("model.revision must be a 40-character commit sha")
+    runtimes_raw = raw.get("runtimes", {})
+    if not isinstance(runtimes_raw, dict):
+        raise ValueError("manifest.runtimes must be an object")
     return EmbeddingManifest(
         model_id=_require_str(model_raw, "id", "model"),
         repo_id=_require_str(model_raw, "repo_id", "model"),
@@ -100,12 +140,25 @@ def load_manifest(path: Path = DEFAULT_MANIFEST_PATH) -> EmbeddingManifest:
         dimensions=_require_int(model_raw, "dimensions", "model"),
         files=tuple(_parse_file(item, i) for i, item in enumerate(files_raw)),
         installed_size_bytes=_require_int(raw, "installed_size_bytes", "manifest"),
+        normalization=_optional_str(model_raw, "normalization", "l2", "model"),
+        preprocessing_version=_optional_str(model_raw, "preprocessing_version", "", "model"),
+        runtimes=tuple(
+            _parse_runtime(str(runtime_id), value) for runtime_id, value in runtimes_raw.items()
+        ),
     )
 
 
 def manifest_model_dir(manifest: EmbeddingManifest, root: Path = DEFAULT_MODEL_ROOT) -> Path:
     """Return the pinned local model directory ``<root>/<model>/<revision>``."""
     return root / manifest.model_id / manifest.revision
+
+
+def manifest_runtime(manifest: EmbeddingManifest, runtime_id: str) -> ManifestRuntime | None:
+    """Return one runtime entry by id, or None when the manifest lacks it."""
+    for runtime in manifest.runtimes:
+        if runtime.runtime_id == runtime_id:
+            return runtime
+    return None
 
 
 def _sha256(path: Path) -> str:
@@ -116,10 +169,10 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def verify_manifest_files(manifest: EmbeddingManifest, directory: Path) -> tuple[str, ...]:
-    """Check every manifested file exists with the pinned size and sha256."""
+def verify_files(files: Iterable[ManifestFile], directory: Path) -> tuple[str, ...]:
+    """Check the given files exist with their pinned size and sha256."""
     issues: list[str] = []
-    for expected in manifest.files:
+    for expected in files:
         path = directory / expected.path
         if not path.is_file():
             issues.append(f"{expected.path}: missing")
@@ -135,3 +188,8 @@ def verify_manifest_files(manifest: EmbeddingManifest, directory: Path) -> tuple
                 f"{expected.path}: sha256 mismatch (expected {expected.sha256}, got {digest})"
             )
     return tuple(issues)
+
+
+def verify_manifest_files(manifest: EmbeddingManifest, directory: Path) -> tuple[str, ...]:
+    """Check every manifested file exists with the pinned size and sha256."""
+    return verify_files(manifest.files, directory)

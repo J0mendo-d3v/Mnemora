@@ -60,3 +60,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 strict = true
 files = ["src"]
 mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["onnxruntime", "onnxruntime.*", "tokenizers", "tokenizers.*", "openvino", "openvino.*", "huggingface_hub", "huggingface_hub.*"]
+ignore_missing_imports = true
