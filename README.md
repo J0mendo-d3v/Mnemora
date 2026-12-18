@@ -31,7 +31,7 @@ uv run mypy
 ```
 
 Run the API locally with `uv run uvicorn mnemora.api.app:create_app --factory --reload`
-(serves `GET /health` and `GET /diagnostics`).
+(serves `GET /health`, `GET /diagnostics` and the Phase 1 memory endpoints below).
 
 ### Web
 
@@ -43,9 +43,33 @@ pnpm typecheck
 pnpm build
 ```
 
+### Memory API (Phase 1)
+
+Phase 1 covers the memory foundation: the `memory_*` lineage schema, deterministic
+normalization and exact deduplication, idempotent ingestion, FTS5 indexing, BM25
+retrieval and the HTTP surface for ingest, search and lookup. `tenant_id` and
+`project_id` are explicit request parameters; this phase has no authentication or
+curator state-transition endpoints (the Curator service owns those writes internally).
+
+- `POST /v1/memory/ingest` — body is an observation with full lineage context plus
+  `idempotency_key`. Returns `201` with `{"memory_id", "state", "duplicate": false}`
+  for a new memory, or `200` with `duplicate: true` for duplicate content or an
+  idempotent replay. Invalid input and secret-looking content return `422`.
+- `GET /v1/memory/search` — query parameters `q`, `project_id` (required),
+  `tenant_id` (default `default`), repeated `states` (default `ACTIVE`), `limit`
+  (1–50, default 20) and `offset` (default 0). Results are BM25-ordered and scoped to
+  the requested tenant and project; `DELETED` memories are never returned.
+- `GET /v1/memory/{memory_id}` — requires `tenant_id` and `project_id` query
+  parameters and returns the memory with its current version content. Missing,
+  `DELETED` or out-of-scope memories return `404`.
+
+Error responses share one shape: `{"detail": "..."}`. Rejected ingestion requests
+write no rows, versions, sources, evidence, events or search-index entries.
+
 ### Contracts
 
-Regenerate the OpenAPI document, JSON Schemas and TypeScript types:
+Regenerate the OpenAPI document, JSON Schemas (including the memory API request,
+response and error contracts) and TypeScript types:
 
 ```bash
 cd backend

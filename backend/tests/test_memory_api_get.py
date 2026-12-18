@@ -1,0 +1,111 @@
+"""HTTP tests for `GET /v1/memory/{memory_id}` (S7, D7)."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from memory_api_support import curator, payload
+from mnemora.api import create_app
+from mnemora.config.settings import Settings
+
+
+@pytest.fixture
+def client(tmp_settings: Settings) -> TestClient:
+    app = create_app(tmp_settings)
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def test_get_memory_returns_hydrated_current_version(
+    client: TestClient,
+) -> None:
+    created = client.post("/v1/memory/ingest", json=payload())
+    memory_id = created.json()["memory_id"]
+
+    response = client.get(
+        f"/v1/memory/{memory_id}",
+        params={"tenant_id": "default", "project_id": "proj-1"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {
+        "memory_id",
+        "tenant_id",
+        "project_id",
+        "memory_type",
+        "state",
+        "confidence",
+        "content",
+        "version_id",
+        "version_number",
+    }
+    assert body["memory_id"] == memory_id
+    assert body["tenant_id"] == "default"
+    assert body["project_id"] == "proj-1"
+    assert body["memory_type"] == "PROJECT_MEMORY"
+    assert body["state"] == "CANDIDATE"
+    assert body["confidence"] == "HIGH"
+    assert body["content"] == "deploy uses wal mode"
+    assert body["version_number"] == 1
+    assert body["version_id"]
+
+
+def test_get_missing_memory_returns_exact_404(client: TestClient) -> None:
+    response = client.get(
+        "/v1/memory/missing-memory",
+        params={"tenant_id": "default", "project_id": "proj-1"},
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "memory not found"}
+
+
+def test_get_deleted_memory_returns_404(client: TestClient, tmp_settings: Settings) -> None:
+    created = client.post("/v1/memory/ingest", json=payload())
+    memory_id = created.json()["memory_id"]
+    with curator(tmp_settings) as service:
+        service.delete(memory_id, actor="reviewer")
+
+    response = client.get(
+        f"/v1/memory/{memory_id}",
+        params={"tenant_id": "default", "project_id": "proj-1"},
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "memory not found"}
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"tenant_id": "tenant-b", "project_id": "proj-1"},
+        {"tenant_id": "default", "project_id": "proj-2"},
+        {"tenant_id": "tenant-b", "project_id": "proj-2"},
+    ],
+)
+def test_get_memory_is_isolated_by_tenant_and_project(
+    client: TestClient, params: dict[str, str]
+) -> None:
+    created = client.post("/v1/memory/ingest", json=payload())
+    memory_id = created.json()["memory_id"]
+
+    response = client.get(f"/v1/memory/{memory_id}", params=params)
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "memory not found"}
+
+
+@pytest.mark.parametrize(
+    ("params", "detail"),
+    [
+        ({"project_id": "proj-1"}, "query.tenant_id: Field required"),
+        ({"tenant_id": "default"}, "query.project_id: Field required"),
+    ],
+)
+def test_get_memory_requires_tenant_and_project(
+    client: TestClient, params: dict[str, str], detail: str
+) -> None:
+    response = client.get("/v1/memory/some-id", params=params)
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": detail}

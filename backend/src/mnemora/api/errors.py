@@ -1,0 +1,28 @@
+"""Uniform HTTP error shaping for API validation failures (S7)."""
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from fastapi import Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+
+
+def format_validation_errors(errors: Sequence[Mapping[str, Any]]) -> str:
+    """Render FastAPI/Pydantic validation errors as one deterministic message."""
+    parts: list[str] = []
+    for error in errors:
+        loc = ".".join(str(part) for part in error.get("loc", ()))
+        message = str(error.get("msg", "invalid value"))
+        parts.append(f"{loc}: {message}" if loc else message)
+    return "; ".join(parts) or "invalid request"
+
+
+async def validation_exception_handler(_request: Request, exc: Exception) -> Response:
+    """Return request validation failures in the shared `{"detail": str}` shape."""
+    if not isinstance(exc, RequestValidationError):
+        raise exc
+    return JSONResponse(
+        status_code=422,
+        content={"detail": format_validation_errors(exc.errors())},
+    )

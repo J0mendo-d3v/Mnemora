@@ -68,10 +68,15 @@ class CuratorService:
                 idempotency_key=request.idempotency_key,
             )
             if replay is not None:
+                replayed_item = repos.items.get(replay.memory_id)
                 return IngestResult(
                     memory_id=replay.memory_id,
                     version_id=replay.version_id,
                     created=replay.created,
+                    state=(
+                        replayed_item.state if replayed_item is not None else MemoryState.CANDIDATE
+                    ),
+                    replayed=True,
                 )
 
             existing = repos.items.find_by_content_hash(
@@ -238,7 +243,12 @@ class CuratorService:
                 },
             )
         )
-        return IngestResult(memory_id=item.id, version_id=version.id, created=True)
+        return IngestResult(
+            memory_id=item.id,
+            version_id=version.id,
+            created=True,
+            state=item.state,
+        )
 
     def _record_duplicate(
         self,
@@ -325,6 +335,7 @@ class CuratorService:
             memory_id=existing.id,
             version_id=existing.current_version_id,
             created=False,
+            state=existing.state,
         )
 
     def _transition(
@@ -341,9 +352,7 @@ class CuratorService:
             if item is None:
                 raise MemoryNotFoundError(f"memory {memory_id!r} does not exist")
             ensure_transition(item.state, target)
-            updated = item.model_copy(
-                update={"state": target, "updated_at": datetime.now(UTC)}
-            )
+            updated = item.model_copy(update={"state": target, "updated_at": datetime.now(UTC)})
             repos.items.update(updated)
             if target is MemoryState.DELETED:
                 repos.search_index.remove(item.id)

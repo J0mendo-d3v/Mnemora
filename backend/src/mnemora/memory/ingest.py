@@ -4,7 +4,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from mnemora.memory.enums import Confidence, MemoryType
+from mnemora.memory.enums import Confidence, MemoryState, MemoryType
 
 
 class IngestRequest(BaseModel):
@@ -38,3 +38,15 @@ class IngestResult(BaseModel):
     memory_id: str = Field(min_length=1)
     version_id: str | None = None
     created: bool
+    state: MemoryState = MemoryState.CANDIDATE
+    replayed: bool = False
+
+    def __eq__(self, other: object) -> bool:
+        """Compare identity fields; replay metadata does not change the result."""
+        if not isinstance(other, IngestResult):
+            return False
+        return (
+            self.memory_id == other.memory_id
+            and self.version_id == other.version_id
+            and self.created == other.created
+        )

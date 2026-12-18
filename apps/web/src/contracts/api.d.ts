@@ -44,10 +44,76 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/memory/ingest': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Ingest Memory
+     * @description Ingest one observation and report the resulting memory state.
+     */
+    post: operations['ingest_memory_v1_memory_ingest_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/memory/search': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Search Memories
+     * @description Search memories with BM25 ranking inside one tenant and project.
+     */
+    get: operations['search_memories_v1_memory_search_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/memory/{memory_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Memory
+     * @description Return one memory with its current version, scoped to tenant and project.
+     */
+    get: operations['get_memory_v1_memory__memory_id__get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /**
+     * Confidence
+     * @description Confidence level, a dimension separate from memory state.
+     * @enum {string}
+     */
+    Confidence: 'LOW' | 'MEDIUM' | 'HIGH' | 'VERIFIED';
     /**
      * DiagnosticsResponse
      * @description Response contract for `GET /diagnostics`.
@@ -72,6 +138,14 @@ export interface components {
       vector_version?: string | null;
     };
     /**
+     * ErrorResponse
+     * @description Uniform error payload returned by the memory endpoints.
+     */
+    ErrorResponse: {
+      /** Detail */
+      detail: string;
+    };
+    /**
      * HealthResponse
      * @description Response contract for `GET /health`.
      */
@@ -87,6 +161,127 @@ export interface components {
       /** Version */
       version: string;
     };
+    /**
+     * MemoryDetailResponse
+     * @description Response contract for `GET /v1/memory/{memory_id}`.
+     */
+    MemoryDetailResponse: {
+      confidence: components['schemas']['Confidence'];
+      /** Content */
+      content: string;
+      /** Memory Id */
+      memory_id: string;
+      memory_type: components['schemas']['MemoryType'];
+      /** Project Id */
+      project_id: string;
+      state: components['schemas']['MemoryState'];
+      /** Tenant Id */
+      tenant_id: string;
+      /** Version Id */
+      version_id: string;
+      /** Version Number */
+      version_number: number;
+    };
+    /**
+     * MemoryIngestRequest
+     * @description Request contract for `POST /v1/memory/ingest`.
+     */
+    MemoryIngestRequest: {
+      /** Actor */
+      actor: string;
+      /** Artifact Ref */
+      artifact_ref?: string | null;
+      /** @default MEDIUM */
+      confidence: components['schemas']['Confidence'];
+      /** Content */
+      content: string;
+      /** Event Type */
+      event_type: string;
+      /**
+       * Evidence Refs
+       * @default []
+       */
+      evidence_refs: string[];
+      /**
+       * Evidence Type
+       * @default artifact
+       */
+      evidence_type: string;
+      /** Harness */
+      harness: string;
+      /** Idempotency Key */
+      idempotency_key: string;
+      memory_type: components['schemas']['MemoryType'];
+      /** Project Id */
+      project_id: string;
+      /** Session Id */
+      session_id: string;
+      /**
+       * Source Type
+       * @default session
+       */
+      source_type: string;
+      /**
+       * Tenant Id
+       * @default default
+       */
+      tenant_id: string;
+      /**
+       * Timestamp
+       * Format: date-time
+       */
+      timestamp: string;
+    };
+    /**
+     * MemoryIngestResponse
+     * @description Response contract for `POST /v1/memory/ingest`.
+     */
+    MemoryIngestResponse: {
+      /** Duplicate */
+      duplicate: boolean;
+      /** Memory Id */
+      memory_id: string;
+      state: components['schemas']['MemoryState'];
+    };
+    /**
+     * MemorySearchResponse
+     * @description Response contract for `GET /v1/memory/search`.
+     */
+    MemorySearchResponse: {
+      /** Results */
+      results: components['schemas']['MemorySearchResult'][];
+    };
+    /**
+     * MemorySearchResult
+     * @description One ranked hit with the memory's current version content and state.
+     */
+    MemorySearchResult: {
+      confidence: components['schemas']['Confidence'];
+      /** Content */
+      content: string;
+      /** Memory Id */
+      memory_id: string;
+      memory_type: components['schemas']['MemoryType'];
+      /** Project Id */
+      project_id: string;
+      /** Score */
+      score: number;
+      state: components['schemas']['MemoryState'];
+      /** Tenant Id */
+      tenant_id: string;
+    };
+    /**
+     * MemoryState
+     * @description Memory lifecycle states; DELETED is terminal.
+     * @enum {string}
+     */
+    MemoryState: 'CANDIDATE' | 'ACTIVE' | 'UNCERTAIN' | 'DEPRECATED' | 'DELETED';
+    /**
+     * MemoryType
+     * @description Supported memory scopes/types.
+     * @enum {string}
+     */
+    MemoryType: 'PROJECT_MEMORY' | 'PERSONAL_GLOBAL_KNOWLEDGE' | 'USER_MEMORY';
     /**
      * MigrationsDiagnostics
      * @description Applied migration summary.
@@ -144,6 +339,128 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['HealthResponse'];
+        };
+      };
+    };
+  };
+  ingest_memory_v1_memory_ingest_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MemoryIngestRequest'];
+      };
+    };
+    responses: {
+      /** @description Duplicate content or idempotent replay */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MemoryIngestResponse'];
+        };
+      };
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MemoryIngestResponse'];
+        };
+      };
+      /** @description Invalid input or secret-looking content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  search_memories_v1_memory_search_get: {
+    parameters: {
+      query: {
+        /** @description Full-text query */
+        q: string;
+        project_id: string;
+        tenant_id?: string;
+        states?: components['schemas']['MemoryState'][] | null;
+        limit?: number;
+        offset?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MemorySearchResponse'];
+        };
+      };
+      /** @description Invalid search parameters */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_memory_v1_memory__memory_id__get: {
+    parameters: {
+      query: {
+        tenant_id: string;
+        project_id: string;
+      };
+      header?: never;
+      path: {
+        memory_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MemoryDetailResponse'];
+        };
+      };
+      /** @description Memory not found or deleted */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Missing or invalid scope */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
     };

@@ -18,5 +18,18 @@ class RetrievalService:
         effective = query if states == query.states else query.model_copy(update={"states": states})
         return self._port.search(effective)
 
-    def get_by_id(self, memory_id: str) -> RetrievedMemory | None:
-        return self._port.get_by_id(memory_id)
+    def get_by_id(
+        self,
+        memory_id: str,
+        *,
+        tenant_id: str | None = None,
+        project_id: str | None = None,
+    ) -> RetrievedMemory | None:
+        retrieved = self._port.get_by_id(memory_id)
+        if retrieved is None:
+            return None
+        if tenant_id is not None and retrieved.item.tenant_id != tenant_id:
+            return None
+        if project_id is not None and retrieved.item.project_id != project_id:
+            return None
+        return retrieved

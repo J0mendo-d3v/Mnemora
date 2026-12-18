@@ -1,6 +1,17 @@
 {
   "components": {
     "schemas": {
+      "Confidence": {
+        "description": "Confidence level, a dimension separate from memory state.",
+        "enum": [
+          "LOW",
+          "MEDIUM",
+          "HIGH",
+          "VERIFIED"
+        ],
+        "title": "Confidence",
+        "type": "string"
+      },
       "DiagnosticsResponse": {
         "description": "Response contract for `GET /diagnostics`.",
         "properties": {
@@ -61,6 +72,20 @@
         "title": "DiagnosticsResponse",
         "type": "object"
       },
+      "ErrorResponse": {
+        "description": "Uniform error payload returned by the memory endpoints.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "ErrorResponse",
+        "type": "object"
+      },
       "HealthResponse": {
         "description": "Response contract for `GET /health`.",
         "properties": {
@@ -86,6 +111,276 @@
         ],
         "title": "HealthResponse",
         "type": "object"
+      },
+      "MemoryDetailResponse": {
+        "description": "Response contract for `GET /v1/memory/{memory_id}`.",
+        "properties": {
+          "confidence": {
+            "$ref": "#/components/schemas/Confidence"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "memory_id": {
+            "minLength": 1,
+            "title": "Memory Id",
+            "type": "string"
+          },
+          "memory_type": {
+            "$ref": "#/components/schemas/MemoryType"
+          },
+          "project_id": {
+            "minLength": 1,
+            "title": "Project Id",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MemoryState"
+          },
+          "tenant_id": {
+            "minLength": 1,
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "version_id": {
+            "minLength": 1,
+            "title": "Version Id",
+            "type": "string"
+          },
+          "version_number": {
+            "minimum": 1.0,
+            "title": "Version Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "memory_id",
+          "tenant_id",
+          "project_id",
+          "memory_type",
+          "state",
+          "confidence",
+          "content",
+          "version_id",
+          "version_number"
+        ],
+        "title": "MemoryDetailResponse",
+        "type": "object"
+      },
+      "MemoryIngestRequest": {
+        "description": "Request contract for `POST /v1/memory/ingest`.",
+        "properties": {
+          "actor": {
+            "minLength": 1,
+            "title": "Actor",
+            "type": "string"
+          },
+          "artifact_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Ref"
+          },
+          "confidence": {
+            "$ref": "#/components/schemas/Confidence",
+            "default": "MEDIUM"
+          },
+          "content": {
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "event_type": {
+            "minLength": 1,
+            "title": "Event Type",
+            "type": "string"
+          },
+          "evidence_refs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Refs",
+            "type": "array"
+          },
+          "evidence_type": {
+            "default": "artifact",
+            "minLength": 1,
+            "title": "Evidence Type",
+            "type": "string"
+          },
+          "harness": {
+            "minLength": 1,
+            "title": "Harness",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "memory_type": {
+            "$ref": "#/components/schemas/MemoryType"
+          },
+          "project_id": {
+            "minLength": 1,
+            "title": "Project Id",
+            "type": "string"
+          },
+          "session_id": {
+            "minLength": 1,
+            "title": "Session Id",
+            "type": "string"
+          },
+          "source_type": {
+            "default": "session",
+            "minLength": 1,
+            "title": "Source Type",
+            "type": "string"
+          },
+          "tenant_id": {
+            "default": "default",
+            "minLength": 1,
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "memory_type",
+          "content",
+          "actor",
+          "session_id",
+          "harness",
+          "timestamp",
+          "event_type",
+          "idempotency_key"
+        ],
+        "title": "MemoryIngestRequest",
+        "type": "object"
+      },
+      "MemoryIngestResponse": {
+        "description": "Response contract for `POST /v1/memory/ingest`.",
+        "properties": {
+          "duplicate": {
+            "title": "Duplicate",
+            "type": "boolean"
+          },
+          "memory_id": {
+            "minLength": 1,
+            "title": "Memory Id",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MemoryState"
+          }
+        },
+        "required": [
+          "memory_id",
+          "state",
+          "duplicate"
+        ],
+        "title": "MemoryIngestResponse",
+        "type": "object"
+      },
+      "MemorySearchResponse": {
+        "description": "Response contract for `GET /v1/memory/search`.",
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/MemorySearchResult"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "title": "MemorySearchResponse",
+        "type": "object"
+      },
+      "MemorySearchResult": {
+        "description": "One ranked hit with the memory's current version content and state.",
+        "properties": {
+          "confidence": {
+            "$ref": "#/components/schemas/Confidence"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "memory_id": {
+            "minLength": 1,
+            "title": "Memory Id",
+            "type": "string"
+          },
+          "memory_type": {
+            "$ref": "#/components/schemas/MemoryType"
+          },
+          "project_id": {
+            "minLength": 1,
+            "title": "Project Id",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MemoryState"
+          },
+          "tenant_id": {
+            "minLength": 1,
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "memory_id",
+          "tenant_id",
+          "project_id",
+          "memory_type",
+          "state",
+          "confidence",
+          "content",
+          "score"
+        ],
+        "title": "MemorySearchResult",
+        "type": "object"
+      },
+      "MemoryState": {
+        "description": "Memory lifecycle states; DELETED is terminal.",
+        "enum": [
+          "CANDIDATE",
+          "ACTIVE",
+          "UNCERTAIN",
+          "DEPRECATED",
+          "DELETED"
+        ],
+        "title": "MemoryState",
+        "type": "string"
+      },
+      "MemoryType": {
+        "description": "Supported memory scopes/types.",
+        "enum": [
+          "PROJECT_MEMORY",
+          "PERSONAL_GLOBAL_KNOWLEDGE",
+          "USER_MEMORY"
+        ],
+        "title": "MemoryType",
+        "type": "string"
       },
       "MigrationsDiagnostics": {
         "description": "Applied migration summary.",
@@ -173,6 +468,240 @@
         "summary": "Read Health",
         "tags": [
           "system"
+        ]
+      }
+    },
+    "/v1/memory/ingest": {
+      "post": {
+        "description": "Ingest one observation and report the resulting memory state.",
+        "operationId": "ingest_memory_v1_memory_ingest_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryIngestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryIngestResponse"
+                }
+              }
+            },
+            "description": "Duplicate content or idempotent replay"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryIngestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input or secret-looking content"
+          }
+        },
+        "summary": "Ingest Memory",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/v1/memory/search": {
+      "get": {
+        "description": "Search memories with BM25 ranking inside one tenant and project.",
+        "operationId": "search_memories_v1_memory_search_get",
+        "parameters": [
+          {
+            "description": "Full-text query",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "description": "Full-text query",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "default": "default",
+              "minLength": 1,
+              "title": "Tenant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "states",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/MemoryState"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "States"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemorySearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid search parameters"
+          }
+        },
+        "summary": "Search Memories",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/v1/memory/{memory_id}": {
+      "get": {
+        "description": "Return one memory with its current version, scoped to tenant and project.",
+        "operationId": "get_memory_v1_memory__memory_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "memory_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Memory Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tenant_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Tenant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Memory not found or deleted"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid scope"
+          }
+        },
+        "summary": "Get Memory",
+        "tags": [
+          "memory"
         ]
       }
     }
