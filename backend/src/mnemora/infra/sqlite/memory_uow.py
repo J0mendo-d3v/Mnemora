@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import ClassVar
 
 from mnemora.infra.sqlite.connection import transaction
+from mnemora.infra.sqlite.memory_index import SqliteMemoryIndexRepository
 from mnemora.infra.sqlite.memory_repository import (
     SqliteMemoryEventRepository,
     SqliteMemoryEvidenceRepository,
@@ -100,6 +101,7 @@ class SqliteMemoryUnitOfWork:
                 evidence=SqliteMemoryEvidenceRepository(self._connection),
                 events=SqliteMemoryEventRepository(self._connection),
                 idempotency=SqliteIdempotencyRepository(self._connection),
+                search_index=SqliteMemoryIndexRepository(self._connection),
             )
 
     def transaction(self) -> AbstractContextManager[MemoryRepositories]:

@@ -12,7 +12,7 @@ from mnemora.memory.entities import (
     MemorySource,
     MemoryVersion,
 )
-from mnemora.memory.enums import MemoryType
+from mnemora.memory.enums import MemoryState, MemoryType
 from mnemora.memory.ingest import IngestRequest, IngestResult
 
 
@@ -69,6 +69,24 @@ class MemoryEventRepository(Protocol):
     def list_for_memory(self, memory_id: str) -> list[MemoryEvent]: ...
 
 
+class MemoryIndexRepository(Protocol):
+    """Search-index writer kept inside the Curator transaction (D6)."""
+
+    def index(
+        self,
+        *,
+        memory_id: str,
+        tenant_id: str,
+        project_id: str,
+        state: MemoryState,
+        content: str,
+    ) -> None: ...
+
+    def update_state(self, memory_id: str, state: MemoryState) -> None: ...
+
+    def remove(self, memory_id: str) -> None: ...
+
+
 class IdempotencyRepository(Protocol):
     """Persistence port for stored ingest results keyed by idempotency key (D4)."""
 
@@ -89,6 +107,7 @@ class MemoryRepositories:
     evidence: MemoryEvidenceRepository
     events: MemoryEventRepository
     idempotency: IdempotencyRepository
+    search_index: MemoryIndexRepository
 
 
 class MemoryUnitOfWork(Protocol):

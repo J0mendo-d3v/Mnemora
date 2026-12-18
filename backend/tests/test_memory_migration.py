@@ -7,7 +7,10 @@ from pathlib import Path
 import pytest
 
 from mnemora.infra.sqlite.connection import connect
+from mnemora.infra.sqlite.memory_retrieval import SqliteMemoryRetrievalRepository
 from mnemora.infra.sqlite.migrations import MIGRATIONS_DIR, apply_migrations
+from mnemora.retrieval.models import SearchQuery
+from mnemora.retrieval.service import RetrievalService
 
 MEMORY_TABLES = (
     "memory_items",
@@ -62,10 +65,11 @@ def test_memory_migration_applies_from_empty_database(tmp_path: Path) -> None:
     try:
         state = apply_migrations(connection)
 
-        assert state.applied_count == 3
-        assert state.latest_version == 3
-        assert state.latest_name == "memory_idempotency"
+        assert state.applied_count == 4
+        assert state.latest_version == 4
+        assert state.latest_name == "memory_fts"
         assert set(MEMORY_TABLES) <= _table_names(connection)
+        assert "memory_fts" in _table_names(connection)
 
         for table in MEMORY_TABLES:
             columns = {
@@ -109,15 +113,73 @@ def test_memory_migration_applies_over_0001_base_and_preserves_data(tmp_path: Pa
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 3
-        assert state.latest_version == 3
-        assert state.latest_name == "memory_idempotency"
+        assert state.applied_count == 4
+        assert state.latest_version == 4
+        assert state.latest_name == "memory_fts"
         assert set(MEMORY_TABLES) <= _table_names(connection)
+        assert "memory_fts" in _table_names(connection)
         audit_ids = [
             str(row[0])
             for row in connection.execute("SELECT id FROM audit_events").fetchall()
         ]
         assert audit_ids == ["evt-1"]
+    finally:
+        connection.close()
+
+
+def test_memory_fts_migration_backfills_current_versions_and_skips_deleted(
+    tmp_path: Path,
+) -> None:
+    base_dir = tmp_path / "base-migrations"
+    base_dir.mkdir()
+    for name in ("0001_initial.sql", "0002_memory.sql", "0003_memory_idempotency.sql"):
+        shutil.copyfile(MIGRATIONS_DIR / name, base_dir / name)
+
+    connection = connect(tmp_path / "db.sqlite", busy_timeout_ms=1000)
+    try:
+        base_state = apply_migrations(connection, migrations_dir=base_dir)
+        assert base_state.latest_version == 3
+        for item_id, state, content in (
+            ("memory-active", "ACTIVE", "Configuración heredada"),
+            ("memory-deleted", "DELETED", "Borrado herencia"),
+        ):
+            _insert_valid_item(connection, item_id, state=state)
+            connection.execute(
+                """
+                INSERT INTO memory_versions (
+                    id, tenant_id, project_id, memory_id, version_number,
+                    content, content_hash, actor, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    f"version-{item_id}",
+                    "default",
+                    "proj-1",
+                    item_id,
+                    1,
+                    content,
+                    f"hash-{item_id}",
+                    "developer",
+                    "2026-01-01T00:00:00+00:00",
+                ),
+            )
+            connection.execute(
+                "UPDATE memory_items SET current_version_id = ? WHERE id = ?",
+                (f"version-{item_id}", item_id),
+            )
+
+        state = apply_migrations(connection)
+        assert state.latest_version == 4
+
+        retrieval = RetrievalService(SqliteMemoryRetrievalRepository(connection))
+        matches = retrieval.search(
+            SearchQuery(tenant_id="default", project_id="proj-1", query="configuracion")
+        )
+        assert [result.memory_id for result in matches] == ["memory-active"]
+        deleted_matches = retrieval.search(
+            SearchQuery(tenant_id="default", project_id="proj-1", query="borrado")
+        )
+        assert deleted_matches == []
     finally:
         connection.close()
 

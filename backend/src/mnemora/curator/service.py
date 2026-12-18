@@ -191,6 +191,13 @@ class CuratorService:
         repos.versions.add(version)
         item = item.model_copy(update={"current_version_id": version.id})
         repos.items.update(item)
+        repos.search_index.index(
+            memory_id=item.id,
+            tenant_id=item.tenant_id,
+            project_id=item.project_id,
+            state=item.state,
+            content=version.content,
+        )
 
         source = MemorySource(
             tenant_id=request.tenant_id,
@@ -338,6 +345,10 @@ class CuratorService:
                 update={"state": target, "updated_at": datetime.now(UTC)}
             )
             repos.items.update(updated)
+            if target is MemoryState.DELETED:
+                repos.search_index.remove(item.id)
+            else:
+                repos.search_index.update_state(item.id, target)
             repos.events.append(
                 MemoryEvent(
                     tenant_id=item.tenant_id,
