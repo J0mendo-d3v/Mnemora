@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -56,6 +57,10 @@ class SpyFileSystem:
     def __init__(self, delegate: LocalFileSystem | None = None) -> None:
         self._inner = delegate or LocalFileSystem()
         self.reads: list[str] = []
+        self.absolute_reads: list[str] = []
+        self.rooted_reads: list[tuple[str, str]] = []
+        self.absolute_lists: list[str] = []
+        self.rooted_lists: list[tuple[str, str]] = []
         self.fail_on_read_number: dict[str, int] = {}
         self.fail_errors: dict[str, BaseException] = {}
         self._read_counts: dict[str, int] = {}
@@ -70,9 +75,10 @@ class SpyFileSystem:
         return self._inner.is_symlink(path)
 
     def list_directory(self, path: str) -> tuple[DirectoryEntry, ...]:
+        self.absolute_lists.append(path)
         return self._inner.list_directory(path)
 
-    def read_chunks(self, path: str) -> Iterator[bytes]:
+    def _prepare_read(self, path: str) -> None:
         self.reads.append(path)
         count = self._read_counts.get(path, 0) + 1
         self._read_counts[path] = count
@@ -81,7 +87,23 @@ class SpyFileSystem:
             if error is not None:
                 raise error
             raise FileNotFoundError(f"simulated vanished file: {path}")
+
+    def read_chunks(self, path: str) -> Iterator[bytes]:
+        self.absolute_reads.append(path)
+        self._prepare_read(path)
         return self._inner.read_chunks(path)
+
+    def list_directory_in_root(
+        self, canonical_root: str, relative_path: str
+    ) -> Sequence[DirectoryEntry]:
+        self.rooted_lists.append((canonical_root, relative_path))
+        return self._inner.list_directory_in_root(canonical_root, relative_path)
+
+    def read_chunks_in_root(self, canonical_root: str, relative_path: str) -> Iterator[bytes]:
+        self.rooted_reads.append((canonical_root, relative_path))
+        rooted_path = os.path.join(canonical_root, *relative_path.split("/"))
+        self._prepare_read(rooted_path)
+        return self._inner.read_chunks_in_root(canonical_root, relative_path)
 
 
 def open_database(path: Path) -> sqlite3.Connection:

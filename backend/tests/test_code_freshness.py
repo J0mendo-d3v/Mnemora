@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import contextlib
+import errno
+import hashlib
 import os
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from code_index_support import (
     FixedClock,
@@ -14,7 +19,9 @@ from code_index_support import (
     register_project,
     table_snapshot,
 )
+from mnemora.code_intel.discovery import DiscoveredFile, DiscoveryResult
 from mnemora.code_intel.extraction import SourceSpan
+from mnemora.code_intel.filesystem import LocalFileSystem
 from mnemora.code_intel.freshness import STALE, FreshnessStatus
 from mnemora.code_intel.kinds import Language
 
@@ -22,6 +29,129 @@ from mnemora.code_intel.kinds import Language
 def _write(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
+
+
+def test_indexer_and_freshness_use_rooted_reads_when_port_supports_them(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    _write(root / "app" / "a.py", "def greet():\n    return 'hi'\n")
+    spy = SpyFileSystem()
+    registered = register_project(
+        root, project_id="proj", languages=(Language.PYTHON,), file_system=spy
+    )
+    connection = open_database(tmp_path / "index.db")
+    try:
+        indexer, freshness = build_services(connection, file_system=spy, clock=FixedClock())
+        indexer.index(registered)
+        _write(root / "app" / "a.py", "def greet():\n    return 'bye'\n")
+        freshness.check(registered)
+        indexer.sync(registered)
+        assert freshness.verify_span_text(registered, "app/a.py", SourceSpan(1, 1, 2, 1)) == (
+            "def greet():\n    return 'bye'"
+        )
+
+        assert spy.rooted_reads
+        assert spy.absolute_reads == []
+    finally:
+        connection.close()
+
+
+class _StaticDiscovery:
+    def __init__(self, relative_path: str, content: bytes) -> None:
+        self._relative_path = relative_path
+        self._content = content
+
+    def discover(self, project: Any) -> DiscoveryResult:
+        del project
+        return DiscoveryResult(
+            files=(
+                DiscoveredFile(
+                    relative_path=self._relative_path,
+                    language=Language.PYTHON,
+                    size=len(self._content),
+                    sha256=hashlib.sha256(self._content).hexdigest(),
+                    mtime_ns=1,
+                ),
+            ),
+            skipped=(),
+        )
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="requires /proc/self/fd")
+def test_rooted_reads_refuse_file_on_different_device(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mnemora.code_intel import filesystem as filesystem_module
+
+    root = tmp_path / "repo"
+    content = "def greet():\n    return 'hi'\n"
+    target = root / "app" / "a.py"
+    _write(target, content)
+    file_system = LocalFileSystem()
+    registered = register_project(
+        root, project_id="proj", languages=(Language.PYTHON,), file_system=file_system
+    )
+    connection = open_database(tmp_path / "index.db")
+    try:
+        indexer, freshness = build_services(connection, file_system=file_system, clock=FixedClock())
+        indexer.index(registered)
+        stored_span = SourceSpan(1, 1, 2, 1)
+        assert freshness.verify_span_text(registered, "app/a.py", stored_span) != STALE
+
+        real_fstat = os.fstat
+        target_path = str(target.resolve())
+
+        def differing_device_fstat(fd: int) -> os.stat_result:
+            metadata = real_fstat(fd)
+            try:
+                descriptor_path = os.readlink(f"/proc/self/fd/{fd}")
+            except OSError:
+                return metadata
+            if descriptor_path != target_path:
+                return metadata
+            return os.stat_result(
+                (
+                    metadata.st_mode,
+                    metadata.st_ino,
+                    metadata.st_dev + 1,
+                    metadata.st_nlink,
+                    metadata.st_uid,
+                    metadata.st_gid,
+                    metadata.st_size,
+                    metadata.st_atime,
+                    metadata.st_mtime,
+                    metadata.st_ctime,
+                )
+            )
+
+        monkeypatch.setattr(filesystem_module.os, "fstat", differing_device_fstat)
+
+        with pytest.raises(OSError) as exc_info:
+            list(file_system.read_chunks_in_root(registered.canonical_root, "app/a.py"))
+        assert exc_info.value.errno == errno.EXDEV
+        assert freshness.verify_span_text(registered, "app/a.py", stored_span) == STALE
+
+        static_connection = open_database(tmp_path / "static.db")
+        try:
+            static_indexer, _ = build_services(
+                static_connection,
+                file_system=file_system,
+                clock=FixedClock(),
+                discovery=_StaticDiscovery("app/a.py", content.encode("utf-8")),
+            )
+            result = static_indexer.index(registered)
+            assert result.counts.skipped == 1
+            assert result.status == "PARTIAL"
+            assert [entry.reason for entry in result.skipped_entries] == ["unreadable"]
+            symbol_count = static_connection.execute(
+                "SELECT COUNT(*) FROM code_symbols WHERE file_path = 'app/a.py'"
+            ).fetchone()
+            assert symbol_count is not None and int(symbol_count[0]) == 0
+        finally:
+            static_connection.close()
+    finally:
+        connection.close()
 
 
 def test_freshness_lifecycle_synced_pending_synced_degraded(tmp_path: Path) -> None:

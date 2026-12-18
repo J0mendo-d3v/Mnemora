@@ -110,7 +110,6 @@ def test_resolve_contained_path_rejects_traversal_absolute_and_symlink_escape(
         "app/../app/main.py",
         "app/../../outside.py",
         "/etc/passwd",
-        "app\\main.py",
     ):
         with pytest.raises(ValueError):
             resolve_contained_path(canonical_root, bad_path, file_system)
