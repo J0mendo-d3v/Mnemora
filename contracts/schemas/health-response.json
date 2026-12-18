@@ -1,0 +1,26 @@
+{
+  "description": "Response contract for `GET /health`.",
+  "properties": {
+    "status": {
+      "const": "ok",
+      "default": "ok",
+      "title": "Status",
+      "type": "string"
+    },
+    "uptime_seconds": {
+      "minimum": 0.0,
+      "title": "Uptime Seconds",
+      "type": "number"
+    },
+    "version": {
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "uptime_seconds"
+  ],
+  "title": "HealthResponse",
+  "type": "object"
+}

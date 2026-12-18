@@ -15,10 +15,12 @@
   },
   "scripts": {
     "lint": "eslint .",
-    "format:check": "prettier --check .",
+    "format:check": "prettier --check . --ignore-path .gitignore --ignore-path .prettierignore --ignore-path contracts/.prettierignore",
     "typecheck": "tsc -p tsconfig.json --noEmit && pnpm --filter @mnemora/web typecheck",
     "test": "pnpm --filter @mnemora/web test",
-    "build": "pnpm --filter @mnemora/web build"
+    "build": "pnpm --filter @mnemora/web build",
+    "contracts:generate": "pnpm --filter @mnemora/web contracts:generate",
+    "contracts:check": "pnpm --filter @mnemora/web contracts:check"
   },
   "devDependencies": {
     "@next/eslint-plugin-next": "^16.5.3",

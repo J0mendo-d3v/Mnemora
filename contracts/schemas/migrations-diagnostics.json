@@ -1,0 +1,39 @@
+{
+  "description": "Applied migration summary.",
+  "properties": {
+    "applied": {
+      "minimum": 0,
+      "title": "Applied",
+      "type": "integer"
+    },
+    "latest_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Latest Name"
+    },
+    "latest_version": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Latest Version"
+    }
+  },
+  "required": [
+    "applied"
+  ],
+  "title": "MigrationsDiagnostics",
+  "type": "object"
+}
