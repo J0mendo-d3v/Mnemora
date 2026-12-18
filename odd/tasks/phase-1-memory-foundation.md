@@ -25,8 +25,9 @@ Branch: feat/phase-1-memory-foundation (chained on feat/phase-0-foundation). Exi
 - [x] T1 (S1,S2,S4,S8) route: gentle-ai-worker — memory domain model (`memory/`: enums, entities, errors, ports), migration `0002_memory.sql` (items, versions, sources, evidence, append-only events via triggers), SQLite repositories in `infra/sqlite`. Tests incl. migration from empty and from 0001 base. Commit: ade0a55
 - [x] T2 (S3,S4,S5,S6) route: gentle-ai-worker — Ingestion Gateway + Curator service + deterministic dedup + idempotency (D3-D5). Depends T1. Commit: 6148fda
 - [x] T3 (S1,S7,S8) route: gentle-ai-worker — FTS5 migration `0003`, index sync in Curator transaction, retrieval service (D6-D7). Depends T2. Commit: 585aa64
-- [ ] T4 (S7,S8) route: gentle-ai-worker — API endpoints, OpenAPI/JSON Schema regeneration, TS types, README/docs. Depends T3.
+- [x] T4 (S7,S8) route: gentle-ai-worker — API endpoints, OpenAPI/JSON Schema regeneration, TS types, README/docs. Depends T3. Commit: 45a8f17
 
 ## Log
 - L1: "ya instalamos gh continuemos" (follows "si hacemos push y abrir PR de la fase y seguismo fase 1")
 - L2: Explorer found no concrete SQL, dedup, FTS or search contract in the spec; decisions D1-D7 above fill those gaps and can be changed on request.
+- L3: Slice boundary: Phase 1 is ~7k authored lines in 4 work units (T1-T4); delivery as PR against feat/phase-0-foundation.
