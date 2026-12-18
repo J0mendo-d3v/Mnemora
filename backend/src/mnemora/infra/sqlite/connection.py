@@ -1,0 +1,50 @@
+"""SQLite connection factory and explicit transaction helper (spec 6.1)."""
+
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+DEFAULT_BUSY_TIMEOUT_MS = 5000
+
+
+def connect(
+    database_path: Path, *, busy_timeout_ms: int = DEFAULT_BUSY_TIMEOUT_MS
+) -> sqlite3.Connection:
+    """Open a connection with the base pragmas applied.
+
+    Spec 6.1 requires foreign_keys, WAL and a configured busy_timeout.
+    `synchronous` and `mmap_size` are intentionally left at SQLite defaults:
+    spec 6.1 requires validating them against the real read/write pattern with
+    a reproducible benchmark before adopting any non-default value.
+    """
+    if busy_timeout_ms <= 0:
+        raise ValueError("busy_timeout_ms must be positive")
+    if str(database_path) != ":memory:":
+        database_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # isolation_level=None keeps the driver in autocommit mode so transactions
+    # are explicit through `transaction()`.
+    connection = sqlite3.connect(database_path, isolation_level=None)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute("PRAGMA journal_mode = WAL")
+    connection.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)}")
+    return connection
+
+
+@contextmanager
+def transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """Run a block inside one explicit transaction, rolling back on any error.
+
+    `BEGIN IMMEDIATE` acquires the write lock up front so contention honours
+    `busy_timeout` instead of failing on a later lock upgrade.
+    """
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        yield connection
+    except BaseException:
+        connection.execute("ROLLBACK")
+        raise
+    else:
+        connection.execute("COMMIT")

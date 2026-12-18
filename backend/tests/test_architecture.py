@@ -21,6 +21,8 @@ DOMAIN_CONTEXTS = (
 )
 
 FORBIDDEN_ROOTS = ("fastapi", "starlette", "uvicorn", "sqlite3", "sqlite_vector")
+SQLITE_ROOTS = ("sqlite3", "sqlite_vector")
+SQLITE_ADAPTER = SRC / "infra" / "sqlite"
 
 
 def _imported_roots(path: Path) -> set[str]:
@@ -46,5 +48,17 @@ def test_domain_modules_do_not_import_web_framework_or_sqlite() -> None:
             forbidden = sorted(_imported_roots(path) & set(FORBIDDEN_ROOTS))
             if forbidden:
                 violations.append(f"{path.relative_to(SRC)}:{forbidden}")
+
+    assert violations == []
+
+
+def test_sqlite_imports_are_confined_to_the_sqlite_adapter() -> None:
+    violations: list[str] = []
+    for path in sorted(SRC.rglob("*.py")):
+        if SQLITE_ADAPTER in path.parents:
+            continue
+        forbidden = sorted(_imported_roots(path) & set(SQLITE_ROOTS))
+        if forbidden:
+            violations.append(f"{path.relative_to(SRC)}:{forbidden}")
 
     assert violations == []

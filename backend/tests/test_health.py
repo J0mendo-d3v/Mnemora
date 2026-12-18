@@ -6,10 +6,11 @@ from fastapi.testclient import TestClient
 
 import mnemora
 from mnemora.api import create_app
+from mnemora.config.settings import Settings
 
 
-def test_health_returns_typed_status_payload() -> None:
-    app = create_app()
+def test_health_returns_typed_status_payload(tmp_settings: Settings) -> None:
+    app = create_app(tmp_settings)
 
     with TestClient(app) as client:
         response = client.get("/health")
@@ -23,8 +24,8 @@ def test_health_returns_typed_status_payload() -> None:
 
 
 @pytest.mark.asyncio
-async def test_health_is_served_without_database_dependency() -> None:
-    app = create_app()
+async def test_health_is_served_without_database_dependency(tmp_settings: Settings) -> None:
+    app = create_app(tmp_settings)
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:

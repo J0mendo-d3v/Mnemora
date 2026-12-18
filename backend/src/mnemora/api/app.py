@@ -2,20 +2,37 @@
 
 import time
 
+import structlog
 from fastapi import FastAPI
 
-from mnemora.api.routers import health
+from mnemora.api.routers import diagnostics, health
 from mnemora.config.settings import Settings, get_settings
+from mnemora.infra.sqlite.migrations import initialize_database
 from mnemora.logging import configure_logging
+
+logger = structlog.get_logger("mnemora.api.app")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    """Build the FastAPI application and wire the HTTP routers."""
+    """Build the FastAPI application, migrate the database and wire routers."""
     config = settings or get_settings()
     configure_logging(config.log_level)
 
+    state = initialize_database(
+        config.database_path,
+        busy_timeout_ms=config.sqlite_busy_timeout_ms,
+    )
+    logger.info(
+        "database.migrated",
+        path=str(config.database_path),
+        applied=state.applied_count,
+        latest_version=state.latest_version,
+    )
+
     app = FastAPI(title=config.app_name, version=config.version)
+    app.state.settings = config
     app.state.version = config.version
     app.state.started_at = time.monotonic()
     app.include_router(health.router)
+    app.include_router(diagnostics.router)
     return app
