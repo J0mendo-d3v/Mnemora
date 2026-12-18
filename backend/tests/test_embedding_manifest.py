@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
 
+import mnemora.embeddings.manifest as manifest_module
 from mnemora.embeddings.manifest import (
     DEFAULT_MANIFEST_PATH,
     EmbeddingManifest,
@@ -65,6 +67,82 @@ def test_verify_manifest_files_accepts_matching_tree_and_reports_damage(tmp_path
     missing = verify_manifest_files(manifest, directory)
     assert len(missing) == 1
     assert "missing" in missing[0]
+
+
+def _tiny_manifest(payload: bytes) -> EmbeddingManifest:
+    return EmbeddingManifest(
+        model_id="tiny-model",
+        repo_id="example/tiny-model",
+        revision="a" * 40,
+        dimensions=384,
+        installed_size_bytes=len(payload),
+        files=(
+            ManifestFile(
+                path="weights.bin",
+                size_bytes=len(payload),
+                sha256=hashlib.sha256(payload).hexdigest(),
+                role="test",
+            ),
+        ),
+    )
+
+
+def test_verify_manifest_files_cached_skips_rehash_until_fingerprint_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = b"weights-v1"
+    manifest = _tiny_manifest(payload)
+    directory = tmp_path / ("a" * 40)
+    directory.mkdir()
+    weights = directory / "weights.bin"
+    weights.write_bytes(payload)
+    original = manifest_module._sha256
+    calls = 0
+
+    def counting(path: Path) -> str:
+        nonlocal calls
+        calls += 1
+        return original(path)
+
+    monkeypatch.setattr(manifest_module, "_sha256", counting)
+
+    assert manifest_module.verify_manifest_files_cached(manifest, directory) == ()
+    assert calls == 1
+    assert manifest_module.verify_manifest_files_cached(manifest, directory) == ()
+    assert calls == 1
+
+    tampered = b"tampered-1"
+    assert len(tampered) == len(payload)
+    weights.write_bytes(tampered)
+    stat_result = weights.stat()
+    os.utime(weights, ns=(stat_result.st_atime_ns, stat_result.st_mtime_ns + 1_000_000_000))
+
+    issues = manifest_module.verify_manifest_files_cached(manifest, directory)
+    assert calls == 2
+    assert len(issues) == 1
+    assert "sha256 mismatch" in issues[0]
+
+
+def test_verify_manifest_files_cached_reports_truncation_without_hashing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = b"weights"
+    manifest = _tiny_manifest(payload)
+    directory = tmp_path / ("a" * 40)
+    directory.mkdir()
+    (directory / "weights.bin").write_bytes(payload[:4])
+    calls = 0
+
+    def fail_if_hashed(path: Path) -> str:
+        nonlocal calls
+        calls += 1
+        raise AssertionError(f"must not hash truncated file: {path}")
+
+    monkeypatch.setattr(manifest_module, "_sha256", fail_if_hashed)
+
+    issues = manifest_module.verify_manifest_files_cached(manifest, directory)
+    assert calls == 0
+    assert issues == ("weights.bin: size mismatch (expected 7, got 4)",)
 
 
 def test_manifest_model_dir_uses_model_and_revision(tmp_path: Path) -> None:

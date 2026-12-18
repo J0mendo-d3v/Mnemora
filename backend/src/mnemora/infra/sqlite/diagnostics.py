@@ -16,7 +16,7 @@ from mnemora.embeddings.manifest import (
     load_manifest,
     manifest_model_dir,
     manifest_runtime,
-    verify_manifest_files,
+    verify_manifest_files_cached,
 )
 from mnemora.infra.embeddings.onnx_provider import (
     DEFAULT_MAX_SEQUENCE_LENGTH,
@@ -92,7 +92,7 @@ def _manifest_status(
     directory = manifest_model_dir(manifest, model_root)
     if not directory.is_dir():
         return False, manifest.model_id, None, None
-    issues = verify_manifest_files(manifest, directory)
+    issues = verify_manifest_files_cached(manifest, directory)
     if issues:
         logger.warning("embeddings.manifest_verification_failed", issues=len(issues))
         return False, manifest.model_id, None, None
@@ -111,10 +111,12 @@ def collect_diagnostics(
     database_path: Path,
     *,
     busy_timeout_ms: int,
-    manifest_path: Path = DEFAULT_MANIFEST_PATH,
-    model_root: Path = DEFAULT_MODEL_ROOT,
+    manifest_path: Path | None = None,
+    model_root: Path | None = None,
 ) -> DiagnosticsResponse:
     """Probe SQLite configuration, integrity, migrations, extensions and embeddings."""
+    resolved_manifest_path = DEFAULT_MANIFEST_PATH if manifest_path is None else manifest_path
+    resolved_model_root = DEFAULT_MODEL_ROOT if model_root is None else model_root
     connection = connect(database_path, busy_timeout_ms=busy_timeout_ms)
     try:
         journal_mode = str(_scalar(connection, "PRAGMA journal_mode")).lower()
@@ -127,7 +129,7 @@ def collect_diagnostics(
         vector_available, extension_version = _vector_status(connection)
         tables_present, profiles, vectors, cache_entries = _embedding_tables(connection)
         manifest_verified, model_directory, active_runtime, active_precision = _manifest_status(
-            manifest_path, model_root
+            resolved_manifest_path, resolved_model_root
         )
         return DiagnosticsResponse(
             sqlite_version=sqlite3.sqlite_version,

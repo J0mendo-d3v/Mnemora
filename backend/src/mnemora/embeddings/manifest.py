@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +13,9 @@ from typing import Any
 DEFAULT_MANIFEST_PATH = Path(__file__).resolve().parents[3] / "embedding-manifest.json"
 DEFAULT_MODEL_ROOT = Path.home() / ".local" / "share" / "mnemora" / "models"
 _SHA256_LENGTH = 64
+_VerificationKey = tuple[str, str, tuple[tuple[str, int, int], ...]]
+_VERIFIED_LOCK = threading.Lock()
+_VERIFIED_FINGERPRINTS: set[_VerificationKey] = set()
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,6 +194,51 @@ def verify_files(files: Iterable[ManifestFile], directory: Path) -> tuple[str, .
     return tuple(issues)
 
 
+def _stat_issues_and_fingerprint(
+    files: Iterable[ManifestFile], directory: Path
+) -> tuple[list[str], tuple[tuple[str, int, int], ...]]:
+    issues: list[str] = []
+    fingerprints: list[tuple[str, int, int]] = []
+    for expected in files:
+        path = directory / expected.path
+        if not path.is_file():
+            issues.append(f"{expected.path}: missing")
+            continue
+        try:
+            stat_result = path.stat()
+        except OSError:
+            issues.append(f"{expected.path}: missing")
+            continue
+        if stat_result.st_size != expected.size_bytes:
+            issues.append(
+                f"{expected.path}: size mismatch "
+                f"(expected {expected.size_bytes}, got {stat_result.st_size})"
+            )
+            continue
+        fingerprints.append((expected.path, stat_result.st_size, stat_result.st_mtime_ns))
+    return issues, tuple(fingerprints)
+
+
 def verify_manifest_files(manifest: EmbeddingManifest, directory: Path) -> tuple[str, ...]:
     """Check every manifested file exists with the pinned size and sha256."""
     return verify_files(manifest.files, directory)
+
+
+def verify_manifest_files_cached(manifest: EmbeddingManifest, directory: Path) -> tuple[str, ...]:
+    """Check files cheaply, re-hashing only when a fingerprint is not cached."""
+    issues, fingerprints = _stat_issues_and_fingerprint(manifest.files, directory)
+    if issues:
+        return tuple(issues)
+    key: _VerificationKey = (
+        manifest.revision,
+        str(directory.resolve()),
+        fingerprints,
+    )
+    with _VERIFIED_LOCK:
+        if key in _VERIFIED_FINGERPRINTS:
+            return ()
+    hash_issues = verify_files(manifest.files, directory)
+    if not hash_issues:
+        with _VERIFIED_LOCK:
+            _VERIFIED_FINGERPRINTS.add(key)
+    return hash_issues

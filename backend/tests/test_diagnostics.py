@@ -2,12 +2,17 @@
 
 import hashlib
 import json
+import os
 import sqlite3
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+import mnemora.embeddings.manifest as manifest_module
+import mnemora.infra.sqlite.diagnostics as diagnostics_module
 from mnemora.api import create_app
 from mnemora.config.settings import Settings
 from mnemora.curator.service import CuratorService
@@ -203,3 +208,157 @@ def test_collect_diagnostics_reports_embedding_counts_and_manifest_state(
     assert tampered.embeddings.profile_count == 1
     assert tampered.embeddings.vector_count == 1
     assert tampered.embeddings.cache_entries == 1
+
+
+def test_collect_diagnostics_reports_truncation_without_hashing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database_path = tmp_path / "diagnostics.db"
+    connection = connect(database_path, busy_timeout_ms=1000)
+    apply_migrations(connection)
+    connection.close()
+    payload = b"tiny weights"
+    manifest_path, model_root = _write_manifest_and_model(tmp_path, payload=payload)
+    model_file = model_root / "tiny-embedding-model" / ("a" * 40) / "onnx" / "model.onnx"
+    model_file.write_bytes(payload[:4])
+    calls = 0
+
+    def fail_if_hashed(path: Path) -> str:
+        nonlocal calls
+        calls += 1
+        raise AssertionError(f"must not hash truncated file: {path}")
+
+    monkeypatch.setattr(manifest_module, "_sha256", fail_if_hashed)
+
+    result = collect_diagnostics(
+        database_path,
+        busy_timeout_ms=1000,
+        manifest_path=manifest_path,
+        model_root=model_root,
+    )
+
+    assert calls == 0
+    assert result.embeddings.manifest_verified is False
+    assert result.embeddings.active_runtime is None
+    assert result.embeddings.active_precision is None
+
+
+def test_collect_diagnostics_reports_missing_model_dir_without_hashing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database_path = tmp_path / "diagnostics.db"
+    connection = connect(database_path, busy_timeout_ms=1000)
+    apply_migrations(connection)
+    connection.close()
+    manifest_path, _model_root = _write_manifest_and_model(tmp_path, payload=b"tiny weights")
+    absent_root = tmp_path / "absent-models"
+    calls = 0
+
+    def fail_if_hashed(path: Path) -> str:
+        nonlocal calls
+        calls += 1
+        raise AssertionError(f"must not hash without model dir: {path}")
+
+    monkeypatch.setattr(manifest_module, "_sha256", fail_if_hashed)
+
+    result = collect_diagnostics(
+        database_path,
+        busy_timeout_ms=1000,
+        manifest_path=manifest_path,
+        model_root=absent_root,
+    )
+
+    assert calls == 0
+    assert result.embeddings.manifest_verified is False
+    assert result.embeddings.model_directory == "tiny-embedding-model"
+    assert result.embeddings.active_runtime is None
+    assert result.embeddings.active_precision is None
+
+
+def test_collect_diagnostics_rehashes_changed_file_and_reports_issue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database_path = tmp_path / "diagnostics.db"
+    connection = connect(database_path, busy_timeout_ms=1000)
+    apply_migrations(connection)
+    connection.close()
+    payload = b"tiny weights"
+    manifest_path, model_root = _write_manifest_and_model(tmp_path, payload=payload)
+    model_file = model_root / "tiny-embedding-model" / ("a" * 40) / "onnx" / "model.onnx"
+    original = manifest_module._sha256
+    calls = 0
+
+    def counting(path: Path) -> str:
+        nonlocal calls
+        calls += 1
+        return original(path)
+
+    monkeypatch.setattr(manifest_module, "_sha256", counting)
+
+    first = collect_diagnostics(
+        database_path,
+        busy_timeout_ms=1000,
+        manifest_path=manifest_path,
+        model_root=model_root,
+    )
+    assert first.embeddings.manifest_verified is True
+    assert calls == 1
+    second = collect_diagnostics(
+        database_path,
+        busy_timeout_ms=1000,
+        manifest_path=manifest_path,
+        model_root=model_root,
+    )
+    assert second.embeddings.manifest_verified is True
+    assert calls == 1
+
+    tampered = b"evil weights"
+    assert len(tampered) == len(payload)
+    model_file.write_bytes(tampered)
+    stat_result = model_file.stat()
+    os.utime(model_file, ns=(stat_result.st_atime_ns, stat_result.st_mtime_ns + 1_000_000_000))
+
+    tampered_result = collect_diagnostics(
+        database_path,
+        busy_timeout_ms=1000,
+        manifest_path=manifest_path,
+        model_root=model_root,
+    )
+    assert calls == 2
+    assert tampered_result.embeddings.manifest_verified is False
+    assert tampered_result.embeddings.active_runtime is None
+    assert tampered_result.embeddings.active_precision is None
+
+
+def test_diagnostics_endpoint_second_request_is_cheap(
+    tmp_settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = b"tiny weights"
+    manifest_path, model_root = _write_manifest_and_model(tmp_path, payload=payload)
+    monkeypatch.setattr(diagnostics_module, "DEFAULT_MANIFEST_PATH", manifest_path)
+    monkeypatch.setattr(diagnostics_module, "DEFAULT_MODEL_ROOT", model_root)
+    original = manifest_module._sha256
+    calls = 0
+
+    def slow_counting(path: Path) -> str:
+        nonlocal calls
+        calls += 1
+        time.sleep(0.3)
+        return original(path)
+
+    monkeypatch.setattr(manifest_module, "_sha256", slow_counting)
+    app = create_app(tmp_settings)
+
+    with TestClient(app) as client:
+        first = client.get("/diagnostics")
+        assert first.status_code == 200
+        assert first.json()["embeddings"]["manifest_verified"] is True
+        assert calls == 1
+        started = time.perf_counter()
+        second = client.get("/diagnostics")
+        elapsed = time.perf_counter() - started
+
+    assert second.status_code == 200
+    assert second.json() == first.json()
+    assert calls == 1
+    assert elapsed < 0.25
