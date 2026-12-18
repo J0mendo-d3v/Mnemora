@@ -1,0 +1,30 @@
+"""Memory domain enums (spec 7.1, 7.2)."""
+
+from enum import StrEnum
+
+
+class MemoryType(StrEnum):
+    """Supported memory scopes/types."""
+
+    PROJECT_MEMORY = "PROJECT_MEMORY"
+    PERSONAL_GLOBAL_KNOWLEDGE = "PERSONAL_GLOBAL_KNOWLEDGE"
+    USER_MEMORY = "USER_MEMORY"
+
+
+class MemoryState(StrEnum):
+    """Memory lifecycle states; DELETED is terminal."""
+
+    CANDIDATE = "CANDIDATE"
+    ACTIVE = "ACTIVE"
+    UNCERTAIN = "UNCERTAIN"
+    DEPRECATED = "DEPRECATED"
+    DELETED = "DELETED"
+
+
+class Confidence(StrEnum):
+    """Confidence level, a dimension separate from memory state."""
+
+    LOW = "LOW"
+    MEDIUM = "MEDIUM"
+    HIGH = "HIGH"
+    VERIFIED = "VERIFIED"

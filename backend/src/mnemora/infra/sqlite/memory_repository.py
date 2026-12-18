@@ -1,0 +1,372 @@
+"""SQLite adapters for the memory lineage tables (spec 7.5, 24.5)."""
+
+import json
+import sqlite3
+from datetime import datetime
+from typing import ClassVar, cast
+
+from mnemora.infra.sqlite.repository import Repository
+from mnemora.memory.entities import (
+    MemoryEvent,
+    MemoryEvidence,
+    MemoryItem,
+    MemorySource,
+    MemoryVersion,
+)
+from mnemora.memory.enums import Confidence, MemoryState, MemoryType
+from mnemora.memory.errors import DuplicateMemoryError, MemoryNotFoundError
+
+_ITEM_COLUMNS = (
+    "id, tenant_id, project_id, memory_type, state, confidence, content_hash, "
+    "current_version_id, created_at, updated_at"
+)
+_VERSION_COLUMNS = (
+    "id, tenant_id, project_id, memory_id, version_number, content, content_hash, "
+    "actor, created_at"
+)
+_SOURCE_COLUMNS = (
+    "id, tenant_id, project_id, memory_id, source_type, actor, session_id, "
+    "harness, artifact_ref, created_at"
+)
+_EVIDENCE_COLUMNS = (
+    "id, tenant_id, project_id, memory_id, source_id, evidence_type, reference, "
+    "excerpt, created_at"
+)
+_EVENT_COLUMNS = (
+    "id, tenant_id, project_id, memory_id, event_type, actor, session_id, "
+    "harness, confidence, evidence_refs, payload, created_at"
+)
+
+
+def _to_text(value: datetime) -> str:
+    return value.isoformat()
+
+
+def _from_text(value: object) -> datetime:
+    return datetime.fromisoformat(str(value))
+
+
+def _optional_text(value: object) -> str | None:
+    return None if value is None else str(value)
+
+
+def _require_memory(connection: sqlite3.Connection, memory_id: str) -> None:
+    row = connection.execute(
+        "SELECT 1 FROM memory_items WHERE id = ?", (memory_id,)
+    ).fetchone()
+    if row is None:
+        raise MemoryNotFoundError(f"memory {memory_id!r} does not exist")
+
+
+class SqliteMemoryItemRepository(Repository):
+    """SQLite persistence for `memory_items` rows."""
+
+    tables: ClassVar[tuple[str, ...]] = ("memory_items",)
+
+    def add(self, item: MemoryItem) -> None:
+        try:
+            self.connection.execute(
+                f"""
+                INSERT INTO memory_items ({_ITEM_COLUMNS})
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item.id,
+                    item.tenant_id,
+                    item.project_id,
+                    item.memory_type.value,
+                    item.state.value,
+                    item.confidence.value,
+                    item.content_hash,
+                    item.current_version_id,
+                    _to_text(item.created_at),
+                    _to_text(item.updated_at),
+                ),
+            )
+        except sqlite3.IntegrityError as exc:
+            if "UNIQUE" in str(exc):
+                raise DuplicateMemoryError(
+                    f"memory already exists for project {item.project_id!r} "
+                    f"and hash {item.content_hash!r}"
+                ) from exc
+            raise
+
+    def get(self, memory_id: str) -> MemoryItem | None:
+        row = self.connection.execute(
+            f"SELECT {_ITEM_COLUMNS} FROM memory_items WHERE id = ?", (memory_id,)
+        ).fetchone()
+        return None if row is None else _item_from_row(row)
+
+    def find_by_content_hash(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        memory_type: MemoryType,
+        content_hash: str,
+    ) -> MemoryItem | None:
+        row = self.connection.execute(
+            f"""
+            SELECT {_ITEM_COLUMNS} FROM memory_items
+            WHERE tenant_id = ? AND project_id = ?
+              AND memory_type = ? AND content_hash = ?
+            """,
+            (tenant_id, project_id, memory_type.value, content_hash),
+        ).fetchone()
+        return None if row is None else _item_from_row(row)
+
+    def update(self, item: MemoryItem) -> None:
+        cursor = self.connection.execute(
+            """
+            UPDATE memory_items
+            SET state = ?, confidence = ?, current_version_id = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                item.state.value,
+                item.confidence.value,
+                item.current_version_id,
+                _to_text(item.updated_at),
+                item.id,
+            ),
+        )
+        if cursor.rowcount == 0:
+            raise MemoryNotFoundError(f"memory {item.id!r} does not exist")
+
+
+class SqliteMemoryVersionRepository(Repository):
+    """SQLite persistence for `memory_versions` rows."""
+
+    tables: ClassVar[tuple[str, ...]] = ("memory_versions",)
+
+    def add(self, version: MemoryVersion) -> None:
+        _require_memory(self.connection, version.memory_id)
+        self.connection.execute(
+            f"""
+            INSERT INTO memory_versions ({_VERSION_COLUMNS})
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                version.id,
+                version.tenant_id,
+                version.project_id,
+                version.memory_id,
+                version.version_number,
+                version.content,
+                version.content_hash,
+                version.actor,
+                _to_text(version.created_at),
+            ),
+        )
+
+    def get(self, version_id: str) -> MemoryVersion | None:
+        row = self.connection.execute(
+            f"SELECT {_VERSION_COLUMNS} FROM memory_versions WHERE id = ?",
+            (version_id,),
+        ).fetchone()
+        return None if row is None else _version_from_row(row)
+
+    def list_for_memory(self, memory_id: str) -> list[MemoryVersion]:
+        rows = self.connection.execute(
+            f"""
+            SELECT {_VERSION_COLUMNS} FROM memory_versions
+            WHERE memory_id = ? ORDER BY version_number, rowid
+            """,
+            (memory_id,),
+        ).fetchall()
+        return [_version_from_row(row) for row in rows]
+
+
+class SqliteMemorySourceRepository(Repository):
+    """SQLite persistence for `memory_sources` rows."""
+
+    tables: ClassVar[tuple[str, ...]] = ("memory_sources",)
+
+    def add(self, source: MemorySource) -> None:
+        _require_memory(self.connection, source.memory_id)
+        self.connection.execute(
+            f"""
+            INSERT INTO memory_sources ({_SOURCE_COLUMNS})
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                source.id,
+                source.tenant_id,
+                source.project_id,
+                source.memory_id,
+                source.source_type,
+                source.actor,
+                source.session_id,
+                source.harness,
+                source.artifact_ref,
+                _to_text(source.created_at),
+            ),
+        )
+
+    def list_for_memory(self, memory_id: str) -> list[MemorySource]:
+        rows = self.connection.execute(
+            f"""
+            SELECT {_SOURCE_COLUMNS} FROM memory_sources
+            WHERE memory_id = ? ORDER BY created_at, rowid
+            """,
+            (memory_id,),
+        ).fetchall()
+        return [_source_from_row(row) for row in rows]
+
+
+def _version_from_row(row: sqlite3.Row) -> MemoryVersion:
+    return MemoryVersion(
+        id=str(row["id"]),
+        tenant_id=str(row["tenant_id"]),
+        project_id=str(row["project_id"]),
+        memory_id=str(row["memory_id"]),
+        version_number=int(row["version_number"]),
+        content=str(row["content"]),
+        content_hash=str(row["content_hash"]),
+        actor=str(row["actor"]),
+        created_at=_from_text(row["created_at"]),
+    )
+
+
+def _source_from_row(row: sqlite3.Row) -> MemorySource:
+    return MemorySource(
+        id=str(row["id"]),
+        tenant_id=str(row["tenant_id"]),
+        project_id=str(row["project_id"]),
+        memory_id=str(row["memory_id"]),
+        source_type=str(row["source_type"]),
+        actor=str(row["actor"]),
+        session_id=_optional_text(row["session_id"]),
+        harness=_optional_text(row["harness"]),
+        artifact_ref=_optional_text(row["artifact_ref"]),
+        created_at=_from_text(row["created_at"]),
+    )
+
+
+class SqliteMemoryEvidenceRepository(Repository):
+    """SQLite persistence for `memory_evidence` rows."""
+
+    tables: ClassVar[tuple[str, ...]] = ("memory_evidence",)
+
+    def add(self, evidence: MemoryEvidence) -> None:
+        _require_memory(self.connection, evidence.memory_id)
+        self.connection.execute(
+            f"""
+            INSERT INTO memory_evidence ({_EVIDENCE_COLUMNS})
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                evidence.id,
+                evidence.tenant_id,
+                evidence.project_id,
+                evidence.memory_id,
+                evidence.source_id,
+                evidence.evidence_type,
+                evidence.reference,
+                evidence.excerpt,
+                _to_text(evidence.created_at),
+            ),
+        )
+
+    def list_for_memory(self, memory_id: str) -> list[MemoryEvidence]:
+        rows = self.connection.execute(
+            f"""
+            SELECT {_EVIDENCE_COLUMNS} FROM memory_evidence
+            WHERE memory_id = ? ORDER BY created_at, rowid
+            """,
+            (memory_id,),
+        ).fetchall()
+        return [_evidence_from_row(row) for row in rows]
+
+
+class SqliteMemoryEventRepository(Repository):
+    """Append-only SQLite persistence for `memory_events` rows."""
+
+    tables: ClassVar[tuple[str, ...]] = ("memory_events",)
+
+    def append(self, event: MemoryEvent) -> None:
+        _require_memory(self.connection, event.memory_id)
+        self.connection.execute(
+            f"""
+            INSERT INTO memory_events ({_EVENT_COLUMNS})
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                event.id,
+                event.tenant_id,
+                event.project_id,
+                event.memory_id,
+                event.event_type,
+                event.actor,
+                event.session_id,
+                event.harness,
+                event.confidence.value,
+                json.dumps(list(event.evidence_refs)),
+                json.dumps(event.payload),
+                _to_text(event.created_at),
+            ),
+        )
+
+    def list_for_memory(self, memory_id: str) -> list[MemoryEvent]:
+        rows = self.connection.execute(
+            f"""
+            SELECT {_EVENT_COLUMNS} FROM memory_events
+            WHERE memory_id = ? ORDER BY created_at, rowid
+            """,
+            (memory_id,),
+        ).fetchall()
+        return [_event_from_row(row) for row in rows]
+
+
+def _evidence_from_row(row: sqlite3.Row) -> MemoryEvidence:
+    return MemoryEvidence(
+        id=str(row["id"]),
+        tenant_id=str(row["tenant_id"]),
+        project_id=str(row["project_id"]),
+        memory_id=str(row["memory_id"]),
+        source_id=_optional_text(row["source_id"]),
+        evidence_type=str(row["evidence_type"]),
+        reference=str(row["reference"]),
+        excerpt=_optional_text(row["excerpt"]),
+        created_at=_from_text(row["created_at"]),
+    )
+
+
+def _event_from_row(row: sqlite3.Row) -> MemoryEvent:
+    return MemoryEvent(
+        id=str(row["id"]),
+        tenant_id=str(row["tenant_id"]),
+        project_id=str(row["project_id"]),
+        memory_id=str(row["memory_id"]),
+        event_type=str(row["event_type"]),
+        actor=str(row["actor"]),
+        session_id=_optional_text(row["session_id"]),
+        harness=_optional_text(row["harness"]),
+        confidence=Confidence(str(row["confidence"])),
+        evidence_refs=tuple(str(ref) for ref in _json_list(row["evidence_refs"])),
+        payload=_json_object(row["payload"]),
+        created_at=_from_text(row["created_at"]),
+    )
+
+
+def _json_list(value: object) -> list[object]:
+    return cast(list[object], json.loads(str(value)))
+
+
+def _json_object(value: object) -> dict[str, object]:
+    return cast(dict[str, object], json.loads(str(value)))
+
+
+def _item_from_row(row: sqlite3.Row) -> MemoryItem:
+    return MemoryItem(
+        id=str(row["id"]),
+        tenant_id=str(row["tenant_id"]),
+        project_id=str(row["project_id"]),
+        memory_type=MemoryType(str(row["memory_type"])),
+        state=MemoryState(str(row["state"])),
+        confidence=Confidence(str(row["confidence"])),
+        content_hash=str(row["content_hash"]),
+        current_version_id=_optional_text(row["current_version_id"]),
+        created_at=_from_text(row["created_at"]),
+        updated_at=_from_text(row["updated_at"]),
+    )

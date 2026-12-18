@@ -49,4 +49,4 @@ def test_app_startup_applies_migrations_to_settings_database(tmp_path: Path) -> 
         ]
     finally:
         connection.close()
-    assert versions == [1]
+    assert versions == [1, 2]
