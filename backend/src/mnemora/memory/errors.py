@@ -25,6 +25,10 @@ class MemoryConstraintError(MemoryDomainError):
     """Raised when a storage constraint rejects a memory write."""
 
 
+class MemoryStorageUnavailableError(MemoryDomainError):
+    """Raised when SQLite is locked or busy and the request can be retried."""
+
+
 class DuplicateMemoryError(MemoryConstraintError):
     """Raised when a memory collides with an existing dedup identity."""
 

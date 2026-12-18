@@ -1,5 +1,7 @@
 """HTTP tests for `GET /v1/memory/{memory_id}` (S7, D7)."""
 
+from collections.abc import Iterator
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -9,7 +11,7 @@ from mnemora.config.settings import Settings
 
 
 @pytest.fixture
-def client(tmp_settings: Settings) -> TestClient:
+def client(tmp_settings: Settings) -> Iterator[TestClient]:
     app = create_app(tmp_settings)
     with TestClient(app) as test_client:
         yield test_client

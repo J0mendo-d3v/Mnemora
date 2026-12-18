@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import ClassVar
 
 from mnemora.infra.sqlite.connection import transaction
+from mnemora.infra.sqlite.error_translation import translate_storage_errors
 from mnemora.infra.sqlite.memory_index import SqliteMemoryIndexRepository
 from mnemora.infra.sqlite.memory_repository import (
     SqliteMemoryEventRepository,
@@ -17,10 +18,11 @@ from mnemora.infra.sqlite.memory_repository import (
 )
 from mnemora.infra.sqlite.repository import Repository
 from mnemora.memory.entities import MemoryIdempotencyRecord
+from mnemora.memory.enums import MemoryState
 from mnemora.memory.ports import MemoryRepositories
 
 _IDEMPOTENCY_COLUMNS = (
-    "id, tenant_id, project_id, idempotency_key, memory_id, version_id, created, created_at"
+    "id, tenant_id, project_id, idempotency_key, memory_id, version_id, created, state, created_at"
 )
 
 
@@ -57,7 +59,7 @@ class SqliteIdempotencyRepository(Repository):
         self.connection.execute(
             f"""
             INSERT INTO memory_idempotency ({_IDEMPOTENCY_COLUMNS})
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record.id,
@@ -67,6 +69,7 @@ class SqliteIdempotencyRepository(Repository):
                 record.memory_id,
                 record.version_id,
                 1 if record.created else 0,
+                record.state.value,
                 _to_text(record.created_at),
             ),
         )
@@ -81,6 +84,7 @@ def _record_from_row(row: sqlite3.Row) -> MemoryIdempotencyRecord:
         memory_id=str(row["memory_id"]),
         version_id=_optional_text(row["version_id"]),
         created=bool(int(row["created"])),
+        state=MemoryState(str(row["state"])),
         created_at=_from_text(row["created_at"]),
     )
 
@@ -93,7 +97,7 @@ class SqliteMemoryUnitOfWork:
 
     @contextmanager
     def _transaction(self) -> Iterator[MemoryRepositories]:
-        with transaction(self._connection):
+        with translate_storage_errors(), transaction(self._connection):
             yield MemoryRepositories(
                 items=SqliteMemoryItemRepository(self._connection),
                 versions=SqliteMemoryVersionRepository(self._connection),

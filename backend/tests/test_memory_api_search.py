@@ -1,5 +1,7 @@
 """HTTP tests for `GET /v1/memory/search` (S7, D7)."""
 
+from collections.abc import Iterator
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -9,7 +11,7 @@ from mnemora.config.settings import Settings
 
 
 @pytest.fixture
-def client(tmp_settings: Settings) -> TestClient:
+def client(tmp_settings: Settings) -> Iterator[TestClient]:
     app = create_app(tmp_settings)
     with TestClient(app) as test_client:
         yield test_client
@@ -145,21 +147,43 @@ def test_search_applies_limit_offset_and_validates_query_bounds(
     assert len(second_ids) == 1
     assert set(first_ids + second_ids) == set(created)
 
-    too_many = client.get(
-        "/v1/memory/search",
-        params={"q": "pagetoken", "project_id": "proj-1", "limit": 51},
-    )
-    assert too_many.status_code == 422
-    assert too_many.json() == {"detail": "query.limit: Input should be less than or equal to 50"}
 
-    negative_offset = client.get(
-        "/v1/memory/search",
-        params={"q": "pagetoken", "project_id": "proj-1", "offset": -1},
-    )
-    assert negative_offset.status_code == 422
-    assert negative_offset.json() == {
-        "detail": "query.offset: Input should be greater than or equal to 0"
-    }
+@pytest.mark.parametrize(
+    ("params", "detail"),
+    [
+        (
+            {"q": "", "project_id": "proj-1"},
+            "query.q: String should have at least 1 character",
+        ),
+        (
+            {"q": "   ", "project_id": "proj-1"},
+            "query.q: Value error, query must not be blank",
+        ),
+        (
+            {"q": "x" * 257, "project_id": "proj-1"},
+            "query.q: String should have at most 256 characters",
+        ),
+        (
+            {"q": "pagetoken", "project_id": "proj-1", "limit": 0},
+            "query.limit: Input should be greater than or equal to 1",
+        ),
+        (
+            {"q": "pagetoken", "project_id": "proj-1", "limit": 51},
+            "query.limit: Input should be less than or equal to 50",
+        ),
+        (
+            {"q": "pagetoken", "project_id": "proj-1", "offset": -1},
+            "query.offset: Input should be greater than or equal to 0",
+        ),
+    ],
+)
+def test_search_rejects_invalid_query_parameters_in_error_shape(
+    client: TestClient, params: dict[str, object], detail: str
+) -> None:
+    response = client.get("/v1/memory/search", params=params)
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": detail}
 
 
 def test_search_requires_project_and_isolates_tenant_and_project(

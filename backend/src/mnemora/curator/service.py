@@ -68,14 +68,11 @@ class CuratorService:
                 idempotency_key=request.idempotency_key,
             )
             if replay is not None:
-                replayed_item = repos.items.get(replay.memory_id)
                 return IngestResult(
                     memory_id=replay.memory_id,
                     version_id=replay.version_id,
                     created=replay.created,
-                    state=(
-                        replayed_item.state if replayed_item is not None else MemoryState.CANDIDATE
-                    ),
+                    state=replay.state,
                     replayed=True,
                 )
 
@@ -98,6 +95,7 @@ class CuratorService:
                     memory_id=result.memory_id,
                     version_id=result.version_id,
                     created=result.created,
+                    state=result.state,
                     created_at=request.observed_at,
                 )
             )

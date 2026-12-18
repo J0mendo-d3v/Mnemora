@@ -55,16 +55,20 @@ curator state-transition endpoints (the Curator service owns those writes intern
   `idempotency_key`. Returns `201` with `{"memory_id", "state", "duplicate": false}`
   for a new memory, or `200` with `duplicate: true` for duplicate content or an
   idempotent replay. Invalid input and secret-looking content return `422`.
-- `GET /v1/memory/search` — query parameters `q`, `project_id` (required),
-  `tenant_id` (default `default`), repeated `states` (default `ACTIVE`), `limit`
-  (1–50, default 20) and `offset` (default 0). Results are BM25-ordered and scoped to
-  the requested tenant and project; `DELETED` memories are never returned.
+- `GET /v1/memory/search` — query parameters `q` (non-blank, at most 256
+  characters), `project_id` (required), `tenant_id` (default `default`), repeated
+  `states` (default `ACTIVE`), `limit` (1–50, default 20) and `offset`
+  (non-negative, default 0). Results are BM25-ordered and scoped to the requested
+  tenant and project; `DELETED` memories are never returned. Invalid query
+  parameters return `422`.
 - `GET /v1/memory/{memory_id}` — requires `tenant_id` and `project_id` query
   parameters and returns the memory with its current version content. Missing,
   `DELETED` or out-of-scope memories return `404`.
 
-Error responses share one shape: `{"detail": "..."}`. Rejected ingestion requests
-write no rows, versions, sources, evidence, events or search-index entries.
+Error responses share one shape: `{"detail": "..."}`. Invalid input or search
+parameters return `422`. When SQLite is locked or busy, the memory endpoints return
+`503` with a `Retry-After` header so clients can retry; rejected or unavailable
+requests write no rows, versions, sources, evidence, events or search-index entries.
 
 ### Contracts
 

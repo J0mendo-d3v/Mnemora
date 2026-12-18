@@ -1,10 +1,12 @@
 """HTTP adapters for `/v1/memory` ingest, search and lookup (S7, D7)."""
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
+from pydantic import ValidationError
 
 from mnemora.api.dependencies import MemoryServices, get_memory_services
+from mnemora.api.errors import search_query_error_detail
 from mnemora.api.schemas import (
     ErrorResponse,
     MemoryDetailResponse,
@@ -14,11 +16,24 @@ from mnemora.api.schemas import (
 )
 from mnemora.memory.enums import MemoryState
 from mnemora.memory.errors import MemoryValidationError
-from mnemora.retrieval.models import SearchQuery
+from mnemora.retrieval.models import MAX_SEARCH_QUERY_LENGTH, SearchQuery
 
 router = APIRouter(prefix="/v1/memory", tags=["memory"])
 
 MemoryServicesDep = Annotated[MemoryServices, Depends(get_memory_services)]
+
+
+def _storage_unavailable_response() -> dict[str, Any]:
+    return {
+        "model": ErrorResponse,
+        "description": "Memory storage is busy or locked; retry later",
+        "headers": {
+            "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {"type": "integer", "example": 1},
+            }
+        },
+    }
 
 
 @router.post(
@@ -34,6 +49,7 @@ MemoryServicesDep = Annotated[MemoryServices, Depends(get_memory_services)]
             "model": ErrorResponse,
             "description": "Invalid input or secret-looking content",
         },
+        503: _storage_unavailable_response(),
     },
 )
 def ingest_memory(
@@ -64,11 +80,19 @@ def ingest_memory(
             "model": ErrorResponse,
             "description": "Invalid search parameters",
         },
+        503: _storage_unavailable_response(),
     },
 )
 def search_memories(
     services: MemoryServicesDep,
-    q: Annotated[str, Query(description="Full-text query")],
+    q: Annotated[
+        str,
+        Query(
+            min_length=1,
+            max_length=MAX_SEARCH_QUERY_LENGTH,
+            description="Full-text query",
+        ),
+    ],
     project_id: Annotated[str, Query(min_length=1)],
     tenant_id: Annotated[str, Query(min_length=1)] = "default",
     states: Annotated[list[MemoryState] | None, Query()] = None,
@@ -76,14 +100,17 @@ def search_memories(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> MemorySearchResponse:
     """Search memories with BM25 ranking inside one tenant and project."""
-    query = SearchQuery(
-        tenant_id=tenant_id,
-        project_id=project_id,
-        query=q,
-        states=tuple(states) if states is not None else (MemoryState.ACTIVE,),
-        limit=limit,
-        offset=offset,
-    )
+    try:
+        query = SearchQuery(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            query=q,
+            states=tuple(states) if states is not None else (MemoryState.ACTIVE,),
+            limit=limit,
+            offset=offset,
+        )
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=search_query_error_detail(exc)) from exc
     return MemorySearchResponse(results=services.retrieval.search(query))
 
 
@@ -93,6 +120,7 @@ def search_memories(
     responses={
         404: {"model": ErrorResponse, "description": "Memory not found or deleted"},
         422: {"model": ErrorResponse, "description": "Missing or invalid scope"},
+        503: _storage_unavailable_response(),
     },
 )
 def get_memory(

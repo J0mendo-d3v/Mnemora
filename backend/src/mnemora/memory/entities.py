@@ -122,4 +122,5 @@ class MemoryIdempotencyRecord(_FrozenEntity):
     memory_id: str = Field(min_length=1)
     version_id: str | None = None
     created: bool
+    state: MemoryState = MemoryState.CANDIDATE
     created_at: datetime = Field(default_factory=_utc_now)

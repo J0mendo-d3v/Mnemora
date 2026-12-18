@@ -6,11 +6,15 @@ import structlog
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
-from mnemora.api.errors import validation_exception_handler
+from mnemora.api.errors import (
+    storage_unavailable_exception_handler,
+    validation_exception_handler,
+)
 from mnemora.api.routers import diagnostics, health, memory
 from mnemora.config.settings import Settings, get_settings
 from mnemora.infra.sqlite.migrations import initialize_database
 from mnemora.logging import configure_logging
+from mnemora.memory.errors import MemoryStorageUnavailableError
 
 logger = structlog.get_logger("mnemora.api.app")
 
@@ -33,6 +37,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title=config.app_name, version=config.version)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
+    app.add_exception_handler(MemoryStorageUnavailableError, storage_unavailable_exception_handler)
     app.state.settings = config
     app.state.version = config.version
     app.state.started_at = time.monotonic()

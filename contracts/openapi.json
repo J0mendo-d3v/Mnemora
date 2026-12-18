@@ -515,6 +515,25 @@
               }
             },
             "description": "Invalid input or secret-looking content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Memory storage is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "Ingest Memory",
@@ -535,6 +554,8 @@
             "required": true,
             "schema": {
               "description": "Full-text query",
+              "maxLength": 256,
+              "minLength": 1,
               "title": "Q",
               "type": "string"
             }
@@ -623,6 +644,25 @@
               }
             },
             "description": "Invalid search parameters"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Memory storage is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "Search Memories",
@@ -697,6 +737,25 @@
               }
             },
             "description": "Missing or invalid scope"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Memory storage is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "Get Memory",

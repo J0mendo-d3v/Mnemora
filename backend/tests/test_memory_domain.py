@@ -24,6 +24,7 @@ from mnemora.memory.errors import (
     MemoryNotFoundError,
     MemoryValidationError,
 )
+from mnemora.memory.ingest import IngestResult
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -133,6 +134,14 @@ def test_global_memory_types_require_star_project(memory_type: MemoryType) -> No
 
     item = MemoryItem(project_id="*", memory_type=memory_type, content_hash="hash-1")
     assert item.project_id == "*"
+
+
+def test_ingest_result_equality_compares_state_and_replay_flag() -> None:
+    base = IngestResult(memory_id="memory-1", version_id="version-1", created=True)
+
+    assert base == IngestResult(memory_id="memory-1", version_id="version-1", created=True)
+    assert base != base.model_copy(update={"state": MemoryState.ACTIVE})
+    assert base != base.model_copy(update={"replayed": True})
 
 
 def test_event_defaults_keep_confidence_separate_from_state() -> None:

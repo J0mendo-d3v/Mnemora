@@ -142,11 +142,53 @@ def test_same_idempotency_key_replays_original_result_without_new_rows(
 
     replay = curator.ingest(_request())
 
-    assert replay == first
+    assert replay.memory_id == first.memory_id
+    assert replay.version_id == first.version_id
+    assert replay.created is True
+    assert replay.state is MemoryState.CANDIDATE
+    assert replay.replayed is True
     assert _counts(connection) == before
     assert [str(row["event_type"]) for row in _events(connection, first.memory_id)] == [
         "MEMORY_CREATED"
     ]
+
+
+def test_idempotent_replay_keeps_original_result_state_after_state_change(
+    connection: sqlite3.Connection, curator: CuratorService
+) -> None:
+    first = curator.ingest(_request())
+    curator.promote(first.memory_id, actor="reviewer")
+    before = _counts(connection)
+
+    replay = curator.ingest(_request())
+
+    assert replay.memory_id == first.memory_id
+    assert replay.version_id == first.version_id
+    assert replay.created is True
+    assert replay.state is MemoryState.CANDIDATE
+    assert replay.replayed is True
+    assert _counts(connection) == before
+
+
+def test_idempotent_replay_preserves_non_default_duplicate_result_state(
+    connection: sqlite3.Connection, curator: CuratorService
+) -> None:
+    first = curator.ingest(_request())
+    curator.promote(first.memory_id, actor="reviewer")
+    duplicate = curator.ingest(_request(idempotency_key="key-2"))
+    assert duplicate.created is False
+    assert duplicate.state is MemoryState.ACTIVE
+
+    curator.deprecate(first.memory_id, actor="reviewer")
+    before = _counts(connection)
+    replay = curator.ingest(_request(idempotency_key="key-2"))
+
+    assert replay.memory_id == duplicate.memory_id
+    assert replay.version_id == duplicate.version_id
+    assert replay.created is False
+    assert replay.state is MemoryState.ACTIVE
+    assert replay.replayed is True
+    assert _counts(connection) == before
 
 
 def test_dedup_is_scoped_by_tenant_project_and_type(

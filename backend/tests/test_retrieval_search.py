@@ -248,7 +248,11 @@ def test_idempotent_replay_and_duplicate_ingest_keep_one_search_hit(
     replay = curator.ingest(_request("idempotent token", idempotency_key="replay-key"))
     duplicate = curator.ingest(_request("idempotent token", idempotency_key="other-key"))
 
-    assert replay == first
+    assert replay.memory_id == first.memory_id
+    assert replay.version_id == first.version_id
+    assert replay.created is True
+    assert replay.state is MemoryState.CANDIDATE
+    assert replay.replayed is True
     assert duplicate.created is False
     results = retrieval.search(
         SearchQuery(tenant_id="default", project_id="proj-1", query="idempotent")

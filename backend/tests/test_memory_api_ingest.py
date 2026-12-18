@@ -1,17 +1,19 @@
 """HTTP tests for `POST /v1/memory/ingest` (S7, S8, D3, D4)."""
 
 import uuid
+from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from memory_api_support import counts, payload
+from memory_api_support import connection, counts, curator, payload
 from mnemora.api import create_app
 from mnemora.config.settings import Settings
 
 
 @pytest.fixture
-def client(tmp_settings: Settings) -> TestClient:
+def client(tmp_settings: Settings) -> Iterator[TestClient]:
     app = create_app(tmp_settings)
     with TestClient(app) as test_client:
         yield test_client
@@ -124,6 +126,54 @@ def test_ingest_domain_validation_errors_return_422_and_write_nothing(
     assert response.status_code == 422
     assert response.json() == {"detail": message}
     assert all(count == 0 for count in counts(tmp_settings).values())
+
+
+def test_ingest_replay_after_promotion_returns_original_state(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    first = client.post("/v1/memory/ingest", json=payload())
+    assert first.status_code == 201
+    memory_id = first.json()["memory_id"]
+    with curator(tmp_settings) as service:
+        service.promote(memory_id, actor="reviewer")
+    before = counts(tmp_settings)
+
+    replay = client.post("/v1/memory/ingest", json=payload())
+
+    assert replay.status_code == 200
+    assert replay.json() == {
+        "memory_id": memory_id,
+        "state": "CANDIDATE",
+        "duplicate": True,
+    }
+    assert counts(tmp_settings) == before
+
+
+def test_ingest_database_lock_returns_503_and_writes_nothing(tmp_path: Path) -> None:
+    settings = Settings(
+        database_path=tmp_path / "locked.db",
+        sqlite_busy_timeout_ms=10,
+    )
+    app = create_app(settings)
+    with TestClient(app) as test_client:
+        created = test_client.post("/v1/memory/ingest", json=payload())
+        assert created.status_code == 201
+        before = counts(settings)
+
+        with connection(settings) as holder:
+            holder.execute("BEGIN IMMEDIATE")
+            response = test_client.post(
+                "/v1/memory/ingest",
+                json=payload(
+                    content="new content while the database is locked",
+                    idempotency_key="key-locked",
+                ),
+            )
+
+        assert response.status_code == 503
+        assert response.json() == {"detail": "memory storage is busy; retry later"}
+        assert response.headers["Retry-After"] == "1"
+        assert counts(settings) == before
 
 
 def test_rejected_ingest_leaves_existing_database_unchanged(

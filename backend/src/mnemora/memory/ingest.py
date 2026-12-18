@@ -40,13 +40,3 @@ class IngestResult(BaseModel):
     created: bool
     state: MemoryState = MemoryState.CANDIDATE
     replayed: bool = False
-
-    def __eq__(self, other: object) -> bool:
-        """Compare identity fields; replay metadata does not change the result."""
-        if not isinstance(other, IngestResult):
-            return False
-        return (
-            self.memory_id == other.memory_id
-            and self.version_id == other.version_id
-            and self.created == other.created
-        )

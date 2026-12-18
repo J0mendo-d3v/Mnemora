@@ -3,6 +3,7 @@
 import sqlite3
 from typing import ClassVar
 
+from mnemora.infra.sqlite.error_translation import translate_storage_errors
 from mnemora.infra.sqlite.memory_repository import (
     SqliteMemoryItemRepository,
     SqliteMemoryVersionRepository,
@@ -24,43 +25,45 @@ class SqliteMemoryRetrievalRepository(Repository):
         if not match or not states:
             return []
         placeholders = ", ".join("?" for _ in states)
-        rows = self.connection.execute(
-            f"""
-            SELECT
-                memory_fts.memory_id AS memory_id,
-                memory_fts.tenant_id AS tenant_id,
-                memory_fts.project_id AS project_id,
-                memory_items.memory_type AS memory_type,
-                memory_fts.state AS state,
-                memory_items.confidence AS confidence,
-                memory_fts.content AS content,
-                -bm25(memory_fts) AS score
-            FROM memory_fts
-            JOIN memory_items ON memory_items.id = memory_fts.memory_id
-            WHERE memory_fts MATCH ?
-              AND memory_fts.tenant_id = ?
-              AND memory_fts.project_id = ?
-              AND memory_fts.state IN ({placeholders})
-              AND memory_fts.state <> 'DELETED'
-            ORDER BY bm25(memory_fts), memory_fts.memory_id
-            LIMIT ? OFFSET ?
-            """,
-            (
-                match,
-                query.tenant_id,
-                query.project_id,
-                *(state.value for state in states),
-                query.limit,
-                query.offset,
-            ),
-        ).fetchall()
+        with translate_storage_errors():
+            rows = self.connection.execute(
+                f"""
+                SELECT
+                    memory_fts.memory_id AS memory_id,
+                    memory_fts.tenant_id AS tenant_id,
+                    memory_fts.project_id AS project_id,
+                    memory_items.memory_type AS memory_type,
+                    memory_fts.state AS state,
+                    memory_items.confidence AS confidence,
+                    memory_fts.content AS content,
+                    -bm25(memory_fts) AS score
+                FROM memory_fts
+                JOIN memory_items ON memory_items.id = memory_fts.memory_id
+                WHERE memory_fts MATCH ?
+                  AND memory_fts.tenant_id = ?
+                  AND memory_fts.project_id = ?
+                  AND memory_fts.state IN ({placeholders})
+                  AND memory_fts.state <> 'DELETED'
+                ORDER BY bm25(memory_fts), memory_fts.memory_id
+                LIMIT ? OFFSET ?
+                """,
+                (
+                    match,
+                    query.tenant_id,
+                    query.project_id,
+                    *(state.value for state in states),
+                    query.limit,
+                    query.offset,
+                ),
+            ).fetchall()
         return [_result_from_row(row) for row in rows]
 
     def get_by_id(self, memory_id: str) -> RetrievedMemory | None:
-        item = SqliteMemoryItemRepository(self.connection).get(memory_id)
-        if item is None or item.state is MemoryState.DELETED or item.current_version_id is None:
-            return None
-        version = SqliteMemoryVersionRepository(self.connection).get(item.current_version_id)
+        with translate_storage_errors():
+            item = SqliteMemoryItemRepository(self.connection).get(memory_id)
+            if item is None or item.state is MemoryState.DELETED or item.current_version_id is None:
+                return None
+            version = SqliteMemoryVersionRepository(self.connection).get(item.current_version_id)
         if version is None:
             return None
         return RetrievedMemory(item=item, version=version)
