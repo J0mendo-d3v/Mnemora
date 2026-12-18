@@ -191,7 +191,9 @@ class FreshnessService:
         if last_run is not None:
             if last_run.status == "FAILED":
                 reasons.append("last_run_failed")
-            elif last_run.status == "SUCCEEDED" and last_run.error_summary is not None:
+            elif last_run.status == "PARTIAL" or (
+                last_run.status == "SUCCEEDED" and last_run.error_summary is not None
+            ):
                 reasons.append("last_run_partial")
 
         if reasons:

@@ -203,28 +203,37 @@ def _stored_run_from_row(run: StoredCodeIndexRun) -> StoredRun:
         finished_at=run.finished_at,
         counts=RunCounts(
             discovered=run.counts.files_seen,
-            created=run.counts.files_indexed,
-            modified=run.counts.files_updated,
+            created=run.counts.files_created,
+            modified=run.counts.files_modified,
+            unchanged=run.counts.files_unchanged,
             deleted=run.counts.files_deleted,
+            moved=run.counts.files_moved,
             skipped=run.counts.files_skipped,
+            errors=run.counts.files_errored,
             symbols=run.counts.symbols_indexed,
             edges=run.counts.edges_indexed,
             unresolved=run.counts.unresolved_indexed,
+            duplicates_dropped=run.counts.duplicates_dropped,
         ),
         error_summary=run.error_summary,
+        duration_ms=run.duration_ms,
     )
 
 
 def _persisted_run_counts(counts: RunCounts) -> CodeIndexRunCounts:
     return CodeIndexRunCounts(
         files_seen=counts.discovered,
-        files_indexed=counts.created,
-        files_updated=counts.modified,
+        files_created=counts.created,
+        files_modified=counts.modified,
+        files_unchanged=counts.unchanged,
         files_deleted=counts.deleted,
+        files_moved=counts.moved,
         files_skipped=counts.skipped,
+        files_errored=counts.errors,
         symbols_indexed=counts.symbols,
         edges_indexed=counts.edges,
         unresolved_indexed=counts.unresolved,
+        duplicates_dropped=counts.duplicates_dropped,
     )
 
 
@@ -265,19 +274,17 @@ class _SqliteRunRepository:
         finished_at: str,
         counts: RunCounts,
         error_summary: str | None,
+        duration_ms: int = 0,
     ) -> None:
-        # `code_index_runs` only accepts RUNNING/SUCCEEDED/FAILED; a partial run
-        # is persisted as SUCCEEDED with its error summary and reported as
-        # PARTIAL by the service result.
-        stored_status = "FAILED" if status == "FAILED" else "SUCCEEDED"
         self._repository.finish_run(
             run_id,
             tenant_id=tenant_id,
             project_id=project_id,
-            status=stored_status,
+            status=status,
             finished_at=finished_at,
             counts=_persisted_run_counts(counts),
             error_summary=error_summary,
+            duration_ms=duration_ms,
         )
 
     def get_run(self, run_id: str, *, tenant_id: str, project_id: str) -> StoredRun | None:

@@ -66,6 +66,8 @@ class _PythonExtractorBuilder:
         self._references: list[ExtractedReference] = []
         self._module_key = ""
         self._local_keys: set[str] = set()
+        self._symbol_index_by_identity: dict[tuple[SymbolKind, str], int] = {}
+        self._duplicates_dropped = 0
 
     def build(self) -> ExtractionResult:
         tree = parse(Language.PYTHON, self._source)
@@ -126,6 +128,7 @@ class _PythonExtractorBuilder:
             references=references,
             errors=errors,
             partial=bool(errors) and bool(symbols),
+            duplicates_dropped=self._duplicates_dropped,
         )
 
     # -- node helpers ---------------------------------------------------------
@@ -166,6 +169,25 @@ class _PythonExtractorBuilder:
         docstring: str | None,
         parent_key: str | None,
     ) -> ExtractedSymbol:
+        identity = (kind, qualified_name)
+        existing_index = self._symbol_index_by_identity.get(identity)
+        if existing_index is not None:
+            self._duplicates_dropped += 1
+            existing = self._symbols[existing_index]
+            if span.start_line >= existing.span.start_line:
+                return existing
+            symbol = ExtractedSymbol(
+                local_key=existing.local_key,
+                kind=kind,
+                name=name,
+                qualified_name=qualified_name,
+                span=span,
+                signature=signature,
+                docstring=docstring,
+                parent_key=parent_key,
+            )
+            self._symbols[existing_index] = symbol
+            return symbol
         local_key = f"{kind.value}:{qualified_name}"
         suffix = 2
         candidate = local_key
@@ -183,6 +205,7 @@ class _PythonExtractorBuilder:
             docstring=docstring,
             parent_key=parent_key,
         )
+        self._symbol_index_by_identity[identity] = len(self._symbols)
         self._symbols.append(symbol)
         return symbol
 
@@ -476,7 +499,7 @@ class _PythonExtractorBuilder:
             if scope.kind in {SymbolKind.CLASS, SymbolKind.INTERFACE, SymbolKind.ENUM}:
                 kind = (
                     SymbolKind.PROPERTY
-                    if any(self._decorator_name(item) == "property" for item in decorators)
+                    if any(self._is_property_decorator(item) for item in decorators)
                     else SymbolKind.METHOD
                 )
             else:
@@ -541,8 +564,12 @@ class _PythonExtractorBuilder:
 
     def _decorator_name(self, decorator: Node) -> str:
         for child in decorator.named_children:
-            return self._normalized_text(child).rsplit(".", 1)[-1]
+            return self._normalized_text(child)
         return ""
+
+    def _is_property_decorator(self, decorator: Node) -> bool:
+        name = self._decorator_name(decorator)
+        return name == "property" or name.endswith((".setter", ".deleter", ".getter"))
 
     def _declaration_signature(self, node: Node, body: Node | None) -> str | None:
         raw = self._text(node)

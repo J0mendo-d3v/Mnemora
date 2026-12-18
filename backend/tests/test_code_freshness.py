@@ -130,6 +130,43 @@ def test_freshness_reports_last_run_failure(tmp_path: Path) -> None:
         connection.close()
 
 
+def test_freshness_reports_last_run_partial(tmp_path: Path) -> None:
+    from mnemora.infra.sqlite.code_uow import SqliteCodeUnitOfWork
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write(root / "app" / "mod.py", "def value():\n    return 1\n")
+    registered = register_project(root, project_id="proj", languages=(Language.PYTHON,))
+    connection = open_database(tmp_path / "index.db")
+    try:
+        indexer, freshness = build_services(connection, clock=FixedClock())
+        first = indexer.index(registered)
+        with SqliteCodeUnitOfWork(connection).transaction() as repos:
+            repos.runs.start_run(
+                run_id="partial-run",
+                tenant_id=registered.tenant_id,
+                project_id=registered.project_id,
+                kind="sync",
+                started_at="2026-03-01T12:30:00+00:00",
+            )
+            repos.runs.finish_run(
+                run_id="partial-run",
+                tenant_id=registered.tenant_id,
+                project_id=registered.project_id,
+                status="PARTIAL",
+                finished_at="2026-03-01T12:30:01+00:00",
+                counts=first.counts,
+                error_summary="one file failed",
+            )
+        report = freshness.check(registered)
+        assert report.last_run is not None
+        assert report.last_run.status == "PARTIAL"
+        assert report.status == FreshnessStatus.DEGRADED
+        assert "last_run_partial" in report.reasons
+    finally:
+        connection.close()
+
+
 def test_verify_span_text_returns_lines_and_stale_after_edit(tmp_path: Path) -> None:
     root = tmp_path / "repo"
     source = "def greet():\n    return 'hi'\n\nVALUE = 1\n"

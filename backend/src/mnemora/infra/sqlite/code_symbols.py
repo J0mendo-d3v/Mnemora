@@ -384,6 +384,31 @@ class SqliteCodeSymbolRepository(Repository):
             }
             edge_count = edges_repo.add_many(tenant_id, project_id, edges)
             unresolved_count = unresolved_repo.add_many(tenant_id, project_id, unresolved)
+            live_ids = [plan.ids_by_key[symbol.local_key] for symbol in plan.ordered]
+            stale_rowids: set[int] = set()
+            chunk_size = 400
+            for offset in range(0, len(live_ids), chunk_size):
+                chunk = live_ids[offset : offset + chunk_size]
+                placeholders = ", ".join("?" for _ in chunk)
+                stale_rows = self.connection.execute(
+                    f"""
+                    SELECT rowid FROM code_symbol_fts
+                    WHERE symbol_id IN ({placeholders})
+                    """,
+                    chunk,
+                ).fetchall()
+                stale_rowids.update(int(row["rowid"]) for row in stale_rows)
+            fts_rowids_to_replace = {
+                rowid_by_id[identifier] for identifier in live_ids
+            } | stale_rowids
+            for rowid_value in sorted(fts_rowids_to_replace):
+                self.connection.execute(
+                    """
+                    DELETE FROM code_symbol_fts
+                    WHERE rowid = ?
+                    """,
+                    (rowid_value,),
+                )
             for symbol in plan.ordered:
                 identifier = plan.ids_by_key[symbol.local_key]
                 if _fts_redacted(symbol):

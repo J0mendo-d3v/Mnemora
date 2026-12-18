@@ -164,13 +164,68 @@ def test_index_end_to_end_matches_expected_manifest(project: str, tmp_path: Path
         assert count_rows(connection, "code_projects") == 1
         assert count_rows(connection, "code_index_runs") == 1
         run_row = connection.execute(
-            "SELECT status, files_seen, files_indexed, error_summary FROM code_index_runs"
+            """
+            SELECT status, files_seen, files_created, files_modified, files_unchanged,
+                   files_deleted, files_moved, files_skipped, files_errored,
+                   symbols_indexed, edges_indexed, unresolved_indexed,
+                   duplicates_dropped, duration_ms, error_summary
+            FROM code_index_runs
+            """
         ).fetchone()
         assert run_row is not None
-        assert str(run_row["status"]) == "SUCCEEDED"
+        assert str(run_row["status"]) == "PARTIAL"
         assert int(run_row["files_seen"]) == result.counts.discovered
-        assert int(run_row["files_indexed"]) == result.counts.created
+        assert int(run_row["files_created"]) == result.counts.created
+        assert int(run_row["files_modified"]) == result.counts.modified
+        assert int(run_row["files_unchanged"]) == result.counts.unchanged
+        assert int(run_row["files_deleted"]) == result.counts.deleted
+        assert int(run_row["files_moved"]) == result.counts.moved
+        assert int(run_row["files_skipped"]) == result.counts.skipped
+        assert int(run_row["files_errored"]) == result.counts.errors
+        assert int(run_row["symbols_indexed"]) == result.counts.symbols
+        assert int(run_row["edges_indexed"]) == result.counts.edges
+        assert int(run_row["unresolved_indexed"]) == result.counts.unresolved
+        assert int(run_row["duplicates_dropped"]) == result.counts.duplicates_dropped
+        assert int(run_row["duration_ms"]) == int(result.duration_ms)
         assert run_row["error_summary"]
+    finally:
+        connection.close()
+
+
+def test_persisted_partial_run_reads_back_identically_to_result(tmp_path: Path) -> None:
+    from mnemora.infra.sqlite.code_uow import SqliteCodeUnitOfWork
+
+    root = tmp_path / "repo"
+    (root / "app").mkdir(parents=True)
+    (root / "app" / "good.py").write_text("def good():\n    return 1\n", encoding="utf-8")
+    (root / "app" / "broken.py").write_text("def broken(:\n    return 2\n", encoding="utf-8")
+    registered = register_project(root, project_id="proj", languages=(Language.PYTHON,))
+    connection = open_database(tmp_path / "index.db")
+    try:
+        clock = FixedClock()
+        indexer, _ = build_services(connection, clock=clock)
+        clock.advance(3)
+        result = indexer.index(registered)
+        assert result.status == "PARTIAL"
+        assert result.counts.errors == 1
+
+        uow = SqliteCodeUnitOfWork(connection)
+        with uow.read() as repos:
+            stored = repos.runs.get_run(
+                result.run_id,
+                tenant_id=registered.tenant_id,
+                project_id=registered.project_id,
+            )
+            listed = repos.runs.list_runs(registered.tenant_id, registered.project_id, limit=1)
+        assert stored is not None
+        assert stored.status == result.status.value
+        assert stored.kind == result.kind.value
+        assert stored.started_at == result.started_at
+        assert stored.finished_at == result.finished_at
+        assert stored.error_summary == result.error_summary
+        assert stored.duration_ms == int(result.duration_ms)
+        assert stored.counts == result.counts
+        assert listed == (stored,)
     finally:
         connection.close()
 

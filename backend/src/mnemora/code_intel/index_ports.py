@@ -90,6 +90,7 @@ class StoredRun:
     finished_at: str | None
     counts: RunCounts
     error_summary: str | None
+    duration_ms: int = 0
 
 
 class CodeDiscovery(Protocol):
@@ -187,6 +188,7 @@ class CodeRunRepository(Protocol):
         finished_at: str,
         counts: RunCounts,
         error_summary: str | None,
+        duration_ms: int = 0,
     ) -> None: ...
 
     def get_run(self, run_id: str, *, tenant_id: str, project_id: str) -> StoredRun | None: ...

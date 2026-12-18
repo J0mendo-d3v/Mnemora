@@ -360,6 +360,77 @@ def test_code_graph_check_constraints_reject_invalid_kinds_and_keep_data(tmp_pat
         connection.close()
 
 
+def test_code_index_runs_supports_partial_status_and_count_constraints(tmp_path: Path) -> None:
+    connection = _open(tmp_path / "db.sqlite")
+    try:
+        apply_migrations(connection)
+        save_project(connection)
+        columns = {
+            str(row[1])
+            for row in connection.execute("PRAGMA table_info(code_index_runs)").fetchall()
+        }
+        assert {
+            "status",
+            "files_created",
+            "files_modified",
+            "files_unchanged",
+            "files_moved",
+            "files_errored",
+            "duplicates_dropped",
+            "duration_ms",
+        } <= columns
+
+        connection.execute(
+            """
+            INSERT INTO code_index_runs (
+                id, tenant_id, project_id, kind, status, started_at, finished_at,
+                files_seen, files_created, files_modified, files_unchanged,
+                files_deleted, files_moved, files_skipped, files_errored,
+                symbols_indexed, edges_indexed, unresolved_indexed,
+                duplicates_dropped, duration_ms, error_summary
+            ) VALUES ('run-partial', ?, ?, 'index', 'PARTIAL', ?, ?, 9, 4, 2, 1, 1, 1, 3,
+                      1, 20, 10, 2, 1, 250, 'one file failed')
+            """,
+            (TENANT, "proj-1", NOW, NOW),
+        )
+        row = connection.execute(
+            """
+            SELECT status, files_created, duration_ms
+            FROM code_index_runs WHERE id = 'run-partial'
+            """
+        ).fetchone()
+        assert row is not None
+        assert str(row["status"]) == "PARTIAL"
+        assert int(row["files_created"]) == 4
+        assert int(row["duration_ms"]) == 250
+
+        for column in (
+            "files_seen",
+            "files_created",
+            "files_modified",
+            "files_unchanged",
+            "files_deleted",
+            "files_moved",
+            "files_skipped",
+            "files_errored",
+            "symbols_indexed",
+            "edges_indexed",
+            "unresolved_indexed",
+            "duplicates_dropped",
+            "duration_ms",
+        ):
+            with pytest.raises(sqlite3.IntegrityError):
+                connection.execute(
+                    f"INSERT INTO code_index_runs (id, tenant_id, project_id, kind, status, "
+                    f"started_at, {column}) VALUES ('neg-{column}', ?, 'proj-1', 'index', "
+                    f"'RUNNING', ?, -1)",
+                    (TENANT, NOW),
+                )
+        assert count_rows(connection, "code_index_runs") == 1
+    finally:
+        connection.close()
+
+
 def test_symbol_id_matches_d4_identity_in_code_symbols(tmp_path: Path) -> None:
     connection = _open(tmp_path / "db.sqlite")
     try:

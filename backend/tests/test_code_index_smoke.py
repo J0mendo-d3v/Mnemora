@@ -49,10 +49,12 @@ def test_index_this_repository_backend_src_invariants(tmp_path: Path) -> None:
         indexer, _ = build_services(connection, clock=FixedClock())
         result = indexer.index(registered)
 
-        assert result.status in ("SUCCEEDED", "PARTIAL")
+        assert result.status == "SUCCEEDED"
         assert result.counts.discovered > 20
         assert result.counts.created == result.counts.discovered
         assert result.counts.symbols > 0
+        assert result.counts.duplicates_dropped >= 1
+        assert result.counts.errors == 0
 
         distinct_ids = connection.execute("SELECT COUNT(DISTINCT id) FROM code_symbols").fetchone()
         assert distinct_ids is not None

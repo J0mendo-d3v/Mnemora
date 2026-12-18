@@ -617,13 +617,17 @@ def test_index_runs_lifecycle_and_project_cascade(tmp_path: Path) -> None:
 
         counts = CodeIndexRunCounts(
             files_seen=10,
-            files_indexed=9,
-            files_updated=1,
+            files_created=8,
+            files_modified=1,
+            files_unchanged=0,
             files_deleted=0,
+            files_moved=0,
             files_skipped=1,
+            files_errored=0,
             symbols_indexed=42,
             edges_indexed=17,
             unresolved_indexed=3,
+            duplicates_dropped=2,
         )
         runs.finish_run(
             "run-1",
@@ -632,12 +636,14 @@ def test_index_runs_lifecycle_and_project_cascade(tmp_path: Path) -> None:
             status="SUCCEEDED",
             finished_at="2026-02-03T00:00:05+00:00",
             counts=counts,
+            duration_ms=5000,
         )
         finished = runs.get_run("run-1", tenant_id=TENANT, project_id=PROJECT)
         assert finished is not None
         assert finished.status == "SUCCEEDED"
         assert finished.finished_at == "2026-02-03T00:00:05+00:00"
         assert finished.counts == counts
+        assert finished.duration_ms == 5000
 
         runs.start_run(
             run_id="run-2",
@@ -674,6 +680,54 @@ def test_index_runs_lifecycle_and_project_cascade(tmp_path: Path) -> None:
         )
         assert count_rows(connection, "code_index_runs") == 0
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        connection.close()
+
+
+def test_index_run_partial_status_all_counts_and_duration_round_trip(tmp_path: Path) -> None:
+    connection = open_database(tmp_path / "db.sqlite")
+    try:
+        SqliteCodeProjectRepository(connection).upsert_project(_project_record())
+        runs = SqliteCodeIndexRunRepository(connection)
+        runs.start_run(
+            run_id="run-partial",
+            tenant_id=TENANT,
+            project_id=PROJECT,
+            kind="sync",
+            started_at="2026-02-03T00:00:00+00:00",
+        )
+        counts = CodeIndexRunCounts(
+            files_seen=14,
+            files_created=3,
+            files_modified=4,
+            files_unchanged=5,
+            files_deleted=1,
+            files_moved=1,
+            files_skipped=2,
+            files_errored=1,
+            symbols_indexed=31,
+            edges_indexed=12,
+            unresolved_indexed=4,
+            duplicates_dropped=6,
+        )
+        runs.finish_run(
+            "run-partial",
+            tenant_id=TENANT,
+            project_id=PROJECT,
+            status="PARTIAL",
+            finished_at="2026-02-03T00:00:02+00:00",
+            counts=counts,
+            error_summary="1 file(s) with errors",
+            duration_ms=2345,
+        )
+        stored = runs.get_run("run-partial", tenant_id=TENANT, project_id=PROJECT)
+        assert stored is not None
+        assert stored.status == "PARTIAL"
+        assert stored.counts == counts
+        assert stored.duration_ms == 2345
+        assert stored.error_summary == "1 file(s) with errors"
+        assert runs.list_runs(TENANT, PROJECT) == (stored,)
+        assert runs.list_running(TENANT, PROJECT) == ()
     finally:
         connection.close()
 

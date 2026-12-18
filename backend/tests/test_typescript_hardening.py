@@ -304,9 +304,45 @@ export namespace Merged {
     assert not any(
         ref.target == "Merged" and ref.kind is ReferenceKind.REFERENCES for ref in result.references
     )
-    notes = [error for error in result.errors if "namespace" in error.message.lower()]
-    assert len(notes) == 1
-    assert notes[0].span is not None and notes[0].span.start_line > 0
+    assert result.errors == ()
+    assert result.partial is False
+    assert result.duplicates_dropped == 4
+
+
+def test_duplicate_property_setter_and_field_are_counted_not_errors() -> None:
+    source = b"""\
+export class Worker {
+  private _value = 0;
+
+  get value(): number {
+    return this._value;
+  }
+
+  set value(next: number) {
+    this._value = next;
+  }
+}
+
+export class Fields {
+  count = 1;
+  count = 2;
+}
+"""
+    result = TypeScriptExtractor().extract(source, "src/worker.ts")
+    assert result.errors == ()
+    assert result.partial is False
+    assert result.duplicates_dropped == 2
+    values = [
+        symbol for symbol in result.symbols if symbol.qualified_name == "src/worker.Worker.value"
+    ]
+    assert len(values) == 1
+    assert values[0].kind is SymbolKind.PROPERTY
+    assert values[0].span.start_line == 4
+    fields = [
+        symbol for symbol in result.symbols if symbol.qualified_name == "src/worker.Fields.count"
+    ]
+    assert len(fields) == 1
+    assert fields[0].span.start_line == 14
 
 
 def test_signatures_are_bounded_and_use_direct_function_body() -> None:

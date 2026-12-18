@@ -259,3 +259,66 @@ def test_extractor_never_raises_on_invalid_utf8() -> None:
     result = PythonExtractor().extract(b"\xff\xfe\x00def broken(", "pkg/bad.py")
     assert result.errors
     assert result.partial is False or result.symbols
+
+
+def test_try_except_duplicate_identity_keeps_first_and_counts_drop() -> None:
+    source = (
+        "from importlib.metadata import version\n"
+        "\n"
+        "try:\n"
+        '    __version__ = version("mnemora-backend")\n'
+        "except Exception:\n"
+        '    __version__ = "0.0.0"\n'
+    )
+    result = PythonExtractor().extract(source.encode(), "pkg/__init__.py")
+    assert result.errors == ()
+    assert result.partial is False
+    assert result.duplicates_dropped == 1
+    versions = [symbol for symbol in result.symbols if symbol.name == "__version__"]
+    assert len(versions) == 1
+    assert versions[0].span.start_line == 4
+
+
+def test_property_setter_duplicate_identity_is_counted_not_an_error() -> None:
+    source = (
+        "class Worker:\n"
+        "    @property\n"
+        "    def value(self) -> int:\n"
+        "        return self._value\n"
+        "\n"
+        "    @value.setter\n"
+        "    def value(self, new_value: int) -> None:\n"
+        "        self._value = new_value\n"
+    )
+    result = PythonExtractor().extract(source.encode(), "pkg/worker.py")
+    assert result.errors == ()
+    assert result.partial is False
+    assert result.duplicates_dropped == 1
+    values = [
+        symbol for symbol in result.symbols if symbol.qualified_name == "pkg.worker.Worker.value"
+    ]
+    assert len(values) == 1
+    assert values[0].kind is SymbolKind.PROPERTY
+    assert values[0].span.start_line == 2
+
+
+def test_overload_duplicate_identities_keep_first_and_count_drops() -> None:
+    source = (
+        "from typing import overload\n"
+        "\n"
+        "@overload\n"
+        "def parse(x: int) -> int: ...\n"
+        "\n"
+        "@overload\n"
+        "def parse(x: str) -> str: ...\n"
+        "\n"
+        "def parse(x):\n"
+        "    return int(x)\n"
+    )
+    result = PythonExtractor().extract(source.encode(), "pkg/parse.py")
+    assert result.errors == ()
+    assert result.partial is False
+    assert result.duplicates_dropped == 2
+    parses = [symbol for symbol in result.symbols if symbol.qualified_name == "pkg.parse.parse"]
+    assert len(parses) == 1
+    assert parses[0].span.start_line == 3

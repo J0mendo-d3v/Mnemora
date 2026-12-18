@@ -610,6 +610,7 @@ class CodeIndexerService:
             )
         counters.symbols += replace_counts.symbols
         counters.duplicates_dropped += replace_counts.duplicates_dropped
+        counters.duplicates_dropped += extraction.duplicates_dropped
         if extraction.errors:
             counters.errors += 1
             error_files.append((file.relative_path, status))
@@ -738,6 +739,7 @@ class CodeIndexerService:
             summary_parts.append(f"{counters.mid_run_skips} file(s) skipped mid-run")
         error_summary = "; ".join(summary_parts) if summary_parts else None
         counts = counters.freeze()
+        duration_ms = max(round(duration * 1000), 0)
         with self._unit_of_work.transaction() as repos:
             repos.runs.finish_run(
                 run_id=run_id,
@@ -747,6 +749,7 @@ class CodeIndexerService:
                 finished_at=finished_at,
                 counts=counts,
                 error_summary=error_summary,
+                duration_ms=duration_ms,
             )
         return IndexRunResult(
             run_id=run_id,

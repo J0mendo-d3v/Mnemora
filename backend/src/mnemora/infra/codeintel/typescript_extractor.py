@@ -120,6 +120,7 @@ class _ExtractionBuilder:
         self.symbols: list[ExtractedSymbol] = []
         self.references: list[ExtractedReference] = []
         self.errors: list[ExtractionError] = []
+        self.duplicates_dropped = 0
         self._lines = source.split(b"\n")
         self._symbol_index: dict[str, int] = {}
         self._top_level_names: set[str] = set()
@@ -274,11 +275,6 @@ class _ExtractionBuilder:
             )
         return first
 
-    def _record_note(self, message: str, node: Node) -> None:
-        self.errors.append(
-            ExtractionError(f"typescript extraction note: {message}", self._span(node))
-        )
-
     def _docstring(self, anchor: Node) -> str | None:
         prev = anchor.prev_sibling
         while prev is not None and prev.type == "comment":
@@ -325,6 +321,7 @@ class _ExtractionBuilder:
         existing_index = self._symbol_index.get(local_key)
         if existing_index is not None:
             existing = self.symbols[existing_index]
+            self.duplicates_dropped += 1
             if kind in (
                 SymbolKind.FUNCTION,
                 SymbolKind.METHOD,
@@ -338,10 +335,6 @@ class _ExtractionBuilder:
                 )
                 self.symbols[existing_index] = updated
                 return updated
-            self._record_note(
-                f"dropped duplicate {kind.value} {qualified}",
-                span_node if span_node is not None else node,
-            )
             return existing
         signature_node = signature_node if signature_node is not None else node
         symbol = ExtractedSymbol(
@@ -403,6 +396,7 @@ class _ExtractionBuilder:
                 relative_path=self.relative_path,
                 language=self.language,
                 errors=tuple(self.errors),
+                duplicates_dropped=self.duplicates_dropped,
             )
         ordered_symbols = tuple(symbols)
         ordered_references = tuple(
@@ -428,6 +422,7 @@ class _ExtractionBuilder:
             references=ordered_references,
             errors=tuple(self.errors),
             partial=bool(self.errors) and bool(ordered_symbols),
+            duplicates_dropped=self.duplicates_dropped,
         )
 
     def _first_error(self, node: Node) -> Node | None:
@@ -524,12 +519,8 @@ class _ExtractionBuilder:
         self._walk_value(node, self.module_key, frozenset(), None)
 
     def _handle_namespace(self, node: Node, span_node: Node | None = None) -> None:
-        name_node = self._first_identifier(node)
-        name = self._text(name_node) if name_node is not None else "namespace"
-        self._record_note(
-            f"dropped namespace {name} (not represented in V1)",
-            span_node if span_node is not None else node,
-        )
+        del node, span_node
+        self.duplicates_dropped += 1
 
     def _handle_import(self, node: Node) -> None:
         string_node = self._first_child_of_type(node, "string")
@@ -890,8 +881,10 @@ class _ExtractionBuilder:
                     if member_name_node.type == "string"
                     else self._text(member_name_node)
                 )
-                is_getter = any(child.type == "get" for child in member.children)
-                member_kind = SymbolKind.PROPERTY if is_getter else SymbolKind.METHOD
+                is_property_accessor = any(
+                    child.type in ("get", "set") for child in member.children
+                )
+                member_kind = SymbolKind.PROPERTY if is_property_accessor else SymbolKind.METHOD
                 member_symbol = self._add_symbol(
                     kind=member_kind,
                     name=member_name,

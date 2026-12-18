@@ -1,5 +1,6 @@
--- 0009 was amended before its first release; from the first release on,
--- schema changes require a new numbered migration.
+-- 0009 was amended before its first release (code_index_runs status and
+-- count/duration parity with the index run result); from the first release
+-- on, schema changes require a new numbered migration.
 -- Phase 3 code intelligence graph schema (S8, S9, S12; decisions D4, D5, D6).
 -- Stores only metadata, spans, hashes and derived relations: never file
 -- content. Soft-coded tenant_id/project_id scope on every table; deleting a
@@ -226,17 +227,27 @@ CREATE TABLE code_index_runs (
     tenant_id TEXT NOT NULL DEFAULT 'default',
     project_id TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('index', 'sync')),
-    status TEXT NOT NULL CHECK (status IN ('RUNNING', 'SUCCEEDED', 'FAILED')),
+    status TEXT NOT NULL CHECK (status IN (
+        'RUNNING',
+        'SUCCEEDED',
+        'PARTIAL',
+        'FAILED'
+    )),
     started_at TEXT NOT NULL,
     finished_at TEXT,
     files_seen INTEGER NOT NULL DEFAULT 0 CHECK (files_seen >= 0),
-    files_indexed INTEGER NOT NULL DEFAULT 0 CHECK (files_indexed >= 0),
-    files_updated INTEGER NOT NULL DEFAULT 0 CHECK (files_updated >= 0),
+    files_created INTEGER NOT NULL DEFAULT 0 CHECK (files_created >= 0),
+    files_modified INTEGER NOT NULL DEFAULT 0 CHECK (files_modified >= 0),
+    files_unchanged INTEGER NOT NULL DEFAULT 0 CHECK (files_unchanged >= 0),
     files_deleted INTEGER NOT NULL DEFAULT 0 CHECK (files_deleted >= 0),
+    files_moved INTEGER NOT NULL DEFAULT 0 CHECK (files_moved >= 0),
     files_skipped INTEGER NOT NULL DEFAULT 0 CHECK (files_skipped >= 0),
+    files_errored INTEGER NOT NULL DEFAULT 0 CHECK (files_errored >= 0),
     symbols_indexed INTEGER NOT NULL DEFAULT 0 CHECK (symbols_indexed >= 0),
     edges_indexed INTEGER NOT NULL DEFAULT 0 CHECK (edges_indexed >= 0),
     unresolved_indexed INTEGER NOT NULL DEFAULT 0 CHECK (unresolved_indexed >= 0),
+    duplicates_dropped INTEGER NOT NULL DEFAULT 0 CHECK (duplicates_dropped >= 0),
+    duration_ms INTEGER NOT NULL DEFAULT 0 CHECK (duration_ms >= 0),
     error_summary TEXT,
     FOREIGN KEY (tenant_id, project_id)
         REFERENCES code_projects(tenant_id, project_id) ON DELETE CASCADE
