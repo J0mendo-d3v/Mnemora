@@ -16,7 +16,7 @@ Branch: feat/phase-0-foundation. Spike result: SQLite-Vector 1.2.0 (pip `sqlitea
 ## Tasks
 - [x] T1 (S1,S3,S5,S6,S8,S9) route: gentle-ai-worker — backend scaffold: `backend/` uv project, hexagonal package layout `src/mnemora/{core,memory,ingestion,embeddings,retrieval,...}`, deps, ruff+mypy(strict)+pytest config, structured logging (structlog), FastAPI app factory, `/health`. Commit: 5390736
 - [x] T2 (S3,S8) route: gentle-ai-worker — TS workspace: root pnpm workspace, `apps/web` minimal Next.js+React TS (strict), eslint flat config, prettier, tsconfig fixes. Commit: 47ea575
-- [ ] T3 (S4,S7,S9) route: gentle-ai-worker — SQLite infra: connection factory (pragmas), numbered migrations runner (+ checksum verification), repository base, initial migration (schema_migrations, audit/memory placeholders only as needed), `/diagnostics` with integrity_check. Depends on T1. Commit: —
+- [x] T3 (S4,S7,S9) route: gentle-ai-worker — SQLite infra: connection factory (pragmas), numbered migrations runner (+ checksum verification), repository base, initial migration (schema_migrations, audit/memory placeholders only as needed), `/diagnostics` with integrity_check. Depends on T1. Commit: 7f517c3
 - [ ] T4 (S2,S3) route: gentle-ai-worker — OpenAPI export + JSON Schema from Pydantic models, TS types generation hook, GitHub Actions CI (python + ts). Depends on T1,T2,T3. Commit: —
 
 ## Log
