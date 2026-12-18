@@ -124,6 +124,30 @@ def test_real_provider_vectors_are_384_dim_l2_normalized_and_deterministic(
     assert provider.embed_documents([], profile) == []
 
 
+def test_real_provider_embed_documents_is_batch_invariant(
+    provider: OnnxEmbeddingProvider,
+) -> None:
+    profile = provider.get_profile()
+    texts = [
+        "hola",
+        "Deploy uses WAL mode",
+        "SELECT id FROM users WHERE active = true;",
+        "Configuración en español con Unicode NFKC y una frase bastante más larga "
+        "que obliga a rellenar con tokens de padding las secuencias cortas del lote.",
+        "vector search",
+        "import sqlite3",
+        "Os vectores normalizados se almacenan como blobs float32 little-endian.",
+        "OK",
+    ]
+
+    batched = provider.embed_documents(texts, profile)
+    singles = [provider.embed_documents([text], profile)[0] for text in texts]
+    queries = [provider.embed_query(text, profile) for text in texts]
+
+    assert [vector.to_bytes() for vector in batched] == [vector.to_bytes() for vector in singles]
+    assert [vector.to_bytes() for vector in batched] == [vector.to_bytes() for vector in queries]
+
+
 def test_real_provider_rejects_incompatible_profile(provider: OnnxEmbeddingProvider) -> None:
     profile = provider.get_profile()
     other = (

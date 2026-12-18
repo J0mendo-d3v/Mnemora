@@ -140,6 +140,34 @@ OpenVINO's INT8 model stays very close to the FP32 reference vectors; the ONNX
 `quint8_avx2` model differs more in raw vector space (mean cosine 0.959) while keeping
 retrieval metrics within 0.001 nDCG.
 
+## Batch invariance of ONNX vectors (T2 determinism debt)
+
+Measured on 20 mixed-length short texts (2 to ~30 tokens), comparing each text alone
+against the same text inside one 20-item batch, both model files on this machine:
+
+| Model file | Max cosine distance | Mean cosine distance | Identical float32 bytes |
+| --- | ---: | ---: | --- |
+| `onnx/model_quint8_avx2.onnx` (INT8) | 3.280e-02 | 2.189e-02 | no |
+| `onnx/model.onnx` (FP32) | 1.788e-07 | -2.384e-08 | yes |
+
+The INT8 quantized model's padded batched output depends on the longest text in the
+batch (3.3e-2 cosine distance, far above the 1e-5 invariant threshold). FP32 stays
+within float32 noise (1.8e-7, below 1e-5).
+
+`OnnxEmbeddingProvider.embed_documents` therefore now encodes one text at a time, so
+vectors depend only on the text and profile. Throughput measured over the same 20
+texts with 5 passes after warmup (threads=2):
+
+| Model file | Batched texts/s | Per-text texts/s | Wall-time ratio (per-text / batched) |
+| --- | ---: | ---: | ---: |
+| INT8 | 68.9 | 100.5 | 0.69x |
+| FP32 | 68.8 | 72.6 | 0.95x |
+
+Mixed-length batches pay padding cost up to the longest sequence, so per-text encoding
+is not slower here; equal-length batches would lose the vectorised batch gain. The
+`model`-marked test `test_real_provider_embed_documents_is_batch_invariant` asserts
+identical bytes for single vs batched vs query calls.
+
 ## Recommendation (D1)
 
 **Use ONNX Runtime CPU as the default runtime engine; do not adopt OpenVINO as the default.**

@@ -65,9 +65,9 @@ def test_memory_migration_applies_from_empty_database(tmp_path: Path) -> None:
     try:
         state = apply_migrations(connection)
 
-        assert state.applied_count == 6
-        assert state.latest_version == 6
-        assert state.latest_name == "embedding_cache"
+        assert state.applied_count == 7
+        assert state.latest_version == 7
+        assert state.latest_name == "embedding_vectors"
         assert set(MEMORY_TABLES) <= _table_names(connection)
         assert "memory_fts" in _table_names(connection)
 
@@ -113,9 +113,9 @@ def test_memory_migration_applies_over_0001_base_and_preserves_data(tmp_path: Pa
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 6
-        assert state.latest_version == 6
-        assert state.latest_name == "embedding_cache"
+        assert state.applied_count == 7
+        assert state.latest_version == 7
+        assert state.latest_name == "embedding_vectors"
         assert set(MEMORY_TABLES) <= _table_names(connection)
         assert "memory_fts" in _table_names(connection)
         audit_ids = [
@@ -168,7 +168,7 @@ def test_memory_fts_migration_backfills_current_versions_and_skips_deleted(
             )
 
         state = apply_migrations(connection)
-        assert state.latest_version == 6
+        assert state.latest_version == 7
 
         retrieval = RetrievalService(SqliteMemoryRetrievalRepository(connection))
         matches = retrieval.search(

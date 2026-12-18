@@ -191,28 +191,29 @@ class OnnxEmbeddingProvider:
     def _encode(self, texts: Sequence[str]) -> list[EmbeddingVector]:
         if not texts:
             return []
-        sequences = [
-            list(self._tokenizer.encode(normalize_text(text)).ids)[: self._max_sequence_length]
-            for text in texts
+        # Encode one text at a time: the quantized ONNX model's output depends on
+        # the batch's padding width, so batching would make vectors depend on
+        # batch composition instead of only on the text and profile.
+        return [self._encode_one(text) for text in texts]
+
+    def _encode_one(self, text: str) -> EmbeddingVector:
+        sequence = list(self._tokenizer.encode(normalize_text(text)).ids)[
+            : self._max_sequence_length
         ]
-        width = max(max(len(sequence) for sequence in sequences), 1)
-        input_ids = np.full((len(sequences), width), self._pad_token_id, dtype=np.int64)
-        attention_mask = np.zeros((len(sequences), width), dtype=np.int64)
-        for row, sequence in enumerate(sequences):
-            if sequence:
-                input_ids[row, : len(sequence)] = sequence
-                attention_mask[row, : len(sequence)] = 1
+        width = max(len(sequence), 1)
+        input_ids = np.full((1, width), self._pad_token_id, dtype=np.int64)
+        attention_mask = np.zeros((1, width), dtype=np.int64)
+        if sequence:
+            input_ids[0, : len(sequence)] = sequence
+            attention_mask[0, : len(sequence)] = 1
         hidden = self._session.run(
             None, {"input_ids": input_ids, "attention_mask": attention_mask}
         )[0]
-        pooled = np.asarray(hidden[:, 0, :], dtype=np.float32)
-        norms = np.linalg.norm(pooled, axis=1, keepdims=True)
-        vectors = (pooled / np.maximum(norms, 1e-12)).astype(np.float32)
-        return [
-            EmbeddingVector(
-                profile_id=self._profile.profile_id,
-                values=tuple(float(value) for value in row),
-                dimensions=self._profile.dimensions,
-            )
-            for row in vectors
-        ]
+        pooled = np.asarray(hidden[0, 0, :], dtype=np.float32)
+        norm = float(np.linalg.norm(pooled))
+        vector = (pooled / max(norm, 1e-12)).astype(np.float32)
+        return EmbeddingVector(
+            profile_id=self._profile.profile_id,
+            values=tuple(float(value) for value in vector),
+            dimensions=self._profile.dimensions,
+        )
