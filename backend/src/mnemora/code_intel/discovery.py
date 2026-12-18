@@ -3,10 +3,11 @@
 import errno
 import fnmatch
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
+from typing import cast
 
 from pathspec import PathSpec
 from pathspec.pattern import Pattern
@@ -62,6 +63,10 @@ def _skip_reason_for_oserror(error: OSError) -> SkipReason:
         return SkipReason.VANISHED
     if error.errno == errno.ELOOP:
         return SkipReason.SYMLINK_NOT_FOLLOWED
+    if error.errno == errno.ENOTDIR:
+        return SkipReason.CHANGED_DURING_RUN
+    if error.errno == errno.ENOENT:
+        return SkipReason.VANISHED
     return SkipReason.UNREADABLE
 
 
@@ -253,6 +258,35 @@ class FileDiscovery:
         )
         return (matcher,)
 
+    def _list_directory(
+        self, project: RegisteredProject, directory_relative: str
+    ) -> Sequence[DirectoryEntry]:
+        rooted = getattr(self._file_system, "list_directory_in_root", None)
+        if callable(rooted):
+            list_in_root = cast(
+                Callable[[str, str], Sequence[DirectoryEntry]],
+                rooted,
+            )
+            return list_in_root(project.canonical_root, directory_relative)
+        directory_path = (
+            project.canonical_root
+            if not directory_relative
+            else str(PurePosixPath(project.canonical_root) / directory_relative)
+        )
+        return self._file_system.list_directory(directory_path)
+
+    def _read_chunks(
+        self,
+        project: RegisteredProject,
+        relative_path: str,
+        resolved_path: str,
+    ) -> Iterator[bytes]:
+        rooted = getattr(self._file_system, "read_chunks_in_root", None)
+        if callable(rooted):
+            read_in_root = cast(Callable[[str, str], Iterator[bytes]], rooted)
+            return read_in_root(project.canonical_root, relative_path)
+        return self._file_system.read_chunks(resolved_path)
+
     def _walk(
         self,
         project: RegisteredProject,
@@ -261,13 +295,8 @@ class FileDiscovery:
         files: list[DiscoveredFile],
         skipped: list[SkippedEntry],
     ) -> None:
-        directory_path = (
-            project.canonical_root
-            if not directory_relative
-            else str(PurePosixPath(project.canonical_root) / directory_relative)
-        )
         try:
-            entries = self._file_system.list_directory(directory_path)
+            entries = self._list_directory(project, directory_relative)
         except OSError as error:
             if not directory_relative:
                 # The authorized root itself could not be listed; there is no
@@ -351,7 +380,7 @@ class FileDiscovery:
             return None
         buffer = bytearray()
         try:
-            stream = self._file_system.read_chunks(resolved)
+            stream = self._read_chunks(project, relative_path, resolved)
         except OSError as error:
             skipped.append(SkippedEntry(relative_path, _skip_reason_for_oserror(error)))
             return None
@@ -445,7 +474,7 @@ class FileDiscovery:
         long_line = False
         current_line = 0
         try:
-            stream = self._file_system.read_chunks(resolved)
+            stream = self._read_chunks(project, relative_path, resolved)
         except OSError as error:
             skipped.append(SkippedEntry(relative_path, _skip_reason_for_oserror(error)))
             return
