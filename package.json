@@ -1,0 +1,31 @@
+{
+  "name": "mnemora",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Mnemora workspace — web interface and integration tooling",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.29.0",
+      "onFail": "download"
+    }
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc -p tsconfig.json --noEmit && pnpm --filter @mnemora/web typecheck",
+    "test": "pnpm --filter @mnemora/web test",
+    "build": "pnpm --filter @mnemora/web build"
+  },
+  "devDependencies": {
+    "@next/eslint-plugin-next": "^16.5.3",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.76.0"
+  }
+}

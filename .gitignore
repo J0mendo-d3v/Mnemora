@@ -50,3 +50,7 @@ dist/
 
 # Local data
 *.sqlite*
+
+# Next.js / TypeScript generated
+next-env.d.ts
+*.tsbuildinfo
