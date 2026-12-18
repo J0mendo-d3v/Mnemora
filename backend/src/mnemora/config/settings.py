@@ -1,13 +1,18 @@
 """Process settings loaded from the environment."""
 
+from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
+from typing import Annotated
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from mnemora import __version__
 
 _DEFAULT_DATABASE_PATH = Path.home() / ".local" / "share" / "mnemora" / "mnemora.db"
+DEFAULT_CODE_MAX_FILES_PER_PROJECT = 100000
+DEFAULT_CODE_MAX_WALK_ENTRIES = 500000
 
 
 class Settings(BaseSettings):
@@ -22,6 +27,21 @@ class Settings(BaseSettings):
     database_path: Path = _DEFAULT_DATABASE_PATH
     sqlite_busy_timeout_ms: int = 5000
     embedding_indexing_enabled: bool = False
+    code_allowed_roots: Annotated[list[Path], NoDecode] = Field(default_factory=list)
+    code_max_files_per_project: int = Field(default=DEFAULT_CODE_MAX_FILES_PER_PROJECT, ge=1)
+    code_max_walk_entries: int = Field(default=DEFAULT_CODE_MAX_WALK_ENTRIES, ge=1)
+
+    @field_validator("code_allowed_roots", mode="before")
+    @classmethod
+    def _parse_code_allowed_roots(cls, value: object) -> object:
+        """Parse colon-separated environment roots into a list of paths."""
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return [Path(part.strip()) for part in value.split(":") if part.strip()]
+        if isinstance(value, Sequence):
+            return [Path(str(item)) for item in value]
+        return value
 
 
 @lru_cache(maxsize=1)

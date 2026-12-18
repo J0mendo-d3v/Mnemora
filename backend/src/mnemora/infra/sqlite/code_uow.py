@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
@@ -11,11 +12,17 @@ from mnemora.code_intel.extraction import ExtractedSymbol
 from mnemora.code_intel.index_ports import (
     CodeRepositories,
     ReplaceCounts,
+    RetryableUnresolvedReference,
     RunCounts,
     StoredFile,
     StoredRun,
 )
-from mnemora.code_intel.kinds import Language
+from mnemora.code_intel.kinds import (
+    Language,
+    ReferenceKind,
+    ResolutionConfidence,
+    UnresolvedReason,
+)
 from mnemora.code_intel.registration import RegisteredProject
 from mnemora.code_intel.resolution import (
     ProjectIndex,
@@ -188,10 +195,13 @@ class _SqliteUnresolvedRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
 
-    def retryable_source_files(self, tenant_id: str, project_id: str) -> tuple[str, ...]:
+    def retryable_unresolved_refs(
+        self, tenant_id: str, project_id: str
+    ) -> tuple[RetryableUnresolvedReference, ...]:
         rows = self._connection.execute(
             """
-            SELECT DISTINCT source.file_path AS source_path
+            SELECT source.file_path AS source_path, u.kind, u.name,
+                   u.confidence, u.reason, u.candidates
             FROM code_unresolved_refs u
             JOIN code_symbols source
               ON source.id = u.source_symbol_id
@@ -200,11 +210,28 @@ class _SqliteUnresolvedRepository:
             WHERE u.tenant_id = ? AND u.project_id = ?
               AND u.retry_state = 'PENDING'
               AND u.confidence IN ('UNRESOLVED', 'AMBIGUOUS')
-            ORDER BY source_path
+              AND u.reason NOT IN (
+                  'dynamic_dispatch', 'unsupported_syntax', 'tsconfig_path'
+              )
+            ORDER BY source_path, u.kind, u.name, u.confidence, u.reason, u.candidates
             """,
             (tenant_id, project_id),
         ).fetchall()
-        return tuple(str(row["source_path"]) for row in rows)
+        result: list[RetryableUnresolvedReference] = []
+        for row in rows:
+            loaded = json.loads(str(row["candidates"]))
+            candidates = tuple(str(item) for item in loaded) if isinstance(loaded, list) else ()
+            result.append(
+                RetryableUnresolvedReference(
+                    source_file_path=str(row["source_path"]),
+                    reference_kind=ReferenceKind(str(row["kind"])),
+                    name=str(row["name"]),
+                    confidence=ResolutionConfidence(str(row["confidence"])),
+                    reason=UnresolvedReason(str(row["reason"])),
+                    candidates=candidates,
+                )
+            )
+        return tuple(result)
 
 
 def _stored_run_from_row(run: StoredCodeIndexRun) -> StoredRun:

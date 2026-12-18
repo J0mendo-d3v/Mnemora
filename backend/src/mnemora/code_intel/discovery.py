@@ -26,6 +26,8 @@ from mnemora.code_intel.registration import (
 
 DEFAULT_MAX_FILE_BYTES = 1024 * 1024
 DEFAULT_MAX_LINE_BYTES = 2000
+DEFAULT_MAX_FILES_PER_PROJECT = 100000
+DEFAULT_MAX_WALK_ENTRIES = 500000
 # Ignore files are read whole into memory to build a PathSpec; cap them at
 # 256 KiB so a hostile or generated .gitignore/.mnemoraignore cannot exhaust
 # memory. Oversize ignore files are skipped and counted, never fully read.
@@ -55,6 +57,28 @@ class SkipReason(StrEnum):
     IGNORE_FILE_TOO_LARGE = "ignore_file_too_large"
     UNREADABLE = "unreadable"
     VANISHED = "vanished"
+    INVALID_NAME = "invalid_name"
+
+
+class ProjectTooLargeError(ValueError):
+    """Raised when a root exceeds configured discovery walk/file limits (S12)."""
+
+
+def _safe_display_path(value: str) -> str:
+    """Return a UTF-8 JSON/SQLite-safe rendering of a possibly surrogate path."""
+    return value.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def _is_valid_entry_relative_path(relative_path: str) -> bool:
+    try:
+        relative_path.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    try:
+        validate_relative_path(relative_path)
+    except ValueError:
+        return False
+    return True
 
 
 def _skip_reason_for_oserror(error: OSError) -> SkipReason:
@@ -226,6 +250,8 @@ class FileDiscovery:
         max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
         max_line_bytes: int = DEFAULT_MAX_LINE_BYTES,
         max_ignore_file_bytes: int = DEFAULT_MAX_IGNORE_FILE_BYTES,
+        max_files_per_project: int = DEFAULT_MAX_FILES_PER_PROJECT,
+        max_walk_entries: int = DEFAULT_MAX_WALK_ENTRIES,
     ) -> None:
         if max_file_bytes <= 0:
             raise ValueError("max_file_bytes must be positive")
@@ -233,16 +259,22 @@ class FileDiscovery:
             raise ValueError("max_line_bytes must be positive")
         if max_ignore_file_bytes <= 0:
             raise ValueError("max_ignore_file_bytes must be positive")
+        if max_files_per_project <= 0:
+            raise ValueError("max_files_per_project must be positive")
+        if max_walk_entries <= 0:
+            raise ValueError("max_walk_entries must be positive")
         self._file_system = file_system
         self._max_file_bytes = max_file_bytes
         self._max_line_bytes = max_line_bytes
         self._max_ignore_file_bytes = max_ignore_file_bytes
+        self._max_files_per_project = max_files_per_project
+        self._max_walk_entries = max_walk_entries
 
     def discover(self, project: RegisteredProject) -> DiscoveryResult:
         files: list[DiscoveredFile] = []
         skipped: list[SkippedEntry] = []
         matchers = self._root_matchers(project)
-        self._walk(project, "", matchers, files, skipped)
+        self._walk(project, "", matchers, files, skipped, [0])
         files.sort(key=lambda item: item.relative_path)
         skipped.sort(key=lambda item: (item.relative_path, item.reason.value))
         return DiscoveryResult(files=tuple(files), skipped=tuple(skipped))
@@ -294,6 +326,7 @@ class FileDiscovery:
         inherited: tuple[_IgnoreMatcher, ...],
         files: list[DiscoveredFile],
         skipped: list[SkippedEntry],
+        visited: list[int],
     ) -> None:
         try:
             entries = self._list_directory(project, directory_relative)
@@ -304,10 +337,23 @@ class FileDiscovery:
                 raise
             skipped.append(SkippedEntry(directory_relative, _skip_reason_for_oserror(error)))
             return
+        except ValueError:
+            if not directory_relative:
+                raise
+            skipped.append(SkippedEntry(directory_relative, SkipReason.INVALID_NAME))
+            return
         local_matchers = self._load_local_matchers(project, directory_relative, entries, skipped)
         active = (*inherited, *local_matchers)
         for entry in entries:
+            visited[0] += 1
+            if visited[0] > self._max_walk_entries:
+                raise ProjectTooLargeError("project root is too large: walk entry limit exceeded")
             relative_path = self._join(directory_relative, entry.name)
+            if not _is_valid_entry_relative_path(relative_path):
+                skipped.append(
+                    SkippedEntry(_safe_display_path(relative_path), SkipReason.INVALID_NAME)
+                )
+                continue
             if (
                 entry.kind is EntryKind.FILE
                 and entry.name in _IGNORE_FILE_NAMES
@@ -318,7 +364,9 @@ class FileDiscovery:
                 self._skip_symlink(project, relative_path, skipped)
                 continue
             if entry.kind is EntryKind.DIRECTORY:
-                self._handle_directory(project, relative_path, entry, active, files, skipped)
+                self._handle_directory(
+                    project, relative_path, entry, active, files, skipped, visited
+                )
                 continue
             if entry.kind is not EntryKind.FILE:
                 skipped.append(SkippedEntry(relative_path, SkipReason.UNSUPPORTED_ENTRY))
@@ -424,6 +472,7 @@ class FileDiscovery:
         matchers: tuple[_IgnoreMatcher, ...],
         files: list[DiscoveredFile],
         skipped: list[SkippedEntry],
+        visited: list[int],
     ) -> None:
         if entry.name in EXCLUDED_DIRECTORIES:
             skipped.append(SkippedEntry(relative_path, SkipReason.EXCLUDED_DIRECTORY))
@@ -432,7 +481,7 @@ class FileDiscovery:
         if matched is not None:
             skipped.append(SkippedEntry(relative_path, matched))
             return
-        self._walk(project, relative_path, matchers, files, skipped)
+        self._walk(project, relative_path, matchers, files, skipped, visited)
 
     def _handle_file(
         self,
@@ -512,6 +561,7 @@ class FileDiscovery:
         if long_line:
             skipped.append(SkippedEntry(relative_path, SkipReason.MINIFIED_OR_GENERATED))
             return
+        self._ensure_file_capacity(len(files))
         files.append(
             DiscoveredFile(
                 relative_path=relative_path,
@@ -540,6 +590,10 @@ class FileDiscovery:
         except OSError as error:
             skipped.append(SkippedEntry(relative_path, _skip_reason_for_oserror(error)))
             return None
+
+    def _ensure_file_capacity(self, discovered_count: int) -> None:
+        if discovered_count >= self._max_files_per_project:
+            raise ProjectTooLargeError("project root is too large: source file limit exceeded")
 
     @staticmethod
     def _match_ignore(

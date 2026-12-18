@@ -4,6 +4,8 @@ Owns only its derived tables; structural relations require syntactic evidence.
 The domain imports no tree-sitter, SQLite or web framework modules (S2, D1).
 """
 
+from mnemora.code_intel.discovery import ProjectTooLargeError
+from mnemora.code_intel.explore import CodeExploreService, ExploreQuery
 from mnemora.code_intel.extraction import (
     ExtractedReference,
     ExtractedSymbol,
@@ -56,6 +58,29 @@ from mnemora.code_intel.kinds import (
 )
 from mnemora.code_intel.paths import validate_relative_path
 from mnemora.code_intel.ports import LanguageExtractor, ReferenceResolver
+from mnemora.code_intel.queries import CodeQueryService
+from mnemora.code_intel.query_ports import (
+    CodeEdgeView,
+    CodeExploreResponse,
+    CodeFreshnessInfo,
+    CodeGraphNode,
+    CodeGraphResponse,
+    CodeImpactResponse,
+    CodeQueryReadPort,
+    CodeQueryValidationError,
+    CodeSearchHit,
+    CodeSearchResponse,
+    CodeSnippet,
+    CodeSymbolResponse,
+    CodeSymbolView,
+    CodeUnresolvedView,
+    QueryEdge,
+    QuerySearchHit,
+    QuerySymbol,
+    QueryUnresolvedRef,
+    freshness_info,
+)
+from mnemora.code_intel.registration import ProjectRootNotAllowedError
 from mnemora.code_intel.resolution import (
     IndexedFile,
     IndexedSymbol,
@@ -73,10 +98,27 @@ __all__ = [
     "STALE_MARKER",
     "Clock",
     "CodeDiscovery",
+    "CodeEdgeView",
+    "CodeExploreResponse",
+    "CodeExploreService",
+    "CodeFreshnessInfo",
+    "CodeGraphNode",
+    "CodeGraphResponse",
+    "CodeImpactResponse",
     "CodeIndexerService",
+    "CodeQueryReadPort",
+    "CodeQueryService",
+    "CodeQueryValidationError",
     "CodeRepositories",
+    "CodeSearchHit",
+    "CodeSearchResponse",
+    "CodeSnippet",
+    "CodeSymbolResponse",
+    "CodeSymbolView",
     "CodeUnitOfWork",
+    "CodeUnresolvedView",
     "EdgeKind",
+    "ExploreQuery",
     "ExtractedReference",
     "ExtractedSymbol",
     "ExtractionError",
@@ -96,6 +138,12 @@ __all__ = [
     "Language",
     "LanguageExtractor",
     "ProjectIndex",
+    "ProjectRootNotAllowedError",
+    "ProjectTooLargeError",
+    "QueryEdge",
+    "QuerySearchHit",
+    "QuerySymbol",
+    "QueryUnresolvedRef",
     "ReferenceKind",
     "ReferenceResolver",
     "ReplaceCounts",
@@ -112,6 +160,7 @@ __all__ = [
     "SystemClock",
     "UnresolvedReason",
     "UnresolvedReference",
+    "freshness_info",
     "language_for_path",
     "length_prefixed_sha256",
     "symbol_id",

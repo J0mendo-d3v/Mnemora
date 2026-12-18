@@ -5,21 +5,25 @@ from __future__ import annotations
 import errno
 import hashlib
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from pathlib import PurePosixPath
 
 import structlog
 
 from mnemora.code_intel.discovery import (
     DiscoveredFile,
     DiscoveryResult,
+    ProjectTooLargeError,
     ReadPathRejected,
     SkippedEntry,
     SkipReason,
     resolve_source_path,
 )
 from mnemora.code_intel.extraction import (
+    ExtractedSymbol,
     ExtractionError,
     ExtractionResult,
 )
@@ -31,13 +35,22 @@ from mnemora.code_intel.index_ports import (
     CodeUnitOfWork,
     ExtractorRegistry,
     ResolverRegistry,
+    RetryableUnresolvedReference,
     RunCounts,
     StoredFile,
+    read_source_chunks,
 )
-from mnemora.code_intel.kinds import Language
+from mnemora.code_intel.kinds import (
+    Language,
+    ReferenceKind,
+    ResolutionConfidence,
+    SymbolKind,
+    UnresolvedReason,
+)
 from mnemora.code_intel.ports import ReferenceResolver
 from mnemora.code_intel.registration import RegisteredProject
 from mnemora.code_intel.resolution import (
+    IndexedSymbol,
     ProjectIndex,
     ResolutionResult,
     ResolvedEdge,
@@ -45,6 +58,133 @@ from mnemora.code_intel.resolution import (
 )
 
 logger = structlog.get_logger("mnemora.code_intel.indexer")
+
+_RETRYABLE_REASONS = frozenset(
+    {
+        UnresolvedReason.TARGET_REMOVED,
+        UnresolvedReason.MODULE_NOT_FOUND,
+        UnresolvedReason.NO_DEFINITION,
+        UnresolvedReason.MULTIPLE_CANDIDATES,
+    }
+)
+
+
+def _name_tokens(value: str) -> frozenset[str]:
+    raw = value.strip()
+    if not raw:
+        return frozenset()
+    tokens = {raw}
+    slash_parts = [
+        part for part in raw.replace("\\", "/").split("/") if part and part not in (".", "..")
+    ]
+    if slash_parts:
+        tokens.add(slash_parts[-1])
+    dot_parts = [part for part in raw.split(".") if part]
+    if dot_parts:
+        tokens.add(dot_parts[-1])
+    return frozenset(tokens)
+
+
+def _path_tokens(relative_path: str) -> frozenset[str]:
+    path = PurePosixPath(relative_path)
+    tokens = set(_name_tokens(path.with_suffix("").as_posix()))
+    if path.stem in {"__init__", "index"}:
+        parent = path.parent.as_posix()
+        if parent not in {"", "."}:
+            tokens.update(_name_tokens(parent))
+    return frozenset(tokens)
+
+
+def _symbol_tokens(symbols: Iterable[IndexedSymbol | ExtractedSymbol]) -> frozenset[str]:
+    tokens: set[str] = set()
+    for symbol in symbols:
+        tokens.update(_name_tokens(symbol.name))
+        tokens.update(_name_tokens(symbol.qualified_name))
+    return frozenset(tokens)
+
+
+def _exported_extraction_symbols(extraction: ExtractionResult) -> list[ExtractedSymbol]:
+    module_keys = {
+        symbol.local_key for symbol in extraction.symbols if symbol.kind is SymbolKind.MODULE
+    }
+    if extraction.language is Language.PYTHON:
+        return [
+            symbol
+            for symbol in extraction.symbols
+            if symbol.kind is SymbolKind.MODULE
+            or symbol.parent_key is None
+            or symbol.parent_key in module_keys
+        ]
+    return [
+        symbol
+        for symbol in extraction.symbols
+        if symbol.kind is SymbolKind.MODULE or symbol.exported
+    ]
+
+
+def _old_exported_symbols(
+    path: str,
+    symbols: Iterable[IndexedSymbol],
+    old_symbol_by_id: dict[str, IndexedSymbol],
+    old_language_by_path: dict[str, Language],
+) -> list[IndexedSymbol]:
+    language = old_language_by_path.get(path, Language.PYTHON)
+    selected: list[IndexedSymbol] = []
+    for symbol in symbols:
+        if symbol.kind is SymbolKind.MODULE:
+            selected.append(symbol)
+            continue
+        if language is Language.PYTHON:
+            parent = (
+                old_symbol_by_id.get(symbol.parent_symbol_id)
+                if symbol.parent_symbol_id is not None
+                else None
+            )
+            if parent is None or parent.kind is SymbolKind.MODULE:
+                selected.append(symbol)
+            continue
+        if symbol.exported:
+            selected.append(symbol)
+    return selected
+
+
+def _module_specifier_tokens(value: str) -> frozenset[str]:
+    tokens = set(_name_tokens(value))
+    raw = value.strip()
+    if raw and not raw.startswith("."):
+        first_dot = raw.split(".", 1)[0]
+        if first_dot:
+            tokens.add(first_dot)
+        slash_parts = [part for part in raw.replace("\\", "/").split("/") if part]
+        if slash_parts:
+            tokens.add(slash_parts[0])
+    return frozenset(tokens)
+
+
+def _retryable_reference_affected(
+    reference: RetryableUnresolvedReference,
+    changed_tokens: frozenset[str],
+    new_module_tokens: frozenset[str],
+    old_symbol_by_id: dict[str, IndexedSymbol],
+) -> bool:
+    if reference.reason is UnresolvedReason.EXTERNAL_DEPENDENCY:
+        if reference.reference_kind is not ReferenceKind.IMPORTS or not new_module_tokens:
+            return False
+        return bool(_module_specifier_tokens(reference.name) & new_module_tokens)
+    if reference.reason not in _RETRYABLE_REASONS:
+        return False
+    tokens = set(_name_tokens(reference.name))
+    for candidate in reference.candidates:
+        tokens.update(_name_tokens(candidate))
+        indexed = old_symbol_by_id.get(candidate)
+        if indexed is not None:
+            tokens.update(_name_tokens(indexed.name))
+            tokens.update(_name_tokens(indexed.qualified_name))
+    if tokens & changed_tokens:
+        return True
+    return reference.confidence is ResolutionConfidence.AMBIGUOUS and any(
+        _name_tokens(candidate) & changed_tokens for candidate in reference.candidates
+    )
 
 
 class IndexRunKind(StrEnum):
@@ -336,7 +476,7 @@ class CodeIndexerService:
         try:
             discovery = self._discover_or_fail(project, run_id, started)
             return self._run(project, kind, run_id, started, discovery)
-        except IndexRootDiscoveryError:
+        except (IndexRootDiscoveryError, ProjectTooLargeError):
             raise
         except BaseException as exc:
             self._mark_run_failed_best_effort(project, run_id, exc)
@@ -375,7 +515,11 @@ class CodeIndexerService:
             return self._discovery.discover(project)
         except Exception as exc:
             finished = self._clock.now()
-            summary = f"discovery failed for root {project.canonical_root!r}: {exc}"
+            summary = (
+                str(exc)
+                if isinstance(exc, ProjectTooLargeError)
+                else f"discovery failed for root {project.canonical_root!r}: {exc}"
+            )
             with self._unit_of_work.transaction() as repos:
                 repos.runs.finish_run(
                     run_id=run_id,
@@ -418,20 +562,24 @@ class CodeIndexerService:
         counters.deleted = len(classification.deleted)
         counters.moved = len(classification.moved)
 
-        affected_unchanged: set[str] = set()
-        if kind is IndexRunKind.SYNC and classification.has_work:
+        old_symbols_by_path: dict[str, list[IndexedSymbol]] = {}
+        old_symbol_by_id: dict[str, IndexedSymbol] = {}
+        old_language_by_path: dict[str, Language] = {}
+        edge_owners: tuple[str, ...] = ()
+        if kind is IndexRunKind.SYNC and classification.has_changes:
             targets = sorted({*classification.changed, *classification.deleted_all})
             with self._unit_of_work.read() as repos:
+                old_project_index = repos.project_index.build(tenant_id, project_id)
                 edge_owners = repos.edges.source_files_with_edges_into(
                     tenant_id, project_id, targets
                 )
-                unresolved_owners = repos.unresolved.retryable_source_files(tenant_id, project_id)
-            changed_set = set(classification.changed)
-            deleted_set = set(classification.deleted_all)
-            affected_unchanged = (
-                (set(edge_owners) | set(unresolved_owners)) - changed_set - deleted_set
-            ) & set(discovered)
-            affected_unchanged |= set(classification.pending_resolution)
+            for indexed_file in old_project_index.files:
+                old_language_by_path[indexed_file.relative_path] = indexed_file.language
+            for indexed_symbol in old_project_index.symbols:
+                old_symbols_by_path.setdefault(indexed_symbol.relative_path, []).append(
+                    indexed_symbol
+                )
+                old_symbol_by_id[indexed_symbol.symbol_id] = indexed_symbol
 
         for old_path in classification.deleted_all:
             with self._unit_of_work.transaction() as repos:
@@ -485,6 +633,93 @@ class CodeIndexerService:
                 skipped_entries,
             )
 
+        affected_unchanged: set[str] = set()
+        if kind is IndexRunKind.SYNC and classification.has_work:
+            changed_set = set(classification.changed)
+            deleted_set = set(classification.deleted_all)
+            matched_owners: set[str] = set()
+            if classification.has_changes:
+                changed_tokens: set[str] = set()
+                new_module_tokens: set[str] = set()
+                for path in classification.deleted_all:
+                    changed_tokens.update(_path_tokens(path))
+                    old_symbols = old_symbols_by_path.get(path, [])
+                    changed_tokens.update(symbol.qualified_name for symbol in old_symbols)
+                    changed_tokens.update(
+                        _symbol_tokens(
+                            _old_exported_symbols(
+                                path,
+                                old_symbols,
+                                old_symbol_by_id,
+                                old_language_by_path,
+                            )
+                        )
+                    )
+                for path in (*classification.created, *classification.moved_new):
+                    changed_tokens.update(_path_tokens(path))
+                    new_module_tokens.update(_path_tokens(path))
+                    changed_extraction = extractions.get(path)
+                    symbols = changed_extraction.symbols if changed_extraction is not None else ()
+                    changed_tokens.update(symbol.qualified_name for symbol in symbols)
+                    if changed_extraction is not None:
+                        changed_tokens.update(
+                            _symbol_tokens(_exported_extraction_symbols(changed_extraction))
+                        )
+                    for extracted_symbol in symbols:
+                        if extracted_symbol.kind is SymbolKind.MODULE:
+                            new_module_tokens.update(_name_tokens(extracted_symbol.name))
+                            new_module_tokens.update(_name_tokens(extracted_symbol.qualified_name))
+                for path in classification.modified:
+                    old_symbols = old_symbols_by_path.get(path, [])
+                    modified_extraction = extractions.get(path)
+                    new_symbols = (
+                        modified_extraction.symbols if modified_extraction is not None else ()
+                    )
+                    old_identities = {
+                        (item.kind, item.name, item.qualified_name, item.exported)
+                        for item in old_symbols
+                    }
+                    new_identities = {
+                        (item.kind, item.name, item.qualified_name, item.exported)
+                        for item in new_symbols
+                    }
+                    if old_identities != new_identities:
+                        changed_tokens.update(_path_tokens(path))
+                        changed_tokens.update(symbol.qualified_name for symbol in old_symbols)
+                        changed_tokens.update(symbol.qualified_name for symbol in new_symbols)
+                        changed_tokens.update(
+                            _symbol_tokens(
+                                _old_exported_symbols(
+                                    path,
+                                    old_symbols,
+                                    old_symbol_by_id,
+                                    old_language_by_path,
+                                )
+                            )
+                        )
+                        if modified_extraction is not None:
+                            changed_tokens.update(
+                                _symbol_tokens(_exported_extraction_symbols(modified_extraction))
+                            )
+                with self._unit_of_work.read() as repos:
+                    retryable = repos.unresolved.retryable_unresolved_refs(tenant_id, project_id)
+                changed_token_set = frozenset(changed_tokens)
+                new_module_token_set = frozenset(new_module_tokens)
+                matched_owners = {
+                    reference.source_file_path
+                    for reference in retryable
+                    if _retryable_reference_affected(
+                        reference,
+                        changed_token_set,
+                        new_module_token_set,
+                        old_symbol_by_id,
+                    )
+                }
+            affected_unchanged = (
+                (set(edge_owners) | matched_owners) - changed_set - deleted_set
+            ) & set(discovered)
+            affected_unchanged |= set(classification.pending_resolution)
+
         resolution_targets = (
             set(discovered)
             if kind is IndexRunKind.INDEX
@@ -503,6 +738,7 @@ class CodeIndexerService:
             counters,
             skipped_entries,
             skipped_paths,
+            include_paths=None if kind is IndexRunKind.INDEX else resolution_targets,
         )
         resolution_targets &= set(context)
         self._resolve_and_store(
@@ -538,7 +774,9 @@ class CodeIndexerService:
             return _ReadOutcome(None, reason, str(exc) or type(exc).__name__)
         chunks: list[bytes] = []
         try:
-            for chunk in self._file_system.read_chunks(resolved):
+            for chunk in read_source_chunks(
+                self._file_system, project.canonical_root, relative_path, resolved
+            ):
                 chunks.append(chunk)
         except FileNotFoundError as exc:
             return _ReadOutcome(None, SkipReason.VANISHED, str(exc) or "file vanished")
@@ -668,9 +906,13 @@ class CodeIndexerService:
         counters: _Counters,
         skipped_entries: list[SkippedEntry],
         skipped_paths: set[str],
+        *,
+        include_paths: set[str] | None = None,
     ) -> dict[str, ExtractionResult]:
         context = dict(extractions)
         for path in sorted(discovered):
+            if include_paths is not None and path not in include_paths:
+                continue
             if path in context or path in skipped_paths:
                 continue
             file = discovered[path]

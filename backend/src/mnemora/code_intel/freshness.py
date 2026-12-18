@@ -8,8 +8,11 @@ from enum import StrEnum
 from pathlib import PurePosixPath
 
 from mnemora.code_intel.discovery import (
+    DEFAULT_MAX_FILES_PER_PROJECT,
+    DEFAULT_MAX_WALK_ENTRIES,
     DiscoveredFile,
     FileDiscovery,
+    ProjectTooLargeError,
     ReadPathRejected,
     SkippedEntry,
     SkipReason,
@@ -27,6 +30,7 @@ from mnemora.code_intel.index_ports import (
     CodeUnitOfWork,
     StoredFile,
     StoredRun,
+    read_source_chunks,
 )
 from mnemora.code_intel.kinds import language_for_path
 from mnemora.code_intel.registration import RegisteredProject
@@ -94,6 +98,7 @@ class HintFileDiscovery(FileDiscovery):
             return
         if self._resolve_file_path(project, relative_path, skipped) is None:
             return
+        self._ensure_file_capacity(len(files))
         files.append(
             DiscoveredFile(
                 relative_path=relative_path,
@@ -114,14 +119,22 @@ class FreshnessService:
         file_system: RepositoryFileSystem,
         repository: CodeUnitOfWork,
         discovery: CodeDiscovery | None = None,
+        max_files_per_project: int = DEFAULT_MAX_FILES_PER_PROJECT,
+        max_walk_entries: int = DEFAULT_MAX_WALK_ENTRIES,
     ) -> None:
         self._file_system = file_system
         self._repository = repository
         self._discovery: CodeDiscovery = (
-            discovery if discovery is not None else HintFileDiscovery(file_system)
+            discovery
+            if discovery is not None
+            else HintFileDiscovery(
+                file_system,
+                max_files_per_project=max_files_per_project,
+                max_walk_entries=max_walk_entries,
+            )
         )
 
-    def check(self, project: RegisteredProject) -> FreshnessReport:
+    def check(self, project: RegisteredProject, *, strict_limits: bool = False) -> FreshnessReport:
         """Return SYNCED, PENDING or DEGRADED with counts and last run info."""
         with self._repository.read() as repos:
             stored_list = repos.files.list_files(project.tenant_id, project.project_id)
@@ -130,6 +143,14 @@ class FreshnessService:
         last_run = last_runs[0] if last_runs else None
         try:
             discovery = self._discovery.discover(project)
+        except ProjectTooLargeError:
+            if strict_limits:
+                raise
+            return FreshnessReport(
+                status=FreshnessStatus.DEGRADED,
+                last_run=last_run,
+                reasons=("walk_limit_exceeded",),
+            )
         except OSError as exc:
             return FreshnessReport(
                 status=FreshnessStatus.DEGRADED,
@@ -234,7 +255,9 @@ class FreshnessService:
             return STALE
         chunks: list[bytes] = []
         try:
-            for chunk in self._file_system.read_chunks(resolved):
+            for chunk in read_source_chunks(
+                self._file_system, project.canonical_root, relative_path, resolved
+            ):
                 chunks.append(chunk)
         except OSError:
             return STALE
@@ -259,7 +282,9 @@ class FreshnessService:
             return None
         digest = hashlib.sha256()
         try:
-            for chunk in self._file_system.read_chunks(resolved):
+            for chunk in read_source_chunks(
+                self._file_system, project.canonical_root, relative_path, resolved
+            ):
                 digest.update(chunk)
         except OSError:
             return None

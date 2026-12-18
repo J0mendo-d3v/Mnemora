@@ -2,11 +2,42 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from mnemora.code_intel.filesystem import RepositoryFileSystem
 from mnemora.code_intel.kinds import Language
 from mnemora.code_intel.paths import validate_relative_path
+
+SYSTEM_ROOT_PATHS: tuple[str, ...] = (
+    "/etc",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/boot",
+    "/run",
+    "/var",
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib64",
+    "/root",
+)
+SENSITIVE_HOME_RELATIVE_PATHS: tuple[str, ...] = (
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".config",
+    ".local/share/mnemora",
+)
+
+
+class ProjectRootNotAllowedError(ValueError):
+    """Raised when a canonical root violates the authorized-root policy (S12)."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(f"project root not allowed: {reason}")
 
 
 class PathContainmentError(ValueError):
@@ -62,11 +93,53 @@ def resolve_contained_path(
     return resolved
 
 
+def _is_same_or_within(base: PurePosixPath, candidate: PurePosixPath) -> bool:
+    return candidate == base or candidate.is_relative_to(base)
+
+
 class ProjectRegistration:
     """Registers authorized project roots with realpath canonicalization (D5)."""
 
-    def __init__(self, file_system: RepositoryFileSystem) -> None:
+    def __init__(
+        self,
+        file_system: RepositoryFileSystem,
+        *,
+        allowed_roots: Sequence[str | Path] = (),
+        home_directory: str | Path | None = None,
+        database_path: str | Path | None = None,
+    ) -> None:
         self._file_system = file_system
+        self._allowed_roots = tuple(str(item) for item in allowed_roots)
+        self._home_directory = (
+            str(home_directory) if home_directory is not None else str(Path.home())
+        )
+        self._database_path = None if database_path is None else str(database_path)
+
+    def _canonical_pure(self, value: str) -> PurePosixPath:
+        return PurePosixPath(self._file_system.canonicalize(value))
+
+    def _check_root_policy(self, canonical_root: str) -> None:
+        root_path = PurePosixPath(canonical_root)
+        if root_path == PurePosixPath("/"):
+            raise ProjectRootNotAllowedError("filesystem root")
+        for blocked in SYSTEM_ROOT_PATHS:
+            if _is_same_or_within(PurePosixPath(blocked), root_path):
+                raise ProjectRootNotAllowedError("system directory")
+        home_path = self._canonical_pure(self._home_directory)
+        if root_path == home_path:
+            raise ProjectRootNotAllowedError("home directory")
+        for relative in SENSITIVE_HOME_RELATIVE_PATHS:
+            sensitive = self._canonical_pure(str(home_path / relative))
+            if _is_same_or_within(sensitive, root_path):
+                raise ProjectRootNotAllowedError("sensitive directory")
+        if self._database_path is not None:
+            database_dir = self._canonical_pure(str(Path(self._database_path).parent))
+            if root_path == database_dir:
+                raise ProjectRootNotAllowedError("database directory")
+        if self._allowed_roots:
+            allowed = [self._canonical_pure(item) for item in self._allowed_roots]
+            if not any(_is_same_or_within(entry, root_path) for entry in allowed):
+                raise ProjectRootNotAllowedError("outside allowed roots")
 
     def register(
         self,
@@ -87,6 +160,7 @@ class ProjectRegistration:
         canonical_root = self._file_system.canonicalize(root)
         if not PurePosixPath(canonical_root).is_absolute() or _has_relative_segment(canonical_root):
             raise ValueError(f"authorized root {root!r} does not canonicalize to an absolute path")
+        self._check_root_policy(canonical_root)
         if not self._file_system.is_directory(canonical_root):
             raise ValueError(f"authorized root {root!r} does not exist or is not a directory")
 

@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Protocol
+from typing import Protocol, cast
 
 from mnemora.code_intel.discovery import DiscoveryResult
 from mnemora.code_intel.extraction import ExtractedSymbol
-from mnemora.code_intel.kinds import Language
+from mnemora.code_intel.filesystem import RepositoryFileSystem
+from mnemora.code_intel.kinds import (
+    Language,
+    ReferenceKind,
+    ResolutionConfidence,
+    UnresolvedReason,
+)
 from mnemora.code_intel.ports import LanguageExtractor, ReferenceResolver
 from mnemora.code_intel.registration import RegisteredProject
 from mnemora.code_intel.resolution import (
@@ -168,10 +174,24 @@ class CodeEdgeRepository(Protocol):
     ) -> tuple[str, ...]: ...
 
 
-class CodeUnresolvedRepository(Protocol):
-    """Read port for retryable unresolved reference owners."""
+@dataclass(frozen=True, slots=True)
+class RetryableUnresolvedReference:
+    """A pending unresolved reference with its owner file for sync retry matching."""
 
-    def retryable_source_files(self, tenant_id: str, project_id: str) -> tuple[str, ...]: ...
+    source_file_path: str
+    reference_kind: ReferenceKind
+    name: str
+    confidence: ResolutionConfidence
+    reason: UnresolvedReason
+    candidates: tuple[str, ...] = ()
+
+
+class CodeUnresolvedRepository(Protocol):
+    """Read port for retryable unresolved references."""
+
+    def retryable_unresolved_refs(
+        self, tenant_id: str, project_id: str
+    ) -> tuple[RetryableUnresolvedReference, ...]: ...
 
 
 class CodeRunRepository(Protocol):
@@ -234,3 +254,21 @@ class CodeUnitOfWork(Protocol):
     def transaction(self) -> AbstractContextManager[CodeRepositories]: ...
 
     def read(self) -> AbstractContextManager[CodeRepositories]: ...
+
+
+def read_source_chunks(
+    file_system: RepositoryFileSystem,
+    canonical_root: str,
+    relative_path: str,
+    resolved_path: str,
+) -> Iterator[bytes]:
+    """Stream source bytes through the rooted port when it is available.
+
+    The absolute-path method remains only as a fallback for older ports that do
+    not implement the descriptor-relative rooted read.
+    """
+    rooted = getattr(file_system, "read_chunks_in_root", None)
+    if callable(rooted):
+        read_in_root = cast(Callable[[str, str], Iterator[bytes]], rooted)
+        return read_in_root(canonical_root, relative_path)
+    return file_system.read_chunks(resolved_path)
