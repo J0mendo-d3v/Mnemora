@@ -8,6 +8,7 @@ never reads the filesystem. The tree-sitter import stays lazy through
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from mnemora.code_intel import (
@@ -45,6 +46,7 @@ DECLARATION_TYPES = frozenset(
         "class_declaration",
         "abstract_class_declaration",
         "function_declaration",
+        "function_signature",
         "generator_function_declaration",
         "interface_declaration",
         "type_alias_declaration",
@@ -55,6 +57,8 @@ DECLARATION_TYPES = frozenset(
 )
 
 _IDENTIFIER_VALUE_TYPES = frozenset({"identifier", "shorthand_property_identifier"})
+
+MAX_SIGNATURE_LENGTH = 200
 
 _SKIP_SUBTREE_TYPES = frozenset(
     {
@@ -117,6 +121,8 @@ class _ExtractionBuilder:
         self.references: list[ExtractedReference] = []
         self.errors: list[ExtractionError] = []
         self._lines = source.split(b"\n")
+        self._symbol_index: dict[str, int] = {}
+        self._top_level_names: set[str] = set()
 
     def _key(self, kind: SymbolKind, qualified_name: str) -> str:
         return f"{kind.value}:{qualified_name}"
@@ -175,21 +181,103 @@ class _ExtractionBuilder:
         return text
 
     def _find_body(self, node: Node, body_types: frozenset[str]) -> Node | None:
-        if node.type in body_types:
-            return node
+        body = node.child_by_field_name("body")
+        if body is not None:
+            return body
         for child in node.named_children:
-            found = self._find_body(child, body_types)
-            if found is not None:
-                return found
+            if child.type in body_types:
+                return child
         return None
 
-    def _signature(self, node: Node, body_types: frozenset[str]) -> str | None:
-        body = self._find_body(node, body_types)
-        end_byte = body.start_byte if body is not None else node.end_byte
-        raw = self.source[node.start_byte : end_byte].decode("utf-8", errors="replace")
+    def _field_value(self, node: Node) -> Node | None:
+        value = node.child_by_field_name("value")
+        if value is not None:
+            return value
+        named = list(node.named_children)
+        identifier = next(
+            (child for child in named if child.type in ("property_identifier", "identifier")),
+            None,
+        )
+        candidates = [
+            child
+            for child in named
+            if child is not identifier
+            and child.type
+            not in (
+                "property_identifier",
+                "identifier",
+                "type_annotation",
+                "accessibility_modifier",
+            )
+        ]
+        return candidates[-1] if candidates else None
+
+    def _value_body(self, value: Node | None) -> Node | None:
+        if value is None:
+            return None
+        if value.type not in (
+            "arrow_function",
+            "function_expression",
+            "function_declaration",
+            "function_signature",
+            "generator_function",
+            "generator_function_declaration",
+            "class",
+            "class_declaration",
+            "abstract_class_declaration",
+        ):
+            return None
+        body = value.child_by_field_name("body")
+        if body is not None:
+            return body
+        for child in value.named_children:
+            if child.type in ("statement_block", "class_body"):
+                return child
+        return None
+
+    def _clean_signature(self, raw: str) -> str | None:
         cleaned = re.sub(r"\s+", " ", raw).strip()
         cleaned = cleaned.rstrip("{").strip().rstrip(";").strip()
         return cleaned or None
+
+    def _signature(self, node: Node, body_types: frozenset[str]) -> str | None:
+        body: Node | None = None
+        if node.type in ("lexical_declaration", "variable_declaration"):
+            declarators = [
+                child for child in node.named_children if child.type == "variable_declarator"
+            ]
+            if len(declarators) == 1:
+                _, value_node = self._declarator_parts(declarators[0])
+                body = self._value_body(value_node)
+        elif node.type in (
+            "variable_declarator",
+            "public_field_definition",
+            "field_definition",
+        ):
+            body = self._value_body(self._field_value(node))
+        else:
+            body = self._find_body(node, body_types)
+        if body is not None:
+            raw = self.source[node.start_byte : body.start_byte].decode("utf-8", errors="replace")
+            return self._clean_signature(raw)
+        raw = self.source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
+        cleaned = self._clean_signature(raw)
+        if cleaned is not None and len(cleaned) > MAX_SIGNATURE_LENGTH:
+            cleaned = cleaned[:MAX_SIGNATURE_LENGTH].rstrip()
+        return cleaned or None
+
+    @staticmethod
+    def _union_span(first: SourceSpan, second: SourceSpan) -> SourceSpan:
+        if (second.end_line, second.end_column) > (first.end_line, first.end_column):
+            return SourceSpan(
+                first.start_line, first.start_column, second.end_line, second.end_column
+            )
+        return first
+
+    def _record_note(self, message: str, node: Node) -> None:
+        self.errors.append(
+            ExtractionError(f"typescript extraction note: {message}", self._span(node))
+        )
 
     def _docstring(self, anchor: Node) -> str | None:
         prev = anchor.prev_sibling
@@ -234,6 +322,27 @@ class _ExtractionBuilder:
         qualified = f"{parent_qualified}.{name}" if parent_qualified else name
         local_key = self._key(kind, qualified)
         span = self._span(span_node if span_node is not None else node)
+        existing_index = self._symbol_index.get(local_key)
+        if existing_index is not None:
+            existing = self.symbols[existing_index]
+            if kind in (
+                SymbolKind.FUNCTION,
+                SymbolKind.METHOD,
+                SymbolKind.INTERFACE,
+                SymbolKind.CLASS,
+            ):
+                updated = replace(
+                    existing,
+                    span=self._union_span(existing.span, span),
+                    exported=existing.exported or exported,
+                )
+                self.symbols[existing_index] = updated
+                return updated
+            self._record_note(
+                f"dropped duplicate {kind.value} {qualified}",
+                span_node if span_node is not None else node,
+            )
+            return existing
         signature_node = signature_node if signature_node is not None else node
         symbol = ExtractedSymbol(
             local_key=local_key,
@@ -246,7 +355,10 @@ class _ExtractionBuilder:
             parent_key=parent_key,
             exported=exported,
         )
+        self._symbol_index[local_key] = len(self.symbols)
         self.symbols.append(symbol)
+        if parent_key == self.module_key:
+            self._top_level_names.add(name)
         return symbol
 
     def _add_reference(
@@ -319,13 +431,43 @@ class _ExtractionBuilder:
         )
 
     def _first_error(self, node: Node) -> Node | None:
-        if node.type == "ERROR" or node.is_missing:
-            return node
-        for child in node.children:
-            found = self._first_error(child)
-            if found is not None:
-                return found
+        stack: list[Node] = [node]
+        while stack:
+            current = stack.pop()
+            if current.type == "ERROR" or current.is_missing:
+                return current
+            children = list(current.children)
+            stack.extend(reversed(children))
         return None
+
+    def _declared_names_in_node(self, node: Node) -> set[str]:
+        names: set[str] = set()
+        if node.type in (
+            "function_declaration",
+            "function_signature",
+            "generator_function_declaration",
+            "class_declaration",
+            "abstract_class_declaration",
+            "interface_declaration",
+            "type_alias_declaration",
+            "enum_declaration",
+        ):
+            ident = self._first_identifier(node)
+            if ident is not None:
+                names.add(self._text(ident))
+            return names
+        if node.type in ("lexical_declaration", "variable_declaration"):
+            for declarator in node.named_children:
+                if declarator.type != "variable_declarator":
+                    continue
+                name_node, _ = self._declarator_parts(declarator)
+                if name_node is not None:
+                    names.update(self._binding_names(name_node))
+            return names
+        if node.type == "export_statement":
+            for child in node.named_children:
+                names.update(self._declared_names_in_node(child))
+        return names
 
     def run(self, root: Node) -> ExtractionResult:
         module_span = self._module_span(root) if self.source else self._at_line_one()
@@ -339,6 +481,9 @@ class _ExtractionBuilder:
                 parent_key=None,
             )
         )
+        for child in root.named_children:
+            if child.type != "comment":
+                self._top_level_names.update(self._declared_names_in_node(child))
         if root.has_error:
             error_node = self._first_error(root)
             span = self._span(error_node) if error_node is not None else module_span
@@ -364,11 +509,27 @@ class _ExtractionBuilder:
         if node.type == "export_statement":
             self._handle_export(node)
             return
+        if node.type == "internal_module":
+            self._handle_namespace(node)
+            return
+        if node.type == "expression_statement":
+            namespace_node = self._first_child_of_type(node, "internal_module")
+            if namespace_node is not None:
+                self._handle_namespace(namespace_node)
+                return
         if node.type in DECLARATION_TYPES:
             if not node.has_error:
                 self._handle_declaration(node, exported=False, span_node=node, doc_anchor=node)
             return
         self._walk_value(node, self.module_key, frozenset(), None)
+
+    def _handle_namespace(self, node: Node, span_node: Node | None = None) -> None:
+        name_node = self._first_identifier(node)
+        name = self._text(name_node) if name_node is not None else "namespace"
+        self._record_note(
+            f"dropped namespace {name} (not represented in V1)",
+            span_node if span_node is not None else node,
+        )
 
     def _handle_import(self, node: Node) -> None:
         string_node = self._first_child_of_type(node, "string")
@@ -443,6 +604,10 @@ class _ExtractionBuilder:
                 force_default=is_default,
             )
             return
+        namespace_node = self._first_child_of_type(node, "internal_module")
+        if namespace_node is not None:
+            self._handle_namespace(namespace_node, node)
+            return
         string_node = self._first_child_of_type(node, "string")
         specifier = self._string_value(string_node) if string_node is not None else ""
         has_star = any(child.type == "*" for child in node.children)
@@ -494,16 +659,77 @@ class _ExtractionBuilder:
                     )
             return
         if is_default:
-            ident = self._first_identifier(node)
-            if ident is not None:
+            self._handle_default_export(node)
+
+    def _default_wrapper_target(self, node: Node) -> str | None:
+        current: Node | None = node
+        while current is not None and current.type == "call_expression":
+            arguments = current.child_by_field_name("arguments")
+            if arguments is None:
+                arguments = self._first_child_of_type(current, "arguments")
+            if arguments is not None:
+                for argument in arguments.named_children:
+                    if argument.type != "identifier":
+                        continue
+                    name = self._text(argument)
+                    if name in self._top_level_names:
+                        return name
+            function = current.child_by_field_name("function")
+            if function is None:
+                named = [child for child in current.named_children if child.type != "arguments"]
+                function = named[0] if named else None
+            if function is not None and function.type == "call_expression":
+                current = function
+                continue
+            return None
+        return None
+
+    def _handle_default_export(self, node: Node) -> None:
+        value = node.child_by_field_name("value")
+        if value is None:
+            named = [child for child in node.named_children if child.type != "comment"]
+            value = named[0] if named else None
+        if value is None:
+            return
+        if value.type == "identifier":
+            self._add_reference(
+                kind=ReferenceKind.EXPORTS,
+                source_key=self.module_key,
+                target=self._text(value),
+                node=node,
+                evidence="typescript:export_statement",
+                extra={"export_form": "default_local", "export_name": "default"},
+            )
+            return
+        if value.type == "call_expression":
+            target = self._default_wrapper_target(value)
+            if target is not None:
                 self._add_reference(
                     kind=ReferenceKind.EXPORTS,
                     source_key=self.module_key,
-                    target=self._text(ident),
+                    target=target,
                     node=node,
                     evidence="typescript:export_statement",
-                    extra={"export_form": "default_local", "export_name": "default"},
+                    extra={
+                        "export_form": "default_local",
+                        "export_name": "default",
+                        "wrapped": "true",
+                    },
                 )
+                self._walk_value(value, self.module_key, frozenset(), None)
+                return
+        symbol = self._add_symbol(
+            kind=SymbolKind.CONSTANT,
+            name="default",
+            parent_key=self.module_key,
+            parent_qualified=self.module_qualified,
+            node=value,
+            span_node=node,
+            doc_anchor=node,
+            exported=True,
+        )
+        self._emit_declaration_export(symbol, "default", node, True)
+        self._walk_value(value, symbol.local_key, frozenset(), None)
 
     def _handle_declaration(
         self,
@@ -520,7 +746,11 @@ class _ExtractionBuilder:
         if node.type == "interface_declaration":
             self._handle_interface(node, exported, span_node, doc_anchor, force_default)
             return
-        if node.type in ("function_declaration", "generator_function_declaration"):
+        if node.type in (
+            "function_declaration",
+            "function_signature",
+            "generator_function_declaration",
+        ):
             name_node = self._first_identifier(node)
             name = self._text(name_node) if name_node is not None else "default"
             symbol = self._add_symbol(
@@ -575,8 +805,12 @@ class _ExtractionBuilder:
         if node.type in ("lexical_declaration", "variable_declaration"):
             is_const = any(child.type == "const" for child in node.children)
             kind = SymbolKind.CONSTANT if is_const else SymbolKind.VARIABLE
-            for declarator in node.named_children:
-                if declarator.type != "variable_declarator" or declarator.has_error:
+            declarators = [
+                child for child in node.named_children if child.type == "variable_declarator"
+            ]
+            single_declarator = len(declarators) == 1
+            for declarator in declarators:
+                if declarator.has_error:
                     continue
                 name_node, value_node = self._declarator_parts(declarator)
                 if name_node is None:
@@ -590,6 +824,7 @@ class _ExtractionBuilder:
                         parent_qualified=self.module_qualified,
                         node=node,
                         span_node=span_node,
+                        signature_node=node if single_declarator else declarator,
                         doc_anchor=doc_anchor,
                         exported=exported,
                     )
@@ -644,7 +879,7 @@ class _ExtractionBuilder:
         for member in body.named_children:
             if member.type == "comment" or member.has_error:
                 continue
-            if member.type == "method_definition":
+            if member.type in ("method_definition", "method_signature"):
                 member_name_node = self._first_child_of_type(
                     member, "property_identifier", "identifier", "string"
                 )
@@ -667,7 +902,8 @@ class _ExtractionBuilder:
                     doc_anchor=member,
                     body_types=frozenset({"statement_block"}),
                 )
-                self._walk_function_body(member, member_symbol.local_key, symbol.local_key)
+                if member.type == "method_definition":
+                    self._walk_function_body(member, member_symbol.local_key, symbol.local_key)
             elif member.type in ("public_field_definition", "field_definition"):
                 field_name_node = self._first_child_of_type(
                     member, "property_identifier", "identifier"
@@ -893,8 +1129,9 @@ class _ExtractionBuilder:
         if node is None:
             return frozenset()
         names: set[str] = set()
-
-        def visit(current: Node) -> None:
+        stack: list[Node] = [node]
+        while stack:
+            current = stack.pop()
             kind = current.type
             if kind in (
                 "comment",
@@ -910,17 +1147,17 @@ class _ExtractionBuilder:
                 "type_alias_declaration",
                 "enum_declaration",
             ):
-                return
+                continue
             if kind in ("function_declaration", "generator_function_declaration"):
                 ident = self._first_identifier(current)
                 if ident is not None:
                     names.add(self._text(ident))
-                return
+                continue
             if kind == "variable_declarator":
                 name_node, _ = self._declarator_parts(current)
                 if name_node is not None:
                     names.update(self._binding_names(name_node))
-                return
+                continue
             if kind == "catch_clause":
                 param = current.child_by_field_name("parameter")
                 if param is None:
@@ -940,14 +1177,13 @@ class _ExtractionBuilder:
                     )
                 if param is not None:
                     names.update(self._binding_names(param))
-                for child in current.named_children:
-                    if child is not param:
-                        visit(child)
-                return
-            for child in current.named_children:
-                visit(child)
-
-        visit(node)
+                param_id = param.id if param is not None else None
+                for child in reversed(current.named_children):
+                    if child.id != param_id:
+                        stack.append(child)
+                continue
+            for child in reversed(current.named_children):
+                stack.append(child)
         return frozenset(names)
 
     def _walk_function_body(self, node: Node, source_key: str, class_key: str | None) -> None:
@@ -961,13 +1197,9 @@ class _ExtractionBuilder:
         locals_set = params | self._collect_local_names(body)
         self._walk_value(body, source_key, locals_set, class_key)
 
-    def _handle_nested_function(
-        self,
-        node: Node,
-        source_key: str,
-        locals_set: frozenset[str],
-        class_key: str | None,
-    ) -> None:
+    def _nested_function_body(
+        self, node: Node, locals_set: frozenset[str]
+    ) -> tuple[Node | None, frozenset[str]]:
         formal = self._first_child_of_type(node, "formal_parameters")
         params = self._param_names(formal)
         body = node.child_by_field_name("body")
@@ -989,23 +1221,9 @@ class _ExtractionBuilder:
                 ]
                 body = named[-1] if named else None
         if body is None:
-            return
+            return None, locals_set
         nested_locals = locals_set | params | self._collect_local_names(body)
-        self._walk_value(body, source_key, nested_locals, class_key)
-
-    def _handle_local_declaration(
-        self,
-        node: Node,
-        source_key: str,
-        locals_set: frozenset[str],
-        class_key: str | None,
-    ) -> None:
-        for declarator in node.named_children:
-            if declarator.type != "variable_declarator":
-                continue
-            _, value_node = self._declarator_parts(declarator)
-            if value_node is not None:
-                self._walk_value(value_node, source_key, locals_set, class_key)
+        return body, nested_locals
 
     def _walk_value(
         self,
@@ -1014,62 +1232,94 @@ class _ExtractionBuilder:
         locals_set: frozenset[str],
         class_key: str | None,
     ) -> None:
-        if node.is_missing:
-            return
-        kind = node.type
-        if kind in _SKIP_SUBTREE_TYPES:
-            return
-        if kind == "call_expression":
-            self._handle_call(node, source_key, locals_set, class_key)
-            return
-        if kind == "new_expression":
-            self._handle_new(node, source_key, locals_set, class_key)
-            return
-        if kind == "member_expression":
-            obj = node.child_by_field_name("object")
-            if obj is None and node.named_children:
-                obj = node.named_children[0]
-            if obj is not None:
-                self._walk_value(obj, source_key, locals_set, class_key)
-            return
-        if kind in _IDENTIFIER_VALUE_TYPES:
-            name = self._text(node)
-            if not name or name in locals_set:
-                return
-            self._add_reference(
-                kind=ReferenceKind.REFERENCES,
-                source_key=source_key,
-                target=name,
-                node=node,
-                evidence="typescript:identifier",
-                extra={"context": "value"},
-            )
-            return
-        if kind in ("lexical_declaration", "variable_declaration"):
-            self._handle_local_declaration(node, source_key, locals_set, class_key)
-            return
-        if kind in (
-            "function_declaration",
-            "generator_function_declaration",
-            "function_expression",
-            "arrow_function",
-            "generator_function",
-            "method_definition",
-        ):
-            self._handle_nested_function(node, source_key, locals_set, class_key)
-            return
-        if kind in ("class_declaration", "abstract_class_declaration", "class"):
-            return
-        if kind.startswith("jsx"):
-            self._handle_jsx(node, source_key, locals_set, class_key)
-            return
-        for child in node.named_children:
-            self._walk_value(child, source_key, locals_set, class_key)
+        stack: list[tuple[Node, str, frozenset[str], str | None]] = [
+            (node, source_key, locals_set, class_key)
+        ]
+        while stack:
+            current, current_source, current_locals, current_class = stack.pop()
+            if current.is_missing:
+                continue
+            kind = current.type
+            if kind in _SKIP_SUBTREE_TYPES:
+                continue
+            if kind == "call_expression":
+                self._push_call_children(
+                    current, current_source, current_locals, current_class, stack
+                )
+                continue
+            if kind == "new_expression":
+                self._push_new_children(
+                    current, current_source, current_locals, current_class, stack
+                )
+                continue
+            if kind == "member_expression":
+                obj = current.child_by_field_name("object")
+                if obj is None and current.named_children:
+                    obj = current.named_children[0]
+                if obj is not None:
+                    stack.append((obj, current_source, current_locals, current_class))
+                continue
+            if kind in _IDENTIFIER_VALUE_TYPES:
+                name = self._text(current)
+                if name and name not in current_locals:
+                    self._add_reference(
+                        kind=ReferenceKind.REFERENCES,
+                        source_key=current_source,
+                        target=name,
+                        node=current,
+                        evidence="typescript:identifier",
+                        extra={"context": "value"},
+                    )
+                continue
+            if kind in ("lexical_declaration", "variable_declaration"):
+                values: list[Node] = []
+                for declarator in current.named_children:
+                    if declarator.type != "variable_declarator":
+                        continue
+                    _, value_node = self._declarator_parts(declarator)
+                    if value_node is not None:
+                        values.append(value_node)
+                for value in reversed(values):
+                    stack.append((value, current_source, current_locals, current_class))
+                continue
+            if kind in (
+                "function_declaration",
+                "generator_function_declaration",
+                "function_expression",
+                "arrow_function",
+                "generator_function",
+                "method_definition",
+            ):
+                body, nested_locals = self._nested_function_body(current, current_locals)
+                if body is not None:
+                    stack.append((body, current_source, nested_locals, current_class))
+                continue
+            if kind in ("class_declaration", "abstract_class_declaration"):
+                continue
+            if kind == "class":
+                class_body = current.child_by_field_name("body")
+                if class_body is None:
+                    class_body = self._first_child_of_type(current, "class_body")
+                if class_body is not None:
+                    for member in reversed(class_body.named_children):
+                        stack.append((member, current_source, current_locals, current_class))
+                continue
+            if kind.startswith("jsx"):
+                self._push_jsx_children(
+                    current, current_source, current_locals, current_class, stack
+                )
+                continue
+            for child in reversed(current.named_children):
+                stack.append((child, current_source, current_locals, current_class))
 
     def _contains_call(self, node: Node) -> bool:
-        if node.type in ("call_expression", "new_expression"):
-            return True
-        return any(self._contains_call(child) for child in node.named_children)
+        stack: list[Node] = [node]
+        while stack:
+            current = stack.pop()
+            if current.type in ("call_expression", "new_expression"):
+                return True
+            stack.extend(reversed(current.named_children))
+        return False
 
     def _member_chain_text(self, node: Node) -> str | None:
         parts: list[str] = []
@@ -1092,12 +1342,13 @@ class _ExtractionBuilder:
             return ".".join(reversed(parts))
         return None
 
-    def _handle_call(
+    def _push_call_children(
         self,
         node: Node,
         source_key: str,
         locals_set: frozenset[str],
         class_key: str | None,
+        stack: list[tuple[Node, str, frozenset[str], str | None]],
     ) -> None:
         function = node.child_by_field_name("function")
         if function is None:
@@ -1108,7 +1359,7 @@ class _ExtractionBuilder:
             arguments = self._first_child_of_type(node, "arguments")
         if function is None:
             if arguments is not None:
-                self._walk_value(arguments, source_key, locals_set, class_key)
+                stack.append((arguments, source_key, locals_set, class_key))
             return
         if function.type == "import":
             extra = {"dynamic": "true"}
@@ -1127,7 +1378,7 @@ class _ExtractionBuilder:
                 extra=extra,
             )
             if arguments is not None:
-                self._walk_value(arguments, source_key, locals_set, class_key)
+                stack.append((arguments, source_key, locals_set, class_key))
             return
         target = ""
         if function.type == "identifier":
@@ -1157,8 +1408,11 @@ class _ExtractionBuilder:
             obj = function.child_by_field_name("object")
             if obj is None and function.named_children:
                 obj = function.named_children[0]
+            if arguments is not None:
+                stack.append((arguments, source_key, locals_set, class_key))
             if obj is not None and self._contains_call(obj):
-                self._walk_value(obj, source_key, locals_set, class_key)
+                stack.append((obj, source_key, locals_set, class_key))
+            return
         elif self._member_chain_text(function) is not None:
             target = self._member_chain_text(function) or ""
             self._add_reference(
@@ -1170,16 +1424,20 @@ class _ExtractionBuilder:
                 extra={"callee_kind": "expression"},
             )
         else:
-            self._walk_value(function, source_key, locals_set, class_key)
+            if arguments is not None:
+                stack.append((arguments, source_key, locals_set, class_key))
+            stack.append((function, source_key, locals_set, class_key))
+            return
         if arguments is not None:
-            self._walk_value(arguments, source_key, locals_set, class_key)
+            stack.append((arguments, source_key, locals_set, class_key))
 
-    def _handle_new(
+    def _push_new_children(
         self,
         node: Node,
         source_key: str,
         locals_set: frozenset[str],
         class_key: str | None,
+        stack: list[tuple[Node, str, frozenset[str], str | None]],
     ) -> None:
         constructor = node.child_by_field_name("constructor")
         if constructor is None:
@@ -1206,18 +1464,23 @@ class _ExtractionBuilder:
                     extra={"callee_kind": "new"},
                 )
             if constructor.type not in ("identifier", "member_expression"):
-                self._walk_value(constructor, source_key, locals_set, class_key)
+                if arguments is not None:
+                    stack.append((arguments, source_key, locals_set, class_key))
+                stack.append((constructor, source_key, locals_set, class_key))
+                return
         if arguments is not None:
-            self._walk_value(arguments, source_key, locals_set, class_key)
+            stack.append((arguments, source_key, locals_set, class_key))
 
-    def _handle_jsx(
+    def _push_jsx_children(
         self,
         node: Node,
         source_key: str,
         locals_set: frozenset[str],
         class_key: str | None,
+        stack: list[tuple[Node, str, frozenset[str], str | None]],
     ) -> None:
         kind = node.type
+        name_node: Node | None = None
         if kind in ("jsx_opening_element", "jsx_self_closing_element", "jsx_closing_element"):
             name_node = node.child_by_field_name("name")
             if name_node is None and node.named_children:
@@ -1229,21 +1492,11 @@ class _ExtractionBuilder:
                     "nested_identifier",
                 ):
                     name_node = first
-            for child in node.named_children:
-                if name_node is not None and child.id == name_node.id:
-                    continue
-                self._walk_value(child, source_key, locals_set, class_key)
-            return
-        if kind == "jsx_attribute":
-            for child in node.named_children:
-                self._walk_value(child, source_key, locals_set, class_key)
-            return
-        if kind == "jsx_expression":
-            for child in node.named_children:
-                self._walk_value(child, source_key, locals_set, class_key)
-            return
-        for child in node.named_children:
-            self._walk_value(child, source_key, locals_set, class_key)
+        name_id = name_node.id if name_node is not None else None
+        for child in reversed(node.named_children):
+            if child.id == name_id:
+                continue
+            stack.append((child, source_key, locals_set, class_key))
 
 
 class TypeScriptExtractor:

@@ -131,6 +131,7 @@ class _ExportEntry:
     symbol_id: str | None = None
     module_path: str | None = None
     imported_name: str | None = None
+    indirect: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +156,7 @@ class _Resolver:
         self.known_paths: set[str] = {item.relative_path for item in project_index.files} | set(
             self.extraction_by_path
         )
+        self._module_suffixes: frozenset[str] = self._build_module_suffixes()
 
         self.symbols_by_id: dict[str, _SymbolInfo] = {}
         self.symbols_by_path: dict[str, list[_SymbolInfo]] = {}
@@ -165,6 +167,8 @@ class _Resolver:
 
         self.exports: dict[str, dict[str, list[_ExportEntry]]] = {}
         self.star_exports: dict[str, list[str]] = {}
+        self._export_cache: dict[tuple[str, str], tuple[tuple[str, bool], ...]] = {}
+        self._export_in_progress: set[tuple[str, str]] = set()
         self._build_export_entries()
         self.imports: dict[str, dict[str, _ImportBinding]] = {}
         self._build_import_bindings()
@@ -172,6 +176,14 @@ class _Resolver:
         self.edges: list[ResolvedEdge] = []
         self.unresolved: list[UnresolvedReference] = []
         self.class_bases: dict[str, list[str]] = {}
+
+    def _build_module_suffixes(self) -> frozenset[str]:
+        suffixes: set[str] = set()
+        for path in self.known_paths:
+            parts = module_qualified_name(path).split("/")
+            for index in range(len(parts)):
+                suffixes.add("/".join(parts[index:]))
+        return frozenset(suffixes)
 
     def _index_catalog(self, project_index: ProjectIndex) -> None:
         for extraction in self.extractions:
@@ -312,10 +324,7 @@ class _Resolver:
             return True
         if specifier.startswith("@") and "/" in specifier:
             remainder = specifier.split("/", 1)[1]
-            for known in self.known_paths:
-                qualified = module_qualified_name(known)
-                if qualified == remainder or qualified.endswith(f"/{remainder}"):
-                    return True
+            return remainder in self._module_suffixes
         return False
 
     def _build_export_entries(self) -> None:
@@ -349,7 +358,11 @@ class _Resolver:
                     target_id = self._local_symbol_id(path, ref.target)
                     if target_id is not None:
                         self.exports.setdefault(path, {}).setdefault("default", []).append(
-                            _ExportEntry(kind="direct", symbol_id=target_id)
+                            _ExportEntry(
+                                kind="direct",
+                                symbol_id=target_id,
+                                indirect=ref.extra.get("wrapped") == "true",
+                            )
                         )
                 elif form == "named_from":
                     imported_name = ref.extra.get("imported_name", "")
@@ -386,34 +399,49 @@ class _Resolver:
     ) -> tuple[tuple[str, bool], ...]:
         if depth > MAX_EXPORT_DEPTH or module_path in visited:
             return ()
-        next_visited = visited | {module_path}
-        merged: dict[str, bool] = {}
-        entries = self.exports.get(module_path, {}).get(export_name, [])
-        explicit_found = False
-        for entry in entries:
-            if entry.kind == "direct":
-                explicit_found = True
-                if entry.symbol_id is not None:
-                    merged[entry.symbol_id] = False
-            elif entry.kind == "re_export":
-                explicit_found = True
-                if entry.module_path is None or entry.imported_name is None:
-                    continue
-                for sid, _ in self.resolve_export(
-                    entry.module_path, entry.imported_name, next_visited, depth + 1
-                ):
-                    merged[sid] = True
-        if explicit_found:
-            return tuple(sorted(merged.items()))
-        for specifier in self.star_exports.get(module_path, []):
-            resolution = self._resolve_specifier(module_path, specifier)
-            if resolution.target_path is None or resolution.target_path in next_visited:
-                continue
-            for sid, _ in self.resolve_export(
-                resolution.target_path, export_name, next_visited, depth + 1
-            ):
-                merged[sid] = True
-        return tuple(sorted(merged.items()))
+        cache_key = (module_path, export_name)
+        cached = self._export_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        if cache_key in self._export_in_progress:
+            return ()
+        self._export_in_progress.add(cache_key)
+        try:
+            next_visited = visited | {module_path}
+            merged: dict[str, bool] = {}
+            entries = self.exports.get(module_path, {}).get(export_name, [])
+            explicit_found = False
+            for entry in entries:
+                if entry.kind == "direct":
+                    explicit_found = True
+                    if entry.symbol_id is not None:
+                        merged[entry.symbol_id] = (
+                            merged.get(entry.symbol_id, False) or entry.indirect
+                        )
+                elif entry.kind == "re_export":
+                    explicit_found = True
+                    if entry.module_path is None or entry.imported_name is None:
+                        continue
+                    for sid, _ in self.resolve_export(
+                        entry.module_path, entry.imported_name, next_visited, depth + 1
+                    ):
+                        merged[sid] = True
+            if explicit_found:
+                result = tuple(sorted(merged.items()))
+            else:
+                for specifier in self.star_exports.get(module_path, []):
+                    resolution = self._resolve_specifier(module_path, specifier)
+                    if resolution.target_path is None or resolution.target_path in next_visited:
+                        continue
+                    for sid, _ in self.resolve_export(
+                        resolution.target_path, export_name, next_visited, depth + 1
+                    ):
+                        merged[sid] = True
+                result = tuple(sorted(merged.items()))
+        finally:
+            self._export_in_progress.discard(cache_key)
+        self._export_cache[cache_key] = result
+        return result
 
     def _build_import_bindings(self) -> None:
         for extraction in self.extractions:
@@ -835,11 +863,16 @@ class _Resolver:
                 elif form in ("named_local", "default_local", "default_value"):
                     target_id = self._local_symbol_id(path, ref.target)
                     if target_id is not None:
+                        confidence = (
+                            ResolutionConfidence.RESOLVED_STATIC
+                            if ref.extra.get("wrapped") == "true"
+                            else ResolutionConfidence.RESOLVED_EXACT
+                        )
                         self._add_edge(
                             EdgeKind.EXPORTS,
                             source_id,
                             target_id,
-                            ResolutionConfidence.RESOLVED_EXACT,
+                            confidence,
                             ResolutionStrategy.DECLARATION,
                             ref,
                         )
