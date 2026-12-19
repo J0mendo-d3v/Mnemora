@@ -37,6 +37,7 @@ ALLOWED_TABLE_PREFIXES = (
     "embedding_",
     "audit_",
     "advisor_",
+    "capture_",
 )
 
 
