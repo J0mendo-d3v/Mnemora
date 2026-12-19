@@ -15,10 +15,12 @@ from typing import ClassVar
 
 from mnemora.code_intel.extraction import SourceSpan
 from mnemora.code_intel.filesystem import LocalFileSystem
-from mnemora.code_intel.freshness import STALE, FreshnessService
+from mnemora.code_intel.freshness import STALE, FreshnessService, FreshnessStatus
 from mnemora.code_intel.index_ports import SystemClock
 from mnemora.code_intel.kinds import Language
 from mnemora.code_intel.queries import CodeQueryService
+from mnemora.code_intel.query_ports import CodeSymbolView, QuerySymbol
+from mnemora.code_intel.registration import RegisteredProject
 from mnemora.config.settings import Settings
 from mnemora.context_engine.models import ContextRequest
 from mnemora.context_engine.ports import CodeSymbolCandidate, MemoryCandidate
@@ -38,12 +40,22 @@ from mnemora.retrieval.query import sanitize_query
 from mnemora.retrieval.semantic import SemanticSearchService
 
 MAX_CODE_QUERY_LIMIT = 100
+FOCUS_NAME_FALLBACK_LIMIT = 5
 
 
-def _utc_iso(value: datetime) -> str:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC).isoformat()
-    return value.astimezone(UTC).isoformat()
+def _utc_micros(value: datetime) -> int:
+    """Return UTC microseconds since epoch; naive values are treated as UTC."""
+    normalized = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    delta = normalized - datetime(1970, 1, 1, tzinfo=UTC)
+    return delta.days * 86400 * 1_000_000 + delta.seconds * 1_000_000 + delta.microseconds
+
+
+_CREATED_AT_MICROS_SQL = (
+    "(CAST(strftime('%s', memory_items.created_at) AS INTEGER) * 1000000 + "
+    "CASE WHEN instr(memory_items.created_at, '.') = 0 THEN 0 "
+    "ELSE CAST(substr(substr(memory_items.created_at, "
+    "instr(memory_items.created_at, '.') + 1), 1, 6) AS INTEGER) END)"
+)
 
 
 def _allowed_states(request: ContextRequest) -> tuple[MemoryState, ...]:
@@ -66,6 +78,7 @@ def _memory_candidate(row: sqlite3.Row, *, score: float | None = None) -> Memory
 
 
 def _filter_clauses(request: ContextRequest) -> tuple[list[str], list[object]]:
+    """Build source and inclusive created_at date bounds as parameterized SQL."""
     clauses: list[str] = []
     params: list[object] = []
     if request.source_kinds:
@@ -80,11 +93,11 @@ def _filter_clauses(request: ContextRequest) -> tuple[list[str], list[object]]:
         )
         params.extend(kinds)
     if request.date_from is not None:
-        clauses.append("memory_items.created_at >= ?")
-        params.append(_utc_iso(request.date_from))
+        clauses.append(f"{_CREATED_AT_MICROS_SQL} >= ?")
+        params.append(_utc_micros(request.date_from))
     if request.date_to is not None:
-        clauses.append("memory_items.created_at <= ?")
-        params.append(_utc_iso(request.date_to))
+        clauses.append(f"{_CREATED_AT_MICROS_SQL} <= ?")
+        params.append(_utc_micros(request.date_to))
     return clauses, params
 
 
@@ -96,7 +109,7 @@ class SqliteLexicalMemoryChannel(Repository):
     def search(self, request: ContextRequest, *, limit: int) -> tuple[MemoryCandidate, ...]:
         if limit < 1:
             return ()
-        match = sanitize_query(request.query)
+        match = sanitize_query(request.query[:MAX_SEARCH_QUERY_LENGTH])
         states = _allowed_states(request)
         if not match or not states:
             return ()
@@ -179,11 +192,14 @@ class SqliteSemanticMemoryChannel(Repository):
             return ()
         ids = sorted({hit.memory_id for hit in response.results})
         placeholders = ", ".join("?" for _ in ids)
+        state_placeholders = ", ".join("?" for _ in states)
         extra_clauses, extra_params = _filter_clauses(request)
         clauses = [
             "memory_items.tenant_id = ?",
             "memory_items.project_id = ?",
             f"memory_items.id IN ({placeholders})",
+            f"memory_items.state IN ({state_placeholders})",
+            "memory_items.state <> 'DELETED'",
         ]
         clauses.extend(extra_clauses)
         sql = f"""
@@ -198,10 +214,19 @@ class SqliteSemanticMemoryChannel(Repository):
             JOIN memory_versions ON memory_versions.id = memory_items.current_version_id
             WHERE {" AND ".join(clauses)}
             ORDER BY memory_items.id
+            LIMIT ?
         """
         with translate_storage_errors():
             rows = self.connection.execute(
-                sql, [request.tenant_id, request.project_id, *ids, *extra_params]
+                sql,
+                [
+                    request.tenant_id,
+                    request.project_id,
+                    *ids,
+                    *(state.value for state in states),
+                    *extra_params,
+                    len(ids),
+                ],
             ).fetchall()
         by_id = {str(row["memory_id"]): row for row in rows}
         candidates: list[MemoryCandidate] = []
@@ -234,9 +259,78 @@ class SqliteCodeSymbolChannel(Repository):
             cache_ms=settings.code_freshness_cache_ms,
             clock=SystemClock(),
         )
+        self._read_port = SqliteCodeQueryReadPort(connection)
         self._query = CodeQueryService(
-            read_port=SqliteCodeQueryReadPort(connection),
+            read_port=self._read_port,
             freshness=self._freshness,
+        )
+
+    def _resolve_focus_symbols(
+        self, project: RegisteredProject, focus_symbols: tuple[str, ...]
+    ) -> list[QuerySymbol]:
+        """Resolve focus ids or qualified names, then names, deterministically."""
+        resolved: dict[str, QuerySymbol] = {}
+        for focus in focus_symbols:
+            cleaned = focus.strip()
+            if not cleaned:
+                continue
+            direct = self._read_port.get_symbol(
+                cleaned,
+                tenant_id=project.tenant_id,
+                project_id=project.project_id,
+            )
+            if direct is not None:
+                resolved.setdefault(direct.id, direct)
+                continue
+            matches = self._read_port.find_symbols_by_qualified_name(
+                cleaned,
+                tenant_id=project.tenant_id,
+                project_id=project.project_id,
+            )
+            if not matches:
+                matches = self._read_port.find_symbols_by_name(
+                    cleaned,
+                    tenant_id=project.tenant_id,
+                    project_id=project.project_id,
+                    limit=FOCUS_NAME_FALLBACK_LIMIT,
+                )
+            for symbol in matches:
+                resolved.setdefault(symbol.id, symbol)
+        return sorted(
+            resolved.values(), key=lambda item: (item.qualified_name, item.file_path, item.id)
+        )
+
+    def _candidate_from_symbol(
+        self,
+        project: RegisteredProject,
+        symbol: QuerySymbol | CodeSymbolView,
+        *,
+        score: float,
+        freshness_status: FreshnessStatus,
+    ) -> CodeSymbolCandidate:
+        span = SourceSpan(
+            start_line=symbol.start_line,
+            start_column=symbol.start_column,
+            end_line=symbol.end_line,
+            end_column=symbol.end_column,
+        )
+        stale = self._freshness.verify_span_text(project, symbol.file_path, span) == STALE
+        return CodeSymbolCandidate(
+            symbol_id=symbol.id,
+            tenant_id=symbol.tenant_id,
+            project_id=symbol.project_id,
+            qualified_name=symbol.qualified_name,
+            name=symbol.name,
+            file_path=symbol.file_path,
+            language=symbol.language,
+            start_line=symbol.start_line,
+            start_column=symbol.start_column,
+            end_line=symbol.end_line,
+            end_column=symbol.end_column,
+            signature=symbol.signature,
+            score=score,
+            freshness=freshness_status,
+            stale=stale,
         )
 
     def search(self, request: ContextRequest, *, limit: int) -> tuple[CodeSymbolCandidate, ...]:
@@ -246,44 +340,74 @@ class SqliteCodeSymbolChannel(Repository):
         if project is None:
             return ()
         languages: tuple[Language | None, ...] = tuple(request.languages) or (None,)
+        allowed_languages = set(request.languages)
         query_limit = min(limit, MAX_CODE_QUERY_LIMIT)
-        ordered: dict[str, CodeSymbolCandidate] = {}
-        for language in languages:
-            response = self._query.search(
-                project,
-                query=request.query,
-                language=language,
-                limit=query_limit,
+        freshness_status = self._freshness.check(project).status
+        focus_paths: tuple[str | None, ...] = tuple(request.focus_paths) or (None,)
+        focus_symbols = self._resolve_focus_symbols(project, request.focus_symbols)
+        focus_ids = {symbol.id for symbol in focus_symbols}
+        collected: dict[str, tuple[CodeSymbolCandidate, bool]] = {}
+        for symbol in focus_symbols:
+            if allowed_languages and symbol.language not in allowed_languages:
+                continue
+            collected[symbol.id] = (
+                self._candidate_from_symbol(
+                    project,
+                    symbol,
+                    score=0.0,
+                    freshness_status=freshness_status,
+                ),
+                True,
             )
-            status = response.freshness.status
-            for hit in response.results:
-                if hit.id in ordered:
-                    continue
-                span = SourceSpan(
-                    start_line=hit.start_line,
-                    start_column=hit.start_column,
-                    end_line=hit.end_line,
-                    end_column=hit.end_column,
+        query = request.query[:MAX_SEARCH_QUERY_LENGTH]
+        for language in languages:
+            for path_prefix in focus_paths:
+                response = self._query.search(
+                    project,
+                    query=query,
+                    language=language,
+                    path_prefix=path_prefix,
+                    limit=query_limit,
                 )
-                stale = self._freshness.verify_span_text(project, hit.file_path, span) == STALE
-                ordered[hit.id] = CodeSymbolCandidate(
-                    symbol_id=hit.id,
-                    tenant_id=hit.tenant_id,
-                    project_id=hit.project_id,
-                    qualified_name=hit.qualified_name,
-                    name=hit.name,
-                    file_path=hit.file_path,
-                    language=hit.language,
-                    start_line=hit.start_line,
-                    start_column=hit.start_column,
-                    end_line=hit.end_line,
-                    end_column=hit.end_column,
-                    signature=hit.signature,
-                    score=hit.score,
-                    freshness=status,
-                    stale=stale,
-                )
-        return tuple(ordered.values())
+                for hit in response.results:
+                    focused = hit.id in focus_ids or (
+                        bool(request.focus_paths)
+                        and any(hit.file_path.startswith(path) for path in request.focus_paths)
+                    )
+                    existing = collected.get(hit.id)
+                    if existing is not None:
+                        candidate, existing_focus = existing
+                        if existing_focus and hit.score > candidate.score:
+                            collected[hit.id] = (
+                                self._candidate_from_symbol(
+                                    project,
+                                    hit,
+                                    score=hit.score,
+                                    freshness_status=response.freshness.status,
+                                ),
+                                True,
+                            )
+                        continue
+                    collected[hit.id] = (
+                        self._candidate_from_symbol(
+                            project,
+                            hit,
+                            score=hit.score,
+                            freshness_status=response.freshness.status,
+                        ),
+                        focused,
+                    )
+        ordered = sorted(
+            collected.values(),
+            key=lambda pair: (
+                0 if pair[1] else 1,
+                -pair[0].score,
+                pair[0].qualified_name,
+                pair[0].file_path,
+                pair[0].symbol_id,
+            ),
+        )
+        return tuple(candidate for candidate, _ in ordered[:limit])
 
 
 def build_context_engine(

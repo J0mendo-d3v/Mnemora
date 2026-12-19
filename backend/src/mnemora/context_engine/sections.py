@@ -116,6 +116,7 @@ def build_evidence_items(
                 provenance=Provenance(
                     source_ids=provenance.source_ids,
                     evidence_ids=(record.evidence_id,),
+                    evidence_id=record.evidence_id,
                 ),
             )
         )
@@ -146,12 +147,13 @@ def build_code_item(candidate: CodeSymbolCandidate, entry: FusedEntry) -> Contex
                 end_column=candidate.end_column,
             ),
             freshness=candidate.freshness,
+            stale=candidate.stale,
         ),
     )
 
 
 def build_decision_item(candidate: DecisionCandidate) -> ContextItem:
-    """Build one DECISION item; the verdict id travels in Provenance.event_id."""
+    """Build one DECISION item with verdict id in decision_id and event_id."""
     text = candidate.question
     if candidate.recommendation:
         text = f"{candidate.question}{DECISION_SEPARATOR}{candidate.recommendation}"
@@ -160,7 +162,10 @@ def build_decision_item(candidate: DecisionCandidate) -> ContextItem:
         text=text,
         score=0.0,
         channel_scores={},
-        provenance=Provenance(event_id=candidate.verdict_id),
+        provenance=Provenance(
+            decision_id=candidate.verdict_id,
+            event_id=candidate.verdict_id,
+        ),
     )
 
 
@@ -177,7 +182,9 @@ def _citation_for(item: ContextItem) -> Citation:
             locator=version_id,
         )
     if item.kind is ContextItemKind.EVIDENCE:
-        evidence_id = provenance.evidence_ids[0] if provenance.evidence_ids else ""
+        evidence_id = provenance.evidence_id or (
+            provenance.evidence_ids[0] if provenance.evidence_ids else ""
+        )
         return Citation(citation_id=f"evi:{evidence_id}", kind=item.kind, label=evidence_id)
     if item.kind is ContextItemKind.CODE_SYMBOL:
         symbol_id = provenance.code_symbol_id or ""
@@ -187,7 +194,7 @@ def _citation_for(item: ContextItem) -> Citation:
             label=symbol_id,
             locator=provenance.path,
         )
-    verdict_id = provenance.event_id or ""
+    verdict_id = provenance.decision_id or provenance.event_id or ""
     return Citation(citation_id=f"dec:{verdict_id}", kind=item.kind, label=verdict_id)
 
 

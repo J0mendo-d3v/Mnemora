@@ -12,6 +12,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from mnemora.code_intel.freshness import FreshnessStatus
 from mnemora.code_intel.kinds import Language
+from mnemora.code_intel.paths import validate_relative_path
+from mnemora.code_intel.query_ports import (
+    MAX_FOCUS_PATH_CHARS,
+    MAX_FOCUS_PATHS,
+    MAX_FOCUS_SYMBOL_CHARS,
+    MAX_FOCUS_SYMBOLS,
+)
 from mnemora.context_engine.enums import ContextItemKind
 from mnemora.context_engine.errors import ContextValidationError
 from mnemora.memory.enums import MemoryState
@@ -19,7 +26,15 @@ from mnemora.memory.enums import MemoryState
 DEFAULT_CONTEXT_BUDGET_BYTES = 32 * 1024
 MIN_CONTEXT_BUDGET_BYTES = 2 * 1024
 HARD_MAX_CONTEXT_BUDGET_BYTES = 128 * 1024
-ALGORITHM_VERSION = "context-engine-v1"
+# Algorithm version notes:
+# v1: initial lexical, semantic and code RRF channels, byte budgets and
+#     provenance without decision, evidence or stale fields.
+# v2: code channel consumes focus_symbols/focus_paths (path prefixes restrict
+#     CodeQueryService via path_prefix; focus matches rank before non-focus
+#     candidates while score order is kept inside each group). Provenance adds
+#     decision_id, evidence_id and stale; context hashes change for every
+#     package because provenance is part of the canonical hash input.
+ALGORITHM_VERSION = "context-engine-v2"
 DEFAULT_RRF_K = 60
 DEFAULT_RRF_CANDIDATE_LIMIT = 50
 DEFAULT_RRF_WEIGHT = 1.0
@@ -87,7 +102,7 @@ class Span(BaseModel):
 
 
 class Provenance(BaseModel):
-    """Traceable origin of one context item: memory lineage or code symbol."""
+    """Traceable origin of one context item: memory, evidence, code or decision."""
 
     model_config = _FROZEN
 
@@ -96,14 +111,46 @@ class Provenance(BaseModel):
     source_ids: tuple[str, ...] = ()
     evidence_ids: tuple[str, ...] = ()
     event_id: str | None = None
+    decision_id: str | None = None
+    evidence_id: str | None = None
     code_symbol_id: str | None = None
     path: str | None = None
     span: Span | None = None
     freshness: FreshnessStatus | None = None
+    stale: bool = False
+
+    @model_validator(mode="after")
+    def _validate_identity_family(self) -> Self:
+        anchors = [
+            name
+            for name in ("memory_id", "evidence_id", "code_symbol_id", "decision_id")
+            if getattr(self, name) is not None
+        ]
+        if len(anchors) > 1:
+            raise ContextValidationError(
+                "provenance must select exactly one identity family, got " + ", ".join(anchors)
+            )
+        if not anchors and not any(
+            (
+                self.version_id,
+                self.source_ids,
+                self.evidence_ids,
+                self.event_id,
+                self.path,
+                self.span,
+                self.freshness,
+            )
+        ):
+            raise ContextValidationError("provenance must select exactly one identity family")
+        return self
 
 
 class ContextRequest(BaseModel):
-    """Validated context build request with filters applied before retrieval (D3, D4)."""
+    """Validated context build request with filters applied before retrieval (D3, D4).
+
+    date_from and date_to are inclusive memory created_at bounds; naive
+    datetimes are treated as UTC and offset-aware values normalize to UTC.
+    """
 
     model_config = _FROZEN
 
@@ -119,6 +166,40 @@ class ContextRequest(BaseModel):
     languages: tuple[Language, ...] = ()
     channels: ChannelSelection = Field(default_factory=ChannelSelection)
     budget_bytes: int = DEFAULT_CONTEXT_BUDGET_BYTES
+
+    @field_validator("focus_symbols")
+    @classmethod
+    def _validate_focus_symbols(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if len(value) > MAX_FOCUS_SYMBOLS:
+            raise ContextValidationError(
+                f"focus_symbols must have at most {MAX_FOCUS_SYMBOLS} entries"
+            )
+        for focus in value:
+            if not focus.strip():
+                raise ContextValidationError("focus_symbols entries must not be blank")
+            if len(focus) > MAX_FOCUS_SYMBOL_CHARS:
+                raise ContextValidationError(
+                    f"focus_symbols entries must be at most {MAX_FOCUS_SYMBOL_CHARS} characters"
+                )
+            if "\x00" in focus:
+                raise ContextValidationError("focus_symbols entries must not contain NUL bytes")
+        return value
+
+    @field_validator("focus_paths")
+    @classmethod
+    def _validate_focus_paths(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if len(value) > MAX_FOCUS_PATHS:
+            raise ContextValidationError(f"focus_paths must have at most {MAX_FOCUS_PATHS} entries")
+        for path in value:
+            if len(path) > MAX_FOCUS_PATH_CHARS:
+                raise ContextValidationError(
+                    f"invalid focus path: path must be at most {MAX_FOCUS_PATH_CHARS} characters"
+                )
+            try:
+                validate_relative_path(path)
+            except ValueError as exc:
+                raise ContextValidationError(f"invalid focus path: {exc}") from exc
+        return value
 
     @field_validator("budget_bytes")
     @classmethod
