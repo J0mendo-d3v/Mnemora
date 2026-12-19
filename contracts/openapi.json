@@ -291,6 +291,524 @@
         "title": "BuildDiagnosticsModel",
         "type": "object"
       },
+      "CaptureEventRequest": {
+        "additionalProperties": false,
+        "description": "One event payload accepted inside a capture batch.",
+        "properties": {
+          "actor": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:@-]{1,64}$",
+            "title": "Actor",
+            "type": "string"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "maximum": 86400000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "event_type": {
+            "$ref": "#/components/schemas/CaptureEventType"
+          },
+          "evidence_ref": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Ref"
+          },
+          "harness": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:@-]{1,64}$",
+            "title": "Harness",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CaptureOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path_refs": {
+            "items": {
+              "maxLength": 512,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Path Refs",
+            "type": "array"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "seq": {
+            "minimum": 0.0,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "session_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "source": {
+            "maxLength": 32,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]{1,32}$",
+            "title": "Source",
+            "type": "string"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          },
+          "tool_name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Name"
+          }
+        },
+        "required": [
+          "session_id",
+          "source",
+          "seq",
+          "event_type",
+          "occurred_at",
+          "harness",
+          "actor"
+        ],
+        "title": "CaptureEventRequest",
+        "type": "object"
+      },
+      "CaptureEventType": {
+        "description": "Lifecycle events accepted by the Phase 5 capture journal (D3).\n\n``SESSION_STARTED`` is a documented extension of the spec event list (the\nadapter maps the Pi ``session_start`` hook to it). Every other spec event\nthat a hook cannot confirm, such as ``TASK_COMPLETED``, ``TEST_RESULT``,\n``BUILD_RESULT``, ``VALIDATION_RESULT``, ``TASK_STARTED``, the\n``DECISION_*`` pair, ``ERROR_OBSERVED``, ``ERROR_RESOLVED``,\n``LEARNING_CANDIDATE`` and ``USER_CORRECTION``, is deliberately NOT\naccepted in Phase 5 (S4, D3).",
+        "enum": [
+          "SESSION_STARTED",
+          "TOOL_EXECUTED",
+          "TOOL_FAILED",
+          "FILE_CHANGED",
+          "SESSION_COMPACTED",
+          "SESSION_ENDED"
+        ],
+        "title": "CaptureEventType",
+        "type": "string"
+      },
+      "CaptureEventsRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /v1/capture/events`.",
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/CaptureEventRequest"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Events",
+            "type": "array"
+          },
+          "project_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+            "title": "Project Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "events"
+        ],
+        "title": "CaptureEventsRequest",
+        "type": "object"
+      },
+      "CaptureEventsResponse": {
+        "description": "Response body for `POST /v1/capture/events`.",
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "integer"
+          },
+          "duplicates": {
+            "title": "Duplicates",
+            "type": "integer"
+          },
+          "gaps": {
+            "items": {
+              "$ref": "#/components/schemas/CaptureSeqReportModel"
+            },
+            "title": "Gaps",
+            "type": "array"
+          },
+          "out_of_order": {
+            "items": {
+              "$ref": "#/components/schemas/CaptureSeqReportModel"
+            },
+            "title": "Out Of Order",
+            "type": "array"
+          },
+          "redactions": {
+            "title": "Redactions",
+            "type": "integer"
+          },
+          "watermarks": {
+            "items": {
+              "$ref": "#/components/schemas/CaptureWatermarkModel"
+            },
+            "title": "Watermarks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "accepted",
+          "duplicates",
+          "redactions",
+          "watermarks",
+          "gaps",
+          "out_of_order"
+        ],
+        "title": "CaptureEventsResponse",
+        "type": "object"
+      },
+      "CaptureOutcome": {
+        "description": "Observed tool outcome reported with a capture event.",
+        "enum": [
+          "OK",
+          "ERROR",
+          "CANCELLED"
+        ],
+        "title": "CaptureOutcome",
+        "type": "string"
+      },
+      "CaptureSeqReportModel": {
+        "description": "One sequence anomaly report returned after accepting a batch.",
+        "properties": {
+          "last_contiguous_seq": {
+            "title": "Last Contiguous Seq",
+            "type": "integer"
+          },
+          "last_seq_before": {
+            "title": "Last Seq Before",
+            "type": "integer"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "seq",
+          "last_seq_before",
+          "last_contiguous_seq"
+        ],
+        "title": "CaptureSeqReportModel",
+        "type": "object"
+      },
+      "CaptureSessionListResponse": {
+        "description": "Paginated session listing for one project.",
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/CaptureSessionModel"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "project_id",
+          "limit",
+          "offset",
+          "results"
+        ],
+        "title": "CaptureSessionListResponse",
+        "type": "object"
+      },
+      "CaptureSessionModel": {
+        "description": "Stored capture session aggregate returned by the session listing.",
+        "properties": {
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "event_count": {
+            "title": "Event Count",
+            "type": "integer"
+          },
+          "first_seen_at": {
+            "format": "date-time",
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "harness": {
+            "title": "Harness",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "project_id",
+          "session_id",
+          "harness",
+          "first_seen_at",
+          "last_seen_at",
+          "ended_at",
+          "event_count"
+        ],
+        "title": "CaptureSessionModel",
+        "type": "object"
+      },
+      "CaptureSnapshotResponse": {
+        "description": "Deterministic compact snapshot for one capture session.",
+        "properties": {
+          "algorithm_version": {
+            "title": "Algorithm Version",
+            "type": "integer"
+          },
+          "compaction_count": {
+            "title": "Compaction Count",
+            "type": "integer"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "event_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Event Counts",
+            "type": "object"
+          },
+          "last_seq_by_source": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Last Seq By Source",
+            "type": "object"
+          },
+          "modified_files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Modified Files",
+            "type": "array"
+          },
+          "modified_files_total": {
+            "title": "Modified Files Total",
+            "type": "integer"
+          },
+          "pending_verdicts": {
+            "title": "Pending Verdicts",
+            "type": "integer"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "snapshot_hash": {
+            "title": "Snapshot Hash",
+            "type": "string"
+          },
+          "sources_total": {
+            "title": "Sources Total",
+            "type": "integer"
+          },
+          "sources_truncated": {
+            "title": "Sources Truncated",
+            "type": "boolean"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "tool_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Tool Counts",
+            "type": "object"
+          },
+          "tool_failure_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Tool Failure Counts",
+            "type": "object"
+          }
+        },
+        "required": [
+          "algorithm_version",
+          "tenant_id",
+          "project_id",
+          "session_id",
+          "started_at",
+          "ended_at",
+          "event_counts",
+          "tool_counts",
+          "tool_failure_counts",
+          "modified_files",
+          "modified_files_total",
+          "compaction_count",
+          "last_seq_by_source",
+          "sources_total",
+          "sources_truncated",
+          "pending_verdicts",
+          "snapshot_hash"
+        ],
+        "title": "CaptureSnapshotResponse",
+        "type": "object"
+      },
+      "CaptureWatermarkModel": {
+        "description": "Current per-session, per-source watermark after a batch append.",
+        "properties": {
+          "last_contiguous_seq": {
+            "title": "Last Contiguous Seq",
+            "type": "integer"
+          },
+          "last_seq": {
+            "title": "Last Seq",
+            "type": "integer"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "source",
+          "last_seq",
+          "last_contiguous_seq"
+        ],
+        "title": "CaptureWatermarkModel",
+        "type": "object"
+      },
       "ChannelDiagnosticModel": {
         "description": "Whether one retrieval channel ran, why not, and its candidate count.",
         "properties": {
@@ -3298,6 +3816,30 @@
         "title": "MigrationsDiagnostics",
         "type": "object"
       },
+      "NotReadyResponse": {
+        "description": "Readiness payload when the database or migrations are unavailable.",
+        "properties": {
+          "reason": {
+            "enum": [
+              "database",
+              "migrations"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "const": "not_ready",
+            "default": "not_ready",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "NotReadyResponse",
+        "type": "object"
+      },
       "ProfileResponse": {
         "description": "Effective project profile plus whether a stored row exists.",
         "properties": {
@@ -3519,6 +4061,26 @@
           "stale"
         ],
         "title": "ProvenanceModel",
+        "type": "object"
+      },
+      "ReadyResponse": {
+        "description": "Readiness payload when the database and migrations are healthy.",
+        "properties": {
+          "migrations": {
+            "title": "Migrations",
+            "type": "integer"
+          },
+          "status": {
+            "const": "ready",
+            "default": "ready",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "migrations"
+        ],
+        "title": "ReadyResponse",
         "type": "object"
       },
       "ReferenceKind": {
@@ -3890,6 +4452,47 @@
           }
         },
         "summary": "Read Health",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/ready": {
+      "get": {
+        "description": "Check the database connection and that migrations match the package.",
+        "operationId": "read_ready_ready_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotReadyResponse"
+                }
+              }
+            },
+            "description": "Database or packaged migrations are not ready",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Read Ready",
         "tags": [
           "system"
         ]
@@ -4546,6 +5149,478 @@
         "summary": "Record Advisor Decision",
         "tags": [
           "advisor"
+        ]
+      }
+    },
+    "/v1/capture/events": {
+      "post": {
+        "description": "Append one idempotent, redacted capture batch and report watermarks.",
+        "operationId": "submit_capture_events_v1_capture_events_post",
+        "parameters": [
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureEventsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureEventsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Capture session not found in scope"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Serialized request body exceeds 256 KiB"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid capture input or domain rule"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Submit Capture Events",
+        "tags": [
+          "capture"
+        ]
+      }
+    },
+    "/v1/capture/sessions": {
+      "get": {
+        "description": "List capture sessions of one project ordered by recent activity.",
+        "operationId": "list_capture_sessions_v1_capture_sessions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 10000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureSessionListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Capture session not found in scope"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Serialized request body exceeds 256 KiB"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid capture input or domain rule"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Capture Sessions",
+        "tags": [
+          "capture"
+        ]
+      }
+    },
+    "/v1/capture/sessions/{session_id}/snapshot": {
+      "get": {
+        "description": "Return the deterministic compact snapshot for one session in scope.",
+        "operationId": "get_capture_snapshot_v1_capture_sessions__session_id__snapshot_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureSnapshotResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Capture session not found in scope"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Serialized request body exceeds 256 KiB"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid capture input or domain rule"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Capture Snapshot",
+        "tags": [
+          "capture"
         ]
       }
     },

@@ -1,0 +1,24 @@
+{
+  "description": "Readiness payload when the database or migrations are unavailable.",
+  "properties": {
+    "reason": {
+      "enum": [
+        "database",
+        "migrations"
+      ],
+      "title": "Reason",
+      "type": "string"
+    },
+    "status": {
+      "const": "not_ready",
+      "default": "not_ready",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "reason"
+  ],
+  "title": "NotReadyResponse",
+  "type": "object"
+}

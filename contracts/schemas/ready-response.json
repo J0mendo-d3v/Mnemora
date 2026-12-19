@@ -1,0 +1,20 @@
+{
+  "description": "Readiness payload when the database and migrations are healthy.",
+  "properties": {
+    "migrations": {
+      "title": "Migrations",
+      "type": "integer"
+    },
+    "status": {
+      "const": "ready",
+      "default": "ready",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "migrations"
+  ],
+  "title": "ReadyResponse",
+  "type": "object"
+}

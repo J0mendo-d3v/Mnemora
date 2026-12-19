@@ -70,3 +70,167 @@ memory. It reports event counts, top 10 `tool_counts` and `tool_failure_counts`,
 up to 50 sorted `modified_files` plus `modified_files_total`, compaction count,
 and up to the top 20 `last_seq_by_source` entries ranked by `last_seq`
 descending then source name, plus `sources_total` and `sources_truncated`.
+
+## HTTP API
+
+All `/v1/capture` routes use the same access model as the rest of `/v1`:
+when `MNEMORA_API_TOKEN` is configured they require
+`Authorization: Bearer <token>` (`401` with `WWW-Authenticate: Bearer`
+otherwise); `tenant_id` is optional and server-authoritative, so a
+caller-supplied value different from the server tenant returns `403`
+`{"detail": "tenant not allowed"}`. Errors always use `{"detail": "..."}`,
+invalid input returns `422` with a sanitized field-level message that never
+echoes rejected values, SQLite lock/busy returns `503` with `Retry-After: 1`,
+and unexpected failures return the generic `500` body
+`{"detail": "internal error"}`. Capture requests never write memory, code,
+embedding or advisor tables.
+
+### `POST /v1/capture/events`
+
+Appends one idempotent, redacted batch for a single tenant and project. The
+request body has `project_id` and `events` with 1 to 100 events; each event
+carries the domain fields `session_id`, `source`, `seq`, `event_type`,
+`occurred_at`, `harness`, `actor`, and optional `tenant_id`, `project_id`,
+`tool_name`, `outcome`, `duration_ms`, `path_refs`, `counts` and
+`evidence_ref`. Optional event scope fields must match the request scope.
+Each event is limited to 4 KiB serialized, up to 20 `path_refs`, up to 10
+`counts` keys and `duration_ms` at most 86,400,000. The serialized request body
+is limited to 256 KiB; larger requests return `413`.
+
+The response reports `accepted`, `duplicates`, `redactions`, per-session and
+per-source `watermarks` (`last_seq` and `last_contiguous_seq`), and `gaps` /
+`out_of_order` reports. Resending the same `(session_id, source, seq)` is a
+no-op counted in `duplicates`; a batch where every event is a duplicate still
+returns `200` with `accepted: 0`.
+
+Request example:
+
+```json
+{
+  "project_id": "proj-example",
+  "events": [
+    {
+      "session_id": "sess-example",
+      "source": "pi",
+      "seq": 0,
+      "event_type": "SESSION_STARTED",
+      "occurred_at": "2026-02-03T12:00:00+00:00",
+      "harness": "pi",
+      "actor": "developer"
+    },
+    {
+      "session_id": "sess-example",
+      "source": "pi",
+      "seq": 1,
+      "event_type": "TOOL_EXECUTED",
+      "occurred_at": "2026-02-03T12:00:05+00:00",
+      "harness": "pi",
+      "actor": "developer",
+      "tool_name": "read",
+      "outcome": "OK",
+      "duration_ms": 12,
+      "path_refs": ["src/example.py"],
+      "counts": { "files": 1 }
+    }
+  ]
+}
+```
+
+Response example:
+
+```json
+{
+  "accepted": 2,
+  "duplicates": 0,
+  "redactions": 0,
+  "watermarks": [
+    {
+      "session_id": "sess-example",
+      "source": "pi",
+      "last_seq": 1,
+      "last_contiguous_seq": 1
+    }
+  ],
+  "gaps": [],
+  "out_of_order": []
+}
+```
+
+Status codes: `200` accepted or fully duplicate batch, `401` missing or
+invalid bearer token, `403` foreign tenant, `413` body over 256 KiB, `422`
+invalid event, path, field or limit, `500` generic internal error, `503`
+storage busy or locked.
+
+### `GET /v1/capture/sessions`
+
+Lists capture sessions of one project newest activity first. Query parameters:
+`project_id` (required), `limit` (1 to 100, default 20) and `offset` (0 to
+10,000, default 0). Each result has `tenant_id`, `project_id`, `session_id`,
+`harness`, `first_seen_at`, `last_seen_at`, `ended_at` and `event_count`.
+
+```json
+{
+  "project_id": "proj-example",
+  "limit": 20,
+  "offset": 0,
+  "results": [
+    {
+      "tenant_id": "default",
+      "project_id": "proj-example",
+      "session_id": "sess-example",
+      "harness": "pi",
+      "first_seen_at": "2026-02-03T12:00:00+00:00",
+      "last_seen_at": "2026-02-03T12:00:05+00:00",
+      "ended_at": null,
+      "event_count": 2
+    }
+  ]
+}
+```
+
+Status codes: `200` listing, `401`, `403`, `422` invalid query, `500`, `503`.
+
+### `GET /v1/capture/sessions/{session_id}/snapshot`
+
+Returns the deterministic compact snapshot for one session. `project_id` is
+required as a query parameter; an unknown session or a session in another
+tenant or project returns `404` `{"detail": "capture session not found"}`. The
+snapshot includes `algorithm_version`, `snapshot_hash`, bounded event and tool
+counts, modified file paths and total, compaction count, bounded per-source
+watermarks and the pending Advisor `PROPOSED` verdict count. The hash is stable
+across arrival orders and repeated reads.
+
+```json
+{
+  "algorithm_version": 1,
+  "tenant_id": "default",
+  "project_id": "proj-example",
+  "session_id": "sess-example",
+  "started_at": "2026-02-03T12:00:00+00:00",
+  "ended_at": null,
+  "event_counts": { "SESSION_STARTED": 1, "TOOL_EXECUTED": 1 },
+  "tool_counts": { "read": 1 },
+  "tool_failure_counts": {},
+  "modified_files": ["src/example.py"],
+  "modified_files_total": 1,
+  "compaction_count": 0,
+  "last_seq_by_source": { "pi": 1 },
+  "sources_total": 1,
+  "sources_truncated": false,
+  "pending_verdicts": 0,
+  "snapshot_hash": "<64-character-lowercase-hex>"
+}
+```
+
+Status codes: `200` snapshot, `401`, `403`, `404` unknown or cross-scope
+session, `422` invalid query, `500`, `503`.
+
+### Readiness (`GET /ready`)
+
+`GET /ready` is unauthenticated like `GET /health`. It opens the configured
+SQLite database, runs `SELECT 1` and verifies that the applied migrations equal
+the latest packaged migrations. It returns `200`
+`{"status": "ready", "migrations": 11}` when healthy or `503` with
+`Retry-After: 1` and `{"status": "not_ready", "reason": "database"}` (or
+`"migrations"`) when not. Responses never include database paths or exception
+text. `GET /health` remains a pure process liveness check without persistence.

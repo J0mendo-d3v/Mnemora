@@ -281,6 +281,37 @@ project. Audit events store identifiers and digests only, never question text,
 memory content or decision reason text. Evaluation, decisions and context build
 leave every `memory_*`, `embedding_*` and `code_*` table unchanged.
 
+### Capture Journal and Readiness API (Phase 5 backend)
+
+Phase 5 backend adds the append-only capture journal that receives redacted
+lifecycle events from the Pi adapter, plus a database readiness probe. The
+journal is metadata-only and writes only `capture_*` tables; memory, code,
+embedding and advisor tables are never modified. See
+[`docs/capture.md`](docs/capture.md) for the event model, redaction rules,
+idempotency, watermarks, snapshot projection and HTTP examples.
+
+All `/v1/capture` routes use the same bearer token and server-authoritative
+tenant rules as the rest of `/v1`. `GET /ready` is unauthenticated like
+`GET /health`, opens the database, runs `SELECT 1` and verifies that migrations
+match the latest packaged version.
+
+| Method | Path                                         | Purpose                                                       |
+| ------ | -------------------------------------------- | ------------------------------------------------------------- |
+| `POST` | `/v1/capture/events`                         | Append an idempotent batch of 1-100 redacted events           |
+| `GET`  | `/v1/capture/sessions`                       | List project sessions (`limit` 1-100, `offset` to 10,000)     |
+| `GET`  | `/v1/capture/sessions/{session_id}/snapshot` | Deterministic compact session snapshot (`project_id` query)   |
+| `GET`  | `/ready`                                     | Database and migration readiness (`200`/`503`, `Retry-After`) |
+
+`POST /v1/capture/events` accepts 1 to 100 events, each up to 4 KiB
+serialized, with a 256 KiB serialized request body limit (`413` above it).
+Domain validation failures return sanitized `422` field messages without
+echoing values; duplicate resends return `200` with duplicate counts and no
+new rows; unknown or cross-scope snapshots return `404`; SQLite lock/busy
+returns `503` with `Retry-After: 1`. `GET /ready` returns
+`{"status": "ready", "migrations": N}` or `503` with
+`{"status": "not_ready", "reason": "database"|"migrations"}` and never
+exposes paths or exception text.
+
 ### Contracts
 
 Regenerate the OpenAPI document, JSON Schemas (including the memory API request,

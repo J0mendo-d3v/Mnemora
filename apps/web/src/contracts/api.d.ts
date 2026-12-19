@@ -44,6 +44,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/ready': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read Ready
+     * @description Check the database connection and that migrations match the package.
+     */
+    get: operations['read_ready_ready_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/advisor/evaluate': {
     parameters: {
       query?: never;
@@ -118,6 +138,66 @@ export interface paths {
      * @description Record the human ACCEPT/REJECT decision on a PROPOSED verdict.
      */
     post: operations['record_advisor_decision_v1_advisor_verdicts__verdict_id__decision_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/capture/events': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Submit Capture Events
+     * @description Append one idempotent, redacted capture batch and report watermarks.
+     */
+    post: operations['submit_capture_events_v1_capture_events_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/capture/sessions': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Capture Sessions
+     * @description List capture sessions of one project ordered by recent activity.
+     */
+    get: operations['list_capture_sessions_v1_capture_sessions_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/capture/sessions/{session_id}/snapshot': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Capture Snapshot
+     * @description Return the deterministic compact snapshot for one session in scope.
+     */
+    get: operations['get_capture_snapshot_v1_capture_sessions__session_id__snapshot_get'];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -638,6 +718,217 @@ export interface components {
       redactions: number;
       /** Scope Violations Dropped */
       scope_violations_dropped: number;
+    };
+    /**
+     * CaptureEventRequest
+     * @description One event payload accepted inside a capture batch.
+     */
+    CaptureEventRequest: {
+      /** Actor */
+      actor: string;
+      /** Counts */
+      counts?: {
+        [key: string]: number;
+      };
+      /** Duration Ms */
+      duration_ms?: number | null;
+      event_type: components['schemas']['CaptureEventType'];
+      /** Evidence Ref */
+      evidence_ref?: string | null;
+      /** Harness */
+      harness: string;
+      /**
+       * Occurred At
+       * Format: date-time
+       */
+      occurred_at: string;
+      outcome?: components['schemas']['CaptureOutcome'] | null;
+      /** Path Refs */
+      path_refs?: string[];
+      /** Project Id */
+      project_id?: string | null;
+      /** Seq */
+      seq: number;
+      /** Session Id */
+      session_id: string;
+      /** Source */
+      source: string;
+      /** Tenant Id */
+      tenant_id?: string | null;
+      /** Tool Name */
+      tool_name?: string | null;
+    };
+    /**
+     * CaptureEventType
+     * @description Lifecycle events accepted by the Phase 5 capture journal (D3).
+     *
+     *     ``SESSION_STARTED`` is a documented extension of the spec event list (the
+     *     adapter maps the Pi ``session_start`` hook to it). Every other spec event
+     *     that a hook cannot confirm, such as ``TASK_COMPLETED``, ``TEST_RESULT``,
+     *     ``BUILD_RESULT``, ``VALIDATION_RESULT``, ``TASK_STARTED``, the
+     *     ``DECISION_*`` pair, ``ERROR_OBSERVED``, ``ERROR_RESOLVED``,
+     *     ``LEARNING_CANDIDATE`` and ``USER_CORRECTION``, is deliberately NOT
+     *     accepted in Phase 5 (S4, D3).
+     * @enum {string}
+     */
+    CaptureEventType:
+      | 'SESSION_STARTED'
+      | 'TOOL_EXECUTED'
+      | 'TOOL_FAILED'
+      | 'FILE_CHANGED'
+      | 'SESSION_COMPACTED'
+      | 'SESSION_ENDED';
+    /**
+     * CaptureEventsRequest
+     * @description Request body for `POST /v1/capture/events`.
+     */
+    CaptureEventsRequest: {
+      /** Events */
+      events: components['schemas']['CaptureEventRequest'][];
+      /** Project Id */
+      project_id: string;
+    };
+    /**
+     * CaptureEventsResponse
+     * @description Response body for `POST /v1/capture/events`.
+     */
+    CaptureEventsResponse: {
+      /** Accepted */
+      accepted: number;
+      /** Duplicates */
+      duplicates: number;
+      /** Gaps */
+      gaps: components['schemas']['CaptureSeqReportModel'][];
+      /** Out Of Order */
+      out_of_order: components['schemas']['CaptureSeqReportModel'][];
+      /** Redactions */
+      redactions: number;
+      /** Watermarks */
+      watermarks: components['schemas']['CaptureWatermarkModel'][];
+    };
+    /**
+     * CaptureOutcome
+     * @description Observed tool outcome reported with a capture event.
+     * @enum {string}
+     */
+    CaptureOutcome: 'OK' | 'ERROR' | 'CANCELLED';
+    /**
+     * CaptureSeqReportModel
+     * @description One sequence anomaly report returned after accepting a batch.
+     */
+    CaptureSeqReportModel: {
+      /** Last Contiguous Seq */
+      last_contiguous_seq: number;
+      /** Last Seq Before */
+      last_seq_before: number;
+      /** Seq */
+      seq: number;
+      /** Source */
+      source: string;
+    };
+    /**
+     * CaptureSessionListResponse
+     * @description Paginated session listing for one project.
+     */
+    CaptureSessionListResponse: {
+      /** Limit */
+      limit: number;
+      /** Offset */
+      offset: number;
+      /** Project Id */
+      project_id: string;
+      /** Results */
+      results: components['schemas']['CaptureSessionModel'][];
+    };
+    /**
+     * CaptureSessionModel
+     * @description Stored capture session aggregate returned by the session listing.
+     */
+    CaptureSessionModel: {
+      /** Ended At */
+      ended_at: string | null;
+      /** Event Count */
+      event_count: number;
+      /**
+       * First Seen At
+       * Format: date-time
+       */
+      first_seen_at: string;
+      /** Harness */
+      harness: string;
+      /**
+       * Last Seen At
+       * Format: date-time
+       */
+      last_seen_at: string;
+      /** Project Id */
+      project_id: string;
+      /** Session Id */
+      session_id: string;
+      /** Tenant Id */
+      tenant_id: string;
+    };
+    /**
+     * CaptureSnapshotResponse
+     * @description Deterministic compact snapshot for one capture session.
+     */
+    CaptureSnapshotResponse: {
+      /** Algorithm Version */
+      algorithm_version: number;
+      /** Compaction Count */
+      compaction_count: number;
+      /** Ended At */
+      ended_at: string | null;
+      /** Event Counts */
+      event_counts: {
+        [key: string]: number;
+      };
+      /** Last Seq By Source */
+      last_seq_by_source: {
+        [key: string]: number;
+      };
+      /** Modified Files */
+      modified_files: string[];
+      /** Modified Files Total */
+      modified_files_total: number;
+      /** Pending Verdicts */
+      pending_verdicts: number;
+      /** Project Id */
+      project_id: string;
+      /** Session Id */
+      session_id: string;
+      /** Snapshot Hash */
+      snapshot_hash: string;
+      /** Sources Total */
+      sources_total: number;
+      /** Sources Truncated */
+      sources_truncated: boolean;
+      /** Started At */
+      started_at: string | null;
+      /** Tenant Id */
+      tenant_id: string;
+      /** Tool Counts */
+      tool_counts: {
+        [key: string]: number;
+      };
+      /** Tool Failure Counts */
+      tool_failure_counts: {
+        [key: string]: number;
+      };
+    };
+    /**
+     * CaptureWatermarkModel
+     * @description Current per-session, per-source watermark after a batch append.
+     */
+    CaptureWatermarkModel: {
+      /** Last Contiguous Seq */
+      last_contiguous_seq: number;
+      /** Last Seq */
+      last_seq: number;
+      /** Session Id */
+      session_id: string;
+      /** Source */
+      source: string;
     };
     /**
      * ChannelDiagnosticModel
@@ -1911,6 +2202,23 @@ export interface components {
       latest_version?: number | null;
     };
     /**
+     * NotReadyResponse
+     * @description Readiness payload when the database or migrations are unavailable.
+     */
+    NotReadyResponse: {
+      /**
+       * Reason
+       * @enum {string}
+       */
+      reason: 'database' | 'migrations';
+      /**
+       * Status
+       * @default not_ready
+       * @constant
+       */
+      status: 'not_ready';
+    };
+    /**
      * ProfileResponse
      * @description Effective project profile plus whether a stored row exists.
      */
@@ -1981,6 +2289,20 @@ export interface components {
       stale: boolean;
       /** Version Id */
       version_id: string | null;
+    };
+    /**
+     * ReadyResponse
+     * @description Readiness payload when the database and migrations are healthy.
+     */
+    ReadyResponse: {
+      /** Migrations */
+      migrations: number;
+      /**
+       * Status
+       * @default ready
+       * @constant
+       */
+      status: 'ready';
     };
     /**
      * ReferenceKind
@@ -2201,6 +2523,37 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['HealthResponse'];
+        };
+      };
+    };
+  };
+  read_ready_ready_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ReadyResponse'];
+        };
+      };
+      /** @description Database or packaged migrations are not ready */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['NotReadyResponse'];
         };
       };
     };
@@ -2553,6 +2906,286 @@ export interface operations {
         };
       };
       /** @description Invalid input or domain rule */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  submit_capture_events_v1_capture_events_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CaptureEventsRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CaptureEventsResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Capture session not found in scope */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Serialized request body exceeds 256 KiB */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid capture input or domain rule */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  list_capture_sessions_v1_capture_sessions_get: {
+    parameters: {
+      query: {
+        project_id: string;
+        limit?: number;
+        offset?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CaptureSessionListResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Capture session not found in scope */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Serialized request body exceeds 256 KiB */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid capture input or domain rule */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_capture_snapshot_v1_capture_sessions__session_id__snapshot_get: {
+    parameters: {
+      query: {
+        project_id: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        session_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CaptureSnapshotResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Capture session not found in scope */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Serialized request body exceeds 256 KiB */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid capture input or domain rule */
       422: {
         headers: {
           [name: string]: unknown;
