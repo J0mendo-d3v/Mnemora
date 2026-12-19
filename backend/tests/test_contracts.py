@@ -62,6 +62,15 @@ def test_openapi_declares_bearer_auth_and_tenant_error_responses() -> None:
             assert "403" in operation["responses"], (path, method)
 
 
+def test_openapi_documents_get_memory_optional_tenant_scope() -> None:
+    document: dict[str, Any] = build_openapi_document()
+
+    operation = document["paths"]["/v1/memory/{memory_id}"]["get"]
+    assert "401" in operation["responses"]
+    assert "403" in operation["responses"]
+    assert operation["responses"]["422"]["description"] == ("Malformed memory id or project scope")
+
+
 def test_generated_openapi_includes_code_endpoints() -> None:
     document: dict[str, Any] = build_openapi_document()
 

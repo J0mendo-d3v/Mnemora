@@ -107,15 +107,15 @@ the HTTP dependency composition.
 `Settings` (`backend/src/mnemora/config/settings.py`, `MNEMORA_*` environment
 variables; see `backend/src/mnemora/config/settings.py` and README):
 
-| Setting                      | Environment variable                 | Default                             | Meaning                                                   |
-| ---------------------------- | ------------------------------------ | ----------------------------------- | --------------------------------------------------------- |
-| `tenant_id`                  | `MNEMORA_TENANT_ID`                  | `default`                           | Authoritative single-tenant scope for all `/v1` endpoints |
-| `api_token`                  | `MNEMORA_API_TOKEN`                  | unset                               | Optional bearer token required on every `/v1` route       |
-| `code_allowed_roots`         | `MNEMORA_CODE_ALLOWED_ROOTS`         | empty (no allowlist)                | Colon-separated canonical allowlist roots when non-empty  |
-| `code_max_files_per_project` | `MNEMORA_CODE_MAX_FILES_PER_PROJECT` | `100000`                            | Maximum discovered source files per project walk          |
-| `code_max_walk_entries`      | `MNEMORA_CODE_MAX_WALK_ENTRIES`      | `500000`                            | Maximum directory entries visited per discovery/freshness |
-| `code_freshness_cache_ms`    | `MNEMORA_CODE_FRESHNESS_CACHE_MS`    | `0` (always check)                  | Opt-in bounded freshness cache TTL per project in ms      |
-| `database_path`              | `MNEMORA_DATABASE_PATH`              | `~/.local/share/mnemora/mnemora.db` | SQLite database path; its directory is refused as a root  |
+| Setting                      | Environment variable                 | Default                             | Meaning                                                                                 |
+| ---------------------------- | ------------------------------------ | ----------------------------------- | --------------------------------------------------------------------------------------- |
+| `tenant_id`                  | `MNEMORA_TENANT_ID`                  | `default`                           | Authoritative single-tenant scope for all `/v1` endpoints                               |
+| `api_token`                  | `MNEMORA_API_TOKEN`                  | unset                               | Optional bearer token required on every `/v1` route (min 16 chars; blank fails startup) |
+| `code_allowed_roots`         | `MNEMORA_CODE_ALLOWED_ROOTS`         | empty (no allowlist)                | Colon-separated canonical allowlist roots when non-empty                                |
+| `code_max_files_per_project` | `MNEMORA_CODE_MAX_FILES_PER_PROJECT` | `100000`                            | Maximum discovered source files per project walk                                        |
+| `code_max_walk_entries`      | `MNEMORA_CODE_MAX_WALK_ENTRIES`      | `500000`                            | Maximum directory entries visited per discovery/freshness                               |
+| `code_freshness_cache_ms`    | `MNEMORA_CODE_FRESHNESS_CACHE_MS`    | `0` (always check)                  | Opt-in bounded freshness cache TTL per project in ms                                    |
+| `database_path`              | `MNEMORA_DATABASE_PATH`              | `~/.local/share/mnemora/mnemora.db` | SQLite database path; its directory is refused as a root                                |
 
 Discovery and freshness stop at either cap with a typed `ProjectTooLargeError`.
 `PUT`, `index` and `sync` return `422`; `status`, queries and `explore` report
@@ -205,9 +205,16 @@ When `api_token` (`MNEMORA_API_TOKEN`) is set, every `/v1` route requires
 `Authorization: Bearer <token>`. Tokens are compared in constant time with
 `hmac.compare_digest`; missing, malformed or invalid credentials return `401` with
 `WWW-Authenticate: Bearer` and the generic body `{"detail": "authentication
-required"}`. `GET /health` and `GET /diagnostics` stay open. When the token is
-unset, local single-user development behavior is unchanged and application startup
-logs exactly one warning event `api.unauthenticated`.
+required"}`. `GET /health` and `GET /diagnostics` stay open. `MNEMORA_API_TOKEN` is
+validated at startup and fails closed: a present but blank or whitespace-only value
+raises a configuration validation error (`MNEMORA_API_TOKEN is set but empty; unset
+it to run without authentication or provide a token of at least 16 characters`),
+and a non-blank token shorter than 16 characters is rejected
+(`MNEMORA_API_TOKEN must be at least 16 characters`). A valid token is never
+stripped or normalized: surrounding whitespace is significant and the configured
+value is compared verbatim. When the variable is unset, local single-user
+development behavior is unchanged and application startup logs exactly one warning
+event `api.unauthenticated` whose detail states `MNEMORA_API_TOKEN is not set`.
 
 The documented local command (`uv run uvicorn mnemora.api.app:create_app --factory
 --host 127.0.0.1 --port 8000 --reload`) binds loopback only. Exposing the API beyond
@@ -226,9 +233,13 @@ symlinks (containment and secret exclusion), repository content (read-only stati
 analysis, never executed, never transmitted externally, secret-like content
 redacted/excluded), and SQLite lock failures (translated to retryable `503`).
 Unexpected failures return the generic `500` body while logging a traceback with
-route name, method and project/tenant ids, without logging query text or file
-content. Multi-tenant authentication, users and permissions are deferred and must
-come from the Core, never from query parameters.
+route name, method and project/tenant ids, without logging query text, request
+body, headers (including `Authorization`) or code snippets. The logged `project_id`
+is bounded and neutralized: truncated to 128 characters with control characters
+replaced. Tracebacks may still contain server file paths and exception messages,
+so application logs must be treated as sensitive. Multi-tenant authentication,
+users and permissions are deferred and must come from the Core, never from query
+parameters.
 
 ## Index, sync and freshness (S9, D8)
 
@@ -372,8 +383,11 @@ Error codes:
 - `500` unexpected internal failure mapped to the generic body
   `{"detail": "internal error"}` (no stack trace, path or file content) and logged
   with `logger.exception` (traceback) plus route name, method and project/tenant ids;
-  `PUT` registration and its first freshness check share one transaction so a failed
-  registration leaves `code_projects` unchanged.
+  the logged `project_id` is truncated to 128 characters with control characters
+  replaced, and query text, request body, headers (including `Authorization`) and
+  snippets are never logged. Tracebacks may contain server file paths, so logs must
+  be treated as sensitive. `PUT` registration and its first freshness check share
+  one transaction so a failed registration leaves `code_projects` unchanged.
 - `503` SQLite busy/locked on every code endpoint, with `Retry-After: 1` and the
   shared memory storage translation detail (`memory storage is busy; retry later`).
   Rejected requests leave stored rows unchanged; a busy run returns `409` without

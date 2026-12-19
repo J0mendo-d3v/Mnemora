@@ -1,5 +1,6 @@
 """Uniform HTTP error shaping for API validation failures (S7)."""
 
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -13,6 +14,16 @@ from mnemora.memory.errors import MemoryStorageUnavailableError
 
 logger = structlog.get_logger("mnemora.api")
 RETRY_AFTER_SECONDS = "1"
+_MAX_LOG_PROJECT_ID_LENGTH = 128
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def sanitize_log_project_id(value: object) -> str | None:
+    """Bound and neutralize control characters in a logged project id."""
+    if value is None:
+        return None
+    text = value if isinstance(value, str) else str(value)
+    return _CONTROL_CHARACTERS.sub("?", text)[:_MAX_LOG_PROJECT_ID_LENGTH]
 
 
 def format_validation_errors(errors: Sequence[Mapping[str, Any]]) -> str:
@@ -73,7 +84,7 @@ def request_log_context(request: Request, *, route_name: str | None = None) -> d
     return {
         "route": resolved_route or "unknown",
         "method": request.method,
-        "project_id": project_id,
+        "project_id": sanitize_log_project_id(project_id),
         "tenant_id": tenant_id,
     }
 

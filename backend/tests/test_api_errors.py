@@ -6,6 +6,7 @@ import json
 import sqlite3
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 from fastapi import APIRouter
@@ -19,6 +20,7 @@ from code_api_support import (
     write_clean_project,
 )
 from mnemora.api import create_app
+from mnemora.api.dependencies import CodeServices
 from mnemora.api.routers.code import _CodeAPIRoute
 from mnemora.code_intel.discovery import FileDiscovery, ProjectTooLargeError
 from mnemora.code_intel.freshness import FreshnessService
@@ -90,6 +92,48 @@ def test_code_unexpected_exception_logs_traceback_and_keeps_generic_body(
     assert payload["tenant_id"] == "default"
     assert "Traceback" in payload["exception"]
     assert "RuntimeError" in payload["exception"]
+
+
+def test_code_unexpected_exception_sanitizes_project_id_and_hides_auth_header(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = Settings(
+        database_path=tmp_path / "sanitized-log.db",
+        sqlite_busy_timeout_ms=1000,
+        api_token="fixture-secret-token",
+    )
+    app = create_app(settings)
+
+    def failing_load(self: CodeServices, tenant_id: str, project_id: str) -> object:
+        del self, tenant_id, project_id
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(CodeServices, "load_project", failing_load)
+    raw_project_id = "proj\x01\n\r\x1f" + "x" * 300
+    encoded = quote(raw_project_id, safe="")
+    with TestClient(app) as client:
+        capsys.readouterr()
+        response = client.get(
+            f"/v1/projects/{encoded}/code/status",
+            headers={"Authorization": "Bearer fixture-secret-token"},
+        )
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "internal error"}
+    events = _log_events(capsys)
+    errors = [event for event in events if event.get("event") == "code_endpoint_internal_error"]
+    assert len(errors) == 1
+    payload = errors[0]
+    logged = json.dumps(payload, ensure_ascii=False)
+    assert "fixture-secret-token" not in logged
+    assert "Traceback" in payload["exception"]
+    logged_project_id = payload["project_id"]
+    assert isinstance(logged_project_id, str)
+    assert len(logged_project_id) <= 128
+    assert logged_project_id.startswith("proj")
+    assert not any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in logged_project_id)
+    for raw_control in ("\x01", "\n", "\r", "\x1f"):
+        assert raw_control not in logged_project_id
 
 
 def test_global_unexpected_exception_logs_traceback_and_keeps_generic_body(

@@ -138,7 +138,7 @@ def search_memories(
     responses={
         **AUTH_ERROR_RESPONSES,
         404: {"model": ErrorResponse, "description": "Memory not found or deleted"},
-        422: {"model": ErrorResponse, "description": "Missing or invalid scope"},
+        422: {"model": ErrorResponse, "description": "Malformed memory id or project scope"},
         503: _storage_unavailable_response(),
     },
 )

@@ -2969,7 +2969,7 @@
                 }
               }
             },
-            "description": "Missing or invalid scope"
+            "description": "Malformed memory id or project scope"
           },
           "503": {
             "content": {

@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from code_api_support import (
     CODE_TABLES,
@@ -75,20 +76,59 @@ def test_settings_tenant_and_token_defaults_and_environment(
     assert configured.api_token == "fixture-api-token"
 
 
-def test_startup_warns_once_when_api_token_unset(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+def test_api_token_absent_is_none_and_valid_token_kept_verbatim(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    monkeypatch.delenv("MNEMORA_API_TOKEN", raising=False)
+    assert Settings(database_path=tmp_path / "absent.db").api_token is None
+
+    token = "  fixture-api-token  "
+    monkeypatch.setenv("MNEMORA_API_TOKEN", token)
+    configured = Settings(database_path=tmp_path / "valid.db")
+    assert configured.api_token == token
+
+
+@pytest.mark.parametrize("value", ["", "   ", "\t\n "])
+def test_api_token_present_but_blank_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, value: str
+) -> None:
+    message = (
+        "MNEMORA_API_TOKEN is set but empty; unset it to run without authentication "
+        "or provide a token of at least 16 characters"
+    )
+    monkeypatch.setenv("MNEMORA_API_TOKEN", value)
+    with pytest.raises(ValidationError) as env_error:
+        Settings(database_path=tmp_path / "blank-env.db")
+    assert message in str(env_error.value)
+
+    with pytest.raises(ValidationError) as setting_error:
+        Settings(database_path=tmp_path / "blank-setting.db", api_token=value)
+    assert message in str(setting_error.value)
+
+
+def test_api_token_too_short_is_rejected(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("MNEMORA_API_TOKEN", "fifteen-chars!!")
+    with pytest.raises(ValidationError) as error:
+        Settings(database_path=tmp_path / "short.db")
+    assert "MNEMORA_API_TOKEN must be at least 16 characters" in str(error.value)
+
+
+def test_startup_warns_once_when_api_token_unset(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("MNEMORA_API_TOKEN", raising=False)
     create_app(Settings(database_path=tmp_path / "warn.db"))
     events = _log_events(capsys)
     warnings = [event for event in events if event.get("event") == "api.unauthenticated"]
     assert len(warnings) == 1
     assert warnings[0]["level"] == "warning"
+    assert "MNEMORA_API_TOKEN is not set" in warnings[0]["detail"]
 
 
 def test_startup_does_not_warn_when_api_token_set(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    create_app(Settings(database_path=tmp_path / "token.db", api_token="fixture-token"))
+    create_app(Settings(database_path=tmp_path / "token.db", api_token="fixture-token-1234"))
     events = _log_events(capsys)
     assert not [event for event in events if event.get("event") == "api.unauthenticated"]
 

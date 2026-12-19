@@ -60,10 +60,13 @@ writes internally).
 All `/v1` routes share the same access model: when `MNEMORA_API_TOKEN` is set, every
 `/v1` route requires `Authorization: Bearer <token>` (`401` with
 `WWW-Authenticate: Bearer` otherwise), while `/health` and `/diagnostics` stay open.
-When the token is unset, local single-user development works unchanged and startup
-logs one warning that the API is unauthenticated. Tenant scope is server-authoritative:
-a caller-supplied tenant can never select another tenant. Multi-user authentication
-is deferred to the Core and must never come from query parameters.
+The token fails closed at startup: a present but blank or whitespace-only value is a
+configuration error, a token shorter than 16 characters is rejected, and a valid
+token is compared verbatim (surrounding whitespace is significant). When the token
+is unset, local single-user development works unchanged and startup logs one warning
+that says `MNEMORA_API_TOKEN is not set`. Tenant scope is server-authoritative: a
+caller-supplied tenant can never select another tenant. Multi-user authentication is
+deferred to the Core and must never come from query parameters.
 
 - `POST /v1/memory/ingest` — body is an observation with full lineage context plus
   `idempotency_key`. Returns `201` with `{"memory_id", "state", "duplicate": false}`
@@ -76,9 +79,11 @@ is deferred to the Core and must never come from query parameters.
   Results are BM25-ordered and scoped to the server tenant and requested project;
   `DELETED` memories are never returned. Invalid query parameters return `422`.
 - `GET /v1/memory/{memory_id}` — requires `project_id`; `tenant_id` is optional
-  with the same server-tenant rule — and returns the memory with its current version
-  content. Missing, `DELETED` or out-of-scope memories return `404`; a foreign
-  `tenant_id` returns `403`.
+  with the same server-tenant rule (omitted resolves to the server tenant, foreign
+  returns `403`) — and returns the memory with its current version content. A
+  malformed or missing memory id or `project_id` returns `422`; missing, `DELETED`
+  or out-of-scope memories return `404`; a missing or invalid bearer token returns
+  `401` when `MNEMORA_API_TOKEN` is configured.
 
 Error responses share one shape: `{"detail": "..."}`. Invalid input or search
 parameters return `422`; tenant violations return `403` `{"detail": "tenant not
@@ -214,7 +219,11 @@ tenant or the request fails with `403` `{"detail": "tenant not allowed"}`.
 Errors always use `{"detail": "..."}`. Unexpected failures return `500` with the
 generic body `{"detail": "internal error"}` (response bodies never include paths or
 file content; the unexpected exception is logged with `logger.exception` traceback
-plus route name, method and project/tenant ids). SQLite lock/busy returns `503` with
+plus route name, method and project/tenant ids — the logged `project_id` is
+truncated to 128 characters with control characters replaced, and query text,
+request body, headers such as `Authorization` and code snippets are never logged;
+tracebacks may contain server file paths, so logs must be treated as sensitive).
+SQLite lock/busy returns `503` with
 `Retry-After: 1` via the shared translation on every code endpoint, and rejected
 requests write no rows. POSIX filenames with backslashes, spaces,
 unicode or leading dashes are indexed normally; `.` and `..`/empty segments are

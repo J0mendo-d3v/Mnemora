@@ -108,3 +108,19 @@ def test_get_memory_defaults_tenant_and_requires_project(client: TestClient) -> 
     missing_project = client.get(f"/v1/memory/{memory_id}", params={"tenant_id": "default"})
     assert missing_project.status_code == 422
     assert missing_project.json() == {"detail": "query.project_id: Field required"}
+
+
+def test_get_memory_tenant_is_optional_and_foreign_tenant_is_403(client: TestClient) -> None:
+    created = client.post("/v1/memory/ingest", json=payload())
+    memory_id = created.json()["memory_id"]
+
+    omitted = client.get(f"/v1/memory/{memory_id}", params={"project_id": "proj-1"})
+    assert omitted.status_code == 200, omitted.text
+    assert omitted.json()["tenant_id"] == "default"
+
+    foreign = client.get(
+        f"/v1/memory/{memory_id}",
+        params={"project_id": "proj-1", "tenant_id": "other"},
+    )
+    assert foreign.status_code == 403
+    assert foreign.json() == {"detail": "tenant not allowed"}

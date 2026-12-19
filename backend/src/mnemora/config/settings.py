@@ -13,6 +13,11 @@ from mnemora import __version__
 _DEFAULT_DATABASE_PATH = Path.home() / ".local" / "share" / "mnemora" / "mnemora.db"
 DEFAULT_CODE_MAX_FILES_PER_PROJECT = 100000
 DEFAULT_CODE_MAX_WALK_ENTRIES = 500000
+_MIN_API_TOKEN_LENGTH = 16
+_BLANK_API_TOKEN_MESSAGE = (
+    "MNEMORA_API_TOKEN is set but empty; unset it to run without authentication "
+    "or provide a token of at least 16 characters"
+)
 
 
 class Settings(BaseSettings):
@@ -36,10 +41,17 @@ class Settings(BaseSettings):
 
     @field_validator("api_token", mode="before")
     @classmethod
-    def _normalize_api_token(cls, value: object) -> object:
-        """Treat an empty token environment value as unset."""
-        if isinstance(value, str) and not value.strip():
+    def _validate_api_token(cls, value: object) -> object:
+        """Reject blank or short tokens and keep non-blank tokens verbatim."""
+        if value is None:
             return None
+        if isinstance(value, str):
+            if not value.strip():
+                raise ValueError(_BLANK_API_TOKEN_MESSAGE)
+            if len(value) < _MIN_API_TOKEN_LENGTH:
+                raise ValueError(
+                    f"MNEMORA_API_TOKEN must be at least {_MIN_API_TOKEN_LENGTH} characters"
+                )
         return value
 
     @field_validator("code_allowed_roots", mode="before")

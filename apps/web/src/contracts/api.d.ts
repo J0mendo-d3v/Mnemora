@@ -1712,7 +1712,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description Missing or invalid scope */
+      /** @description Malformed memory id or project scope */
       422: {
         headers: {
           [name: string]: unknown;
