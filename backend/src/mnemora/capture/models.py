@@ -23,6 +23,7 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -30,6 +31,7 @@ from pydantic import (
 from mnemora.capture.enums import CaptureEventType, CaptureOutcome
 from mnemora.capture.errors import CaptureLimitError, CaptureValidationError
 from mnemora.capture.redaction import (
+    contains_secret_like,
     redact_counts,
     redact_path_ref,
     redact_text,
@@ -99,7 +101,17 @@ def ensure_utc(value: datetime, *, field: str = "timestamp") -> datetime:
     """Reject naive datetimes and normalize aware ones to UTC."""
     if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"{field} must be a timezone-aware UTC datetime")
-    return value.astimezone(UTC)
+    try:
+        return value.astimezone(UTC)
+    except OverflowError as exc:
+        raise ValueError(f"{field} is outside the supported UTC range") from exc
+
+
+def validate_identifier(value: str, *, field: str) -> str:
+    """Reject identifier values that match any credential redaction pattern."""
+    if contains_secret_like(value):
+        raise ValueError(f"{field} must not contain credential-like content")
+    return value
 
 
 def validate_relative_path(value: str) -> str:
@@ -141,6 +153,11 @@ class CaptureEvent(CaptureModel):
     path_refs: tuple[str, ...] = ()
     counts: dict[str, int] = Field(default_factory=dict)
     evidence_ref: str | None = Field(default=None, min_length=1, max_length=MAX_EVIDENCE_REF_LENGTH)
+
+    @field_validator("session_id", "source", "harness", "actor")
+    @classmethod
+    def _identifiers(cls, value: str, info: ValidationInfo) -> str:
+        return validate_identifier(value, field=str(info.field_name))
 
     @field_validator("occurred_at")
     @classmethod
@@ -215,6 +232,11 @@ class CaptureSeqReport(CaptureModel):
     last_seq_before: int = Field(ge=-1)
     last_contiguous_seq: int = Field(ge=-1)
 
+    @field_validator("source")
+    @classmethod
+    def _identifiers(cls, value: str, info: ValidationInfo) -> str:
+        return validate_identifier(value, field=str(info.field_name))
+
 
 class AppendBatchResult(CaptureModel):
     """Outcome of one idempotent batch append."""
@@ -242,6 +264,11 @@ class CaptureSessionState(CaptureModel):
     ended_at: datetime | None = None
     event_count: int = Field(ge=0)
 
+    @field_validator("session_id", "harness")
+    @classmethod
+    def _identifiers(cls, value: str, info: ValidationInfo) -> str:
+        return validate_identifier(value, field=str(info.field_name))
+
     @field_validator("first_seen_at", "last_seen_at", "ended_at")
     @classmethod
     def _utc(cls, value: datetime | None) -> datetime | None:
@@ -259,6 +286,11 @@ class CaptureWatermark(CaptureModel):
     last_seq: int = Field(ge=0)
     last_contiguous_seq: int = Field(ge=-1)
     updated_at: datetime
+
+    @field_validator("source")
+    @classmethod
+    def _identifiers(cls, value: str, info: ValidationInfo) -> str:
+        return validate_identifier(value, field=str(info.field_name))
 
     @field_validator("updated_at")
     @classmethod
@@ -284,6 +316,7 @@ class CaptureEventRecord(CaptureModel):
 SNAPSHOT_ALGORITHM_VERSION = 1
 MAX_TOP_TOOL_COUNTS = 10
 MAX_MODIFIED_FILES = 50
+MAX_SNAPSHOT_SOURCES = 20
 
 
 class CaptureSnapshot(CaptureModel):
@@ -304,8 +337,24 @@ class CaptureSnapshot(CaptureModel):
     modified_files_total: int = Field(default=0, ge=0)
     compaction_count: int = Field(default=0, ge=0)
     last_seq_by_source: dict[str, int] = Field(default_factory=dict)
+    sources_total: int = Field(default=0, ge=0)
+    sources_truncated: bool = False
     pending_verdicts: int = Field(default=0, ge=0)
     snapshot_hash: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+
+    @field_validator("session_id")
+    @classmethod
+    def _identifiers(cls, value: str, info: ValidationInfo) -> str:
+        return validate_identifier(value, field=str(info.field_name))
+
+    @field_validator("last_seq_by_source")
+    @classmethod
+    def _source_cap(cls, value: dict[str, int]) -> dict[str, int]:
+        if len(value) > MAX_SNAPSHOT_SOURCES:
+            raise ValueError(
+                f"last_seq_by_source must contain at most {MAX_SNAPSHOT_SOURCES} sources"
+            )
+        return value
 
     @field_validator("started_at", "ended_at")
     @classmethod
@@ -365,6 +414,7 @@ __all__ = [
     "MAX_PATH_LENGTH",
     "MAX_PATH_REFS",
     "MAX_SESSION_ID_LENGTH",
+    "MAX_SNAPSHOT_SOURCES",
     "MAX_SOURCE_LENGTH",
     "MAX_TOOL_NAME_LENGTH",
     "MAX_TOP_TOOL_COUNTS",
@@ -384,5 +434,6 @@ __all__ = [
     "ensure_utc",
     "redact_event",
     "serialized_bytes",
+    "validate_identifier",
     "validate_relative_path",
 ]

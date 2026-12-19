@@ -34,8 +34,16 @@ class SqliteCaptureUnitOfWork:
 
     @contextmanager
     def _read(self) -> Iterator[SqliteCaptureRepositories]:
+        """Hold one deferred read transaction so all reads share a WAL snapshot."""
         with translate_storage_errors():
-            yield SqliteCaptureRepositories(self._connection)
+            self._connection.execute("BEGIN")
+            try:
+                yield SqliteCaptureRepositories(self._connection)
+            except BaseException:
+                self._connection.execute("ROLLBACK")
+                raise
+            else:
+                self._connection.execute("COMMIT")
 
     @contextmanager
     def _transaction(self) -> Iterator[SqliteCaptureRepositories]:

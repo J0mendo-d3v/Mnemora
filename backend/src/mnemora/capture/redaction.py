@@ -45,6 +45,11 @@ class RedactionResult:
     redactions: int
 
 
+def contains_secret_like(text: str) -> bool:
+    """Return True when the text matches any credential redaction pattern."""
+    return any(pattern.search(text) for pattern in SECRET_PATTERNS)
+
+
 def redact_text(text: str) -> RedactionResult:
     """Replace every credential-like span with the redaction marker."""
     redacted = text
@@ -83,6 +88,7 @@ __all__ = [
     "SECRET_PATTERNS",
     "SINGLE_LINE_SECRET_PATTERNS",
     "RedactionResult",
+    "contains_secret_like",
     "redact_counts",
     "redact_path_ref",
     "redact_text",

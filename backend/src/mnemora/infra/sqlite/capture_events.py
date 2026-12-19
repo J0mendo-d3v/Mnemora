@@ -146,7 +146,9 @@ class SqliteCaptureEventRepository(Repository):
             elif event.seq < last_seq_before:
                 out_of_order.append(self._report(event, last_seq_before, contiguous_before))
             new_last_seq = max(last_seq_before, event.seq)
-            new_contiguous = self._contiguous_prefix(tenant_id, project_id, event)
+            new_contiguous = self._advance_contiguous(
+                tenant_id, project_id, event, contiguous_before
+            )
             self._upsert_watermark(
                 event,
                 last_seq=new_last_seq,
@@ -190,16 +192,26 @@ class SqliteCaptureEventRepository(Repository):
             return (-1, -1)
         return (int(row["last_seq"]), int(row["last_contiguous_seq"]))
 
-    def _event_exists(self, tenant_id: str, project_id: str, event: CaptureEvent) -> bool:
+    def _seq_exists(
+        self,
+        tenant_id: str,
+        project_id: str,
+        session_id: str,
+        source: str,
+        seq: int,
+    ) -> bool:
         row = self.connection.execute(
             """
             SELECT 1
             FROM capture_events
             WHERE tenant_id = ? AND project_id = ? AND session_id = ? AND source = ? AND seq = ?
             """,
-            (tenant_id, project_id, event.session_id, event.source, event.seq),
+            (tenant_id, project_id, session_id, source, seq),
         ).fetchone()
         return row is not None
+
+    def _event_exists(self, tenant_id: str, project_id: str, event: CaptureEvent) -> bool:
+        return self._seq_exists(tenant_id, project_id, event.session_id, event.source, event.seq)
 
     def _upsert_session(self, event: CaptureEvent) -> None:
         occurred_at = canonical_utc_text(event.occurred_at)
@@ -259,22 +271,19 @@ class SqliteCaptureEventRepository(Repository):
             ),
         )
 
-    def _contiguous_prefix(self, tenant_id: str, project_id: str, event: CaptureEvent) -> int:
-        rows = self.connection.execute(
-            """
-            SELECT seq
-            FROM capture_events
-            WHERE tenant_id = ? AND project_id = ? AND session_id = ? AND source = ?
-            ORDER BY seq ASC
-            """,
-            (tenant_id, project_id, event.session_id, event.source),
-        ).fetchall()
-        expected = 0
-        for row in rows:
-            if int(row["seq"]) != expected:
-                break
-            expected += 1
-        return expected - 1
+    def _advance_contiguous(
+        self,
+        tenant_id: str,
+        project_id: str,
+        event: CaptureEvent,
+        contiguous_before: int,
+    ) -> int:
+        if event.seq != contiguous_before + 1:
+            return contiguous_before
+        next_seq = event.seq + 1
+        while self._seq_exists(tenant_id, project_id, event.session_id, event.source, next_seq):
+            next_seq += 1
+        return next_seq - 1
 
     def _upsert_watermark(
         self,

@@ -1,4 +1,6 @@
 -- Phase 5 capture journal schema (S6, S7; D3, D4).
+-- Pre-release note: migration 0011 is unreleased and may be edited in place;
+-- its checksum must only be pinned once the migration ships.
 -- Owned tables use the reserved `capture_` prefix and carry tenant_id and
 -- project_id on every table. Events and watermarks reference their session
 -- through composite scoped foreign keys. capture_events is append-only at the
@@ -93,6 +95,9 @@ CREATE INDEX idx_capture_events_session
 
 CREATE INDEX idx_capture_events_type
     ON capture_events (tenant_id, project_id, session_id, event_type);
+
+CREATE INDEX idx_capture_events_tool
+    ON capture_events (tenant_id, project_id, session_id, event_type, tool_name);
 
 CREATE TRIGGER capture_events_append_only_update
 BEFORE UPDATE ON capture_events

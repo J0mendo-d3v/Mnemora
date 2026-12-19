@@ -23,6 +23,7 @@ from mnemora.capture.models import (
     MAX_PATH_LENGTH,
     MAX_PATH_REFS,
     MAX_SESSION_ID_LENGTH,
+    MAX_SNAPSHOT_SOURCES,
     MAX_SOURCE_LENGTH,
     MAX_TOOL_NAME_LENGTH,
     MAX_TOP_TOOL_COUNTS,
@@ -42,6 +43,7 @@ from mnemora.capture.models import (
     ensure_utc,
     redact_event,
     serialized_bytes,
+    validate_identifier,
     validate_relative_path,
 )
 from mnemora.capture.ports import (
@@ -59,13 +61,14 @@ from mnemora.capture.redaction import (
     SECRET_PATTERNS,
     SINGLE_LINE_SECRET_PATTERNS,
     RedactionResult,
+    contains_secret_like,
     redact_counts,
     redact_path_ref,
     redact_text,
     sanitize_path_ref,
 )
 from mnemora.capture.service import CaptureService
-from mnemora.capture.snapshot import build_snapshot
+from mnemora.capture.snapshot import SnapshotProjection, build_snapshot
 
 __all__ = [
     "BLOCK_SECRET_PATTERNS",
@@ -83,6 +86,7 @@ __all__ = [
     "MAX_SESSION_ID_LENGTH",
     "MAX_SESSION_LIST_LIMIT",
     "MAX_SESSION_LIST_OFFSET",
+    "MAX_SNAPSHOT_SOURCES",
     "MAX_SOURCE_LENGTH",
     "MAX_TOOL_NAME_LENGTH",
     "MAX_TOP_TOOL_COUNTS",
@@ -111,10 +115,12 @@ __all__ = [
     "CaptureValidationError",
     "CaptureWatermark",
     "RedactionResult",
+    "SnapshotProjection",
     "build_snapshot",
     "canonical_json",
     "capture_validation_error",
     "compute_snapshot_hash",
+    "contains_secret_like",
     "ensure_utc",
     "redact_counts",
     "redact_event",
@@ -122,5 +128,6 @@ __all__ = [
     "redact_text",
     "sanitize_path_ref",
     "serialized_bytes",
+    "validate_identifier",
     "validate_relative_path",
 ]
