@@ -35,6 +35,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         applied=state.applied_count,
         latest_version=state.latest_version,
     )
+    if config.api_token is None:
+        logger.warning(
+            "api.unauthenticated",
+            detail=(
+                "MNEMORA_API_TOKEN is not set; the API accepts unauthenticated requests. "
+                "Keep it bound to 127.0.0.1 and configure a token before exposing it."
+            ),
+        )
 
     app = FastAPI(title=config.app_name, version=config.version)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)

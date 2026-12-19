@@ -60,7 +60,29 @@ async def storage_unavailable_exception_handler(_request: Request, exc: Exceptio
     )
 
 
-async def unexpected_exception_handler(_request: Request, exc: Exception) -> Response:
-    """Log unexpected failures without leaking paths/content and return generic 500."""
-    logger.error("unhandled_request_error", error_type=type(exc).__name__)
+def request_log_context(request: Request, *, route_name: str | None = None) -> dict[str, object]:
+    """Build safe structured log fields: route, method and project/tenant ids."""
+    route = request.scope.get("route")
+    resolved_route: object = route_name or getattr(route, "name", None)
+    if not isinstance(resolved_route, str):
+        resolved_route = getattr(resolved_route, "__name__", None)
+    project_id = request.path_params.get("project_id")
+    if project_id is None:
+        project_id = request.query_params.get("project_id")
+    tenant_id = getattr(request.state, "tenant_id", None)
+    return {
+        "route": resolved_route or "unknown",
+        "method": request.method,
+        "project_id": project_id,
+        "tenant_id": tenant_id,
+    }
+
+
+async def unexpected_exception_handler(request: Request, exc: Exception) -> Response:
+    """Log unexpected failures with traceback and return the generic 500 body."""
+    logger.exception(
+        "unhandled_request_error",
+        error_type=type(exc).__name__,
+        **request_log_context(request),
+    )
     return JSONResponse(status_code=500, content={"detail": "internal error"})

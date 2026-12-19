@@ -10,7 +10,13 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Res
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from mnemora.api.auth import (
+    AUTH_ERROR_RESPONSES,
+    get_effective_tenant,
+    require_api_token,
+)
 from mnemora.api.code_schemas import (
     CodeErrorFileModel,
     CodeExploreRequest,
@@ -29,6 +35,7 @@ from mnemora.api.code_schemas import (
     _run_counts_model,
 )
 from mnemora.api.dependencies import CodeServices, get_code_services
+from mnemora.api.errors import request_log_context
 from mnemora.api.schemas import ErrorResponse
 from mnemora.code_intel.discovery import ProjectTooLargeError
 from mnemora.code_intel.explore import ExploreQuery
@@ -58,25 +65,37 @@ class _CodeAPIRoute(APIRoute):
         self,
     ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         original = super().get_route_handler()
+        route_name = self.name
 
         async def handler(request: Request) -> Response:
             try:
                 return await original(request)
-            except (HTTPException, RequestValidationError, MemoryStorageUnavailableError):
+            except (
+                StarletteHTTPException,
+                RequestValidationError,
+                MemoryStorageUnavailableError,
+            ):
                 raise
             except Exception as exc:
-                logger.error("code_endpoint_internal_error", error_type=type(exc).__name__)
+                logger.exception(
+                    "code_endpoint_internal_error",
+                    error_type=type(exc).__name__,
+                    **request_log_context(request, route_name=route_name),
+                )
                 return JSONResponse(status_code=500, content={"detail": "internal error"})
 
         return handler
 
 
 router = APIRouter(
-    prefix="/v1/projects/{project_id}/code", tags=["code"], route_class=_CodeAPIRoute
+    prefix="/v1/projects/{project_id}/code",
+    tags=["code"],
+    route_class=_CodeAPIRoute,
+    dependencies=[Depends(require_api_token)],
 )
 
 CodeServicesDep = Annotated[CodeServices, Depends(get_code_services)]
-TenantQuery = Annotated[str, Query(min_length=1, description="Tenant scope")]
+EffectiveTenant = Annotated[str, Depends(get_effective_tenant)]
 SymbolIdQuery = Annotated[str | None, Query(min_length=1)]
 QualifiedNameQuery = Annotated[str | None, Query(min_length=1)]
 DirectionQuery = Annotated[Literal["outgoing", "incoming", "both"], Query()]
@@ -96,6 +115,7 @@ def _storage_unavailable_response() -> dict[str, Any]:
 
 
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **AUTH_ERROR_RESPONSES,
     404: {"model": ErrorResponse, "description": "Project or symbol not found"},
     422: {"model": ErrorResponse, "description": "Invalid input, bound or root"},
     409: {"model": ErrorResponse, "description": "Code index run already active"},
@@ -162,7 +182,7 @@ def register_code_project(
     project_id: Annotated[str, Path(min_length=1)],
     payload: CodeProjectRegistrationRequest,
     services: CodeServicesDep,
-    tenant_id: TenantQuery = "default",
+    tenant_id: EffectiveTenant,
 ) -> CodeProjectResponseModel:
     """Register or update the authorized project root (canonicalized per D5)."""
     try:
@@ -175,7 +195,17 @@ def register_code_project(
         )
         now = services.clock.now().isoformat()
         fresh = services.save_project_and_check(project, now=now)
-    except (ValueError, OSError) as exc:
+    except ProjectTooLargeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OSError as exc:
+        logger.warning(
+            "code_project_registration_failed",
+            error_type=type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=422, detail="authorized project root cannot be read"
+        ) from exc
+    except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return CodeProjectResponseModel(
         tenant_id=project.tenant_id,
@@ -195,7 +225,7 @@ def register_code_project(
 def index_code_project(
     project_id: Annotated[str, Path(min_length=1)],
     services: CodeServicesDep,
-    tenant_id: TenantQuery = "default",
+    tenant_id: EffectiveTenant,
 ) -> CodeIndexRunResponseModel:
     """Run a full index rebuild of the registered project root."""
     project = _load_project(services, project_id, tenant_id)
@@ -220,7 +250,7 @@ def index_code_project(
 def sync_code_project(
     project_id: Annotated[str, Path(min_length=1)],
     services: CodeServicesDep,
-    tenant_id: TenantQuery = "default",
+    tenant_id: EffectiveTenant,
 ) -> CodeIndexRunResponseModel:
     """Run an incremental content-hash driven sync synchronously."""
     project = _load_project(services, project_id, tenant_id)
@@ -245,7 +275,7 @@ def sync_code_project(
 def get_code_status(
     project_id: Annotated[str, Path(min_length=1)],
     services: CodeServicesDep,
-    tenant_id: TenantQuery = "default",
+    tenant_id: EffectiveTenant,
 ) -> CodeStatusResponseModel:
     """Return freshness counts plus the last index/sync run."""
     project = _load_project(services, project_id, tenant_id)
@@ -273,7 +303,7 @@ def search_code_symbols(
     project_id: Annotated[str, Path(min_length=1)],
     services: CodeServicesDep,
     q: Annotated[str, Query(min_length=1, max_length=256)],
-    tenant_id: TenantQuery = "default",
+    tenant_id: EffectiveTenant,
     kind: Annotated[list[SymbolKind] | None, Query()] = None,
     language: Language | None = None,
     path_prefix: Annotated[str | None, Query(max_length=512)] = None,
@@ -306,9 +336,9 @@ def search_code_symbols(
 def get_code_symbol(
     project_id: Annotated[str, Path(min_length=1)],
     services: CodeServicesDep,
+    tenant_id: EffectiveTenant,
     symbol_id: SymbolIdQuery = None,
     qualified_name: QualifiedNameQuery = None,
-    tenant_id: TenantQuery = "default",
     unresolved_limit: Annotated[
         int, Query(ge=1, le=HARD_MAX_UNRESOLVED_LIMIT)
     ] = DEFAULT_UNRESOLVED_LIMIT,
@@ -337,9 +367,9 @@ def get_code_symbol(
 def get_code_callers(
     project_id: Annotated[str, Path(min_length=1)],
     services: CodeServicesDep,
+    tenant_id: EffectiveTenant,
     symbol_id: SymbolIdQuery = None,
     qualified_name: QualifiedNameQuery = None,
-    tenant_id: TenantQuery = "default",
     max_depth: Annotated[int, Query(ge=0, le=4)] = 2,
     max_nodes: Annotated[int, Query(ge=1, le=500)] = 200,
     max_edges: Annotated[int, Query(ge=1, le=1000)] = 500,
@@ -374,9 +404,9 @@ def get_code_callers(
 def get_code_callees(
     project_id: Annotated[str, Path(min_length=1)],
     services: CodeServicesDep,
+    tenant_id: EffectiveTenant,
     symbol_id: SymbolIdQuery = None,
     qualified_name: QualifiedNameQuery = None,
-    tenant_id: TenantQuery = "default",
     max_depth: Annotated[int, Query(ge=0, le=4)] = 2,
     max_nodes: Annotated[int, Query(ge=1, le=500)] = 200,
     max_edges: Annotated[int, Query(ge=1, le=1000)] = 500,
@@ -411,9 +441,9 @@ def get_code_callees(
 def get_code_dependencies(
     project_id: Annotated[str, Path(min_length=1)],
     services: CodeServicesDep,
+    tenant_id: EffectiveTenant,
     symbol_id: SymbolIdQuery = None,
     qualified_name: QualifiedNameQuery = None,
-    tenant_id: TenantQuery = "default",
     direction: DirectionQuery = "outgoing",
     max_depth: Annotated[int, Query(ge=0, le=4)] = 2,
     max_nodes: Annotated[int, Query(ge=1, le=500)] = 200,
@@ -450,9 +480,9 @@ def get_code_dependencies(
 def get_code_inheritance(
     project_id: Annotated[str, Path(min_length=1)],
     services: CodeServicesDep,
+    tenant_id: EffectiveTenant,
     symbol_id: SymbolIdQuery = None,
     qualified_name: QualifiedNameQuery = None,
-    tenant_id: TenantQuery = "default",
     direction: DirectionQuery = "both",
     max_depth: Annotated[int, Query(ge=0, le=4)] = 2,
     max_nodes: Annotated[int, Query(ge=1, le=500)] = 200,
@@ -489,9 +519,9 @@ def get_code_inheritance(
 def get_code_implementations(
     project_id: Annotated[str, Path(min_length=1)],
     services: CodeServicesDep,
+    tenant_id: EffectiveTenant,
     symbol_id: SymbolIdQuery = None,
     qualified_name: QualifiedNameQuery = None,
-    tenant_id: TenantQuery = "default",
     direction: DirectionQuery = "both",
     max_depth: Annotated[int, Query(ge=0, le=4)] = 2,
     max_nodes: Annotated[int, Query(ge=1, le=500)] = 200,
@@ -528,9 +558,9 @@ def get_code_implementations(
 def get_code_neighborhood(
     project_id: Annotated[str, Path(min_length=1)],
     services: CodeServicesDep,
+    tenant_id: EffectiveTenant,
     symbol_id: SymbolIdQuery = None,
     qualified_name: QualifiedNameQuery = None,
-    tenant_id: TenantQuery = "default",
     direction: DirectionQuery = "both",
     max_depth: Annotated[int, Query(ge=0, le=4)] = 2,
     max_nodes: Annotated[int, Query(ge=1, le=500)] = 200,
@@ -567,9 +597,9 @@ def get_code_neighborhood(
 def get_code_impact(
     project_id: Annotated[str, Path(min_length=1)],
     services: CodeServicesDep,
+    tenant_id: EffectiveTenant,
     symbol_id: SymbolIdQuery = None,
     qualified_name: QualifiedNameQuery = None,
-    tenant_id: TenantQuery = "default",
     max_depth: Annotated[int, Query(ge=0, le=4)] = 2,
     max_nodes: Annotated[int, Query(ge=1, le=500)] = 200,
     max_edges: Annotated[int, Query(ge=1, le=1000)] = 500,
@@ -605,7 +635,7 @@ def explore_code(
     project_id: Annotated[str, Path(min_length=1)],
     payload: CodeExploreRequest,
     services: CodeServicesDep,
-    tenant_id: TenantQuery = "default",
+    tenant_id: EffectiveTenant,
 ) -> CodeExploreResponseModel:
     """Return a bounded structured context package for a code query (S11)."""
     project = _load_project(services, project_id, tenant_id)

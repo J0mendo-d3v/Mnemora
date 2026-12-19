@@ -40,7 +40,7 @@ MAX_EXPLORE_QUERY_CHARS = 2000
 ECHO_MAX_QUERY_CHARS = 200
 MAX_FOCUS_SYMBOLS = 20
 MAX_FOCUS_PATHS = 20
-MAX_FOCUS_SYMBOL_CHARS = 500
+MAX_FOCUS_SYMBOL_CHARS = 512
 MAX_FOCUS_PATH_CHARS = 512
 
 
@@ -556,6 +556,13 @@ def run_summary(run: StoredRun | None) -> CodeRunSummary | None:
     )
 
 
+def _public_freshness_reason(reason: str) -> str:
+    """Keep OSError details (which may include server paths) out of responses."""
+    if reason.startswith("discovery_failed:"):
+        return "discovery_failed"
+    return reason
+
+
 def freshness_info(report: FreshnessReport) -> CodeFreshnessInfo:
     """Build the public freshness block; PENDING/DEGRADED is never current."""
     return CodeFreshnessInfo(
@@ -568,7 +575,7 @@ def freshness_info(report: FreshnessReport) -> CodeFreshnessInfo:
         skipped=report.skipped,
         parse_errors=report.parse_errors,
         sample_paths=report.sample_paths,
-        reasons=report.reasons,
+        reasons=tuple(_public_freshness_reason(reason) for reason in report.reasons),
         last_run=run_summary(report.last_run),
         cached=report.cached,
         age_ms=report.age_ms,

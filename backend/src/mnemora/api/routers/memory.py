@@ -5,6 +5,11 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from pydantic import ValidationError
 
+from mnemora.api.auth import (
+    AUTH_ERROR_RESPONSES,
+    get_effective_tenant,
+    require_api_token,
+)
 from mnemora.api.dependencies import MemoryServices, get_memory_services
 from mnemora.api.errors import search_query_error_detail
 from mnemora.api.schemas import (
@@ -18,9 +23,14 @@ from mnemora.memory.enums import MemoryState
 from mnemora.memory.errors import MemoryValidationError
 from mnemora.retrieval.models import MAX_SEARCH_QUERY_LENGTH, SearchQuery
 
-router = APIRouter(prefix="/v1/memory", tags=["memory"])
+router = APIRouter(
+    prefix="/v1/memory",
+    tags=["memory"],
+    dependencies=[Depends(require_api_token)],
+)
 
 MemoryServicesDep = Annotated[MemoryServices, Depends(get_memory_services)]
+EffectiveTenant = Annotated[str, Depends(get_effective_tenant)]
 
 
 def _storage_unavailable_response() -> dict[str, Any]:
@@ -41,6 +51,7 @@ def _storage_unavailable_response() -> dict[str, Any]:
     status_code=201,
     response_model=MemoryIngestResponse,
     responses={
+        **AUTH_ERROR_RESPONSES,
         200: {
             "model": MemoryIngestResponse,
             "description": "Duplicate content or idempotent replay",
@@ -56,8 +67,14 @@ def ingest_memory(
     payload: MemoryIngestRequest,
     response: Response,
     services: MemoryServicesDep,
+    tenant_id: EffectiveTenant,
 ) -> MemoryIngestResponse:
     """Ingest one observation and report the resulting memory state."""
+    tenant_supplied = "tenant_id" in payload.model_fields_set
+    if tenant_supplied and payload.tenant_id != tenant_id:
+        raise HTTPException(status_code=403, detail="tenant not allowed")
+    if not tenant_supplied:
+        payload = payload.model_copy(update={"tenant_id": tenant_id})
     try:
         result = services.gateway.ingest(payload)
     except MemoryValidationError as exc:
@@ -76,6 +93,7 @@ def ingest_memory(
     "/search",
     response_model=MemorySearchResponse,
     responses={
+        **AUTH_ERROR_RESPONSES,
         422: {
             "model": ErrorResponse,
             "description": "Invalid search parameters",
@@ -94,7 +112,7 @@ def search_memories(
         ),
     ],
     project_id: Annotated[str, Query(min_length=1)],
-    tenant_id: Annotated[str, Query(min_length=1)] = "default",
+    tenant_id: EffectiveTenant,
     states: Annotated[list[MemoryState] | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -118,6 +136,7 @@ def search_memories(
     "/{memory_id}",
     response_model=MemoryDetailResponse,
     responses={
+        **AUTH_ERROR_RESPONSES,
         404: {"model": ErrorResponse, "description": "Memory not found or deleted"},
         422: {"model": ErrorResponse, "description": "Missing or invalid scope"},
         503: _storage_unavailable_response(),
@@ -125,7 +144,7 @@ def search_memories(
 )
 def get_memory(
     memory_id: Annotated[str, Path(min_length=1)],
-    tenant_id: Annotated[str, Query(min_length=1)],
+    tenant_id: EffectiveTenant,
     project_id: Annotated[str, Query(min_length=1)],
     services: MemoryServicesDep,
 ) -> MemoryDetailResponse:

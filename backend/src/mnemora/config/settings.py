@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     version: str = __version__
     environment: str = "local"
     log_level: str = "INFO"
+    tenant_id: str = Field(default="default", min_length=1)
+    api_token: str | None = None
     database_path: Path = _DEFAULT_DATABASE_PATH
     sqlite_busy_timeout_ms: int = 5000
     embedding_indexing_enabled: bool = False
@@ -31,6 +33,14 @@ class Settings(BaseSettings):
     code_max_files_per_project: int = Field(default=DEFAULT_CODE_MAX_FILES_PER_PROJECT, ge=1)
     code_max_walk_entries: int = Field(default=DEFAULT_CODE_MAX_WALK_ENTRIES, ge=1)
     code_freshness_cache_ms: int = Field(default=0, ge=0)
+
+    @field_validator("api_token", mode="before")
+    @classmethod
+    def _normalize_api_token(cls, value: object) -> object:
+        """Treat an empty token environment value as unset."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @field_validator("code_allowed_roots", mode="before")
     @classmethod
