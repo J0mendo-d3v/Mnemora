@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from mnemora.advisor.models import advisor_validation_error
 from mnemora.config.pip import ProjectProfile
+from mnemora.infra.sqlite.advisor_verdicts import canonical_utc_text
 from mnemora.infra.sqlite.repository import Repository
 
 _CONFIG_EXCLUDE = {"tenant_id", "project_id", "profile_version"}
@@ -57,7 +58,7 @@ class SqliteAdvisorProfileRepository(Repository):
                 """,
                 (profile.tenant_id, profile.project_id),
             ).fetchone()
-            now = datetime.now(UTC).isoformat()
+            now = canonical_utc_text(datetime.now(UTC))
             if row is None:
                 self.connection.execute(
                     """

@@ -10,7 +10,10 @@ CREATE TABLE advisor_project_profiles (
     project_id TEXT NOT NULL,
     profile_version INTEGER NOT NULL CHECK (profile_version >= 1),
     config TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL CHECK (
+        length(updated_at) = 32
+        AND updated_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9]+00:00'
+    ),
     PRIMARY KEY (tenant_id, project_id)
 );
 
@@ -18,7 +21,10 @@ CREATE TABLE advisor_verdicts (
     id TEXT PRIMARY KEY,
     tenant_id TEXT NOT NULL DEFAULT 'default',
     project_id TEXT NOT NULL,
-    created_at TEXT NOT NULL,
+    created_at TEXT NOT NULL CHECK (
+        length(created_at) = 32
+        AND created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9]+00:00'
+    ),
     question TEXT NOT NULL CHECK (length(question) > 0),
     impact TEXT NOT NULL CHECK (impact IN (
         'LOW',
@@ -95,7 +101,10 @@ CREATE TABLE advisor_decisions (
     decided_by TEXT NOT NULL CHECK (length(decided_by) > 0),
     outcome TEXT NOT NULL CHECK (outcome IN ('ACCEPT', 'REJECT')),
     reason TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
+    created_at TEXT NOT NULL CHECK (
+        length(created_at) = 32
+        AND created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9]+00:00'
+    ),
     FOREIGN KEY (tenant_id, project_id, verdict_id)
         REFERENCES advisor_verdicts(tenant_id, project_id, id) ON DELETE RESTRICT
 );

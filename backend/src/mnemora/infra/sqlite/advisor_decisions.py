@@ -9,6 +9,7 @@ from typing import ClassVar
 from mnemora.advisor.enums import DecisionOutcome, VerdictStatus
 from mnemora.advisor.errors import AdvisorNotFoundError, InvalidVerdictTransitionError
 from mnemora.advisor.models import DecisionRecord
+from mnemora.infra.sqlite.advisor_verdicts import canonical_utc_text
 from mnemora.infra.sqlite.repository import Repository
 
 _DECISION_COLUMNS = "id, tenant_id, project_id, verdict_id, decided_by, outcome, reason, created_at"
@@ -72,7 +73,7 @@ class SqliteAdvisorDecisionRepository(Repository):
                     decision.decided_by,
                     decision.outcome.value,
                     decision.reason,
-                    decision.created_at.isoformat(),
+                    canonical_utc_text(decision.created_at),
                 ),
             )
             self.connection.execute(

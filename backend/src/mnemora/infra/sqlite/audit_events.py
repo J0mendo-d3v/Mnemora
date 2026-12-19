@@ -9,6 +9,7 @@ from typing import ClassVar
 
 from mnemora.audit.errors import AuditValidationError
 from mnemora.audit.models import AuditEvent, thaw_payload, validate_audit_payload
+from mnemora.infra.sqlite.advisor_verdicts import canonical_utc_text
 from mnemora.infra.sqlite.repository import Repository
 
 
@@ -65,7 +66,7 @@ class SqliteAuditEventRepository(Repository):
                 event.subject_id,
                 event.action,
                 payload,
-                event.created_at.isoformat(),
+                canonical_utc_text(event.created_at),
             ),
         )
 
