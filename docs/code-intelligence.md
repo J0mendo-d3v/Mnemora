@@ -107,15 +107,15 @@ the HTTP dependency composition.
 `Settings` (`backend/src/mnemora/config/settings.py`, `MNEMORA_*` environment
 variables; see `backend/src/mnemora/config/settings.py` and README):
 
-| Setting                      | Environment variable                 | Default                             | Meaning                                                                                 |
-| ---------------------------- | ------------------------------------ | ----------------------------------- | --------------------------------------------------------------------------------------- |
-| `tenant_id`                  | `MNEMORA_TENANT_ID`                  | `default`                           | Authoritative single-tenant scope for all `/v1` endpoints                               |
+| Setting                      | Environment variable                 | Default                             | Meaning                                                                                                           |
+| ---------------------------- | ------------------------------------ | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `tenant_id`                  | `MNEMORA_TENANT_ID`                  | `default`                           | Authoritative single-tenant scope for all `/v1` endpoints                                                         |
 | `api_token`                  | `MNEMORA_API_TOKEN`                  | unset                               | Optional bearer token for every `/v1` route (min 16 chars, no whitespace/control characters; blank fails startup) |
-| `code_allowed_roots`         | `MNEMORA_CODE_ALLOWED_ROOTS`         | empty (no allowlist)                | Colon-separated canonical allowlist roots when non-empty                                |
-| `code_max_files_per_project` | `MNEMORA_CODE_MAX_FILES_PER_PROJECT` | `100000`                            | Maximum discovered source files per project walk                                        |
-| `code_max_walk_entries`      | `MNEMORA_CODE_MAX_WALK_ENTRIES`      | `500000`                            | Maximum directory entries visited per discovery/freshness                               |
-| `code_freshness_cache_ms`    | `MNEMORA_CODE_FRESHNESS_CACHE_MS`    | `0` (always check)                  | Opt-in bounded freshness cache TTL per project in ms                                    |
-| `database_path`              | `MNEMORA_DATABASE_PATH`              | `~/.local/share/mnemora/mnemora.db` | SQLite database path; its directory is refused as a root                                |
+| `code_allowed_roots`         | `MNEMORA_CODE_ALLOWED_ROOTS`         | empty (no allowlist)                | Colon-separated canonical allowlist roots when non-empty                                                          |
+| `code_max_files_per_project` | `MNEMORA_CODE_MAX_FILES_PER_PROJECT` | `100000`                            | Maximum discovered source files per project walk                                                                  |
+| `code_max_walk_entries`      | `MNEMORA_CODE_MAX_WALK_ENTRIES`      | `500000`                            | Maximum directory entries visited per discovery/freshness                                                         |
+| `code_freshness_cache_ms`    | `MNEMORA_CODE_FRESHNESS_CACHE_MS`    | `0` (always check)                  | Opt-in bounded freshness cache TTL per project in ms                                                              |
+| `database_path`              | `MNEMORA_DATABASE_PATH`              | `~/.local/share/mnemora/mnemora.db` | SQLite database path; its directory is refused as a root                                                          |
 
 Discovery and freshness stop at either cap with a typed `ProjectTooLargeError`.
 `PUT`, `index` and `sync` return `422`; `status`, queries and `explore` report
