@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime, timedelta, timezone
 
 from context_engine_support import (
@@ -18,12 +19,14 @@ from context_engine_support import (
 )
 from mnemora.code_intel.freshness import FreshnessStatus
 from mnemora.code_intel.kinds import Language
+from mnemora.config.pip import ProjectProfile
 from mnemora.context_engine import (
     CodeSymbolCandidate,
     ContextEngineService,
     ContextItemKind,
     ContextRequest,
     MemoryCandidate,
+    RrfParams,
 )
 from mnemora.infra.sqlite.advisor_profiles import SqliteAdvisorProfileRepository
 from mnemora.infra.sqlite.connection import transaction
@@ -432,5 +435,289 @@ def test_lexical_query_applies_limit_in_sql_over_five_thousand_memories(tmp_path
         assert "LIMIT ?" in sql
         assert params[-1] == 50
         assert spy.fetched == [50]
+    finally:
+        connection.close()
+
+
+def test_decisions_honor_request_date_range(tmp_path) -> None:
+    path = tmp_path / "decision_dates.db"
+    connection = open_database(path)
+    try:
+        add_verdict(
+            connection,
+            "verdict-old",
+            created_at=NOW - timedelta(days=5),
+            question="Keep wal mode?",
+        )
+        add_verdict(connection, "verdict-mid", created_at=NOW, question="Keep wal mode?")
+        add_verdict(
+            connection,
+            "verdict-new",
+            created_at=NOW + timedelta(days=5),
+            question="Keep wal mode?",
+        )
+        reader = SqliteAcceptedDecisionReader(connection)
+        window = (NOW - timedelta(days=1), NOW + timedelta(days=1))
+
+        listed = reader.list_accepted(
+            tenant_id=TENANT,
+            project_id=PROJECT,
+            limit=10,
+            date_from=window[0],
+            date_to=window[1],
+        )
+        assert [decision.verdict_id for decision in listed] == ["verdict-mid"]
+        exact = reader.list_accepted(
+            tenant_id=TENANT,
+            project_id=PROJECT,
+            limit=10,
+            date_from=NOW,
+            date_to=NOW,
+        )
+        assert [decision.verdict_id for decision in exact] == ["verdict-mid"]
+
+        service = build_context_engine(connection, settings_for(path))
+        result = service.build_detailed(
+            ContextRequest(
+                tenant_id=TENANT,
+                project_id=PROJECT,
+                query="wal mode",
+                date_from=window[0],
+                date_to=window[1],
+            )
+        )
+        decisions = result.package.items_by_section.get(ContextItemKind.DECISION, ())
+        assert [item.provenance.decision_id for item in decisions] == ["verdict-mid"]
+        assert result.diagnostics.scope_violations_dropped == 0
+    finally:
+        connection.close()
+
+
+def test_decisions_are_skipped_when_source_kinds_excludes_decision(tmp_path) -> None:
+    path = tmp_path / "decision_kinds.db"
+    connection = open_database(path)
+    try:
+        add_verdict(connection, "verdict-1", question="Keep wal mode?")
+        service = build_context_engine(connection, settings_for(path))
+
+        excluded = service.build_detailed(
+            ContextRequest(
+                tenant_id=TENANT,
+                project_id=PROJECT,
+                query="wal mode",
+                source_kinds=("session",),
+            )
+        )
+        excluded_decision = next(
+            entry for entry in excluded.diagnostics.channels if entry.channel == "decisions"
+        )
+        assert excluded_decision.used is False
+        assert excluded_decision.reason == "source_kinds_excludes_decision"
+        assert ContextItemKind.DECISION not in excluded.package.items_by_section
+        assert excluded.diagnostics.decision_filters == (
+            "tenant",
+            "project",
+            "source_kind",
+            "term_overlap_rank",
+            "candidate_limit",
+        )
+
+        included = service.build_detailed(
+            ContextRequest(
+                tenant_id=TENANT,
+                project_id=PROJECT,
+                query="wal mode",
+                source_kinds=("session", "decision"),
+            )
+        )
+        included_items = included.package.items_by_section.get(ContextItemKind.DECISION, ())
+        assert [item.provenance.decision_id for item in included_items] == ["verdict-1"]
+        assert included.diagnostics.decision_filters == excluded.diagnostics.decision_filters
+    finally:
+        connection.close()
+
+
+def test_decisions_rank_by_query_overlap_then_recency_and_candidate_limit(tmp_path) -> None:
+    path = tmp_path / "decision_rank.db"
+    connection = open_database(path)
+    try:
+        add_verdict(
+            connection,
+            "verdict-weak",
+            created_at=NOW + timedelta(hours=2),
+            question="Unrelated topic",
+            recommendation="none",
+        )
+        add_verdict(
+            connection,
+            "verdict-strong-old",
+            created_at=NOW - timedelta(hours=2),
+            question="wal mode journal",
+            recommendation="keep wal",
+        )
+        add_verdict(
+            connection,
+            "verdict-strong-new",
+            created_at=NOW,
+            question="wal mode journal",
+            recommendation="keep wal",
+        )
+        add_verdict(
+            connection,
+            "verdict-mid",
+            created_at=NOW + timedelta(hours=1),
+            question="journal durability",
+            recommendation="keep wal",
+        )
+        SqliteAdvisorProfileRepository(connection).upsert(
+            ProjectProfile(
+                tenant_id=TENANT,
+                project_id=PROJECT,
+                rrf=RrfParams(candidate_limit=2),
+            )
+        )
+        service = build_context_engine(connection, settings_for(path))
+
+        result = service.build_detailed(
+            ContextRequest(tenant_id=TENANT, project_id=PROJECT, query="wal mode journal")
+        )
+
+        decisions = result.package.items_by_section[ContextItemKind.DECISION]
+        assert [item.provenance.decision_id for item in decisions] == [
+            "verdict-strong-new",
+            "verdict-strong-old",
+        ]
+        assert result.diagnostics.decision_filters == (
+            "tenant",
+            "project",
+            "term_overlap_rank",
+            "candidate_limit",
+        )
+    finally:
+        connection.close()
+
+
+def _insert_raw_memory(
+    connection,
+    memory_id: str,
+    created_at: str,
+    content: str,  # type: ignore[no-untyped-def]
+) -> None:
+    version_id = f"version-{memory_id}"
+    digest = hashlib.sha256(memory_id.encode("utf-8")).hexdigest()
+    connection.execute(
+        "INSERT INTO memory_items (id, tenant_id, project_id, memory_type, state, "
+        "confidence, content_hash, current_version_id, created_at, updated_at) "
+        "VALUES (?, ?, ?, 'PROJECT_MEMORY', 'ACTIVE', 'HIGH', ?, NULL, ?, ?)",
+        (memory_id, TENANT, PROJECT, digest, created_at, created_at),
+    )
+    connection.execute(
+        "INSERT INTO memory_versions (id, tenant_id, project_id, memory_id, version_number, "
+        "content, content_hash, actor, created_at) VALUES (?, ?, ?, ?, 1, ?, ?, 'tester', ?)",
+        (version_id, TENANT, PROJECT, memory_id, content, digest, created_at),
+    )
+    connection.execute(
+        "UPDATE memory_items SET current_version_id = ? WHERE id = ?",
+        (version_id, memory_id),
+    )
+    connection.execute(
+        "INSERT INTO memory_fts (memory_id, tenant_id, project_id, state, content) "
+        "VALUES (?, ?, ?, 'ACTIVE', ?)",
+        (memory_id, TENANT, PROJECT, content),
+    )
+
+
+def test_lexical_date_range_compares_mixed_stored_timestamp_formats(tmp_path) -> None:
+    connection = open_database(tmp_path / "mixed_formats.db")
+    try:
+        formats = {
+            "id-z": "2026-02-03T12:00:00Z",
+            "id-offset": "2026-02-03T12:00:00+00:00",
+            "id-naive": "2026-02-03 12:00:00",
+            "id-micros": "2026-02-03T12:00:00.500000+00:00",
+            "id-short": "2026-02-03T12:00:00.5+00:00",
+        }
+        for memory_id, created_at in formats.items():
+            _insert_raw_memory(connection, memory_id, created_at, f"wal mode {memory_id}")
+        channel = SqliteLexicalMemoryChannel(connection)
+        base = {"tenant_id": TENANT, "project_id": PROJECT, "query": "wal mode"}
+        instant = datetime(2026, 2, 3, 12, 0, tzinfo=UTC)
+
+        exact = {
+            item.memory_id
+            for item in channel.search(
+                ContextRequest(**base, date_from=instant, date_to=instant), limit=10
+            )
+        }
+        assert exact == {"id-z", "id-offset", "id-naive"}
+
+        whole_second = {
+            item.memory_id
+            for item in channel.search(
+                ContextRequest(**base, date_from=instant, date_to=instant + timedelta(seconds=1)),
+                limit=10,
+            )
+        }
+        assert whole_second == set(formats)
+
+        after = instant + timedelta(microseconds=1)
+        later = {
+            item.memory_id
+            for item in channel.search(ContextRequest(**base, date_from=after), limit=10)
+        }
+        assert later == {"id-micros", "id-short"}
+        before = instant - timedelta(microseconds=1)
+        assert channel.search(ContextRequest(**base, date_to=before), limit=10) == ()
+    finally:
+        connection.close()
+
+
+def test_provenance_reader_chunks_more_than_four_hundred_ids(tmp_path) -> None:
+    connection = open_database(tmp_path / "provenance_chunks.db")
+    try:
+        memory_ids = [f"mem-{index:04d}" for index in range(450)]
+        stamp = "2026-02-03T12:00:00+00:00"
+        for memory_id in memory_ids:
+            connection.execute(
+                "INSERT INTO memory_items (id, tenant_id, project_id, memory_type, state, "
+                "confidence, content_hash, current_version_id, created_at, updated_at) "
+                "VALUES (?, ?, ?, 'PROJECT_MEMORY', 'ACTIVE', 'HIGH', ?, NULL, ?, ?)",
+                (
+                    memory_id,
+                    TENANT,
+                    PROJECT,
+                    hashlib.sha256(memory_id.encode("utf-8")).hexdigest(),
+                    stamp,
+                    stamp,
+                ),
+            )
+            connection.execute(
+                "INSERT INTO memory_sources (id, tenant_id, project_id, memory_id, "
+                "source_type, actor, created_at) VALUES (?, ?, ?, ?, 'session', 'tester', ?)",
+                (f"src-{memory_id}", TENANT, PROJECT, memory_id, stamp),
+            )
+            connection.execute(
+                "INSERT INTO memory_evidence (id, tenant_id, project_id, memory_id, "
+                "source_id, evidence_type, reference, created_at) "
+                "VALUES (?, ?, ?, ?, ?, 'artifact', ?, ?)",
+                (
+                    f"evi-{memory_id}",
+                    TENANT,
+                    PROJECT,
+                    memory_id,
+                    f"src-{memory_id}",
+                    f"ref-{memory_id}",
+                    stamp,
+                ),
+            )
+        reader = SqliteMemoryProvenanceReader(connection)
+
+        resolved = reader.provenance_for(memory_ids, tenant_id=TENANT, project_id=PROJECT)
+
+        assert len(resolved) == 450
+        assert resolved["mem-0000"].source_ids == ("src-mem-0000",)
+        assert resolved["mem-0399"].evidence_ids == ("evi-mem-0399",)
+        assert resolved["mem-0400"].source_ids == ("src-mem-0400",)
+        assert resolved["mem-0449"].evidence[0].reference == "ref-mem-0449"
     finally:
         connection.close()

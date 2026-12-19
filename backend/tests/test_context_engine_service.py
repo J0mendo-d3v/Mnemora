@@ -11,7 +11,9 @@ from context_engine_support import (
 )
 from mnemora.config.pip import ProjectProfile
 from mnemora.context_engine import (
+    BLOCK_SECRET_PATTERNS,
     SECRET_PATTERNS,
+    SINGLE_LINE_SECRET_PATTERNS,
     ChannelSelection,
     ContextRequest,
     scrub_text,
@@ -22,9 +24,14 @@ from mnemora.ingestion.sanitization import _SECRET_PATTERNS
 
 
 def test_redaction_patterns_mirror_the_ingestion_sanitizer() -> None:
-    assert [pattern.pattern for pattern in SECRET_PATTERNS] == [
-        pattern.pattern for pattern in _SECRET_PATTERNS
+    ingestion = list(_SECRET_PATTERNS)
+    assert ingestion[0].pattern.startswith("-----BEGIN ")
+    assert [pattern.pattern for pattern in SINGLE_LINE_SECRET_PATTERNS] == [
+        pattern.pattern for pattern in ingestion[1:]
     ]
+    assert BLOCK_SECRET_PATTERNS
+    assert any("PRIVATE KEY" in pattern.pattern for pattern in BLOCK_SECRET_PATTERNS)
+    assert list(SECRET_PATTERNS) == [*BLOCK_SECRET_PATTERNS, *SINGLE_LINE_SECRET_PATTERNS]
     clean = scrub_text("plain wal mode note")
     assert clean.redactions == 0
     assert clean.text == "plain wal mode note"
@@ -87,12 +94,17 @@ def test_disabled_channels_report_request_or_profile_reason(tmp_path) -> None:
 
         off_result = service.build_detailed(request_off)
 
-        assert [entry.reason for entry in off_result.diagnostics.channels] == [
+        retrieval = {
+            entry.channel: entry
+            for entry in off_result.diagnostics.channels
+            if entry.channel in ("lexical", "semantic", "code")
+        }
+        assert [retrieval[name].reason for name in ("lexical", "semantic", "code")] == [
             "disabled_by_request",
             "disabled_by_request",
             "disabled_by_request",
         ]
-        assert all(entry.used is False for entry in off_result.diagnostics.channels)
+        assert all(entry.used is False for entry in off_result.diagnostics.channels[:3])
 
         SqliteAdvisorProfileRepository(connection).upsert(
             ProjectProfile(
@@ -110,7 +122,7 @@ def test_disabled_channels_report_request_or_profile_reason(tmp_path) -> None:
 
         on_result = service.build_detailed(request_on)
 
-        assert [entry.reason for entry in on_result.diagnostics.channels] == [
+        assert [entry.reason for entry in on_result.diagnostics.channels[:3]] == [
             "disabled_by_profile",
             "disabled_by_profile",
             "disabled_by_profile",

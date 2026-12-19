@@ -17,6 +17,7 @@ from context_engine_support import (
     open_database,
     settings_for,
 )
+from mnemora.code_intel.filesystem import LocalFileSystem
 from mnemora.code_intel.kinds import Language
 from mnemora.config.pip import ProjectProfile
 from mnemora.context_engine import (
@@ -34,6 +35,8 @@ from mnemora.embeddings.service import CachedEmbeddingService
 from mnemora.embeddings.vector_store import VectorSearchHit
 from mnemora.infra.sqlite.advisor_profiles import SqliteAdvisorProfileRepository
 from mnemora.infra.sqlite.context_channels import (
+    SqliteCodeSymbolChannel,
+    SqliteLexicalMemoryChannel,
     SqliteSemanticMemoryChannel,
     build_context_engine,
 )
@@ -289,11 +292,12 @@ def test_semantic_channel_error_is_reported_as_unavailable(tmp_path) -> None:
     path = tmp_path / "semantic_error.db"
     connection = open_database(path)
     try:
+        add_memory(connection, "wal mode keeps writes durable")
         vectors = SqliteEmbeddingVectorStore(connection)
         profile = ProjectProfile(
             tenant_id=TENANT,
             project_id=PROJECT,
-            channels=ChannelSelection(lexical=False, semantic=True, code=False),
+            channels=ChannelSelection(lexical=True, semantic=True, code=False),
         )
         SqliteAdvisorProfileRepository(connection).upsert(profile)
         service = build_context_engine(
@@ -306,7 +310,7 @@ def test_semantic_channel_error_is_reported_as_unavailable(tmp_path) -> None:
             tenant_id=TENANT,
             project_id=PROJECT,
             query="wal mode",
-            channels={"lexical": False, "semantic": True, "code": False},
+            channels={"lexical": True, "semantic": True, "code": False},
         )
 
         result = service.build_detailed(request)
@@ -316,7 +320,7 @@ def test_semantic_channel_error_is_reported_as_unavailable(tmp_path) -> None:
         )
         assert semantic.used is False
         assert semantic.reason == "unavailable:NoActiveEmbeddingProfileError"
-        assert result.package.items_by_section == {}
+        assert ContextItemKind.MEMORY in result.package.items_by_section
         assert result.package.budget.truncated is False
     finally:
         connection.close()
@@ -403,5 +407,134 @@ def test_semantic_hydration_applies_the_same_memory_filters(tmp_path) -> None:
         results = channel.search(request, limit=10)
 
         assert [candidate.memory_id for candidate in results] == [keep]
+    finally:
+        connection.close()
+
+
+def test_code_channel_merges_language_hits_by_score(tmp_path) -> None:
+    root = tmp_path / "mixed"
+    (root / "pkg").mkdir(parents=True)
+    (root / "sync").mkdir(parents=True)
+    (root / "pkg" / "sync.py").write_text("def sync_handler():\n    return 1\n", encoding="utf-8")
+    (root / "sync" / "handler.ts").write_text(
+        "export function sync_handler(): number {\n  return 2;\n}\n", encoding="utf-8"
+    )
+    path = tmp_path / "mixed.db"
+    connection = open_database(path)
+    try:
+        project = register_project(
+            root,
+            project_id="mixed",
+            languages=(Language.PYTHON, Language.TYPESCRIPT),
+        )
+        indexer, _ = build_services(connection, clock=FixedClock())
+        indexer.index(project)
+        channel = SqliteCodeSymbolChannel(connection, settings=settings_for(path))
+        request = ContextRequest(
+            tenant_id=TENANT,
+            project_id="mixed",
+            query="sync handler",
+            languages=(Language.PYTHON, Language.TYPESCRIPT),
+            channels={"lexical": False, "semantic": False, "code": True},
+        )
+
+        results = channel.search(request, limit=10)
+
+        assert {candidate.language for candidate in results} == {
+            Language.PYTHON,
+            Language.TYPESCRIPT,
+        }
+        assert results[0].language is Language.TYPESCRIPT
+        scores = [candidate.score for candidate in results]
+        assert scores == sorted(scores, reverse=True)
+        python_score = max(
+            candidate.score for candidate in results if candidate.language is Language.PYTHON
+        )
+        assert results[0].score > python_score
+    finally:
+        connection.close()
+
+
+class _CountingFileSystem(LocalFileSystem):
+    """File system spy counting rooted file reads per relative path."""
+
+    def __init__(self, counts: dict[str, int]) -> None:
+        self._counts = counts
+
+    def read_chunks_in_root(self, canonical_root: str, relative_path: str):  # type: ignore[no-untyped-def]
+        self._counts[relative_path] = self._counts.get(relative_path, 0) + 1
+        return super().read_chunks_in_root(canonical_root, relative_path)
+
+
+def _bulk_symbol_project(tmp_path, *, count: int = 20):  # type: ignore[no-untyped-def]
+    root = tmp_path / "bulk"
+    (root / "app").mkdir(parents=True)
+    source = "".join(
+        f"def handler_{index:02d}():\n    return {index}\n\n" for index in range(count)
+    )
+    (root / "app" / "bulk.py").write_text(source, encoding="utf-8")
+    path = tmp_path / "bulk.db"
+    connection = open_database(path)
+    project = register_project(root, project_id="bulk", languages=(Language.PYTHON,))
+    indexer, _ = build_services(connection, clock=FixedClock())
+    indexer.index(project)
+    return path, connection
+
+
+def test_code_channel_reads_each_file_once_per_build(tmp_path, monkeypatch) -> None:
+    path, connection = _bulk_symbol_project(tmp_path)
+    try:
+        counts: dict[str, int] = {}
+        monkeypatch.setattr(
+            "mnemora.infra.sqlite.context_channels.LocalFileSystem",
+            lambda: _CountingFileSystem(counts),
+        )
+        channel = SqliteCodeSymbolChannel(connection, settings=settings_for(path))
+        request = ContextRequest(
+            tenant_id=TENANT,
+            project_id="bulk",
+            query="handler",
+            channels={"lexical": False, "semantic": False, "code": True},
+        )
+
+        results = channel.search(request, limit=25)
+
+        assert len(results) == 20
+        assert all(candidate.verified for candidate in results)
+        assert all(candidate.stale is False for candidate in results)
+        assert counts.get("app/bulk.py", 0) == 1
+    finally:
+        connection.close()
+
+
+def test_code_channel_marks_hits_above_the_verification_budget_unverified(tmp_path) -> None:
+    path, connection = _bulk_symbol_project(tmp_path)
+    try:
+        service = ContextEngineService(
+            lexical=SqliteLexicalMemoryChannel(connection),
+            provenance=SqliteMemoryProvenanceReader(connection),
+            decisions=SqliteAcceptedDecisionReader(connection),
+            profile=SqliteAdvisorProfileRepository(connection),
+            code=SqliteCodeSymbolChannel(
+                connection, settings=settings_for(path), max_verified_hits=2
+            ),
+        )
+        request = ContextRequest(
+            tenant_id=TENANT,
+            project_id="bulk",
+            query="handler",
+            channels={"lexical": False, "semantic": False, "code": True},
+        )
+
+        result = service.build_detailed(request)
+
+        symbols = result.package.items_by_section[ContextItemKind.CODE_SYMBOL]
+        assert len(symbols) == 20
+        assert result.diagnostics.code_hits_unverified == 18
+        unverified = [item for item in symbols if item.text.startswith("[UNVERIFIED] ")]
+        assert len(unverified) == 18
+        assert all(item.provenance.stale is False for item in symbols)
+        assert all("[STALE]" not in item.text for item in symbols)
+        assert service.build_detailed(request).package == result.package
     finally:
         connection.close()
