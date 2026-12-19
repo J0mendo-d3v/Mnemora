@@ -1,6 +1,7 @@
 """Ports for the advisor context (D1, D2, D6)."""
 
 from collections.abc import Sequence
+from contextlib import AbstractContextManager
 from typing import Protocol
 
 from mnemora.advisor.models import (
@@ -11,6 +12,7 @@ from mnemora.advisor.models import (
     VerdictRecord,
     VerdictSupersession,
 )
+from mnemora.audit.ports import AuditEventRepository
 from mnemora.config.pip import ProjectProfile
 from mnemora.context_engine import ContextPackage
 
@@ -87,3 +89,29 @@ class AdvisorDecisionRepository(Protocol):
     def list_for_verdict(
         self, verdict_id: str, *, tenant_id: str, project_id: str
     ) -> tuple[DecisionRecord, ...]: ...
+
+
+class AdvisorRepositories(Protocol):
+    """Repositories bound to one advisor unit-of-work transaction (D6).
+
+    Only advisor and audit repositories exist here: the Advisor never reaches
+    memory, code or ingestion write ports (S8; D2).
+    """
+
+    @property
+    def verdicts(self) -> AdvisorVerdictRepository: ...
+
+    @property
+    def decisions(self) -> AdvisorDecisionRepository: ...
+
+    @property
+    def audit(self) -> AuditEventRepository: ...
+
+    @property
+    def profiles(self) -> AdvisorProfileRepository: ...
+
+
+class AdvisorUnitOfWork(Protocol):
+    """Opens one transaction and binds the advisor repositories to it (D6)."""
+
+    def transaction(self) -> AbstractContextManager[AdvisorRepositories]: ...

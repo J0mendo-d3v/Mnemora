@@ -16,6 +16,7 @@ from mnemora.advisor.errors import (
     AdvisorValidationError,
     InvalidVerdictTransitionError,
 )
+from mnemora.advisor.generator import RuleBasedDictamenGenerator
 from mnemora.advisor.models import (
     AdvisorRequest,
     Alternative,
@@ -30,17 +31,23 @@ from mnemora.advisor.models import (
 from mnemora.advisor.ports import (
     AdvisorDecisionRepository,
     AdvisorProfileRepository,
+    AdvisorRepositories,
+    AdvisorUnitOfWork,
     AdvisorVerdictEvidenceRepository,
     AdvisorVerdictRepository,
     DictamenGenerator,
 )
+from mnemora.advisor.service import AdvisorService, EvaluationResult
 
 __all__ = [
     "AdvisorDecisionRepository",
     "AdvisorDomainError",
     "AdvisorNotFoundError",
     "AdvisorProfileRepository",
+    "AdvisorRepositories",
     "AdvisorRequest",
+    "AdvisorService",
+    "AdvisorUnitOfWork",
     "AdvisorValidationError",
     "AdvisorVerdictEvidenceRepository",
     "AdvisorVerdictRepository",
@@ -52,10 +59,12 @@ __all__ = [
     "DecisionRecord",
     "Dictamen",
     "DictamenGenerator",
+    "EvaluationResult",
     "EvidenceStance",
     "Impact",
     "InterventionLevel",
     "InvalidVerdictTransitionError",
+    "RuleBasedDictamenGenerator",
     "VerdictEvidenceKind",
     "VerdictEvidenceRef",
     "VerdictRecord",
