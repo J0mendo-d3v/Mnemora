@@ -1,5 +1,5 @@
 {
-  "description": "Uniform error payload returned by the memory endpoints.",
+  "description": "Uniform error payload returned by the API endpoints.",
   "properties": {
     "detail": {
       "title": "Detail",

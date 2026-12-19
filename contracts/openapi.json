@@ -1,6 +1,1892 @@
 {
   "components": {
     "schemas": {
+      "CodeCallPathModel": {
+        "description": "A bounded chain of CALLS edges starting from an explore seed.",
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/CodeEdgeModel"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "nodes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "symbol_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Symbol Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "nodes",
+          "symbol_ids",
+          "edges"
+        ],
+        "title": "CodeCallPathModel",
+        "type": "object"
+      },
+      "CodeEdgeModel": {
+        "description": "A definitive edge with evidence and provenance.",
+        "properties": {
+          "confidence": {
+            "$ref": "#/components/schemas/ResolutionConfidence"
+          },
+          "depth": {
+            "title": "Depth",
+            "type": "integer"
+          },
+          "edge_kind": {
+            "$ref": "#/components/schemas/EdgeKind"
+          },
+          "evidence_source": {
+            "title": "Evidence Source",
+            "type": "string"
+          },
+          "ref_end_column": {
+            "title": "Ref End Column",
+            "type": "integer"
+          },
+          "ref_end_line": {
+            "title": "Ref End Line",
+            "type": "integer"
+          },
+          "ref_start_column": {
+            "title": "Ref Start Column",
+            "type": "integer"
+          },
+          "ref_start_line": {
+            "title": "Ref Start Line",
+            "type": "integer"
+          },
+          "source_file_path": {
+            "title": "Source File Path",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "source_kind": {
+            "$ref": "#/components/schemas/SymbolKind"
+          },
+          "source_qualified_name": {
+            "title": "Source Qualified Name",
+            "type": "string"
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/ResolutionStrategy"
+          },
+          "target_file_path": {
+            "title": "Target File Path",
+            "type": "string"
+          },
+          "target_id": {
+            "title": "Target Id",
+            "type": "string"
+          },
+          "target_kind": {
+            "$ref": "#/components/schemas/SymbolKind"
+          },
+          "target_qualified_name": {
+            "title": "Target Qualified Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "edge_kind",
+          "source_id",
+          "source_qualified_name",
+          "source_file_path",
+          "source_kind",
+          "target_id",
+          "target_qualified_name",
+          "target_file_path",
+          "target_kind",
+          "confidence",
+          "strategy",
+          "evidence_source",
+          "ref_start_line",
+          "ref_start_column",
+          "ref_end_line",
+          "ref_end_column",
+          "depth"
+        ],
+        "title": "CodeEdgeModel",
+        "type": "object"
+      },
+      "CodeErrorFileModel": {
+        "description": "A file with a parse or extraction error in a run result.",
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "status"
+        ],
+        "title": "CodeErrorFileModel",
+        "type": "object"
+      },
+      "CodeEvidenceModel": {
+        "description": "Provenance for one definitive relation.",
+        "properties": {
+          "confidence": {
+            "$ref": "#/components/schemas/ResolutionConfidence"
+          },
+          "evidence_source": {
+            "title": "Evidence Source",
+            "type": "string"
+          },
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "ref_end_line": {
+            "title": "Ref End Line",
+            "type": "integer"
+          },
+          "ref_start_line": {
+            "title": "Ref Start Line",
+            "type": "integer"
+          },
+          "relation_kind": {
+            "$ref": "#/components/schemas/EdgeKind"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/ResolutionStrategy"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "relation_kind",
+          "source",
+          "target",
+          "confidence",
+          "strategy",
+          "evidence_source",
+          "file_path",
+          "ref_start_line",
+          "ref_end_line"
+        ],
+        "title": "CodeEvidenceModel",
+        "type": "object"
+      },
+      "CodeExploreContextLimitsModel": {
+        "description": "Budgets applied and truncation counters for `code.explore`.",
+        "properties": {
+          "dropped_blocks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dropped Blocks",
+            "type": "array"
+          },
+          "max_bytes": {
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "max_chars": {
+            "title": "Max Chars",
+            "type": "integer"
+          },
+          "max_depth": {
+            "title": "Max Depth",
+            "type": "integer"
+          },
+          "max_edges": {
+            "title": "Max Edges",
+            "type": "integer"
+          },
+          "max_nodes": {
+            "title": "Max Nodes",
+            "type": "integer"
+          },
+          "max_snippet_lines": {
+            "title": "Max Snippet Lines",
+            "type": "integer"
+          },
+          "max_snippets": {
+            "title": "Max Snippets",
+            "type": "integer"
+          },
+          "query_truncated": {
+            "title": "Query Truncated",
+            "type": "boolean"
+          },
+          "redacted_snippets": {
+            "title": "Redacted Snippets",
+            "type": "integer"
+          },
+          "response_bytes": {
+            "title": "Response Bytes",
+            "type": "integer"
+          },
+          "returned_chars": {
+            "title": "Returned Chars",
+            "type": "integer"
+          },
+          "returned_edges": {
+            "title": "Returned Edges",
+            "type": "integer"
+          },
+          "returned_nodes": {
+            "title": "Returned Nodes",
+            "type": "integer"
+          },
+          "returned_snippets": {
+            "title": "Returned Snippets",
+            "type": "integer"
+          },
+          "stale_snippets": {
+            "title": "Stale Snippets",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "truncated_call_paths": {
+            "title": "Truncated Call Paths",
+            "type": "boolean"
+          },
+          "truncated_chars": {
+            "title": "Truncated Chars",
+            "type": "boolean"
+          },
+          "truncated_dependencies": {
+            "title": "Truncated Dependencies",
+            "type": "boolean"
+          },
+          "truncated_depth": {
+            "title": "Truncated Depth",
+            "type": "boolean"
+          },
+          "truncated_edges": {
+            "title": "Truncated Edges",
+            "type": "boolean"
+          },
+          "truncated_evidence": {
+            "title": "Truncated Evidence",
+            "type": "boolean"
+          },
+          "truncated_impact": {
+            "title": "Truncated Impact",
+            "type": "boolean"
+          },
+          "truncated_nodes": {
+            "title": "Truncated Nodes",
+            "type": "boolean"
+          },
+          "truncated_relations": {
+            "title": "Truncated Relations",
+            "type": "boolean"
+          },
+          "truncated_relevant_symbols": {
+            "title": "Truncated Relevant Symbols",
+            "type": "boolean"
+          },
+          "truncated_response_budget": {
+            "title": "Truncated Response Budget",
+            "type": "boolean"
+          },
+          "truncated_snippets": {
+            "title": "Truncated Snippets",
+            "type": "boolean"
+          },
+          "truncated_summary": {
+            "title": "Truncated Summary",
+            "type": "boolean"
+          },
+          "truncated_unresolved_refs": {
+            "title": "Truncated Unresolved Refs",
+            "type": "boolean"
+          },
+          "unresolved_budget_shrunk": {
+            "title": "Unresolved Budget Shrunk",
+            "type": "boolean"
+          },
+          "unresolved_effective_limit": {
+            "title": "Unresolved Effective Limit",
+            "type": "integer"
+          },
+          "unresolved_limit": {
+            "title": "Unresolved Limit",
+            "type": "integer"
+          },
+          "unresolved_total": {
+            "title": "Unresolved Total",
+            "type": "integer"
+          },
+          "unresolved_truncated": {
+            "title": "Unresolved Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "max_depth",
+          "max_nodes",
+          "max_edges",
+          "max_snippets",
+          "max_snippet_lines",
+          "max_chars",
+          "max_bytes",
+          "returned_nodes",
+          "returned_edges",
+          "returned_snippets",
+          "returned_chars",
+          "response_bytes",
+          "redacted_snippets",
+          "stale_snippets",
+          "truncated",
+          "truncated_nodes",
+          "truncated_edges",
+          "truncated_depth",
+          "truncated_snippets",
+          "truncated_chars",
+          "truncated_call_paths",
+          "truncated_relevant_symbols",
+          "truncated_relations",
+          "truncated_dependencies",
+          "truncated_unresolved_refs",
+          "truncated_evidence",
+          "truncated_impact",
+          "truncated_response_budget",
+          "truncated_summary",
+          "query_truncated",
+          "unresolved_limit",
+          "unresolved_effective_limit",
+          "unresolved_budget_shrunk",
+          "unresolved_total",
+          "unresolved_truncated",
+          "dropped_blocks"
+        ],
+        "title": "CodeExploreContextLimitsModel",
+        "type": "object"
+      },
+      "CodeExploreRequest": {
+        "description": "Request body for `POST .../code/explore` (S11, D10).",
+        "properties": {
+          "focus_paths": {
+            "items": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Focus Paths",
+            "type": "array"
+          },
+          "focus_symbols": {
+            "items": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Focus Symbols",
+            "type": "array"
+          },
+          "max_bytes": {
+            "default": 65536,
+            "maximum": 262144.0,
+            "minimum": 4096.0,
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "max_chars": {
+            "default": 8000,
+            "maximum": 200000.0,
+            "minimum": 200.0,
+            "title": "Max Chars",
+            "type": "integer"
+          },
+          "max_depth": {
+            "default": 2,
+            "maximum": 4.0,
+            "minimum": 0.0,
+            "title": "Max Depth",
+            "type": "integer"
+          },
+          "max_edges": {
+            "default": 500,
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Max Edges",
+            "type": "integer"
+          },
+          "max_nodes": {
+            "default": 200,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Max Nodes",
+            "type": "integer"
+          },
+          "max_snippet_lines": {
+            "default": 40,
+            "maximum": 40.0,
+            "minimum": 1.0,
+            "title": "Max Snippet Lines",
+            "type": "integer"
+          },
+          "max_snippets": {
+            "default": 20,
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Max Snippets",
+            "type": "integer"
+          },
+          "query": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "unresolved_limit": {
+            "default": 100,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Unresolved Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "CodeExploreRequest",
+        "type": "object"
+      },
+      "CodeExploreResponseModel": {
+        "description": "Structured `code.explore` response (S11).",
+        "properties": {
+          "call_paths": {
+            "items": {
+              "$ref": "#/components/schemas/CodeCallPathModel"
+            },
+            "title": "Call Paths",
+            "type": "array"
+          },
+          "context_limits": {
+            "$ref": "#/components/schemas/CodeExploreContextLimitsModel"
+          },
+          "dependencies": {
+            "items": {
+              "$ref": "#/components/schemas/CodeEdgeModel"
+            },
+            "title": "Dependencies",
+            "type": "array"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/CodeEvidenceModel"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/CodeFreshnessModel"
+          },
+          "impact": {
+            "$ref": "#/components/schemas/CodeImpactSummaryModel"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "relations": {
+            "items": {
+              "$ref": "#/components/schemas/CodeEdgeModel"
+            },
+            "title": "Relations",
+            "type": "array"
+          },
+          "relevant_symbols": {
+            "items": {
+              "$ref": "#/components/schemas/CodeRelevantSymbolModel"
+            },
+            "title": "Relevant Symbols",
+            "type": "array"
+          },
+          "snippets": {
+            "items": {
+              "$ref": "#/components/schemas/CodeSnippetModel"
+            },
+            "title": "Snippets",
+            "type": "array"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "unresolved_refs": {
+            "items": {
+              "$ref": "#/components/schemas/CodeUnresolvedModel"
+            },
+            "title": "Unresolved Refs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "query",
+          "summary",
+          "relevant_symbols",
+          "relations",
+          "call_paths",
+          "dependencies",
+          "snippets",
+          "impact",
+          "unresolved_refs",
+          "evidence",
+          "freshness",
+          "context_limits"
+        ],
+        "title": "CodeExploreResponseModel",
+        "type": "object"
+      },
+      "CodeFreshnessModel": {
+        "description": "Freshness block attached to every code query response (D8).",
+        "properties": {
+          "age_ms": {
+            "default": 0,
+            "title": "Age Ms",
+            "type": "integer"
+          },
+          "cached": {
+            "default": false,
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "created": {
+            "title": "Created",
+            "type": "integer"
+          },
+          "deleted": {
+            "title": "Deleted",
+            "type": "integer"
+          },
+          "is_current": {
+            "title": "Is Current",
+            "type": "boolean"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CodeRunSummaryModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "modified": {
+            "title": "Modified",
+            "type": "integer"
+          },
+          "parse_errors": {
+            "title": "Parse Errors",
+            "type": "integer"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "sample_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sample Paths",
+            "type": "array"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/FreshnessStatus"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "is_current",
+          "created",
+          "modified",
+          "deleted",
+          "unchanged",
+          "skipped",
+          "parse_errors",
+          "sample_paths",
+          "reasons",
+          "last_run"
+        ],
+        "title": "CodeFreshnessModel",
+        "type": "object"
+      },
+      "CodeGraphBoundsModel": {
+        "description": "Applied bounded-traversal limits.",
+        "properties": {
+          "max_depth": {
+            "title": "Max Depth",
+            "type": "integer"
+          },
+          "max_edges": {
+            "title": "Max Edges",
+            "type": "integer"
+          },
+          "max_nodes": {
+            "title": "Max Nodes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_depth",
+          "max_nodes",
+          "max_edges"
+        ],
+        "title": "CodeGraphBoundsModel",
+        "type": "object"
+      },
+      "CodeGraphNodeModel": {
+        "description": "A reached symbol with its traversal depth.",
+        "properties": {
+          "depth": {
+            "title": "Depth",
+            "type": "integer"
+          },
+          "symbol": {
+            "$ref": "#/components/schemas/CodeSymbolModel"
+          }
+        },
+        "required": [
+          "depth",
+          "symbol"
+        ],
+        "title": "CodeGraphNodeModel",
+        "type": "object"
+      },
+      "CodeGraphResponseModel": {
+        "description": "Response contract for callers, callees, dependencies and neighborhood.",
+        "properties": {
+          "assumptions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Assumptions",
+            "type": "array"
+          },
+          "bounds": {
+            "$ref": "#/components/schemas/CodeGraphBoundsModel"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "edge_kinds": {
+            "items": {
+              "$ref": "#/components/schemas/EdgeKind"
+            },
+            "title": "Edge Kinds",
+            "type": "array"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/CodeFreshnessModel"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/CodeGraphNodeModel"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "reached_depth": {
+            "title": "Reached Depth",
+            "type": "integer"
+          },
+          "relations": {
+            "items": {
+              "$ref": "#/components/schemas/CodeEdgeModel"
+            },
+            "title": "Relations",
+            "type": "array"
+          },
+          "returned_edges": {
+            "title": "Returned Edges",
+            "type": "integer"
+          },
+          "returned_nodes": {
+            "title": "Returned Nodes",
+            "type": "integer"
+          },
+          "root": {
+            "$ref": "#/components/schemas/CodeSymbolModel"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "truncated_depth": {
+            "title": "Truncated Depth",
+            "type": "boolean"
+          },
+          "truncated_edges": {
+            "title": "Truncated Edges",
+            "type": "boolean"
+          },
+          "truncated_nodes": {
+            "title": "Truncated Nodes",
+            "type": "boolean"
+          },
+          "unresolved_limit": {
+            "title": "Unresolved Limit",
+            "type": "integer"
+          },
+          "unresolved_refs": {
+            "items": {
+              "$ref": "#/components/schemas/CodeUnresolvedModel"
+            },
+            "title": "Unresolved Refs",
+            "type": "array"
+          },
+          "unresolved_total": {
+            "title": "Unresolved Total",
+            "type": "integer"
+          },
+          "unresolved_truncated": {
+            "title": "Unresolved Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "direction",
+          "edge_kinds",
+          "root",
+          "nodes",
+          "relations",
+          "unresolved_refs",
+          "unresolved_limit",
+          "unresolved_total",
+          "unresolved_truncated",
+          "assumptions",
+          "bounds",
+          "truncated",
+          "truncated_nodes",
+          "truncated_edges",
+          "truncated_depth",
+          "returned_nodes",
+          "returned_edges",
+          "reached_depth",
+          "freshness"
+        ],
+        "title": "CodeGraphResponseModel",
+        "type": "object"
+      },
+      "CodeImpactResponseModel": {
+        "description": "Response contract for `GET .../code/impact`.",
+        "properties": {
+          "assumptions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Assumptions",
+            "type": "array"
+          },
+          "bounds": {
+            "$ref": "#/components/schemas/CodeGraphBoundsModel"
+          },
+          "direct": {
+            "items": {
+              "$ref": "#/components/schemas/CodeGraphNodeModel"
+            },
+            "title": "Direct",
+            "type": "array"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/CodeFreshnessModel"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/CodeGraphNodeModel"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "reached_depth": {
+            "title": "Reached Depth",
+            "type": "integer"
+          },
+          "relations": {
+            "items": {
+              "$ref": "#/components/schemas/CodeEdgeModel"
+            },
+            "title": "Relations",
+            "type": "array"
+          },
+          "returned_edges": {
+            "title": "Returned Edges",
+            "type": "integer"
+          },
+          "returned_nodes": {
+            "title": "Returned Nodes",
+            "type": "integer"
+          },
+          "root": {
+            "$ref": "#/components/schemas/CodeSymbolModel"
+          },
+          "transitive": {
+            "items": {
+              "$ref": "#/components/schemas/CodeGraphNodeModel"
+            },
+            "title": "Transitive",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "truncated_depth": {
+            "title": "Truncated Depth",
+            "type": "boolean"
+          },
+          "truncated_edges": {
+            "title": "Truncated Edges",
+            "type": "boolean"
+          },
+          "truncated_nodes": {
+            "title": "Truncated Nodes",
+            "type": "boolean"
+          },
+          "unresolved_limit": {
+            "title": "Unresolved Limit",
+            "type": "integer"
+          },
+          "unresolved_refs": {
+            "items": {
+              "$ref": "#/components/schemas/CodeUnresolvedModel"
+            },
+            "title": "Unresolved Refs",
+            "type": "array"
+          },
+          "unresolved_total": {
+            "title": "Unresolved Total",
+            "type": "integer"
+          },
+          "unresolved_truncated": {
+            "title": "Unresolved Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "root",
+          "direct",
+          "transitive",
+          "nodes",
+          "relations",
+          "unresolved_refs",
+          "unresolved_limit",
+          "unresolved_total",
+          "unresolved_truncated",
+          "assumptions",
+          "bounds",
+          "truncated",
+          "truncated_nodes",
+          "truncated_edges",
+          "truncated_depth",
+          "returned_nodes",
+          "returned_edges",
+          "reached_depth",
+          "freshness"
+        ],
+        "title": "CodeImpactResponseModel",
+        "type": "object"
+      },
+      "CodeImpactSummaryModel": {
+        "description": "Impact section embedded in `code.explore`.",
+        "properties": {
+          "assumptions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Assumptions",
+            "type": "array"
+          },
+          "direct": {
+            "items": {
+              "$ref": "#/components/schemas/CodeGraphNodeModel"
+            },
+            "title": "Direct",
+            "type": "array"
+          },
+          "relations": {
+            "items": {
+              "$ref": "#/components/schemas/CodeEdgeModel"
+            },
+            "title": "Relations",
+            "type": "array"
+          },
+          "roots": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roots",
+            "type": "array"
+          },
+          "transitive": {
+            "items": {
+              "$ref": "#/components/schemas/CodeGraphNodeModel"
+            },
+            "title": "Transitive",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "truncated_depth": {
+            "title": "Truncated Depth",
+            "type": "boolean"
+          },
+          "truncated_edges": {
+            "title": "Truncated Edges",
+            "type": "boolean"
+          },
+          "truncated_nodes": {
+            "title": "Truncated Nodes",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "roots",
+          "direct",
+          "transitive",
+          "relations",
+          "assumptions",
+          "truncated",
+          "truncated_nodes",
+          "truncated_edges",
+          "truncated_depth"
+        ],
+        "title": "CodeImpactSummaryModel",
+        "type": "object"
+      },
+      "CodeIndexRunResponseModel": {
+        "description": "Response contract for `POST .../code/index` and `POST .../code/sync`.",
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/CodeRunCountsModel"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error_files": {
+            "items": {
+              "$ref": "#/components/schemas/CodeErrorFileModel"
+            },
+            "title": "Error Files",
+            "type": "array"
+          },
+          "error_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Summary"
+          },
+          "finished_at": {
+            "title": "Finished At",
+            "type": "string"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/CodeFreshnessModel"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/IndexRunKind"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/CodeSkippedEntryModel"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/IndexRunStatus"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "tenant_id",
+          "project_id",
+          "kind",
+          "status",
+          "started_at",
+          "finished_at",
+          "duration_ms",
+          "counts",
+          "error_summary",
+          "error_files",
+          "skipped",
+          "freshness"
+        ],
+        "title": "CodeIndexRunResponseModel",
+        "type": "object"
+      },
+      "CodeProjectRegistrationRequest": {
+        "description": "Request body for `PUT /v1/projects/{project_id}/code` (D5).",
+        "properties": {
+          "extra_ignores": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Ignores"
+          },
+          "languages": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Language"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Languages"
+          },
+          "root": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Root",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root"
+        ],
+        "title": "CodeProjectRegistrationRequest",
+        "type": "object"
+      },
+      "CodeProjectResponseModel": {
+        "description": "Response contract for project registration.",
+        "properties": {
+          "canonical_root": {
+            "title": "Canonical Root",
+            "type": "string"
+          },
+          "extra_ignores": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Extra Ignores",
+            "type": "array"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/CodeFreshnessModel"
+          },
+          "languages": {
+            "items": {
+              "$ref": "#/components/schemas/Language"
+            },
+            "title": "Languages",
+            "type": "array"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "project_id",
+          "canonical_root",
+          "languages",
+          "extra_ignores",
+          "freshness"
+        ],
+        "title": "CodeProjectResponseModel",
+        "type": "object"
+      },
+      "CodeRelevantSymbolModel": {
+        "description": "A ranked explore candidate with score and focus flag.",
+        "properties": {
+          "end_column": {
+            "title": "End Column",
+            "type": "integer"
+          },
+          "end_line": {
+            "title": "End Line",
+            "type": "integer"
+          },
+          "exported": {
+            "title": "Exported",
+            "type": "boolean"
+          },
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "focus": {
+            "title": "Focus",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SymbolKind"
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "qualified_name": {
+            "title": "Qualified Name",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "signature": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signature"
+          },
+          "start_column": {
+            "title": "Start Column",
+            "type": "integer"
+          },
+          "start_line": {
+            "title": "Start Line",
+            "type": "integer"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tenant_id",
+          "project_id",
+          "kind",
+          "name",
+          "qualified_name",
+          "file_path",
+          "language",
+          "start_line",
+          "start_column",
+          "end_line",
+          "end_column",
+          "signature",
+          "exported",
+          "score",
+          "focus"
+        ],
+        "title": "CodeRelevantSymbolModel",
+        "type": "object"
+      },
+      "CodeRunCountsModel": {
+        "description": "All counters of one index or sync run.",
+        "properties": {
+          "created": {
+            "default": 0,
+            "title": "Created",
+            "type": "integer"
+          },
+          "deleted": {
+            "default": 0,
+            "title": "Deleted",
+            "type": "integer"
+          },
+          "discovered": {
+            "default": 0,
+            "title": "Discovered",
+            "type": "integer"
+          },
+          "duplicates_dropped": {
+            "default": 0,
+            "title": "Duplicates Dropped",
+            "type": "integer"
+          },
+          "edges": {
+            "default": 0,
+            "title": "Edges",
+            "type": "integer"
+          },
+          "errors": {
+            "default": 0,
+            "title": "Errors",
+            "type": "integer"
+          },
+          "modified": {
+            "default": 0,
+            "title": "Modified",
+            "type": "integer"
+          },
+          "moved": {
+            "default": 0,
+            "title": "Moved",
+            "type": "integer"
+          },
+          "skipped": {
+            "default": 0,
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "symbols": {
+            "default": 0,
+            "title": "Symbols",
+            "type": "integer"
+          },
+          "unchanged": {
+            "default": 0,
+            "title": "Unchanged",
+            "type": "integer"
+          },
+          "unresolved": {
+            "default": 0,
+            "title": "Unresolved",
+            "type": "integer"
+          },
+          "unsupported_constructs": {
+            "default": 0,
+            "title": "Unsupported Constructs",
+            "type": "integer"
+          }
+        },
+        "title": "CodeRunCountsModel",
+        "type": "object"
+      },
+      "CodeRunSummaryModel": {
+        "description": "Persisted run summary exposed in freshness/status responses.",
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/CodeRunCountsModel"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Summary"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "kind",
+          "status",
+          "started_at",
+          "finished_at",
+          "duration_ms",
+          "error_summary",
+          "counts"
+        ],
+        "title": "CodeRunSummaryModel",
+        "type": "object"
+      },
+      "CodeSearchResponseModel": {
+        "description": "Response contract for `GET .../code/search`.",
+        "properties": {
+          "freshness": {
+            "$ref": "#/components/schemas/CodeFreshnessModel"
+          },
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/SymbolKind"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Language"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "path_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path Prefix"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/CodeSearchResultModel"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results",
+          "limit",
+          "offset",
+          "kinds",
+          "language",
+          "path_prefix",
+          "freshness"
+        ],
+        "title": "CodeSearchResponseModel",
+        "type": "object"
+      },
+      "CodeSearchResultModel": {
+        "description": "One search result with its BM25 score.",
+        "properties": {
+          "end_column": {
+            "title": "End Column",
+            "type": "integer"
+          },
+          "end_line": {
+            "title": "End Line",
+            "type": "integer"
+          },
+          "exported": {
+            "title": "Exported",
+            "type": "boolean"
+          },
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SymbolKind"
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "qualified_name": {
+            "title": "Qualified Name",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "signature": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signature"
+          },
+          "start_column": {
+            "title": "Start Column",
+            "type": "integer"
+          },
+          "start_line": {
+            "title": "Start Line",
+            "type": "integer"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tenant_id",
+          "project_id",
+          "kind",
+          "name",
+          "qualified_name",
+          "file_path",
+          "language",
+          "start_line",
+          "start_column",
+          "end_line",
+          "end_column",
+          "signature",
+          "exported",
+          "score"
+        ],
+        "title": "CodeSearchResultModel",
+        "type": "object"
+      },
+      "CodeSkippedEntryModel": {
+        "description": "A skipped discovery entry in a run result.",
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "reason"
+        ],
+        "title": "CodeSkippedEntryModel",
+        "type": "object"
+      },
+      "CodeSnippetModel": {
+        "description": "One bounded, hash-verified source snippet.",
+        "properties": {
+          "end_line": {
+            "title": "End Line",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "qualified_name": {
+            "title": "Qualified Name",
+            "type": "string"
+          },
+          "redacted": {
+            "title": "Redacted",
+            "type": "boolean"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "start_line": {
+            "title": "Start Line",
+            "type": "integer"
+          },
+          "symbol_id": {
+            "title": "Symbol Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "symbol_id",
+          "qualified_name",
+          "path",
+          "start_line",
+          "end_line",
+          "text",
+          "stale",
+          "redacted",
+          "truncated"
+        ],
+        "title": "CodeSnippetModel",
+        "type": "object"
+      },
+      "CodeStatusResponseModel": {
+        "description": "Response contract for `GET .../code/status`.",
+        "properties": {
+          "canonical_root": {
+            "title": "Canonical Root",
+            "type": "string"
+          },
+          "extra_ignores": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Extra Ignores",
+            "type": "array"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/CodeFreshnessModel"
+          },
+          "languages": {
+            "items": {
+              "$ref": "#/components/schemas/Language"
+            },
+            "title": "Languages",
+            "type": "array"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CodeRunSummaryModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "project_id",
+          "canonical_root",
+          "languages",
+          "extra_ignores",
+          "freshness",
+          "last_run"
+        ],
+        "title": "CodeStatusResponseModel",
+        "type": "object"
+      },
+      "CodeSymbolModel": {
+        "description": "Public symbol fields.",
+        "properties": {
+          "end_column": {
+            "title": "End Column",
+            "type": "integer"
+          },
+          "end_line": {
+            "title": "End Line",
+            "type": "integer"
+          },
+          "exported": {
+            "title": "Exported",
+            "type": "boolean"
+          },
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SymbolKind"
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "qualified_name": {
+            "title": "Qualified Name",
+            "type": "string"
+          },
+          "signature": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signature"
+          },
+          "start_column": {
+            "title": "Start Column",
+            "type": "integer"
+          },
+          "start_line": {
+            "title": "Start Line",
+            "type": "integer"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tenant_id",
+          "project_id",
+          "kind",
+          "name",
+          "qualified_name",
+          "file_path",
+          "language",
+          "start_line",
+          "start_column",
+          "end_line",
+          "end_column",
+          "signature",
+          "exported"
+        ],
+        "title": "CodeSymbolModel",
+        "type": "object"
+      },
+      "CodeSymbolResponseModel": {
+        "description": "Response contract for `GET .../code/symbol`.",
+        "properties": {
+          "freshness": {
+            "$ref": "#/components/schemas/CodeFreshnessModel"
+          },
+          "symbol": {
+            "$ref": "#/components/schemas/CodeSymbolModel"
+          },
+          "unresolved_limit": {
+            "title": "Unresolved Limit",
+            "type": "integer"
+          },
+          "unresolved_refs": {
+            "items": {
+              "$ref": "#/components/schemas/CodeUnresolvedModel"
+            },
+            "title": "Unresolved Refs",
+            "type": "array"
+          },
+          "unresolved_total": {
+            "title": "Unresolved Total",
+            "type": "integer"
+          },
+          "unresolved_truncated": {
+            "title": "Unresolved Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "symbol",
+          "unresolved_refs",
+          "unresolved_limit",
+          "unresolved_total",
+          "unresolved_truncated",
+          "freshness"
+        ],
+        "title": "CodeSymbolResponseModel",
+        "type": "object"
+      },
+      "CodeUnresolvedModel": {
+        "description": "A non-definitive reference listed separately from graph relations.",
+        "properties": {
+          "candidates": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "confidence": {
+            "$ref": "#/components/schemas/ResolutionConfidence"
+          },
+          "evidence_source": {
+            "title": "Evidence Source",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ReferenceKind"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/UnresolvedReason"
+          },
+          "ref_end_column": {
+            "title": "Ref End Column",
+            "type": "integer"
+          },
+          "ref_end_line": {
+            "title": "Ref End Line",
+            "type": "integer"
+          },
+          "ref_start_column": {
+            "title": "Ref Start Column",
+            "type": "integer"
+          },
+          "ref_start_line": {
+            "title": "Ref Start Line",
+            "type": "integer"
+          },
+          "retry_state": {
+            "title": "Retry State",
+            "type": "string"
+          },
+          "source_file_path": {
+            "title": "Source File Path",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "source_qualified_name": {
+            "title": "Source Qualified Name",
+            "type": "string"
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/ResolutionStrategy"
+          }
+        },
+        "required": [
+          "source_id",
+          "source_qualified_name",
+          "source_file_path",
+          "kind",
+          "name",
+          "confidence",
+          "reason",
+          "candidates",
+          "evidence_source",
+          "strategy",
+          "ref_start_line",
+          "ref_start_column",
+          "ref_end_line",
+          "ref_end_column",
+          "retry_state"
+        ],
+        "title": "CodeUnresolvedModel",
+        "type": "object"
+      },
       "Confidence": {
         "description": "Confidence level, a dimension separate from memory state.",
         "enum": [
@@ -76,6 +1962,24 @@
         "title": "DiagnosticsResponse",
         "type": "object"
       },
+      "EdgeKind": {
+        "description": "Edge kinds named by S6.",
+        "enum": [
+          "CONTAINS",
+          "IMPORTS",
+          "EXPORTS",
+          "CALLS",
+          "REFERENCES",
+          "EXTENDS",
+          "IMPLEMENTS",
+          "TYPE_OF",
+          "RETURNS",
+          "INSTANTIATES",
+          "OVERRIDES"
+        ],
+        "title": "EdgeKind",
+        "type": "string"
+      },
       "EmbeddingDiagnostics": {
         "description": "Non-sensitive embedding index, cache and model manifest status.",
         "properties": {
@@ -147,7 +2051,7 @@
         "type": "object"
       },
       "ErrorResponse": {
-        "description": "Uniform error payload returned by the memory endpoints.",
+        "description": "Uniform error payload returned by the API endpoints.",
         "properties": {
           "detail": {
             "title": "Detail",
@@ -159,6 +2063,16 @@
         ],
         "title": "ErrorResponse",
         "type": "object"
+      },
+      "FreshnessStatus": {
+        "description": "Freshness state reported at query start (D8).",
+        "enum": [
+          "SYNCED",
+          "PENDING",
+          "DEGRADED"
+        ],
+        "title": "FreshnessStatus",
+        "type": "string"
       },
       "HealthResponse": {
         "description": "Response contract for `GET /health`.",
@@ -185,6 +2099,38 @@
         ],
         "title": "HealthResponse",
         "type": "object"
+      },
+      "IndexRunKind": {
+        "description": "Run kind persisted in `code_index_runs`.",
+        "enum": [
+          "index",
+          "sync"
+        ],
+        "title": "IndexRunKind",
+        "type": "string"
+      },
+      "IndexRunStatus": {
+        "description": "Terminal status reported for one run (FAILED/PARTIAL/SUCCEEDED).",
+        "enum": [
+          "RUNNING",
+          "SUCCEEDED",
+          "PARTIAL",
+          "FAILED"
+        ],
+        "title": "IndexRunStatus",
+        "type": "string"
+      },
+      "Language": {
+        "description": "Source languages indexed in V1 (S4).",
+        "enum": [
+          "python",
+          "typescript",
+          "tsx",
+          "javascript",
+          "jsx"
+        ],
+        "title": "Language",
+        "type": "string"
       },
       "MemoryDetailResponse": {
         "description": "Response contract for `GET /v1/memory/{memory_id}`.",
@@ -492,6 +2438,84 @@
         ],
         "title": "MigrationsDiagnostics",
         "type": "object"
+      },
+      "ReferenceKind": {
+        "description": "Reference kinds emitted by extractors and consumed by resolvers (S6).",
+        "enum": [
+          "CALLS",
+          "IMPORTS",
+          "EXTENDS",
+          "IMPLEMENTS",
+          "REFERENCES",
+          "EXPORTS"
+        ],
+        "title": "ReferenceKind",
+        "type": "string"
+      },
+      "ResolutionConfidence": {
+        "description": "Confidence of a reference resolution (S7).\n\n`RESOLVED_EXACT` binds through a direct definition in the same module/scope or a\nsingle explicit import/export binding (including aliases and relative paths).\n`RESOLVED_STATIC` resolves deterministically through at least one indirection:\na barrel/re-export chain, a package re-export, or an inherited member lookup.",
+        "enum": [
+          "RESOLVED_EXACT",
+          "RESOLVED_STATIC",
+          "AMBIGUOUS",
+          "UNRESOLVED",
+          "UNSUPPORTED_DYNAMIC"
+        ],
+        "title": "ResolutionConfidence",
+        "type": "string"
+      },
+      "ResolutionStrategy": {
+        "description": "How a reference was resolved (S6 evidence strategy).",
+        "enum": [
+          "declaration",
+          "local_definition",
+          "import_resolution",
+          "member_lookup",
+          "name_only"
+        ],
+        "title": "ResolutionStrategy",
+        "type": "string"
+      },
+      "SymbolKind": {
+        "description": "Symbol kinds persisted in `code_symbols` (S5, D3).\n\n`project` and `file` are structural node kinds owned by the query layer;\nextractors emit `module` as the root symbol of every source file.",
+        "enum": [
+          "project",
+          "file",
+          "module",
+          "class",
+          "interface",
+          "function",
+          "method",
+          "property",
+          "variable",
+          "constant",
+          "type_alias",
+          "enum"
+        ],
+        "title": "SymbolKind",
+        "type": "string"
+      },
+      "UnresolvedReason": {
+        "description": "Deterministic reason codes for references that are not definitive edges (S7, D9).",
+        "enum": [
+          "module_not_found",
+          "no_definition",
+          "multiple_candidates",
+          "external_dependency",
+          "tsconfig_path",
+          "dynamic_dispatch",
+          "unsupported_syntax",
+          "target_removed"
+        ],
+        "title": "UnresolvedReason",
+        "type": "string"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "description": "Bearer token required when MNEMORA_API_TOKEN is configured",
+        "scheme": "bearer",
+        "type": "http"
       }
     }
   },
@@ -549,6 +2573,27 @@
       "post": {
         "description": "Ingest one observation and report the resulting memory state.",
         "operationId": "ingest_memory_v1_memory_ingest_post",
+        "parameters": [
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -580,6 +2625,35 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -610,6 +2684,11 @@
             }
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Ingest Memory",
         "tags": [
           "memory"
@@ -641,17 +2720,6 @@
             "schema": {
               "minLength": 1,
               "title": "Project Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "tenant_id",
-            "required": false,
-            "schema": {
-              "default": "default",
-              "minLength": 1,
-              "title": "Tenant Id",
               "type": "string"
             }
           },
@@ -696,6 +2764,25 @@
               "title": "Offset",
               "type": "integer"
             }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
           }
         ],
         "responses": {
@@ -708,6 +2795,35 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
           },
           "422": {
             "content": {
@@ -739,6 +2855,11 @@
             }
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Search Memories",
         "tags": [
           "memory"
@@ -762,22 +2883,31 @@
           },
           {
             "in": "query",
-            "name": "tenant_id",
-            "required": true,
-            "schema": {
-              "minLength": 1,
-              "title": "Tenant Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
             "name": "project_id",
             "required": true,
             "schema": {
               "minLength": 1,
               "title": "Project Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
             }
           }
         ],
@@ -791,6 +2921,35 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
           },
           "404": {
             "content": {
@@ -810,7 +2969,7 @@
                 }
               }
             },
-            "description": "Missing or invalid scope"
+            "description": "Malformed memory id or project scope"
           },
           "503": {
             "content": {
@@ -832,9 +2991,2844 @@
             }
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Get Memory",
         "tags": [
           "memory"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/code": {
+      "put": {
+        "description": "Register or update the authorized project root (canonicalized per D5).",
+        "operationId": "register_code_project_v1_projects__project_id__code_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeProjectRegistrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeProjectResponseModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or symbol not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Code index run already active"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input, bound or root"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Register Code Project",
+        "tags": [
+          "code"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/code/callees": {
+      "get": {
+        "description": "Return bounded direct and transitive callees via outgoing CALLS edges.",
+        "operationId": "get_code_callees_v1_projects__project_id__code_callees_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "symbol_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Symbol Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "qualified_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Qualified Name"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_depth",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "maximum": 4,
+              "minimum": 0,
+              "title": "Max Depth",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_nodes",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Max Nodes",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_edges",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Max Edges",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unresolved_limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Unresolved Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeGraphResponseModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or symbol not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Code index run already active"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input, bound or root"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Code Callees",
+        "tags": [
+          "code"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/code/callers": {
+      "get": {
+        "description": "Return bounded direct and transitive callers via incoming CALLS edges.",
+        "operationId": "get_code_callers_v1_projects__project_id__code_callers_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "symbol_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Symbol Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "qualified_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Qualified Name"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_depth",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "maximum": 4,
+              "minimum": 0,
+              "title": "Max Depth",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_nodes",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Max Nodes",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_edges",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Max Edges",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unresolved_limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Unresolved Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeGraphResponseModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or symbol not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Code index run already active"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input, bound or root"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Code Callers",
+        "tags": [
+          "code"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/code/dependencies": {
+      "get": {
+        "description": "Return bounded module-to-module IMPORTS/EXPORTS dependencies.",
+        "operationId": "get_code_dependencies_v1_projects__project_id__code_dependencies_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "symbol_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Symbol Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "qualified_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Qualified Name"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "default": "outgoing",
+              "enum": [
+                "outgoing",
+                "incoming",
+                "both"
+              ],
+              "title": "Direction",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_depth",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "maximum": 4,
+              "minimum": 0,
+              "title": "Max Depth",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_nodes",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Max Nodes",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_edges",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Max Edges",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unresolved_limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Unresolved Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeGraphResponseModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or symbol not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Code index run already active"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input, bound or root"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Code Dependencies",
+        "tags": [
+          "code"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/code/explore": {
+      "post": {
+        "description": "Return a bounded structured context package for a code query (S11).",
+        "operationId": "explore_code_v1_projects__project_id__code_explore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeExploreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeExploreResponseModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or symbol not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Code index run already active"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input, bound or root"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Explore Code",
+        "tags": [
+          "code"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/code/impact": {
+      "get": {
+        "description": "Return bounded direct/transitive impact plus unresolved refs and assumptions.",
+        "operationId": "get_code_impact_v1_projects__project_id__code_impact_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "symbol_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Symbol Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "qualified_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Qualified Name"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_depth",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "maximum": 4,
+              "minimum": 0,
+              "title": "Max Depth",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_nodes",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Max Nodes",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_edges",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Max Edges",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unresolved_limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Unresolved Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeImpactResponseModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or symbol not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Code index run already active"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input, bound or root"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Code Impact",
+        "tags": [
+          "code"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/code/implementations": {
+      "get": {
+        "description": "Return bounded IMPLEMENTS relations in the requested direction(s).",
+        "operationId": "get_code_implementations_v1_projects__project_id__code_implementations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "symbol_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Symbol Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "qualified_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Qualified Name"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "default": "both",
+              "enum": [
+                "outgoing",
+                "incoming",
+                "both"
+              ],
+              "title": "Direction",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_depth",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "maximum": 4,
+              "minimum": 0,
+              "title": "Max Depth",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_nodes",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Max Nodes",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_edges",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Max Edges",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unresolved_limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Unresolved Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeGraphResponseModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or symbol not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Code index run already active"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input, bound or root"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Code Implementations",
+        "tags": [
+          "code"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/code/index": {
+      "post": {
+        "description": "Run a full index rebuild of the registered project root.",
+        "operationId": "index_code_project_v1_projects__project_id__code_index_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeIndexRunResponseModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or symbol not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Code index run already active"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input, bound or root"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Index Code Project",
+        "tags": [
+          "code"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/code/inheritance": {
+      "get": {
+        "description": "Return bounded EXTENDS relations in the requested direction(s).",
+        "operationId": "get_code_inheritance_v1_projects__project_id__code_inheritance_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "symbol_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Symbol Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "qualified_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Qualified Name"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "default": "both",
+              "enum": [
+                "outgoing",
+                "incoming",
+                "both"
+              ],
+              "title": "Direction",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_depth",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "maximum": 4,
+              "minimum": 0,
+              "title": "Max Depth",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_nodes",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Max Nodes",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_edges",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Max Edges",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unresolved_limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Unresolved Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeGraphResponseModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or symbol not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Code index run already active"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input, bound or root"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Code Inheritance",
+        "tags": [
+          "code"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/code/neighborhood": {
+      "get": {
+        "description": "Return bounded neighborhood relations of a symbol in both directions.",
+        "operationId": "get_code_neighborhood_v1_projects__project_id__code_neighborhood_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "symbol_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Symbol Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "qualified_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Qualified Name"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "default": "both",
+              "enum": [
+                "outgoing",
+                "incoming",
+                "both"
+              ],
+              "title": "Direction",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_depth",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "maximum": 4,
+              "minimum": 0,
+              "title": "Max Depth",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_nodes",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Max Nodes",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_edges",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Max Edges",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unresolved_limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Unresolved Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeGraphResponseModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or symbol not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Code index run already active"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input, bound or root"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Code Neighborhood",
+        "tags": [
+          "code"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/code/search": {
+      "get": {
+        "description": "Search indexed symbols with BM25 and kind/language/path filters.",
+        "operationId": "search_code_symbols_v1_projects__project_id__code_search_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/SymbolKind"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "language",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Language"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Language"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path_prefix",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Path Prefix"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeSearchResponseModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or symbol not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Code index run already active"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input, bound or root"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Search Code Symbols",
+        "tags": [
+          "code"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/code/status": {
+      "get": {
+        "description": "Return freshness counts plus the last index/sync run.",
+        "operationId": "get_code_status_v1_projects__project_id__code_status_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeStatusResponseModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or symbol not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Code index run already active"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input, bound or root"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Code Status",
+        "tags": [
+          "code"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/code/symbol": {
+      "get": {
+        "description": "Return one symbol definition by id or qualified name.",
+        "operationId": "get_code_symbol_v1_projects__project_id__code_symbol_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "symbol_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Symbol Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "qualified_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Qualified Name"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unresolved_limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Unresolved Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeSymbolResponseModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or symbol not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Code index run already active"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input, bound or root"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Code Symbol",
+        "tags": [
+          "code"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/code/sync": {
+      "post": {
+        "description": "Run an incremental content-hash driven sync synchronously.",
+        "operationId": "sync_code_project_v1_projects__project_id__code_sync_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeIndexRunResponseModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or symbol not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Code index run already active"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input, bound or root"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Sync Code Project",
+        "tags": [
+          "code"
         ]
       }
     }

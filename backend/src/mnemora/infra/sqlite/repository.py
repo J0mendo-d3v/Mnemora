@@ -1,10 +1,31 @@
 """Base repository pattern for context-owned tables (spec 4.4, 6.3)."""
 
 import sqlite3
-from contextlib import AbstractContextManager
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager
 from typing import ClassVar
 
 from mnemora.infra.sqlite.connection import transaction
+
+
+@contextmanager
+def savepoint(
+    connection: sqlite3.Connection, name: str = "code_savepoint"
+) -> Iterator[sqlite3.Connection]:
+    """Run a block atomically inside the caller's transaction using a SAVEPOINT.
+
+    Works both inside an explicit transaction and in autocommit mode, rolling
+    back only this block on failure and never committing.
+    """
+    connection.execute(f"SAVEPOINT {name}")
+    try:
+        yield connection
+    except BaseException:
+        connection.execute(f"ROLLBACK TO SAVEPOINT {name}")
+        connection.execute(f"RELEASE SAVEPOINT {name}")
+        raise
+    else:
+        connection.execute(f"RELEASE SAVEPOINT {name}")
 
 
 class Repository:
@@ -25,3 +46,6 @@ class Repository:
 
     def transaction(self) -> AbstractContextManager[sqlite3.Connection]:
         return transaction(self._connection)
+
+    def savepoint(self, name: str = "code_savepoint") -> AbstractContextManager[sqlite3.Connection]:
+        return savepoint(self._connection, name)

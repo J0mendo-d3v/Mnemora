@@ -8,7 +8,7 @@ from mnemora.retrieval.models import MemorySearchResult
 
 
 class ErrorResponse(BaseModel):
-    """Uniform error payload returned by the memory endpoints."""
+    """Uniform error payload returned by the API endpoints."""
 
     detail: str
 

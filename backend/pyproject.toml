@@ -12,6 +12,11 @@ dependencies = [
     "httpx>=0.28.0",
     "sqliteai-vector>=1.2.0",
     "numpy>=2.1.0",
+    "tree-sitter==0.27.0",
+    "tree-sitter-python==0.25.0",
+    "tree-sitter-typescript==0.23.2",
+    "tree-sitter-javascript==0.25.0",
+    "pathspec==1.1.1",
 ]
 
 [project.optional-dependencies]
@@ -52,6 +57,8 @@ markers = [
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
+# Fixture corpus files are intentionally broken/ignored examples for S14.
+extend-exclude = ["tests/fixtures/code_corpus"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
@@ -63,4 +70,8 @@ mypy_path = "src"
 
 [[tool.mypy.overrides]]
 module = ["onnxruntime", "onnxruntime.*", "tokenizers", "tokenizers.*", "openvino", "openvino.*", "huggingface_hub", "huggingface_hub.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["tree_sitter_python", "tree_sitter_python.*", "tree_sitter_typescript", "tree_sitter_typescript.*", "tree_sitter_javascript", "tree_sitter_javascript.*"]
 ignore_missing_imports = true

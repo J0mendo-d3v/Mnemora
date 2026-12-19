@@ -104,10 +104,1057 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/projects/{project_id}/code': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Register Code Project
+     * @description Register or update the authorized project root (canonicalized per D5).
+     */
+    put: operations['register_code_project_v1_projects__project_id__code_put'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/projects/{project_id}/code/callees': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Code Callees
+     * @description Return bounded direct and transitive callees via outgoing CALLS edges.
+     */
+    get: operations['get_code_callees_v1_projects__project_id__code_callees_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/projects/{project_id}/code/callers': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Code Callers
+     * @description Return bounded direct and transitive callers via incoming CALLS edges.
+     */
+    get: operations['get_code_callers_v1_projects__project_id__code_callers_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/projects/{project_id}/code/dependencies': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Code Dependencies
+     * @description Return bounded module-to-module IMPORTS/EXPORTS dependencies.
+     */
+    get: operations['get_code_dependencies_v1_projects__project_id__code_dependencies_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/projects/{project_id}/code/explore': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Explore Code
+     * @description Return a bounded structured context package for a code query (S11).
+     */
+    post: operations['explore_code_v1_projects__project_id__code_explore_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/projects/{project_id}/code/impact': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Code Impact
+     * @description Return bounded direct/transitive impact plus unresolved refs and assumptions.
+     */
+    get: operations['get_code_impact_v1_projects__project_id__code_impact_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/projects/{project_id}/code/implementations': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Code Implementations
+     * @description Return bounded IMPLEMENTS relations in the requested direction(s).
+     */
+    get: operations['get_code_implementations_v1_projects__project_id__code_implementations_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/projects/{project_id}/code/index': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Index Code Project
+     * @description Run a full index rebuild of the registered project root.
+     */
+    post: operations['index_code_project_v1_projects__project_id__code_index_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/projects/{project_id}/code/inheritance': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Code Inheritance
+     * @description Return bounded EXTENDS relations in the requested direction(s).
+     */
+    get: operations['get_code_inheritance_v1_projects__project_id__code_inheritance_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/projects/{project_id}/code/neighborhood': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Code Neighborhood
+     * @description Return bounded neighborhood relations of a symbol in both directions.
+     */
+    get: operations['get_code_neighborhood_v1_projects__project_id__code_neighborhood_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/projects/{project_id}/code/search': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Search Code Symbols
+     * @description Search indexed symbols with BM25 and kind/language/path filters.
+     */
+    get: operations['search_code_symbols_v1_projects__project_id__code_search_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/projects/{project_id}/code/status': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Code Status
+     * @description Return freshness counts plus the last index/sync run.
+     */
+    get: operations['get_code_status_v1_projects__project_id__code_status_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/projects/{project_id}/code/symbol': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Code Symbol
+     * @description Return one symbol definition by id or qualified name.
+     */
+    get: operations['get_code_symbol_v1_projects__project_id__code_symbol_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/projects/{project_id}/code/sync': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Sync Code Project
+     * @description Run an incremental content-hash driven sync synchronously.
+     */
+    post: operations['sync_code_project_v1_projects__project_id__code_sync_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /**
+     * CodeCallPathModel
+     * @description A bounded chain of CALLS edges starting from an explore seed.
+     */
+    CodeCallPathModel: {
+      /** Edges */
+      edges: components['schemas']['CodeEdgeModel'][];
+      /** Nodes */
+      nodes: string[];
+      /** Symbol Ids */
+      symbol_ids: string[];
+    };
+    /**
+     * CodeEdgeModel
+     * @description A definitive edge with evidence and provenance.
+     */
+    CodeEdgeModel: {
+      confidence: components['schemas']['ResolutionConfidence'];
+      /** Depth */
+      depth: number;
+      edge_kind: components['schemas']['EdgeKind'];
+      /** Evidence Source */
+      evidence_source: string;
+      /** Ref End Column */
+      ref_end_column: number;
+      /** Ref End Line */
+      ref_end_line: number;
+      /** Ref Start Column */
+      ref_start_column: number;
+      /** Ref Start Line */
+      ref_start_line: number;
+      /** Source File Path */
+      source_file_path: string;
+      /** Source Id */
+      source_id: string;
+      source_kind: components['schemas']['SymbolKind'];
+      /** Source Qualified Name */
+      source_qualified_name: string;
+      strategy: components['schemas']['ResolutionStrategy'];
+      /** Target File Path */
+      target_file_path: string;
+      /** Target Id */
+      target_id: string;
+      target_kind: components['schemas']['SymbolKind'];
+      /** Target Qualified Name */
+      target_qualified_name: string;
+    };
+    /**
+     * CodeErrorFileModel
+     * @description A file with a parse or extraction error in a run result.
+     */
+    CodeErrorFileModel: {
+      /** Path */
+      path: string;
+      /** Status */
+      status: string;
+    };
+    /**
+     * CodeEvidenceModel
+     * @description Provenance for one definitive relation.
+     */
+    CodeEvidenceModel: {
+      confidence: components['schemas']['ResolutionConfidence'];
+      /** Evidence Source */
+      evidence_source: string;
+      /** File Path */
+      file_path: string;
+      /** Ref End Line */
+      ref_end_line: number;
+      /** Ref Start Line */
+      ref_start_line: number;
+      relation_kind: components['schemas']['EdgeKind'];
+      /** Source */
+      source: string;
+      strategy: components['schemas']['ResolutionStrategy'];
+      /** Target */
+      target: string;
+    };
+    /**
+     * CodeExploreContextLimitsModel
+     * @description Budgets applied and truncation counters for `code.explore`.
+     */
+    CodeExploreContextLimitsModel: {
+      /** Dropped Blocks */
+      dropped_blocks: string[];
+      /** Max Bytes */
+      max_bytes: number;
+      /** Max Chars */
+      max_chars: number;
+      /** Max Depth */
+      max_depth: number;
+      /** Max Edges */
+      max_edges: number;
+      /** Max Nodes */
+      max_nodes: number;
+      /** Max Snippet Lines */
+      max_snippet_lines: number;
+      /** Max Snippets */
+      max_snippets: number;
+      /** Query Truncated */
+      query_truncated: boolean;
+      /** Redacted Snippets */
+      redacted_snippets: number;
+      /** Response Bytes */
+      response_bytes: number;
+      /** Returned Chars */
+      returned_chars: number;
+      /** Returned Edges */
+      returned_edges: number;
+      /** Returned Nodes */
+      returned_nodes: number;
+      /** Returned Snippets */
+      returned_snippets: number;
+      /** Stale Snippets */
+      stale_snippets: number;
+      /** Truncated */
+      truncated: boolean;
+      /** Truncated Call Paths */
+      truncated_call_paths: boolean;
+      /** Truncated Chars */
+      truncated_chars: boolean;
+      /** Truncated Dependencies */
+      truncated_dependencies: boolean;
+      /** Truncated Depth */
+      truncated_depth: boolean;
+      /** Truncated Edges */
+      truncated_edges: boolean;
+      /** Truncated Evidence */
+      truncated_evidence: boolean;
+      /** Truncated Impact */
+      truncated_impact: boolean;
+      /** Truncated Nodes */
+      truncated_nodes: boolean;
+      /** Truncated Relations */
+      truncated_relations: boolean;
+      /** Truncated Relevant Symbols */
+      truncated_relevant_symbols: boolean;
+      /** Truncated Response Budget */
+      truncated_response_budget: boolean;
+      /** Truncated Snippets */
+      truncated_snippets: boolean;
+      /** Truncated Summary */
+      truncated_summary: boolean;
+      /** Truncated Unresolved Refs */
+      truncated_unresolved_refs: boolean;
+      /** Unresolved Budget Shrunk */
+      unresolved_budget_shrunk: boolean;
+      /** Unresolved Effective Limit */
+      unresolved_effective_limit: number;
+      /** Unresolved Limit */
+      unresolved_limit: number;
+      /** Unresolved Total */
+      unresolved_total: number;
+      /** Unresolved Truncated */
+      unresolved_truncated: boolean;
+    };
+    /**
+     * CodeExploreRequest
+     * @description Request body for `POST .../code/explore` (S11, D10).
+     */
+    CodeExploreRequest: {
+      /** Focus Paths */
+      focus_paths?: string[];
+      /** Focus Symbols */
+      focus_symbols?: string[];
+      /**
+       * Max Bytes
+       * @default 65536
+       */
+      max_bytes: number;
+      /**
+       * Max Chars
+       * @default 8000
+       */
+      max_chars: number;
+      /**
+       * Max Depth
+       * @default 2
+       */
+      max_depth: number;
+      /**
+       * Max Edges
+       * @default 500
+       */
+      max_edges: number;
+      /**
+       * Max Nodes
+       * @default 200
+       */
+      max_nodes: number;
+      /**
+       * Max Snippet Lines
+       * @default 40
+       */
+      max_snippet_lines: number;
+      /**
+       * Max Snippets
+       * @default 20
+       */
+      max_snippets: number;
+      /** Query */
+      query: string;
+      /**
+       * Unresolved Limit
+       * @default 100
+       */
+      unresolved_limit: number;
+    };
+    /**
+     * CodeExploreResponseModel
+     * @description Structured `code.explore` response (S11).
+     */
+    CodeExploreResponseModel: {
+      /** Call Paths */
+      call_paths: components['schemas']['CodeCallPathModel'][];
+      context_limits: components['schemas']['CodeExploreContextLimitsModel'];
+      /** Dependencies */
+      dependencies: components['schemas']['CodeEdgeModel'][];
+      /** Evidence */
+      evidence: components['schemas']['CodeEvidenceModel'][];
+      freshness: components['schemas']['CodeFreshnessModel'];
+      impact: components['schemas']['CodeImpactSummaryModel'];
+      /** Query */
+      query: string;
+      /** Relations */
+      relations: components['schemas']['CodeEdgeModel'][];
+      /** Relevant Symbols */
+      relevant_symbols: components['schemas']['CodeRelevantSymbolModel'][];
+      /** Snippets */
+      snippets: components['schemas']['CodeSnippetModel'][];
+      /** Summary */
+      summary: string;
+      /** Unresolved Refs */
+      unresolved_refs: components['schemas']['CodeUnresolvedModel'][];
+    };
+    /**
+     * CodeFreshnessModel
+     * @description Freshness block attached to every code query response (D8).
+     */
+    CodeFreshnessModel: {
+      /**
+       * Age Ms
+       * @default 0
+       */
+      age_ms: number;
+      /**
+       * Cached
+       * @default false
+       */
+      cached: boolean;
+      /** Created */
+      created: number;
+      /** Deleted */
+      deleted: number;
+      /** Is Current */
+      is_current: boolean;
+      last_run: components['schemas']['CodeRunSummaryModel'] | null;
+      /** Modified */
+      modified: number;
+      /** Parse Errors */
+      parse_errors: number;
+      /** Reasons */
+      reasons: string[];
+      /** Sample Paths */
+      sample_paths: string[];
+      /** Skipped */
+      skipped: number;
+      status: components['schemas']['FreshnessStatus'];
+      /** Unchanged */
+      unchanged: number;
+    };
+    /**
+     * CodeGraphBoundsModel
+     * @description Applied bounded-traversal limits.
+     */
+    CodeGraphBoundsModel: {
+      /** Max Depth */
+      max_depth: number;
+      /** Max Edges */
+      max_edges: number;
+      /** Max Nodes */
+      max_nodes: number;
+    };
+    /**
+     * CodeGraphNodeModel
+     * @description A reached symbol with its traversal depth.
+     */
+    CodeGraphNodeModel: {
+      /** Depth */
+      depth: number;
+      symbol: components['schemas']['CodeSymbolModel'];
+    };
+    /**
+     * CodeGraphResponseModel
+     * @description Response contract for callers, callees, dependencies and neighborhood.
+     */
+    CodeGraphResponseModel: {
+      /** Assumptions */
+      assumptions: string[];
+      bounds: components['schemas']['CodeGraphBoundsModel'];
+      /** Direction */
+      direction: string;
+      /** Edge Kinds */
+      edge_kinds: components['schemas']['EdgeKind'][];
+      freshness: components['schemas']['CodeFreshnessModel'];
+      /** Nodes */
+      nodes: components['schemas']['CodeGraphNodeModel'][];
+      /** Reached Depth */
+      reached_depth: number;
+      /** Relations */
+      relations: components['schemas']['CodeEdgeModel'][];
+      /** Returned Edges */
+      returned_edges: number;
+      /** Returned Nodes */
+      returned_nodes: number;
+      root: components['schemas']['CodeSymbolModel'];
+      /** Truncated */
+      truncated: boolean;
+      /** Truncated Depth */
+      truncated_depth: boolean;
+      /** Truncated Edges */
+      truncated_edges: boolean;
+      /** Truncated Nodes */
+      truncated_nodes: boolean;
+      /** Unresolved Limit */
+      unresolved_limit: number;
+      /** Unresolved Refs */
+      unresolved_refs: components['schemas']['CodeUnresolvedModel'][];
+      /** Unresolved Total */
+      unresolved_total: number;
+      /** Unresolved Truncated */
+      unresolved_truncated: boolean;
+    };
+    /**
+     * CodeImpactResponseModel
+     * @description Response contract for `GET .../code/impact`.
+     */
+    CodeImpactResponseModel: {
+      /** Assumptions */
+      assumptions: string[];
+      bounds: components['schemas']['CodeGraphBoundsModel'];
+      /** Direct */
+      direct: components['schemas']['CodeGraphNodeModel'][];
+      freshness: components['schemas']['CodeFreshnessModel'];
+      /** Nodes */
+      nodes: components['schemas']['CodeGraphNodeModel'][];
+      /** Reached Depth */
+      reached_depth: number;
+      /** Relations */
+      relations: components['schemas']['CodeEdgeModel'][];
+      /** Returned Edges */
+      returned_edges: number;
+      /** Returned Nodes */
+      returned_nodes: number;
+      root: components['schemas']['CodeSymbolModel'];
+      /** Transitive */
+      transitive: components['schemas']['CodeGraphNodeModel'][];
+      /** Truncated */
+      truncated: boolean;
+      /** Truncated Depth */
+      truncated_depth: boolean;
+      /** Truncated Edges */
+      truncated_edges: boolean;
+      /** Truncated Nodes */
+      truncated_nodes: boolean;
+      /** Unresolved Limit */
+      unresolved_limit: number;
+      /** Unresolved Refs */
+      unresolved_refs: components['schemas']['CodeUnresolvedModel'][];
+      /** Unresolved Total */
+      unresolved_total: number;
+      /** Unresolved Truncated */
+      unresolved_truncated: boolean;
+    };
+    /**
+     * CodeImpactSummaryModel
+     * @description Impact section embedded in `code.explore`.
+     */
+    CodeImpactSummaryModel: {
+      /** Assumptions */
+      assumptions: string[];
+      /** Direct */
+      direct: components['schemas']['CodeGraphNodeModel'][];
+      /** Relations */
+      relations: components['schemas']['CodeEdgeModel'][];
+      /** Roots */
+      roots: string[];
+      /** Transitive */
+      transitive: components['schemas']['CodeGraphNodeModel'][];
+      /** Truncated */
+      truncated: boolean;
+      /** Truncated Depth */
+      truncated_depth: boolean;
+      /** Truncated Edges */
+      truncated_edges: boolean;
+      /** Truncated Nodes */
+      truncated_nodes: boolean;
+    };
+    /**
+     * CodeIndexRunResponseModel
+     * @description Response contract for `POST .../code/index` and `POST .../code/sync`.
+     */
+    CodeIndexRunResponseModel: {
+      counts: components['schemas']['CodeRunCountsModel'];
+      /** Duration Ms */
+      duration_ms: number;
+      /** Error Files */
+      error_files: components['schemas']['CodeErrorFileModel'][];
+      /** Error Summary */
+      error_summary: string | null;
+      /** Finished At */
+      finished_at: string;
+      freshness: components['schemas']['CodeFreshnessModel'];
+      kind: components['schemas']['IndexRunKind'];
+      /** Project Id */
+      project_id: string;
+      /** Run Id */
+      run_id: string;
+      /** Skipped */
+      skipped: components['schemas']['CodeSkippedEntryModel'][];
+      /** Started At */
+      started_at: string;
+      status: components['schemas']['IndexRunStatus'];
+      /** Tenant Id */
+      tenant_id: string;
+    };
+    /**
+     * CodeProjectRegistrationRequest
+     * @description Request body for `PUT /v1/projects/{project_id}/code` (D5).
+     */
+    CodeProjectRegistrationRequest: {
+      /** Extra Ignores */
+      extra_ignores?: string[] | null;
+      /** Languages */
+      languages?: components['schemas']['Language'][] | null;
+      /** Root */
+      root: string;
+    };
+    /**
+     * CodeProjectResponseModel
+     * @description Response contract for project registration.
+     */
+    CodeProjectResponseModel: {
+      /** Canonical Root */
+      canonical_root: string;
+      /** Extra Ignores */
+      extra_ignores: string[];
+      freshness: components['schemas']['CodeFreshnessModel'];
+      /** Languages */
+      languages: components['schemas']['Language'][];
+      /** Project Id */
+      project_id: string;
+      /** Tenant Id */
+      tenant_id: string;
+    };
+    /**
+     * CodeRelevantSymbolModel
+     * @description A ranked explore candidate with score and focus flag.
+     */
+    CodeRelevantSymbolModel: {
+      /** End Column */
+      end_column: number;
+      /** End Line */
+      end_line: number;
+      /** Exported */
+      exported: boolean;
+      /** File Path */
+      file_path: string;
+      /** Focus */
+      focus: boolean;
+      /** Id */
+      id: string;
+      kind: components['schemas']['SymbolKind'];
+      language: components['schemas']['Language'];
+      /** Name */
+      name: string;
+      /** Project Id */
+      project_id: string;
+      /** Qualified Name */
+      qualified_name: string;
+      /** Score */
+      score: number | null;
+      /** Signature */
+      signature: string | null;
+      /** Start Column */
+      start_column: number;
+      /** Start Line */
+      start_line: number;
+      /** Tenant Id */
+      tenant_id: string;
+    };
+    /**
+     * CodeRunCountsModel
+     * @description All counters of one index or sync run.
+     */
+    CodeRunCountsModel: {
+      /**
+       * Created
+       * @default 0
+       */
+      created: number;
+      /**
+       * Deleted
+       * @default 0
+       */
+      deleted: number;
+      /**
+       * Discovered
+       * @default 0
+       */
+      discovered: number;
+      /**
+       * Duplicates Dropped
+       * @default 0
+       */
+      duplicates_dropped: number;
+      /**
+       * Edges
+       * @default 0
+       */
+      edges: number;
+      /**
+       * Errors
+       * @default 0
+       */
+      errors: number;
+      /**
+       * Modified
+       * @default 0
+       */
+      modified: number;
+      /**
+       * Moved
+       * @default 0
+       */
+      moved: number;
+      /**
+       * Skipped
+       * @default 0
+       */
+      skipped: number;
+      /**
+       * Symbols
+       * @default 0
+       */
+      symbols: number;
+      /**
+       * Unchanged
+       * @default 0
+       */
+      unchanged: number;
+      /**
+       * Unresolved
+       * @default 0
+       */
+      unresolved: number;
+      /**
+       * Unsupported Constructs
+       * @default 0
+       */
+      unsupported_constructs: number;
+    };
+    /**
+     * CodeRunSummaryModel
+     * @description Persisted run summary exposed in freshness/status responses.
+     */
+    CodeRunSummaryModel: {
+      counts: components['schemas']['CodeRunCountsModel'];
+      /** Duration Ms */
+      duration_ms: number;
+      /** Error Summary */
+      error_summary: string | null;
+      /** Finished At */
+      finished_at: string | null;
+      /** Kind */
+      kind: string;
+      /** Run Id */
+      run_id: string;
+      /** Started At */
+      started_at: string;
+      /** Status */
+      status: string;
+    };
+    /**
+     * CodeSearchResponseModel
+     * @description Response contract for `GET .../code/search`.
+     */
+    CodeSearchResponseModel: {
+      freshness: components['schemas']['CodeFreshnessModel'];
+      /** Kinds */
+      kinds: components['schemas']['SymbolKind'][];
+      language: components['schemas']['Language'] | null;
+      /** Limit */
+      limit: number;
+      /** Offset */
+      offset: number;
+      /** Path Prefix */
+      path_prefix: string | null;
+      /** Results */
+      results: components['schemas']['CodeSearchResultModel'][];
+    };
+    /**
+     * CodeSearchResultModel
+     * @description One search result with its BM25 score.
+     */
+    CodeSearchResultModel: {
+      /** End Column */
+      end_column: number;
+      /** End Line */
+      end_line: number;
+      /** Exported */
+      exported: boolean;
+      /** File Path */
+      file_path: string;
+      /** Id */
+      id: string;
+      kind: components['schemas']['SymbolKind'];
+      language: components['schemas']['Language'];
+      /** Name */
+      name: string;
+      /** Project Id */
+      project_id: string;
+      /** Qualified Name */
+      qualified_name: string;
+      /** Score */
+      score: number;
+      /** Signature */
+      signature: string | null;
+      /** Start Column */
+      start_column: number;
+      /** Start Line */
+      start_line: number;
+      /** Tenant Id */
+      tenant_id: string;
+    };
+    /**
+     * CodeSkippedEntryModel
+     * @description A skipped discovery entry in a run result.
+     */
+    CodeSkippedEntryModel: {
+      /** Path */
+      path: string;
+      /** Reason */
+      reason: string;
+    };
+    /**
+     * CodeSnippetModel
+     * @description One bounded, hash-verified source snippet.
+     */
+    CodeSnippetModel: {
+      /** End Line */
+      end_line: number;
+      /** Path */
+      path: string;
+      /** Qualified Name */
+      qualified_name: string;
+      /** Redacted */
+      redacted: boolean;
+      /** Stale */
+      stale: boolean;
+      /** Start Line */
+      start_line: number;
+      /** Symbol Id */
+      symbol_id: string;
+      /** Text */
+      text: string;
+      /** Truncated */
+      truncated: boolean;
+    };
+    /**
+     * CodeStatusResponseModel
+     * @description Response contract for `GET .../code/status`.
+     */
+    CodeStatusResponseModel: {
+      /** Canonical Root */
+      canonical_root: string;
+      /** Extra Ignores */
+      extra_ignores: string[];
+      freshness: components['schemas']['CodeFreshnessModel'];
+      /** Languages */
+      languages: components['schemas']['Language'][];
+      last_run: components['schemas']['CodeRunSummaryModel'] | null;
+      /** Project Id */
+      project_id: string;
+      /** Tenant Id */
+      tenant_id: string;
+    };
+    /**
+     * CodeSymbolModel
+     * @description Public symbol fields.
+     */
+    CodeSymbolModel: {
+      /** End Column */
+      end_column: number;
+      /** End Line */
+      end_line: number;
+      /** Exported */
+      exported: boolean;
+      /** File Path */
+      file_path: string;
+      /** Id */
+      id: string;
+      kind: components['schemas']['SymbolKind'];
+      language: components['schemas']['Language'];
+      /** Name */
+      name: string;
+      /** Project Id */
+      project_id: string;
+      /** Qualified Name */
+      qualified_name: string;
+      /** Signature */
+      signature: string | null;
+      /** Start Column */
+      start_column: number;
+      /** Start Line */
+      start_line: number;
+      /** Tenant Id */
+      tenant_id: string;
+    };
+    /**
+     * CodeSymbolResponseModel
+     * @description Response contract for `GET .../code/symbol`.
+     */
+    CodeSymbolResponseModel: {
+      freshness: components['schemas']['CodeFreshnessModel'];
+      symbol: components['schemas']['CodeSymbolModel'];
+      /** Unresolved Limit */
+      unresolved_limit: number;
+      /** Unresolved Refs */
+      unresolved_refs: components['schemas']['CodeUnresolvedModel'][];
+      /** Unresolved Total */
+      unresolved_total: number;
+      /** Unresolved Truncated */
+      unresolved_truncated: boolean;
+    };
+    /**
+     * CodeUnresolvedModel
+     * @description A non-definitive reference listed separately from graph relations.
+     */
+    CodeUnresolvedModel: {
+      /** Candidates */
+      candidates: string[];
+      confidence: components['schemas']['ResolutionConfidence'];
+      /** Evidence Source */
+      evidence_source: string;
+      kind: components['schemas']['ReferenceKind'];
+      /** Name */
+      name: string;
+      reason: components['schemas']['UnresolvedReason'];
+      /** Ref End Column */
+      ref_end_column: number;
+      /** Ref End Line */
+      ref_end_line: number;
+      /** Ref Start Column */
+      ref_start_column: number;
+      /** Ref Start Line */
+      ref_start_line: number;
+      /** Retry State */
+      retry_state: string;
+      /** Source File Path */
+      source_file_path: string;
+      /** Source Id */
+      source_id: string;
+      /** Source Qualified Name */
+      source_qualified_name: string;
+      strategy: components['schemas']['ResolutionStrategy'];
+    };
     /**
      * Confidence
      * @description Confidence level, a dimension separate from memory state.
@@ -139,6 +1186,23 @@ export interface components {
       vector_version?: string | null;
     };
     /**
+     * EdgeKind
+     * @description Edge kinds named by S6.
+     * @enum {string}
+     */
+    EdgeKind:
+      | 'CONTAINS'
+      | 'IMPORTS'
+      | 'EXPORTS'
+      | 'CALLS'
+      | 'REFERENCES'
+      | 'EXTENDS'
+      | 'IMPLEMENTS'
+      | 'TYPE_OF'
+      | 'RETURNS'
+      | 'INSTANTIATES'
+      | 'OVERRIDES';
+    /**
      * EmbeddingDiagnostics
      * @description Non-sensitive embedding index, cache and model manifest status.
      */
@@ -162,12 +1226,18 @@ export interface components {
     };
     /**
      * ErrorResponse
-     * @description Uniform error payload returned by the memory endpoints.
+     * @description Uniform error payload returned by the API endpoints.
      */
     ErrorResponse: {
       /** Detail */
       detail: string;
     };
+    /**
+     * FreshnessStatus
+     * @description Freshness state reported at query start (D8).
+     * @enum {string}
+     */
+    FreshnessStatus: 'SYNCED' | 'PENDING' | 'DEGRADED';
     /**
      * HealthResponse
      * @description Response contract for `GET /health`.
@@ -184,6 +1254,24 @@ export interface components {
       /** Version */
       version: string;
     };
+    /**
+     * IndexRunKind
+     * @description Run kind persisted in `code_index_runs`.
+     * @enum {string}
+     */
+    IndexRunKind: 'index' | 'sync';
+    /**
+     * IndexRunStatus
+     * @description Terminal status reported for one run (FAILED/PARTIAL/SUCCEEDED).
+     * @enum {string}
+     */
+    IndexRunStatus: 'RUNNING' | 'SUCCEEDED' | 'PARTIAL' | 'FAILED';
+    /**
+     * Language
+     * @description Source languages indexed in V1 (S4).
+     * @enum {string}
+     */
+    Language: 'python' | 'typescript' | 'tsx' | 'javascript' | 'jsx';
     /**
      * MemoryDetailResponse
      * @description Response contract for `GET /v1/memory/{memory_id}`.
@@ -317,6 +1405,66 @@ export interface components {
       /** Latest Version */
       latest_version?: number | null;
     };
+    /**
+     * ReferenceKind
+     * @description Reference kinds emitted by extractors and consumed by resolvers (S6).
+     * @enum {string}
+     */
+    ReferenceKind: 'CALLS' | 'IMPORTS' | 'EXTENDS' | 'IMPLEMENTS' | 'REFERENCES' | 'EXPORTS';
+    /**
+     * ResolutionConfidence
+     * @description Confidence of a reference resolution (S7).
+     *
+     *     `RESOLVED_EXACT` binds through a direct definition in the same module/scope or a
+     *     single explicit import/export binding (including aliases and relative paths).
+     *     `RESOLVED_STATIC` resolves deterministically through at least one indirection:
+     *     a barrel/re-export chain, a package re-export, or an inherited member lookup.
+     * @enum {string}
+     */
+    ResolutionConfidence:
+      'RESOLVED_EXACT' | 'RESOLVED_STATIC' | 'AMBIGUOUS' | 'UNRESOLVED' | 'UNSUPPORTED_DYNAMIC';
+    /**
+     * ResolutionStrategy
+     * @description How a reference was resolved (S6 evidence strategy).
+     * @enum {string}
+     */
+    ResolutionStrategy:
+      'declaration' | 'local_definition' | 'import_resolution' | 'member_lookup' | 'name_only';
+    /**
+     * SymbolKind
+     * @description Symbol kinds persisted in `code_symbols` (S5, D3).
+     *
+     *     `project` and `file` are structural node kinds owned by the query layer;
+     *     extractors emit `module` as the root symbol of every source file.
+     * @enum {string}
+     */
+    SymbolKind:
+      | 'project'
+      | 'file'
+      | 'module'
+      | 'class'
+      | 'interface'
+      | 'function'
+      | 'method'
+      | 'property'
+      | 'variable'
+      | 'constant'
+      | 'type_alias'
+      | 'enum';
+    /**
+     * UnresolvedReason
+     * @description Deterministic reason codes for references that are not definitive edges (S7, D9).
+     * @enum {string}
+     */
+    UnresolvedReason:
+      | 'module_not_found'
+      | 'no_definition'
+      | 'multiple_candidates'
+      | 'external_dependency'
+      | 'tsconfig_path'
+      | 'dynamic_dispatch'
+      | 'unsupported_syntax'
+      | 'target_removed';
   };
   responses: never;
   parameters: never;
@@ -368,7 +1516,10 @@ export interface operations {
   };
   ingest_memory_v1_memory_ingest_post: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -395,6 +1546,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['MemoryIngestResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Invalid input or secret-looking content */
@@ -425,10 +1596,11 @@ export interface operations {
         /** @description Full-text query */
         q: string;
         project_id: string;
-        tenant_id?: string;
         states?: components['schemas']['MemoryState'][] | null;
         limit?: number;
         offset?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
       };
       header?: never;
       path?: never;
@@ -443,6 +1615,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['MemorySearchResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Invalid search parameters */
@@ -470,8 +1662,9 @@ export interface operations {
   get_memory_v1_memory__memory_id__get: {
     parameters: {
       query: {
-        tenant_id: string;
         project_id: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
       };
       header?: never;
       path: {
@@ -490,6 +1683,26 @@ export interface operations {
           'application/json': components['schemas']['MemoryDetailResponse'];
         };
       };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
       /** @description Memory not found or deleted */
       404: {
         headers: {
@@ -499,7 +1712,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description Missing or invalid scope */
+      /** @description Malformed memory id or project scope */
       422: {
         headers: {
           [name: string]: unknown;
@@ -509,6 +1722,1357 @@ export interface operations {
         };
       };
       /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  register_code_project_v1_projects__project_id__code_put: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CodeProjectRegistrationRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CodeProjectResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Project or symbol not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Code index run already active */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input, bound or root */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_code_callees_v1_projects__project_id__code_callees_get: {
+    parameters: {
+      query?: {
+        symbol_id?: string | null;
+        qualified_name?: string | null;
+        max_depth?: number;
+        max_nodes?: number;
+        max_edges?: number;
+        unresolved_limit?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CodeGraphResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Project or symbol not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Code index run already active */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input, bound or root */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_code_callers_v1_projects__project_id__code_callers_get: {
+    parameters: {
+      query?: {
+        symbol_id?: string | null;
+        qualified_name?: string | null;
+        max_depth?: number;
+        max_nodes?: number;
+        max_edges?: number;
+        unresolved_limit?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CodeGraphResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Project or symbol not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Code index run already active */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input, bound or root */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_code_dependencies_v1_projects__project_id__code_dependencies_get: {
+    parameters: {
+      query?: {
+        symbol_id?: string | null;
+        qualified_name?: string | null;
+        direction?: 'outgoing' | 'incoming' | 'both';
+        max_depth?: number;
+        max_nodes?: number;
+        max_edges?: number;
+        unresolved_limit?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CodeGraphResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Project or symbol not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Code index run already active */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input, bound or root */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  explore_code_v1_projects__project_id__code_explore_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CodeExploreRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CodeExploreResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Project or symbol not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Code index run already active */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input, bound or root */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_code_impact_v1_projects__project_id__code_impact_get: {
+    parameters: {
+      query?: {
+        symbol_id?: string | null;
+        qualified_name?: string | null;
+        max_depth?: number;
+        max_nodes?: number;
+        max_edges?: number;
+        unresolved_limit?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CodeImpactResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Project or symbol not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Code index run already active */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input, bound or root */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_code_implementations_v1_projects__project_id__code_implementations_get: {
+    parameters: {
+      query?: {
+        symbol_id?: string | null;
+        qualified_name?: string | null;
+        direction?: 'outgoing' | 'incoming' | 'both';
+        max_depth?: number;
+        max_nodes?: number;
+        max_edges?: number;
+        unresolved_limit?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CodeGraphResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Project or symbol not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Code index run already active */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input, bound or root */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  index_code_project_v1_projects__project_id__code_index_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CodeIndexRunResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Project or symbol not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Code index run already active */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input, bound or root */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_code_inheritance_v1_projects__project_id__code_inheritance_get: {
+    parameters: {
+      query?: {
+        symbol_id?: string | null;
+        qualified_name?: string | null;
+        direction?: 'outgoing' | 'incoming' | 'both';
+        max_depth?: number;
+        max_nodes?: number;
+        max_edges?: number;
+        unresolved_limit?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CodeGraphResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Project or symbol not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Code index run already active */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input, bound or root */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_code_neighborhood_v1_projects__project_id__code_neighborhood_get: {
+    parameters: {
+      query?: {
+        symbol_id?: string | null;
+        qualified_name?: string | null;
+        direction?: 'outgoing' | 'incoming' | 'both';
+        max_depth?: number;
+        max_nodes?: number;
+        max_edges?: number;
+        unresolved_limit?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CodeGraphResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Project or symbol not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Code index run already active */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input, bound or root */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  search_code_symbols_v1_projects__project_id__code_search_get: {
+    parameters: {
+      query: {
+        q: string;
+        kind?: components['schemas']['SymbolKind'][] | null;
+        language?: components['schemas']['Language'] | null;
+        path_prefix?: string | null;
+        limit?: number;
+        offset?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CodeSearchResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Project or symbol not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Code index run already active */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input, bound or root */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_code_status_v1_projects__project_id__code_status_get: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CodeStatusResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Project or symbol not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Code index run already active */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input, bound or root */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_code_symbol_v1_projects__project_id__code_symbol_get: {
+    parameters: {
+      query?: {
+        symbol_id?: string | null;
+        qualified_name?: string | null;
+        unresolved_limit?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CodeSymbolResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Project or symbol not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Code index run already active */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input, bound or root */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  sync_code_project_v1_projects__project_id__code_sync_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CodeIndexRunResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Project or symbol not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Code index run already active */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input, bound or root */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
       503: {
         headers: {
           /** @description Seconds to wait before retrying the request */

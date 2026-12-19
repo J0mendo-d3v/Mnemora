@@ -16,6 +16,18 @@ from typing import Any
 from pydantic import BaseModel
 
 from mnemora.api import create_app
+from mnemora.api.code_schemas import (
+    CodeExploreRequest,
+    CodeExploreResponseModel,
+    CodeGraphResponseModel,
+    CodeImpactResponseModel,
+    CodeIndexRunResponseModel,
+    CodeProjectRegistrationRequest,
+    CodeProjectResponseModel,
+    CodeSearchResponseModel,
+    CodeStatusResponseModel,
+    CodeSymbolResponseModel,
+)
 from mnemora.api.schemas import (
     ErrorResponse,
     MemoryDetailResponse,
@@ -36,6 +48,16 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 CONTRACTS_DIR = REPO_ROOT / "contracts"
 
 SCHEMA_MODELS: dict[str, type[BaseModel]] = {
+    "code-explore-request.json": CodeExploreRequest,
+    "code-explore-response.json": CodeExploreResponseModel,
+    "code-graph-response.json": CodeGraphResponseModel,
+    "code-impact-response.json": CodeImpactResponseModel,
+    "code-index-run-response.json": CodeIndexRunResponseModel,
+    "code-project-registration-request.json": CodeProjectRegistrationRequest,
+    "code-project-response.json": CodeProjectResponseModel,
+    "code-search-response.json": CodeSearchResponseModel,
+    "code-status-response.json": CodeStatusResponseModel,
+    "code-symbol-response.json": CodeSymbolResponseModel,
     "diagnostics-response.json": DiagnosticsResponse,
     "embedding-diagnostics.json": EmbeddingDiagnostics,
     "error-response.json": ErrorResponse,

@@ -6,6 +6,7 @@ import pytest
 
 from mnemora.contracts.export import (
     CONTRACTS_DIR,
+    SCHEMA_MODELS,
     build_openapi_document,
     find_drift,
     rendered_contracts,
@@ -38,6 +39,57 @@ def test_generated_openapi_includes_memory_endpoints() -> None:
     assert "post" in paths["/v1/memory/ingest"]
     assert "get" in paths["/v1/memory/search"]
     assert "get" in paths["/v1/memory/{memory_id}"]
+
+
+def test_every_schema_model_has_a_committed_schema_file() -> None:
+    missing = [name for name in SCHEMA_MODELS if not (CONTRACTS_DIR / "schemas" / name).is_file()]
+    assert missing == []
+
+
+def test_openapi_declares_bearer_auth_and_tenant_error_responses() -> None:
+    document: dict[str, Any] = build_openapi_document()
+
+    schemes = document["components"]["securitySchemes"]
+    assert any(scheme.get("scheme") == "bearer" for scheme in schemes.values())
+    for path, methods in document["paths"].items():
+        if not path.startswith("/v1/"):
+            continue
+        for method, operation in methods.items():
+            if method not in {"get", "post", "put", "patch", "delete"}:
+                continue
+            assert operation.get("security"), (path, method)
+            assert "401" in operation["responses"], (path, method)
+            assert "403" in operation["responses"], (path, method)
+
+
+def test_openapi_documents_get_memory_optional_tenant_scope() -> None:
+    document: dict[str, Any] = build_openapi_document()
+
+    operation = document["paths"]["/v1/memory/{memory_id}"]["get"]
+    assert "401" in operation["responses"]
+    assert "403" in operation["responses"]
+    assert operation["responses"]["422"]["description"] == ("Malformed memory id or project scope")
+
+
+def test_generated_openapi_includes_code_endpoints() -> None:
+    document: dict[str, Any] = build_openapi_document()
+
+    paths = document["paths"]
+    prefix = "/v1/projects/{project_id}/code"
+    assert "put" in paths[prefix]
+    assert "post" in paths[f"{prefix}/index"]
+    assert "post" in paths[f"{prefix}/sync"]
+    assert "get" in paths[f"{prefix}/status"]
+    assert "get" in paths[f"{prefix}/search"]
+    assert "get" in paths[f"{prefix}/symbol"]
+    assert "get" in paths[f"{prefix}/callers"]
+    assert "get" in paths[f"{prefix}/callees"]
+    assert "get" in paths[f"{prefix}/dependencies"]
+    assert "get" in paths[f"{prefix}/inheritance"]
+    assert "get" in paths[f"{prefix}/implementations"]
+    assert "get" in paths[f"{prefix}/neighborhood"]
+    assert "get" in paths[f"{prefix}/impact"]
+    assert "post" in paths[f"{prefix}/explore"]
 
 
 def test_openapi_export_does_not_use_default_settings(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,8 +1,10 @@
 """Uniform HTTP error shaping for API validation failures (S7)."""
 
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+import structlog
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
@@ -10,7 +12,18 @@ from pydantic import ValidationError
 
 from mnemora.memory.errors import MemoryStorageUnavailableError
 
+logger = structlog.get_logger("mnemora.api")
 RETRY_AFTER_SECONDS = "1"
+_MAX_LOG_VALUE_LENGTH = 128
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def sanitize_log_value(value: object) -> str | None:
+    """Bound and neutralize control characters in a logged request value."""
+    if value is None:
+        return None
+    text = value if isinstance(value, str) else str(value)
+    return _CONTROL_CHARACTERS.sub("?", text)[:_MAX_LOG_VALUE_LENGTH]
 
 
 def format_validation_errors(errors: Sequence[Mapping[str, Any]]) -> str:
@@ -56,3 +69,31 @@ async def storage_unavailable_exception_handler(_request: Request, exc: Exceptio
         content={"detail": str(exc)},
         headers={"Retry-After": RETRY_AFTER_SECONDS},
     )
+
+
+def request_log_context(request: Request, *, route_name: str | None = None) -> dict[str, object]:
+    """Build safe structured log fields: route, method and project/tenant ids."""
+    route = request.scope.get("route")
+    resolved_route: object = route_name or getattr(route, "name", None)
+    if not isinstance(resolved_route, str):
+        resolved_route = getattr(resolved_route, "__name__", None)
+    project_id = request.path_params.get("project_id")
+    if project_id is None:
+        project_id = request.query_params.get("project_id")
+    tenant_id = getattr(request.state, "tenant_id", None)
+    return {
+        "route": sanitize_log_value(resolved_route or "unknown"),
+        "method": sanitize_log_value(request.method),
+        "project_id": sanitize_log_value(project_id),
+        "tenant_id": sanitize_log_value(tenant_id),
+    }
+
+
+async def unexpected_exception_handler(request: Request, exc: Exception) -> Response:
+    """Log unexpected failures with traceback and return the generic 500 body."""
+    logger.exception(
+        "unhandled_request_error",
+        error_type=type(exc).__name__,
+        **request_log_context(request),
+    )
+    return JSONResponse(status_code=500, content={"detail": "internal error"})
