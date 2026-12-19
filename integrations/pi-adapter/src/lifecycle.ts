@@ -61,6 +61,10 @@ export interface LifecycleDeps {
   readonly idSource: IdSource;
   readonly reprobeIntervalMs?: number;
   readonly pending?: PendingHandle | undefined;
+  // Wiring enables the periodic flush and a single disabled notice; the
+  // defaults keep direct lifecycle installs quiet.
+  readonly periodicFlush?: boolean | undefined;
+  readonly disabledNotice?: boolean | undefined;
 }
 
 export interface LifecycleStats {
@@ -148,6 +152,10 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
   let compactionReported = false;
   let generation = 0;
   let reprobeHandle: unknown = null;
+  let periodicHandle: unknown = null;
+  const periodicFlush = deps.periodicFlush === true;
+  const disabledNotice = deps.disabledNotice === true;
+  let disabledNotified = false;
   // One run nonce per adapter instance, so a new process or a reload (new
   // instance) never reuses the (session_id, source, seq) keys of an earlier run.
   let epoch = 0;
@@ -247,6 +255,37 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     if (reprobeHandle === null) return;
     timer.clearTimeout(reprobeHandle);
     reprobeHandle = null;
+  }
+
+  function clearPeriodicFlush(): void {
+    if (periodicHandle === null) return;
+    timer.clearTimeout(periodicHandle);
+    periodicHandle = null;
+  }
+
+  function schedulePeriodicFlush(ctx: PiContext): void {
+    if (!periodicFlush || !enabled || periodicHandle !== null || sessionId === null) return;
+    const atGeneration = generation;
+    const intervalMs = config.limits.flushIntervalMs;
+    periodicHandle = timer.setTimeout(() => {
+      periodicHandle = null;
+      if (!enabled || generation !== atGeneration || sessionId === null) return;
+      void (async () => {
+        try {
+          try {
+            await sink.flush(config.limits.requestTimeoutMs);
+          } catch {
+            errors += 1;
+          }
+          if (enabled && generation === atGeneration && sessionId !== null) {
+            refreshStatus(ctx);
+            schedulePeriodicFlush(ctx);
+          }
+        } catch {
+          errors += 1;
+        }
+      })();
+    }, intervalMs);
   }
 
   function scheduleReprobe(ctx: PiContext): void {
@@ -355,11 +394,18 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
   function handleSessionStart(_payload: unknown, ctx: PiContext): void {
     if (!enabled) {
       clearReprobe();
+      clearPeriodicFlush();
       lastCtx = null;
       applyStatus('off', ctx);
+      if (disabledNotice && !disabledNotified) {
+        disabledNotified = true;
+        const reason = config.disabledReason ?? 'disabled';
+        safeUi(() => ctx.ui.notify(`mnemora: off (${reason})`, 'info'));
+      }
       return;
     }
     clearReprobe();
+    clearPeriodicFlush();
     lastCtx = ctx;
     sessionId = resolveSessionId(ctx);
     sequence = sequenceFor(sessionId);
@@ -368,6 +414,7 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     const current = generation;
     record(ctx, buildSessionStarted);
     if (status === null) refreshStatus(ctx);
+    schedulePeriodicFlush(ctx);
     launchProbe(ctx, current);
     launchPendingRefresh(ctx, current);
   }
@@ -494,8 +541,10 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     generation += 1;
     lastCtx = null;
     clearReprobe();
+    clearPeriodicFlush();
     if (enabled) await boundedFlush(ctx);
     clearReprobe();
+    clearPeriodicFlush();
     status = null;
     lastStatusText = null;
     probeDegraded = false;
