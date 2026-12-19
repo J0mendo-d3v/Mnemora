@@ -77,6 +77,15 @@ jobs:
       - name: Test
         run: pnpm test
 
+      - name: Adapter lint
+        run: pnpm --filter @mnemora/pi-adapter lint
+
+      - name: Adapter type check
+        run: pnpm --filter @mnemora/pi-adapter typecheck
+
+      - name: Adapter test
+        run: pnpm --filter @mnemora/pi-adapter test
+
       - name: Build
         run: pnpm build
 

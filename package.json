@@ -16,8 +16,8 @@
   "scripts": {
     "lint": "eslint .",
     "format:check": "prettier --check . --ignore-path .gitignore --ignore-path .prettierignore --ignore-path contracts/.prettierignore",
-    "typecheck": "tsc -p tsconfig.json --noEmit && pnpm --filter @mnemora/web typecheck",
-    "test": "pnpm --filter @mnemora/web test",
+    "typecheck": "tsc -p tsconfig.json --noEmit && pnpm --filter @mnemora/web typecheck && pnpm --filter @mnemora/pi-adapter typecheck",
+    "test": "pnpm --filter @mnemora/web test && pnpm --filter @mnemora/pi-adapter test",
     "build": "pnpm --filter @mnemora/web build",
     "contracts:generate": "pnpm --filter @mnemora/web contracts:generate",
     "contracts:check": "pnpm --filter @mnemora/web contracts:check"

@@ -1,4 +1,5 @@
 packages:
   - 'apps/*'
+  - 'integrations/*'
 minimumReleaseAgeExclude:
   - next@16.5.3
