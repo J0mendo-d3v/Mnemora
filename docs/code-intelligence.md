@@ -109,6 +109,8 @@ variables; see `backend/src/mnemora/config/settings.py` and README):
 
 | Setting                      | Environment variable                 | Default                             | Meaning                                                   |
 | ---------------------------- | ------------------------------------ | ----------------------------------- | --------------------------------------------------------- |
+| `tenant_id`                  | `MNEMORA_TENANT_ID`                  | `default`                           | Authoritative single-tenant scope for all `/v1` endpoints |
+| `api_token`                  | `MNEMORA_API_TOKEN`                  | unset                               | Optional bearer token required on every `/v1` route       |
 | `code_allowed_roots`         | `MNEMORA_CODE_ALLOWED_ROOTS`         | empty (no allowlist)                | Colon-separated canonical allowlist roots when non-empty  |
 | `code_max_files_per_project` | `MNEMORA_CODE_MAX_FILES_PER_PROJECT` | `100000`                            | Maximum discovered source files per project walk          |
 | `code_max_walk_entries`      | `MNEMORA_CODE_MAX_WALK_ENTRIES`      | `500000`                            | Maximum directory entries visited per discovery/freshness |
@@ -187,14 +189,58 @@ from`, alias chains) and base-class `EXTENDS` chains (for inherited member
   for retry matching query only changed/deleted paths and candidate symbol ids,
   not the whole project. Measured 1,000/5,000-file scaling and extractor counts
   are recorded in `docs/benchmarks/code-intel-phase3.md`.
-- `GET .../code/status` and every query response carry a `freshness` block from
-  `FreshnessService`: status `SYNCED`, `PENDING` (created/modified/deleted files)
-  or `DEGRADED` (parse errors/partial files, skipped files, pending resolution,
-  unreadable paths, `walk_limit_exceeded` or a failed/partial last run), with
-  counts, sample paths, reasons and the last run summary. `is_current` is true only for `SYNCED`;
-  `PENDING`/`DEGRADED` data is never presented as current. Snippet text is read at
-  query time and verified against the stored file hash; a mismatch returns the
-  `STALE` marker and `stale: true` instead of stale code.
+- ## Authentication, tenant authority and threat model
+
+The MVP is a single-tenant local deployment. `Settings.tenant_id`
+(`MNEMORA_TENANT_ID`, default `default`) is the authoritative server-side tenant.
+A shared FastAPI dependency in `backend/src/mnemora/api/auth.py` is applied to every
+code endpoint and every memory endpoint (`ingest`, `search`, `get`): the caller may
+omit `tenant_id` (it resolves to the server tenant) or supply a value that equals
+the server tenant; any other value returns `403` `{"detail": "tenant not allowed"}`
+before project lookup or any write. A caller-supplied tenant id is never trusted to
+select another tenant. Memory ingest accepts `tenant_id` in the body with the same
+rule (omitted defaults to the server tenant; a different value returns `403`).
+
+When `api_token` (`MNEMORA_API_TOKEN`) is set, every `/v1` route requires
+`Authorization: Bearer <token>`. Tokens are compared in constant time with
+`hmac.compare_digest`; missing, malformed or invalid credentials return `401` with
+`WWW-Authenticate: Bearer` and the generic body `{"detail": "authentication
+required"}`. `GET /health` and `GET /diagnostics` stay open. When the token is
+unset, local single-user development behavior is unchanged and application startup
+logs exactly one warning event `api.unauthenticated`.
+
+The documented local command (`uv run uvicorn mnemora.api.app:create_app --factory
+--host 127.0.0.1 --port 8000 --reload`) binds loopback only. Exposing the API beyond
+loopback requires configuring `MNEMORA_API_TOKEN`; there is no `host` setting in
+`Settings`, so the bind address remains an explicit uvicorn argument and the
+warning is documented rather than inferred from process settings.
+
+What the API trusts: the local operator's environment configuration
+(`MNEMORA_TENANT_ID`, `MNEMORA_API_TOKEN`, database and code-root limits), the
+authorized-root registration lifecycle (canonical realpath stored in `code_projects`
+with containment and policy re-checked on every access), and its own SQLite storage.
+What it does not trust: caller-supplied tenant or project ids (tenant must match the
+server tenant; project scope isolation returns `404` for another project), request
+bodies/queries at trust boundaries (validated and bounded), repository paths and
+symlinks (containment and secret exclusion), repository content (read-only static
+analysis, never executed, never transmitted externally, secret-like content
+redacted/excluded), and SQLite lock failures (translated to retryable `503`).
+Unexpected failures return the generic `500` body while logging a traceback with
+route name, method and project/tenant ids, without logging query text or file
+content. Multi-tenant authentication, users and permissions are deferred and must
+come from the Core, never from query parameters.
+
+## Index, sync and freshness (S9, D8)
+
+`GET .../code/status` and every query response carry a `freshness` block from
+`FreshnessService`: status `SYNCED`, `PENDING` (created/modified/deleted files)
+or `DEGRADED` (parse errors/partial files, skipped files, pending resolution,
+unreadable paths, `walk_limit_exceeded` or a failed/partial last run), with
+counts, sample paths, reasons and the last run summary. `is_current` is true only for `SYNCED`;
+`PENDING`/`DEGRADED` data is never presented as current. Snippet text is read at
+query time and verified against the stored file hash; a mismatch returns the
+`STALE` marker and `stale: true` instead of stale code.
+
 - Freshness checks run live by default (`MNEMORA_CODE_FRESHNESS_CACHE_MS=0`). A
   deployment with a large tree may opt into a bounded staleness window by setting
   a positive TTL in milliseconds: per-process results are keyed by tenant,
@@ -250,7 +296,7 @@ expansion -> hash-verified snippets and returns:
 `summary`, `relevant_symbols`, `relations`, `call_paths`, `dependencies`,
 `snippets`, `impact`, `unresolved_refs`, `evidence`, `freshness` and
 `context_limits`. Request input is capped: `query` at 2,000 characters,
-`focus_symbols` at 20 entries (each at most 500 characters), `focus_paths` at 20
+`focus_symbols` at 20 entries (each at most 512 characters), `focus_paths` at 20
 entries (each at most 512 characters, validated as relative paths) and
 `unresolved_limit` at 1–500; larger values return `422`. The echoed `query` in
 the response is truncated to 200 characters with `context_limits.query_truncated`
@@ -285,10 +331,11 @@ bounds. Results are deterministic for the same index state.
 ## HTTP endpoints (S13)
 
 All endpoints are under `/v1/projects/{project_id}/code` and take an optional
-`tenant_id` query parameter (default `default`); `project_id` is explicit and every
-query is isolated by tenant and project. Symbol, graph and impact endpoints accept
-`unresolved_limit` (default `100`, hard max `500`), and `explore` accepts it in its
-body. Errors use `{"detail": "..."}`.
+`tenant_id` query parameter that defaults to the server tenant
+(`MNEMORA_TENANT_ID`, default `default`) and must equal it when supplied;
+`project_id` is explicit and every query is isolated by tenant and project. Symbol,
+graph and impact endpoints accept `unresolved_limit` (default `100`, hard max `500`),
+and `explore` accepts it in its body. Errors use `{"detail": "..."}`.
 
 | Method | Path                             | Purpose                                                                                     | Success |
 | ------ | -------------------------------- | ------------------------------------------------------------------------------------------- | ------: |
@@ -309,21 +356,28 @@ body. Errors use `{"detail": "..."}`.
 
 Error codes:
 
-- `404` unknown project (or the project of another tenant) or unknown symbol.
+- `401` missing or invalid bearer token when `MNEMORA_API_TOKEN` is configured,
+  with `WWW-Authenticate: Bearer`.
+- `403` caller-supplied `tenant_id` differs from the server tenant
+  (`{"detail": "tenant not allowed"}`).
+- `404` unknown project or unknown symbol.
 - `409` another non-stale `RUNNING` index/sync run exists for the project.
 - `422` invalid body/query/bounds/unresolved limit/focus list/focus path/explore
   response budget, invalid `search` `path_prefix` (validated like `focus_paths`),
   root missing or not a
-  directory on `PUT`, refused root (`project root not allowed: <reason>`),
-  walk/file cap exceeded (`ProjectTooLargeError`), or an authorized root that can
-  no longer be listed by `index`/`sync`.
+  directory on `PUT`, refused root (`project root not allowed: <reason>`), an
+  unreadable root (`OSError`, generic `{"detail": "authorized project root cannot be read"}`
+  with no server paths), walk/file cap exceeded (`ProjectTooLargeError`), or an
+  authorized root that can no longer be listed by `index`/`sync`.
 - `500` unexpected internal failure mapped to the generic body
   `{"detail": "internal error"}` (no stack trace, path or file content) and logged
-  with structlog by error type; `PUT` registration and its first freshness check
-  share one transaction so a failed registration leaves `code_projects` unchanged.
-- `503` SQLite busy/locked, with `Retry-After: 1` and the shared memory storage
-  translation detail (`memory storage is busy; retry later`). Rejected requests
-  leave stored rows unchanged; a busy run returns `409` without writing a run row.
+  with `logger.exception` (traceback) plus route name, method and project/tenant ids;
+  `PUT` registration and its first freshness check share one transaction so a failed
+  registration leaves `code_projects` unchanged.
+- `503` SQLite busy/locked on every code endpoint, with `Retry-After: 1` and the
+  shared memory storage translation detail (`memory storage is busy; retry later`).
+  Rejected requests leave stored rows unchanged; a busy run returns `409` without
+  writing a run row.
 
 Example:
 
@@ -384,8 +438,11 @@ curl -X POST "http://127.0.0.1:8000/v1/projects/demo/code/explore" \
   matching the specifier, and dynamic/unsupported references require a full
   `index`; tsconfig-path references also re-evaluate when changed project paths
   match their specifier (see `docs/benchmarks/code-intel-phase3.md`).
-- No authentication/permission layer beyond explicit tenant/project scoping; no
-  file watcher; one authorized root per `(tenant_id, project_id)`.
+- The MVP is single-tenant local: server-tenant authority plus an optional bearer
+  token only. There are no users, per-user permissions or multi-tenant
+  authentication; future multi-tenant auth is deferred and must come from the Core,
+  never from query parameters. No file watcher; one authorized root per
+  `(tenant_id, project_id)`.
 - Benchmark and test evidence are recorded only for the committed fixture corpora,
   this repository's `backend/src`+`apps/web/src`, a synthetic ~1k-file project and
   a synthetic 5,000-file Python/TypeScript project used for the sync scale

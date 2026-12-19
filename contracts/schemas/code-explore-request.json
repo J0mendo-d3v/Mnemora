@@ -13,7 +13,7 @@
     },
     "focus_symbols": {
       "items": {
-        "maxLength": 500,
+        "maxLength": 512,
         "minLength": 1,
         "type": "string"
       },

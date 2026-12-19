@@ -30,8 +30,11 @@ uv run ruff format --check
 uv run mypy
 ```
 
-Run the API locally with `uv run uvicorn mnemora.api.app:create_app --factory --reload`
+Run the API locally with `uv run uvicorn mnemora.api.app:create_app --factory --host 127.0.0.1 --port 8000 --reload`
 (serves `GET /health`, `GET /diagnostics` and the Phase 1 memory endpoints below).
+The documented default binds loopback (`127.0.0.1`); exposing the API beyond loopback
+requires configuring `MNEMORA_API_TOKEN` (see the threat model in
+[`docs/code-intelligence.md`](docs/code-intelligence.md#authentication-tenant-authority-and-threat-model)).
 
 ### Web
 
@@ -47,26 +50,39 @@ pnpm build
 
 Phase 1 covers the memory foundation: the `memory_*` lineage schema, deterministic
 normalization and exact deduplication, idempotent ingestion, FTS5 indexing, BM25
-retrieval and the HTTP surface for ingest, search and lookup. `tenant_id` and
-`project_id` are explicit request parameters; this phase has no authentication or
-curator state-transition endpoints (the Curator service owns those writes internally).
+retrieval and the HTTP surface for ingest, search and lookup. `project_id` is an
+explicit request parameter. `tenant_id` is optional: when omitted it resolves to the
+server tenant (`MNEMORA_TENANT_ID`, default `default`), and when supplied it must equal
+that server tenant or the request fails with `403` `{"detail": "tenant not allowed"}`.
+This phase has no curator state-transition endpoints (the Curator service owns those
+writes internally).
+
+All `/v1` routes share the same access model: when `MNEMORA_API_TOKEN` is set, every
+`/v1` route requires `Authorization: Bearer <token>` (`401` with
+`WWW-Authenticate: Bearer` otherwise), while `/health` and `/diagnostics` stay open.
+When the token is unset, local single-user development works unchanged and startup
+logs one warning that the API is unauthenticated. Tenant scope is server-authoritative:
+a caller-supplied tenant can never select another tenant. Multi-user authentication
+is deferred to the Core and must never come from query parameters.
 
 - `POST /v1/memory/ingest` — body is an observation with full lineage context plus
   `idempotency_key`. Returns `201` with `{"memory_id", "state", "duplicate": false}`
   for a new memory, or `200` with `duplicate: true` for duplicate content or an
   idempotent replay. Invalid input and secret-looking content return `422`.
 - `GET /v1/memory/search` — query parameters `q` (non-blank, at most 256
-  characters), `project_id` (required), `tenant_id` (default `default`), repeated
-  `states` (default `ACTIVE`), `limit` (1–50, default 20) and `offset`
-  (non-negative, default 0). Results are BM25-ordered and scoped to the requested
-  tenant and project; `DELETED` memories are never returned. Invalid query
-  parameters return `422`.
-- `GET /v1/memory/{memory_id}` — requires `tenant_id` and `project_id` query
-  parameters and returns the memory with its current version content. Missing,
-  `DELETED` or out-of-scope memories return `404`.
+  characters), `project_id` (required), `tenant_id` (optional; defaults to the
+  server tenant and must match it when supplied), repeated `states` (default
+  `ACTIVE`), `limit` (1–50, default 20) and `offset` (non-negative, default 0).
+  Results are BM25-ordered and scoped to the server tenant and requested project;
+  `DELETED` memories are never returned. Invalid query parameters return `422`.
+- `GET /v1/memory/{memory_id}` — requires `project_id`; `tenant_id` is optional
+  with the same server-tenant rule — and returns the memory with its current version
+  content. Missing, `DELETED` or out-of-scope memories return `404`; a foreign
+  `tenant_id` returns `403`.
 
 Error responses share one shape: `{"detail": "..."}`. Invalid input or search
-parameters return `422`. When SQLite is locked or busy, the memory endpoints return
+parameters return `422`; tenant violations return `403` `{"detail": "tenant not
+allowed"}`; missing or invalid bearer credentials return `401`. When SQLite is locked or busy, the memory endpoints return
 `503` with a `Retry-After` header so clients can retry; rejected or unavailable
 requests write no rows, versions, sources, evidence, events or search-index entries.
 
@@ -133,14 +149,17 @@ Full architecture, node/edge kinds, confidence semantics, limits and known
 limitations are documented in [`docs/code-intelligence.md`](docs/code-intelligence.md).
 
 All endpoints live under `/v1/projects/{project_id}/code` and accept an optional
-`tenant_id` query parameter (default `default`).
+`tenant_id` query parameter: when omitted it defaults to the server tenant
+(`MNEMORA_TENANT_ID`, default `default`), and when supplied it must equal that server
+tenant or the request fails with `403` `{"detail": "tenant not allowed"}`.
 
 - `PUT /v1/projects/{project_id}/code` — register or update the authorized root
   (canonicalized realpath, must exist and be a directory), optional `languages`
   and `extra_ignores`. Invalid input returns `422`; dangerous roots (`/`, system
   directories, the home directory itself, sensitive `~/.ssh`-style directories,
   the SQLite database directory, or roots outside a configured allowlist) return
-  `422` with `{"detail": "project root not allowed: <reason>"}`. Registration and
+  `422` with `{"detail": "project root not allowed: <reason>"}`. An unreadable root
+  (`OSError`) returns a generic `422` without echoing server paths. Registration and
   its first freshness check are atomic, so a failed request leaves no project
   row. Discovery/freshness walks are bounded by `MNEMORA_CODE_MAX_WALK_ENTRIES`
   (default `500000`) and `MNEMORA_CODE_MAX_FILES_PER_PROJECT` (default `100000`);
@@ -184,7 +203,7 @@ All endpoints live under `/v1/projects/{project_id}/code` and accept an optional
   `unresolved_effective_limit`/`unresolved_budget_shrunk`/`unresolved_total`/
   `unresolved_truncated` and `dropped_blocks`. Requests cap `query` at 2,000
   characters (echoed truncated to 200 with `query_truncated`), `focus_symbols` at
-  20 entries × 500 chars and `focus_paths` at 20 entries × 512 chars (`422`
+  20 entries × 512 chars and `focus_paths` at 20 entries × 512 chars (`422`
   above). Shrinking is deterministic and progressive: lists first (lowest rank
   first), then summary/impact text and assumptions, then snippet text, then
   optional blocks in the documented order `evidence`, `call_paths`,
@@ -193,9 +212,11 @@ All endpoints live under `/v1/projects/{project_id}/code` and accept an optional
   core fields are never dropped.
 
 Errors always use `{"detail": "..."}`. Unexpected failures return `500` with the
-generic body `{"detail": "internal error"}` (logged without paths or file content).
-SQLite lock/busy returns `503` with `Retry-After: 1` via the shared translation,
-and rejected requests write no rows. POSIX filenames with backslashes, spaces,
+generic body `{"detail": "internal error"}` (response bodies never include paths or
+file content; the unexpected exception is logged with `logger.exception` traceback
+plus route name, method and project/tenant ids). SQLite lock/busy returns `503` with
+`Retry-After: 1` via the shared translation on every code endpoint, and rejected
+requests write no rows. POSIX filenames with backslashes, spaces,
 unicode or leading dashes are indexed normally; `.` and `..`/empty segments are
 rejected (`422`) in `focus_paths` and `path_prefix`; undecodable names are
 skipped and counted as `invalid_name`.

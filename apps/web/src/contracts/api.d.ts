@@ -1226,7 +1226,7 @@ export interface components {
     };
     /**
      * ErrorResponse
-     * @description Uniform error payload returned by the memory endpoints.
+     * @description Uniform error payload returned by the API endpoints.
      */
     ErrorResponse: {
       /** Detail */
@@ -1516,7 +1516,10 @@ export interface operations {
   };
   ingest_memory_v1_memory_ingest_post: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -1543,6 +1546,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['MemoryIngestResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Invalid input or secret-looking content */
@@ -1573,10 +1596,11 @@ export interface operations {
         /** @description Full-text query */
         q: string;
         project_id: string;
-        tenant_id?: string;
         states?: components['schemas']['MemoryState'][] | null;
         limit?: number;
         offset?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
       };
       header?: never;
       path?: never;
@@ -1591,6 +1615,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['MemorySearchResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Invalid search parameters */
@@ -1618,8 +1662,9 @@ export interface operations {
   get_memory_v1_memory__memory_id__get: {
     parameters: {
       query: {
-        tenant_id: string;
         project_id: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
       };
       header?: never;
       path: {
@@ -1636,6 +1681,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['MemoryDetailResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Memory not found or deleted */
@@ -1672,8 +1737,8 @@ export interface operations {
   register_code_project_v1_projects__project_id__code_put: {
     parameters: {
       query?: {
-        /** @description Tenant scope */
-        tenant_id?: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
       };
       header?: never;
       path: {
@@ -1694,6 +1759,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CodeProjectResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Project or symbol not found */
@@ -1750,12 +1835,12 @@ export interface operations {
       query?: {
         symbol_id?: string | null;
         qualified_name?: string | null;
-        /** @description Tenant scope */
-        tenant_id?: string;
         max_depth?: number;
         max_nodes?: number;
         max_edges?: number;
         unresolved_limit?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
       };
       header?: never;
       path: {
@@ -1772,6 +1857,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CodeGraphResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Project or symbol not found */
@@ -1828,12 +1933,12 @@ export interface operations {
       query?: {
         symbol_id?: string | null;
         qualified_name?: string | null;
-        /** @description Tenant scope */
-        tenant_id?: string;
         max_depth?: number;
         max_nodes?: number;
         max_edges?: number;
         unresolved_limit?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
       };
       header?: never;
       path: {
@@ -1850,6 +1955,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CodeGraphResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Project or symbol not found */
@@ -1906,13 +2031,13 @@ export interface operations {
       query?: {
         symbol_id?: string | null;
         qualified_name?: string | null;
-        /** @description Tenant scope */
-        tenant_id?: string;
         direction?: 'outgoing' | 'incoming' | 'both';
         max_depth?: number;
         max_nodes?: number;
         max_edges?: number;
         unresolved_limit?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
       };
       header?: never;
       path: {
@@ -1929,6 +2054,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CodeGraphResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Project or symbol not found */
@@ -1983,8 +2128,8 @@ export interface operations {
   explore_code_v1_projects__project_id__code_explore_post: {
     parameters: {
       query?: {
-        /** @description Tenant scope */
-        tenant_id?: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
       };
       header?: never;
       path: {
@@ -2005,6 +2150,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CodeExploreResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Project or symbol not found */
@@ -2061,12 +2226,12 @@ export interface operations {
       query?: {
         symbol_id?: string | null;
         qualified_name?: string | null;
-        /** @description Tenant scope */
-        tenant_id?: string;
         max_depth?: number;
         max_nodes?: number;
         max_edges?: number;
         unresolved_limit?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
       };
       header?: never;
       path: {
@@ -2083,6 +2248,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CodeImpactResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Project or symbol not found */
@@ -2139,13 +2324,13 @@ export interface operations {
       query?: {
         symbol_id?: string | null;
         qualified_name?: string | null;
-        /** @description Tenant scope */
-        tenant_id?: string;
         direction?: 'outgoing' | 'incoming' | 'both';
         max_depth?: number;
         max_nodes?: number;
         max_edges?: number;
         unresolved_limit?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
       };
       header?: never;
       path: {
@@ -2162,6 +2347,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CodeGraphResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Project or symbol not found */
@@ -2216,8 +2421,8 @@ export interface operations {
   index_code_project_v1_projects__project_id__code_index_post: {
     parameters: {
       query?: {
-        /** @description Tenant scope */
-        tenant_id?: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
       };
       header?: never;
       path: {
@@ -2234,6 +2439,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CodeIndexRunResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Project or symbol not found */
@@ -2290,13 +2515,13 @@ export interface operations {
       query?: {
         symbol_id?: string | null;
         qualified_name?: string | null;
-        /** @description Tenant scope */
-        tenant_id?: string;
         direction?: 'outgoing' | 'incoming' | 'both';
         max_depth?: number;
         max_nodes?: number;
         max_edges?: number;
         unresolved_limit?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
       };
       header?: never;
       path: {
@@ -2313,6 +2538,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CodeGraphResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Project or symbol not found */
@@ -2369,13 +2614,13 @@ export interface operations {
       query?: {
         symbol_id?: string | null;
         qualified_name?: string | null;
-        /** @description Tenant scope */
-        tenant_id?: string;
         direction?: 'outgoing' | 'incoming' | 'both';
         max_depth?: number;
         max_nodes?: number;
         max_edges?: number;
         unresolved_limit?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
       };
       header?: never;
       path: {
@@ -2392,6 +2637,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CodeGraphResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Project or symbol not found */
@@ -2447,13 +2712,13 @@ export interface operations {
     parameters: {
       query: {
         q: string;
-        /** @description Tenant scope */
-        tenant_id?: string;
         kind?: components['schemas']['SymbolKind'][] | null;
         language?: components['schemas']['Language'] | null;
         path_prefix?: string | null;
         limit?: number;
         offset?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
       };
       header?: never;
       path: {
@@ -2470,6 +2735,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CodeSearchResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Project or symbol not found */
@@ -2524,8 +2809,8 @@ export interface operations {
   get_code_status_v1_projects__project_id__code_status_get: {
     parameters: {
       query?: {
-        /** @description Tenant scope */
-        tenant_id?: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
       };
       header?: never;
       path: {
@@ -2542,6 +2827,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CodeStatusResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Project or symbol not found */
@@ -2598,9 +2903,9 @@ export interface operations {
       query?: {
         symbol_id?: string | null;
         qualified_name?: string | null;
-        /** @description Tenant scope */
-        tenant_id?: string;
         unresolved_limit?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
       };
       header?: never;
       path: {
@@ -2617,6 +2922,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CodeSymbolResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Project or symbol not found */
@@ -2671,8 +2996,8 @@ export interface operations {
   sync_code_project_v1_projects__project_id__code_sync_post: {
     parameters: {
       query?: {
-        /** @description Tenant scope */
-        tenant_id?: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
       };
       header?: never;
       path: {
@@ -2689,6 +3014,26 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CodeIndexRunResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description Project or symbol not found */
