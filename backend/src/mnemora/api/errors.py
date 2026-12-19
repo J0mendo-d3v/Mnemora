@@ -1,14 +1,16 @@
 """Uniform HTTP error shaping for API validation failures (S7)."""
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from typing import Any
 
 import structlog
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIRoute
 from pydantic import ValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from mnemora.memory.errors import MemoryStorageUnavailableError
 
@@ -97,3 +99,32 @@ async def unexpected_exception_handler(request: Request, exc: Exception) -> Resp
         **request_log_context(request),
     )
     return JSONResponse(status_code=500, content={"detail": "internal error"})
+
+
+class SanitizedErrorAPIRoute(APIRoute):
+    """Map unexpected endpoint failures to a generic logged 500 body."""
+
+    def get_route_handler(
+        self,
+    ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        original = super().get_route_handler()
+        route_name = self.name
+
+        async def handler(request: Request) -> Response:
+            try:
+                return await original(request)
+            except (
+                StarletteHTTPException,
+                RequestValidationError,
+                MemoryStorageUnavailableError,
+            ):
+                raise
+            except Exception as exc:
+                logger.exception(
+                    "api_endpoint_internal_error",
+                    error_type=type(exc).__name__,
+                    **request_log_context(request, route_name=route_name),
+                )
+                return JSONResponse(status_code=500, content={"detail": "internal error"})
+
+        return handler

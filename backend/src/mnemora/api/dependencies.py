@@ -5,6 +5,9 @@ from dataclasses import dataclass
 
 from fastapi import Request
 
+from mnemora.advisor.generator import RuleBasedDictamenGenerator
+from mnemora.advisor.service import AdvisorService
+from mnemora.audit.models import AuditEvent
 from mnemora.code_intel.discovery import FileDiscovery
 from mnemora.code_intel.explore import CodeExploreService
 from mnemora.code_intel.filesystem import LocalFileSystem
@@ -13,14 +16,19 @@ from mnemora.code_intel.index_ports import SystemClock
 from mnemora.code_intel.indexer import CodeIndexerService
 from mnemora.code_intel.queries import CodeQueryService
 from mnemora.code_intel.registration import ProjectRegistration, RegisteredProject
+from mnemora.config.pip import ProjectProfile
+from mnemora.context_engine.models import ContextPackage, ContextRequest
+from mnemora.context_engine.service import ContextBuildResult, ContextEngineService
 from mnemora.curator.service import CuratorService
 from mnemora.infra.codeintel.registry import DefaultCodeLanguageRegistry
+from mnemora.infra.sqlite.advisor_uow import SqliteAdvisorUnitOfWork
 from mnemora.infra.sqlite.code_queries import (
     SqliteCodeQueryReadPort,
     load_registered_project,
 )
 from mnemora.infra.sqlite.code_uow import SqliteCodeUnitOfWork
 from mnemora.infra.sqlite.connection import connect
+from mnemora.infra.sqlite.context_channels import build_context_engine
 from mnemora.infra.sqlite.memory_retrieval import SqliteMemoryRetrievalRepository
 from mnemora.infra.sqlite.memory_uow import SqliteMemoryUnitOfWork
 from mnemora.ingestion.gateway import IngestionGateway
@@ -142,5 +150,119 @@ def get_code_services(request: Request) -> Iterator[CodeServices]:
             indexer=indexer,
             project_loader=load_project,
         )
+    finally:
+        connection.close()
+
+
+class CapturingContextBuilder:
+    """ContextBuilder adapter retaining the last detailed build result."""
+
+    def __init__(self, engine: ContextEngineService) -> None:
+        self._engine = engine
+        self.last_result: ContextBuildResult | None = None
+
+    def build(self, request: ContextRequest) -> ContextPackage:
+        """Build the package and keep the diagnostics of the same build."""
+        result = self._engine.build_detailed(request)
+        self.last_result = result
+        return result.package
+
+    def require_last_result(self) -> ContextBuildResult:
+        """Return the most recent build result or fail when none was built."""
+        if self.last_result is None:
+            raise RuntimeError("context build result unavailable")
+        return self.last_result
+
+
+@dataclass(frozen=True)
+class AdvisorServices:
+    """Advisor services and profile persistence bound to one request connection."""
+
+    advisor: AdvisorService
+    unit_of_work: SqliteAdvisorUnitOfWork
+    context_builder: CapturingContextBuilder
+
+    def get_profile(self, tenant_id: str, project_id: str) -> tuple[ProjectProfile, bool]:
+        """Return the stored profile or the effective default without storing it."""
+        with self.unit_of_work.read() as repos:
+            stored = repos.profiles.get(tenant_id, project_id)
+        if stored is None:
+            return ProjectProfile(tenant_id=tenant_id, project_id=project_id), False
+        return stored, True
+
+    def update_profile(self, profile: ProjectProfile) -> ProjectProfile:
+        """Atomically upsert the profile and append its audit event."""
+        with self.unit_of_work.transaction() as repos:
+            stored = repos.profiles.upsert(profile)
+            repos.audit.append(
+                AuditEvent.parse(
+                    {
+                        "tenant_id": stored.tenant_id,
+                        "project_id": stored.project_id,
+                        "actor": "api-user",
+                        "action": "advisor.profile_updated",
+                        "subject_type": "advisor_profile",
+                        "subject_id": f"{stored.tenant_id}:{stored.project_id}",
+                        "payload": {
+                            "profile_version": stored.profile_version,
+                            "advisor_mode": stored.advisor_mode.value,
+                            "external_models_allowed": stored.external_models_allowed,
+                            "context_budget_bytes": stored.context_budget_bytes,
+                            "default_state_filter": stored.default_state_filter.value,
+                            "channels": stored.channels.model_dump(mode="json"),
+                            "rrf": stored.rrf.model_dump(mode="json"),
+                        },
+                    }
+                )
+            )
+        return stored
+
+
+def get_advisor_services(request: Request) -> Iterator[AdvisorServices]:
+    """Open one SQLite connection and wire advisor services for the request."""
+    settings = request.app.state.settings
+    connection = connect(
+        settings.database_path,
+        busy_timeout_ms=settings.sqlite_busy_timeout_ms,
+        check_same_thread=False,
+    )
+    try:
+        context_engine = build_context_engine(connection, settings)
+        builder = CapturingContextBuilder(context_engine)
+        unit_of_work = SqliteAdvisorUnitOfWork(connection)
+        advisor = AdvisorService(
+            unit_of_work=unit_of_work,
+            context_builder=builder,
+            generator=RuleBasedDictamenGenerator(),
+        )
+        yield AdvisorServices(
+            advisor=advisor,
+            unit_of_work=unit_of_work,
+            context_builder=builder,
+        )
+    finally:
+        connection.close()
+
+
+@dataclass(frozen=True)
+class ContextServices:
+    """Context Engine service bound to one request-scoped SQLite connection."""
+
+    engine: ContextEngineService
+
+
+def get_context_services(request: Request) -> Iterator[ContextServices]:
+    """Open one SQLite connection and wire the Context Engine for the request."""
+    settings = request.app.state.settings
+    connection = connect(
+        settings.database_path,
+        busy_timeout_ms=settings.sqlite_busy_timeout_ms,
+        check_same_thread=False,
+    )
+    try:
+        # No embedding provider is loaded on the request path, so the
+        # semantic channel stays unavailable in this phase.
+        engine = build_context_engine(connection, settings)
+        yield ContextServices(engine=engine)
     finally:
         connection.close()
