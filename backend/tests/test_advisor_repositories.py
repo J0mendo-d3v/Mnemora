@@ -153,6 +153,113 @@ def test_verdict_add_get_list_pagination_and_scope(tmp_path: Path) -> None:
         connection.close()
 
 
+def test_list_for_project_filters_by_status_and_counts(tmp_path: Path) -> None:
+    connection = _connection(tmp_path)
+    try:
+        repository = SqliteAdvisorVerdictRepository(connection)
+        for verdict_id, hour, status in (
+            ("proposed-1", 1, "PROPOSED"),
+            ("accepted-1", 2, "ACCEPTED"),
+            ("accepted-2", 3, "ACCEPTED"),
+            ("rejected-1", 4, "REJECTED"),
+        ):
+            repository.add(verdict_record(verdict_id, created_at=utc_time(hour)))
+            if status != "PROPOSED":
+                connection.execute(
+                    "UPDATE advisor_verdicts SET status = ? WHERE id = ?",
+                    (status, verdict_id),
+                )
+
+        accepted = repository.list_for_project(
+            tenant_id=TENANT,
+            project_id=PROJECT,
+            status=VerdictStatus.ACCEPTED,
+            limit=10,
+            offset=0,
+        )
+        assert [verdict.id for verdict in accepted] == ["accepted-2", "accepted-1"]
+        assert (
+            repository.count_for_project(
+                tenant_id=TENANT, project_id=PROJECT, status=VerdictStatus.ACCEPTED
+            )
+            == 2
+        )
+        listed = repository.list_for_project(
+            tenant_id=TENANT, project_id=PROJECT, status=None, limit=10, offset=0
+        )
+        assert [verdict.id for verdict in listed] == [
+            "rejected-1",
+            "accepted-2",
+            "accepted-1",
+            "proposed-1",
+        ]
+        assert repository.count_for_project(tenant_id=TENANT, project_id=PROJECT, status=None) == 4
+    finally:
+        connection.close()
+
+
+def test_list_for_project_pagination_ties_scope_and_offset_cap(tmp_path: Path) -> None:
+    connection = _connection(tmp_path)
+    try:
+        repository = SqliteAdvisorVerdictRepository(connection)
+        repository.add(verdict_record("verdict-a", created_at=utc_time(2)))
+        repository.add(verdict_record("verdict-b", created_at=utc_time(2)))
+        repository.add(verdict_record("verdict-c", created_at=utc_time(1)))
+        repository.add(
+            verdict_record("other-project", project_id=OTHER_PROJECT, created_at=utc_time(3))
+        )
+        repository.add(
+            verdict_record("other-tenant", tenant_id=OTHER_TENANT, created_at=utc_time(3))
+        )
+
+        page = repository.list_for_project(tenant_id=TENANT, project_id=PROJECT, limit=10)
+        assert [verdict.id for verdict in page] == ["verdict-b", "verdict-a", "verdict-c"]
+        assert [
+            verdict.id
+            for verdict in repository.list_for_project(
+                tenant_id=TENANT, project_id=PROJECT, limit=2, offset=0
+            )
+        ] == ["verdict-b", "verdict-a"]
+        assert [
+            verdict.id
+            for verdict in repository.list_for_project(
+                tenant_id=TENANT, project_id=PROJECT, limit=2, offset=2
+            )
+        ] == ["verdict-c"]
+        assert (
+            repository.list_for_project(tenant_id=TENANT, project_id=PROJECT, limit=2, offset=3)
+            == ()
+        )
+        assert (
+            repository.list_for_project(
+                tenant_id=TENANT, project_id=PROJECT, limit=2, offset=10_000
+            )
+            == ()
+        )
+        with pytest.raises(AdvisorValidationError):
+            repository.list_for_project(
+                tenant_id=TENANT, project_id=PROJECT, limit=2, offset=10_001
+            )
+        assert repository.count_for_project(tenant_id=TENANT, project_id=PROJECT) == 3
+    finally:
+        connection.close()
+
+
+def test_list_for_project_query_plan_uses_an_index(tmp_path: Path) -> None:
+    connection = _connection(tmp_path)
+    try:
+        rows = connection.execute(
+            "EXPLAIN QUERY PLAN SELECT id FROM advisor_verdicts "
+            "WHERE tenant_id = ? AND project_id = ? AND status = ? "
+            "ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+            (TENANT, PROJECT, "PROPOSED", 20, 0),
+        ).fetchall()
+        plan = " ".join(str(row["detail"]) for row in rows)
+        assert "INDEX" in plan.upper(), plan
+    finally:
+        connection.close()
+
+
 def test_verdict_evidence_round_trip_batch_atomicity_and_scope(tmp_path: Path) -> None:
     connection = _connection(tmp_path)
     try:

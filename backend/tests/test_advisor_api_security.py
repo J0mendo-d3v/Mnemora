@@ -229,7 +229,7 @@ BUSY_CASES = [
         "verdict",
     ),
     (
-        "mnemora.infra.sqlite.advisor_verdicts.SqliteAdvisorVerdictRepository.list_by_project",
+        "mnemora.infra.sqlite.advisor_verdicts.SqliteAdvisorVerdictRepository.list_for_project",
         "GET",
         "/v1/advisor/verdicts",
         "verdict_list",

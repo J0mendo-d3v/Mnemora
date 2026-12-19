@@ -148,3 +148,4 @@ def test_new_phase4_contract_models_are_exported() -> None:
         "context-build-response.json",
     ):
         assert name in SCHEMA_MODELS
+        assert (CONTRACTS_DIR / "schemas" / name).is_file()

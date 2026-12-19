@@ -173,6 +173,11 @@ def test_context_build_enforces_byte_budget_and_reports_truncation(
         {"budget_bytes": 2047},
         {"budget_bytes": 131073},
         {"state_filter": "DELETED"},
+        {"source_kinds": [f"kind-{index}" for index in range(11)]},
+        {"source_kinds": ["k" * 65]},
+        {"source_kinds": ["bad kind!"]},
+        {"source_kinds": [""]},
+        {"languages": ["python"] * 11},
         {
             "date_from": "2026-02-03T00:00:00+00:00",
             "date_to": "2026-02-01T00:00:00+00:00",
@@ -188,3 +193,24 @@ def test_context_build_limits_and_unknown_fields_return_422(
     assert response.status_code == 422, response.text
     assert set(response.json()) == {"detail"}
     assert isinstance(response.json()["detail"], str)
+
+
+def test_context_build_accepts_filter_boundary_values(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    seed_filter_corpus(tmp_settings)
+
+    response = client.post(
+        "/v1/context/build",
+        json=context_payload(source_kinds=["session"], languages=["python"]),
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["package"]["items_by_section"] != {}
+    assert body["diagnostics"]["channels"]
+    at_limit = client.post(
+        "/v1/context/build",
+        json=context_payload(source_kinds=["s" * 64]),
+    )
+    assert at_limit.status_code == 200, at_limit.text
