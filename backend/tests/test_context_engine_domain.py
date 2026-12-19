@@ -315,7 +315,7 @@ def test_context_package_hash_changes_with_content_provenance_and_versions() -> 
             }
         ),
         _package(pip_version=2),
-        _package(algorithm_version="context-engine-v2"),
+        _package(algorithm_version="context-engine-v3"),
         _package(recoverable_pointers=("memory-2",)),
         _package(
             citations=(
@@ -358,3 +358,136 @@ def test_context_models_are_frozen() -> None:
 
 def test_context_builder_port_exposes_build() -> None:
     assert hasattr(ContextBuilder, "build")
+
+
+def test_provenance_adds_decision_stale_and_evidence_fields() -> None:
+    decision = Provenance(decision_id="verdict-1", event_id="verdict-1")
+    assert decision.decision_id == "verdict-1"
+    assert decision.stale is False
+    assert decision.evidence_id is None
+    code = Provenance(code_symbol_id="symbol-1", stale=True)
+    assert code.stale is True
+    evidence = Provenance(evidence_id="evidence-1")
+    assert evidence.evidence_id == "evidence-1"
+
+
+def test_provenance_rejects_multiple_identity_families() -> None:
+    with pytest.raises(ValidationError, match="identity family"):
+        Provenance(memory_id="memory-1", code_symbol_id="symbol-1")
+    with pytest.raises(ValidationError, match="identity family"):
+        Provenance(memory_id="memory-1", decision_id="verdict-1")
+    with pytest.raises(ValidationError, match="identity family"):
+        Provenance(evidence_id="evidence-1", decision_id="verdict-1")
+
+
+def test_context_package_hash_is_stable_with_new_provenance_fields() -> None:
+    def build(raw: dict[str, object]) -> ContextPackage:
+        package = ContextPackage.model_validate(raw)
+        return ContextPackage.model_validate({**raw, "context_hash": compute_context_hash(package)})
+
+    item = {
+        "kind": "CODE_SYMBOL",
+        "text": "app.models.User (python) app/models.py:17-30 class User",
+        "score": 0.5,
+        "channel_scores": {"code": 1.0, "lexical": 0.2},
+        "provenance": {
+            "code_symbol_id": "symbol-1",
+            "path": "app/models.py",
+            "stale": False,
+        },
+    }
+    first = build(
+        {
+            "items_by_section": {"CODE_SYMBOL": [item]},
+            "budget": {
+                "budget_bytes": DEFAULT_CONTEXT_BUDGET_BYTES,
+                "bytes_used": 100,
+                "token_estimate": 25,
+            },
+            "pip_version": 1,
+        }
+    )
+    reordered_item = {
+        "provenance": {
+            "stale": False,
+            "path": "app/models.py",
+            "code_symbol_id": "symbol-1",
+        },
+        "channel_scores": {"lexical": 0.2, "code": 1.0},
+        "score": 0.5,
+        "text": item["text"],
+        "kind": "CODE_SYMBOL",
+    }
+    second = build(
+        {
+            "pip_version": 1,
+            "budget": {
+                "token_estimate": 25,
+                "bytes_used": 100,
+                "budget_bytes": DEFAULT_CONTEXT_BUDGET_BYTES,
+            },
+            "items_by_section": {"CODE_SYMBOL": [reordered_item]},
+        }
+    )
+    assert first.context_hash == second.context_hash
+
+
+def test_context_package_hash_changes_with_stale_and_decision_id() -> None:
+    code_fresh = _package(
+        items_by_section={
+            ContextItemKind.CODE_SYMBOL: (
+                ContextItem(
+                    kind=ContextItemKind.CODE_SYMBOL,
+                    text="app.models.User (python) app/models.py:17-30 class User",
+                    score=0.5,
+                    channel_scores={"code": 0.5},
+                    provenance=Provenance(
+                        code_symbol_id="symbol-1", path="app/models.py", stale=False
+                    ),
+                ),
+            ),
+        }
+    )
+    code_stale = _package(
+        items_by_section={
+            ContextItemKind.CODE_SYMBOL: (
+                ContextItem(
+                    kind=ContextItemKind.CODE_SYMBOL,
+                    text="[STALE] app.models.User (python) app/models.py:17-30 class User",
+                    score=0.5,
+                    channel_scores={"code": 0.5},
+                    provenance=Provenance(
+                        code_symbol_id="symbol-1", path="app/models.py", stale=True
+                    ),
+                ),
+            ),
+        }
+    )
+    decision_one = _package(
+        items_by_section={
+            ContextItemKind.DECISION: (
+                ContextItem(
+                    kind=ContextItemKind.DECISION,
+                    text="Keep WAL?",
+                    score=0.0,
+                    channel_scores={},
+                    provenance=Provenance(decision_id="verdict-1", event_id="verdict-1"),
+                ),
+            ),
+        }
+    )
+    decision_two = _package(
+        items_by_section={
+            ContextItemKind.DECISION: (
+                ContextItem(
+                    kind=ContextItemKind.DECISION,
+                    text="Keep WAL?",
+                    score=0.0,
+                    channel_scores={},
+                    provenance=Provenance(decision_id="verdict-2", event_id="verdict-2"),
+                ),
+            ),
+        }
+    )
+    assert code_stale.context_hash != code_fresh.context_hash
+    assert decision_two.context_hash != decision_one.context_hash

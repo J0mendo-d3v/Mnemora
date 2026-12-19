@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 
 from code_corpus_support import materialize_project
 from code_index_support import FixedClock, build_services, register_project
 from context_engine_support import (
+    NOW,
+    OTHER_PROJECT,
     PROJECT,
     TENANT,
     add_memory,
@@ -27,8 +31,12 @@ from mnemora.context_engine import (
 from mnemora.embeddings.fake import FakeEmbeddingProvider
 from mnemora.embeddings.indexing import EmbeddingIndexService
 from mnemora.embeddings.service import CachedEmbeddingService
+from mnemora.embeddings.vector_store import VectorSearchHit
 from mnemora.infra.sqlite.advisor_profiles import SqliteAdvisorProfileRepository
-from mnemora.infra.sqlite.context_channels import build_context_engine
+from mnemora.infra.sqlite.context_channels import (
+    SqliteSemanticMemoryChannel,
+    build_context_engine,
+)
 from mnemora.infra.sqlite.context_decisions import SqliteAcceptedDecisionReader
 from mnemora.infra.sqlite.context_provenance import SqliteMemoryProvenanceReader
 from mnemora.infra.sqlite.embedding_cache import SqliteEmbeddingCacheRepository
@@ -170,6 +178,8 @@ def test_code_channel_packages_spans_freshness_and_stale_flag(tmp_path) -> None:
             item for item in refreshed if item.provenance.path == "app/services.py"
         )
         assert stale_model.text.startswith("[STALE] ")
+        assert stale_model.provenance.stale is True
+        assert fresh_services.provenance.stale is False
         assert "[STALE]" not in fresh_services.text
     finally:
         connection.close()
@@ -254,6 +264,17 @@ def test_semantic_channel_runs_with_fake_provider_and_store(tmp_path) -> None:
         connection.close()
 
 
+class LeakyVectorStore:
+    """Vector store wrapper that appends out-of-scope hits for filter tests."""
+
+    def __init__(self, delegate, extra_hits: tuple[VectorSearchHit, ...]) -> None:
+        self._delegate = delegate
+        self._extra_hits = extra_hits
+
+    def search(self, **kwargs):  # type: ignore[no-untyped-def]
+        return [*self._delegate.search(**kwargs), *self._extra_hits]
+
+
 class NoProfileEmbeddings:
     """Query-embedding stub reporting that no active profile exists."""
 
@@ -297,5 +318,90 @@ def test_semantic_channel_error_is_reported_as_unavailable(tmp_path) -> None:
         assert semantic.reason == "unavailable:NoActiveEmbeddingProfileError"
         assert result.package.items_by_section == {}
         assert result.package.budget.truncated is False
+    finally:
+        connection.close()
+
+
+def _version_id(connection, memory_id: str) -> str:  # type: ignore[no-untyped-def]
+    row = connection.execute(
+        "SELECT current_version_id FROM memory_items WHERE id = ?", (memory_id,)
+    ).fetchone()
+    assert row is not None
+    return str(row["current_version_id"])
+
+
+def test_semantic_hydration_applies_the_same_memory_filters(tmp_path) -> None:
+    path = tmp_path / "semantic_filters.db"
+    connection = open_database(path)
+    try:
+        provider = FakeEmbeddingProvider()
+        embeddings = CachedEmbeddingService(provider, SqliteEmbeddingCacheRepository(connection))
+        vectors = SqliteEmbeddingVectorStore(connection)
+        indexer = EmbeddingIndexService(embeddings, vectors)
+        keep = add_memory(
+            connection,
+            "wal mode keeps writes durable",
+            reference="ref-keep",
+            embedding_index=indexer,
+        )
+        add_memory(
+            connection,
+            "wal mode documented elsewhere",
+            reference="ref-doc",
+            source_type="documentation",
+            embedding_index=indexer,
+        )
+        add_memory(
+            connection,
+            "wal mode observed long ago",
+            reference="ref-old",
+            observed_at=NOW - timedelta(days=30),
+            embedding_index=indexer,
+        )
+        other = add_memory(
+            connection,
+            "wal mode foreign project copy",
+            project_id=OTHER_PROJECT,
+            reference="ref-other",
+            embedding_index=indexer,
+        )
+        deleted = add_memory(
+            connection,
+            "wal mode deleted claim",
+            state=MemoryState.DELETED,
+            reference="ref-deleted",
+            embedding_index=indexer,
+        )
+        profile_id = embeddings.get_profile().profile_id
+        extra_hits = (
+            VectorSearchHit(
+                memory_id=other,
+                memory_version_id=_version_id(connection, other),
+                profile_id=profile_id,
+                score=0.99,
+            ),
+            VectorSearchHit(
+                memory_id=deleted,
+                memory_version_id=_version_id(connection, deleted),
+                profile_id=profile_id,
+                score=0.98,
+            ),
+        )
+        channel = SqliteSemanticMemoryChannel(
+            connection, embeddings=embeddings, vectors=LeakyVectorStore(vectors, extra_hits)
+        )
+        request = ContextRequest(
+            tenant_id=TENANT,
+            project_id=PROJECT,
+            query="wal mode",
+            source_kinds=("session",),
+            date_from=NOW - timedelta(days=1),
+            date_to=NOW + timedelta(days=1),
+            channels={"lexical": False, "semantic": True, "code": False},
+        )
+
+        results = channel.search(request, limit=10)
+
+        assert [candidate.memory_id for candidate in results] == [keep]
     finally:
         connection.close()

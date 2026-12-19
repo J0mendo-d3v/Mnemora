@@ -47,7 +47,7 @@ def test_profile_defaults_and_stored_budget_and_pip_version(tmp_path) -> None:
 
         assert default_package.budget.budget_bytes == 4096
         assert default_package.pip_version == 1
-        assert default_package.algorithm_version == "context-engine-v1"
+        assert default_package.algorithm_version == "context-engine-v2"
 
         profiles = SqliteAdvisorProfileRepository(connection)
         stored = profiles.upsert(

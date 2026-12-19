@@ -121,9 +121,16 @@ def test_sections_cover_constraints_memory_evidence_and_accepted_decisions(tmp_p
             "verdict-new",
             "verdict-old",
         ]
+        assert [item.provenance.decision_id for item in sections[ContextItemKind.DECISION]] == [
+            "verdict-new",
+            "verdict-old",
+        ]
         evidence = sections[ContextItemKind.EVIDENCE]
         assert len(evidence) == 2
         assert all(len(item.provenance.evidence_ids) == 1 for item in evidence)
+        assert all(
+            item.provenance.evidence_id == item.provenance.evidence_ids[0] for item in evidence
+        )
         assert all(item.provenance.memory_id is None for item in evidence)
         citation_ids = [citation.citation_id for citation in result.package.citations]
         assert f"mem:{constraint_id}@{_version_id(connection, constraint_id)}" in citation_ids

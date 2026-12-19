@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 from context_engine_support import (
     NOW,
@@ -26,6 +26,7 @@ from mnemora.context_engine import (
     MemoryCandidate,
 )
 from mnemora.infra.sqlite.advisor_profiles import SqliteAdvisorProfileRepository
+from mnemora.infra.sqlite.connection import transaction
 from mnemora.infra.sqlite.context_channels import (
     SqliteLexicalMemoryChannel,
     build_context_engine,
@@ -132,16 +133,16 @@ def test_lexical_channel_pushes_every_filter_into_sql(tmp_path) -> None:
         assert "memory_fts.project_id = ?" in sql
         assert "memory_fts.state IN (?)" in sql
         assert "memory_sources" in sql
-        assert "memory_items.created_at >= ?" in sql
-        assert "memory_items.created_at <= ?" in sql
+        assert "strftime('%s', memory_items.created_at)" in sql
+        assert ">= ?" in sql and "<= ?" in sql
         assert params == (
             '"wal" "mode"',
             TENANT,
             PROJECT,
             "ACTIVE",
             "session",
-            (NOW - timedelta(days=1)).isoformat(),
-            (NOW + timedelta(days=1)).isoformat(),
+            _epoch_micros(NOW - timedelta(days=1)),
+            _epoch_micros(NOW + timedelta(days=1)),
             5,
         )
     finally:
@@ -270,5 +271,166 @@ def test_faulty_channels_foreign_items_are_dropped_and_counted(tmp_path) -> None
         assert [item.provenance.memory_id for item in sections["MEMORY"]] == ["mem-good"]
         assert [item.provenance.code_symbol_id for item in sections["CODE_SYMBOL"]] == ["sym-good"]
         assert result.diagnostics.scope_violations_dropped == 6
+    finally:
+        connection.close()
+
+
+def _epoch_micros(value: datetime) -> int:
+    delta = value - datetime(1970, 1, 1, tzinfo=UTC)
+    return delta.days * 86400 * 1_000_000 + delta.seconds * 1_000_000 + delta.microseconds
+
+
+def test_lexical_date_range_normalizes_offsets_naive_and_includes_bounds(tmp_path) -> None:
+    connection = open_database(tmp_path / "dates.db")
+    try:
+        instant = datetime(2026, 2, 3, 12, 0, tzinfo=UTC)
+        keep = add_memory(connection, "wal mode keeps writes durable", observed_at=instant)
+        stored_offset = datetime(2026, 2, 3, 14, 0, tzinfo=timezone(timedelta(hours=2)))
+        offset_id = add_memory(connection, "wal mode stored with offset", observed_at=stored_offset)
+        naive_id = add_memory(
+            connection, "wal mode stored naive", observed_at=datetime(2026, 2, 3, 12, 0)
+        )
+        channel = SqliteLexicalMemoryChannel(connection)
+        base = {"tenant_id": TENANT, "project_id": PROJECT, "query": "wal mode"}
+
+        offset_instant = datetime(2026, 2, 3, 14, 0, tzinfo=timezone(timedelta(hours=2)))
+        expected = {keep, offset_id, naive_id}
+        assert {
+            item.memory_id
+            for item in channel.search(
+                ContextRequest(**base, date_from=offset_instant, date_to=offset_instant), limit=5
+            )
+        } == expected
+        naive_instant = datetime(2026, 2, 3, 12, 0)
+        assert {
+            item.memory_id
+            for item in channel.search(
+                ContextRequest(**base, date_from=naive_instant, date_to=naive_instant), limit=5
+            )
+        } == expected
+        later = offset_instant + timedelta(microseconds=1)
+        earlier = offset_instant - timedelta(microseconds=1)
+        assert channel.search(ContextRequest(**base, date_from=later), limit=5) == ()
+        assert channel.search(ContextRequest(**base, date_to=earlier), limit=5) == ()
+    finally:
+        connection.close()
+
+
+def test_lexical_query_sanitizes_fts_syntax_nul_unicode_and_long_text(tmp_path) -> None:
+    connection = open_database(tmp_path / "sanitize.db")
+    try:
+        first = add_memory(connection, "wal mode keeps writes durable", reference="ref-one")
+        second = add_memory(
+            connection,
+            "configuraci\u00f3n \u00f1and\u00fa tolera b\u00fasqueda",
+            reference="ref-two",
+        )
+        channel = SqliteLexicalMemoryChannel(connection)
+        base = {"tenant_id": TENANT, "project_id": PROJECT}
+        syntax = ContextRequest(**base, query='wal "mode" ((( *')
+        assert [item.memory_id for item in channel.search(syntax, limit=5)] == [first]
+        with_nul = ContextRequest(**base, query="wal\x00 mode")
+        assert [item.memory_id for item in channel.search(with_nul, limit=5)] == [first]
+        unicode_query = ContextRequest(**base, query="configuraci\u00f3n \u00f1and\u00fa")
+        assert [item.memory_id for item in channel.search(unicode_query, limit=5)] == [second]
+        long_query = ContextRequest(**base, query="wal " + "-" * 4000 + " mode")
+        assert first in [item.memory_id for item in channel.search(long_query, limit=5)]
+    finally:
+        connection.close()
+
+
+def test_lexical_channel_never_interpolates_request_values_into_sql(tmp_path) -> None:
+    connection = open_database(tmp_path / "params.db")
+    try:
+        add_memory(connection, "wal mode keeps writes durable", reference="ref-params")
+        spy = RecordingConnection(connection)
+        channel = SqliteLexicalMemoryChannel(spy)  # type: ignore[arg-type]
+        request = ContextRequest(
+            tenant_id="tenant-marker-9f",
+            project_id="project-marker-9f",
+            query='wal " marker-9f',
+        )
+        channel.search(request, limit=3)
+        sql, params = spy.statements[0]
+        assert "tenant-marker-9f" not in sql
+        assert "project-marker-9f" not in sql
+        assert 'wal " marker-9f' not in sql
+        assert "tenant-marker-9f" in params
+        assert "project-marker-9f" in params
+    finally:
+        connection.close()
+
+
+class _CountingCursor:
+    def __init__(self, cursor, fetched: list[int]) -> None:  # type: ignore[no-untyped-def]
+        self._cursor = cursor
+        self._fetched = fetched
+
+    def fetchall(self):  # type: ignore[no-untyped-def]
+        rows = self._cursor.fetchall()
+        self._fetched.append(len(rows))
+        return rows
+
+    def __getattr__(self, name: str):  # type: ignore[no-untyped-def]
+        return getattr(self._cursor, name)
+
+
+class _CountingConnection:
+    def __init__(self, connection) -> None:  # type: ignore[no-untyped-def]
+        self._connection = connection
+        self.statements: list[tuple[str, tuple[object, ...]]] = []
+        self.fetched: list[int] = []
+
+    def execute(self, sql: str, params: tuple[object, ...] = ()):  # type: ignore[no-untyped-def]
+        self.statements.append((sql, tuple(params)))
+        cursor = self._connection.execute(sql, params)
+        return _CountingCursor(cursor, self.fetched)
+
+
+def test_lexical_query_applies_limit_in_sql_over_five_thousand_memories(tmp_path) -> None:
+    connection = open_database(tmp_path / "large.db")
+    try:
+        now = NOW.isoformat()
+        count = 5000
+        with transaction(connection):
+            for index in range(count):
+                memory_id = f"bulk-memory-{index:05d}"
+                version_id = f"bulk-version-{index:05d}"
+                content = f"wal mode bulk memory {index:05d}"
+                digest = f"{index:064x}"
+                connection.execute(
+                    "INSERT INTO memory_items (id, tenant_id, project_id, memory_type, "
+                    "state, confidence, content_hash, current_version_id, created_at, "
+                    "updated_at) VALUES (?, ?, ?, 'PROJECT_MEMORY', 'ACTIVE', 'HIGH', ?, "
+                    "NULL, ?, ?)",
+                    (memory_id, TENANT, PROJECT, digest, now, now),
+                )
+                connection.execute(
+                    "INSERT INTO memory_versions (id, tenant_id, project_id, memory_id, "
+                    "version_number, content, content_hash, actor, created_at) "
+                    "VALUES (?, ?, ?, ?, 1, ?, ?, 'tester', ?)",
+                    (version_id, TENANT, PROJECT, memory_id, content, digest, now),
+                )
+                connection.execute(
+                    "UPDATE memory_items SET current_version_id = ? WHERE id = ?",
+                    (version_id, memory_id),
+                )
+                connection.execute(
+                    "INSERT INTO memory_fts (memory_id, tenant_id, project_id, state, content) "
+                    "VALUES (?, ?, ?, 'ACTIVE', ?)",
+                    (memory_id, TENANT, PROJECT, content),
+                )
+        spy = _CountingConnection(connection)
+        channel = SqliteLexicalMemoryChannel(spy)  # type: ignore[arg-type]
+        request = ContextRequest(tenant_id=TENANT, project_id=PROJECT, query="wal mode")
+
+        results = channel.search(request, limit=50)
+
+        assert len(results) == 50
+        assert len(spy.statements) == 1
+        sql, params = spy.statements[0]
+        assert "LIMIT ?" in sql
+        assert params[-1] == 50
+        assert spy.fetched == [50]
     finally:
         connection.close()
