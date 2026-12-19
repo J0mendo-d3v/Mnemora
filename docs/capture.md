@@ -88,8 +88,11 @@ when `MNEMORA_API_TOKEN` is configured they require
 otherwise); `tenant_id` is optional and server-authoritative, so a
 caller-supplied value different from the server tenant returns `403`
 `{"detail": "tenant not allowed"}`. Errors always use `{"detail": "..."}`,
-invalid input returns `422` with a sanitized field-level message that never
-echoes rejected values, SQLite lock/busy returns `503` with `Retry-After: 1`,
+invalid input returns `422` with sanitized `field: <constraint code>` entries
+(for example `events.0.session_id: string_too_long`) sourced from the
+validation error type and the model-field allow-list; multiple errors on the
+same field are listed, at most 10 entries are returned, and rejected input
+values are never echoed. SQLite lock/busy returns `503` with `Retry-After: 1`,
 and unexpected failures return the generic `500` body
 `{"detail": "internal error"}`. Capture requests never write memory, code,
 embedding or advisor tables.
@@ -106,8 +109,11 @@ Each event is limited to 4 KiB serialized, up to 20 `path_refs`, up to 10
 `counts` keys and `duration_ms` at most 86,400,000. The serialized request body
 is limited to 256 KiB by a streaming ASGI middleware that runs before routing
 and authentication: a declared `Content-Length` over the limit returns `413`
-without reading the body, and chunked or absent/lying `Content-Length` bodies
-are counted as they stream and aborted once the running total exceeds the limit.
+without reading the body, malformed `Content-Length` falls back to counting
+bytes, and chunked or absent/lying `Content-Length` bodies are counted as they
+stream and aborted once the running total exceeds the limit. If the client
+disconnects before the body completes, the partial body is discarded and the
+downstream app is not called with a truncated request.
 
 The response reports `accepted`, `duplicates`, `redactions`, per-session and
 per-source `watermarks` (`last_seq` and `last_contiguous_seq`), and `gaps` /
@@ -244,8 +250,10 @@ SQLite database, runs `SELECT 1` and verifies that the applied migrations equal
 the latest packaged migrations. It returns `200`
 `{"status": "ready", "migrations": 11}` when healthy or `503` with
 `Retry-After: 1` and `{"status": "not_ready", "reason": "database"}` (or
-`"migrations"`) when not. Responses never include database paths or exception
-text. Each failed probe logs at most one `ready.not_ready` warning per reason
-per 30 seconds with only `reason` and `error_class` fields (never the message or
-database path). `GET /health` remains a pure process liveness check without
-persistence.
+`"migrations"`) when not. A missing or mismatched `schema_migrations` state
+reports `"migrations"`; any other database read failure such as busy, locked
+or I/O errors reports `"database"`. Responses never include database paths or
+exception text. Each failed probe logs at most one `ready.not_ready` warning
+per `(reason, error_class)` pair per 30 seconds with only `reason` and
+`error_class` fields (never the message or database path). `GET /health`
+remains a pure process liveness check without persistence.
