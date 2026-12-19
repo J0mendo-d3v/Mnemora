@@ -1,0 +1,122 @@
+{
+  "$defs": {
+    "Confidence": {
+      "description": "Confidence level, a dimension separate from memory state.",
+      "enum": [
+        "LOW",
+        "MEDIUM",
+        "HIGH",
+        "VERIFIED"
+      ],
+      "title": "Confidence",
+      "type": "string"
+    },
+    "ConsoleMemorySummary": {
+      "description": "Bounded memory list row that never carries full content bodies.",
+      "properties": {
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "created_at": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Created At",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "project_id": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Project Id",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/MemoryState"
+        },
+        "summary": {
+          "maxLength": 200,
+          "title": "Summary",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/MemoryType"
+        },
+        "updated_at": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Updated At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "state",
+        "summary",
+        "confidence",
+        "created_at",
+        "updated_at",
+        "project_id"
+      ],
+      "title": "ConsoleMemorySummary",
+      "type": "object"
+    },
+    "MemoryState": {
+      "description": "Memory lifecycle states; DELETED is terminal.",
+      "enum": [
+        "CANDIDATE",
+        "ACTIVE",
+        "UNCERTAIN",
+        "DEPRECATED",
+        "DELETED"
+      ],
+      "title": "MemoryState",
+      "type": "string"
+    },
+    "MemoryType": {
+      "description": "Supported memory scopes/types.",
+      "enum": [
+        "PROJECT_MEMORY",
+        "PERSONAL_GLOBAL_KNOWLEDGE",
+        "USER_MEMORY"
+      ],
+      "title": "MemoryType",
+      "type": "string"
+    }
+  },
+  "description": "Response contract for `GET /v1/console/memories`.",
+  "properties": {
+    "limit": {
+      "maximum": 50,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+    },
+    "offset": {
+      "maximum": 10000,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+    },
+    "results": {
+      "items": {
+        "$ref": "#/$defs/ConsoleMemorySummary"
+      },
+      "maxItems": 50,
+      "title": "Results",
+      "type": "array"
+    }
+  },
+  "required": [
+    "limit",
+    "offset",
+    "results"
+  ],
+  "title": "ConsoleMemoryListResponse",
+  "type": "object"
+}
