@@ -6,9 +6,10 @@ for tenant, project, state and date range before packaging, and each violator is
 dropped and counted in `scope_violations_dropped`. Every optional channel and
 reader (lexical, semantic, code, provenance, decisions) degrades independently
 on any `Exception`, reporting `used=False` with a sanitized
-`unavailable:<ErrorClass>` reason; when every enabled retrieval channel fails
-the build raises `ContextBuildError`. The service never queries storage itself:
-it only talks to the injected ports.
+`unavailable:<ErrorClass>` reason and logging one sanitized
+`context.channel_unavailable` warning per failed stage; when every enabled
+retrieval channel fails the build raises `ContextBuildError`. The service never
+queries storage itself: it only talks to the injected ports.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from pydantic import BaseModel, ConfigDict
 from mnemora.context_engine.budget import ContextBudgetManager
 from mnemora.context_engine.enums import ContextItemKind
 from mnemora.context_engine.errors import ContextBuildError
+from mnemora.context_engine.logging import log_channel_unavailable
 from mnemora.context_engine.models import (
     ALGORITHM_VERSION,
     ChannelSelection,
@@ -235,6 +237,12 @@ class ContextEngineService:
             try:
                 lexical_raw = self._lexical.search(validated, limit=limit)
             except Exception as exc:
+                log_channel_unavailable(
+                    channel=CHANNEL_LEXICAL,
+                    exc=exc,
+                    tenant_id=validated.tenant_id,
+                    project_id=validated.project_id,
+                )
                 lexical_enabled = False
                 lexical_reason = _failure_reason(exc)
                 failed_channels.append(f"{CHANNEL_LEXICAL}:{type(exc).__name__}")
@@ -263,6 +271,12 @@ class ContextEngineService:
             try:
                 raw_semantic = self._semantic.search(validated, limit=limit)
             except Exception as exc:
+                log_channel_unavailable(
+                    channel=CHANNEL_SEMANTIC,
+                    exc=exc,
+                    tenant_id=validated.tenant_id,
+                    project_id=validated.project_id,
+                )
                 semantic_enabled = False
                 semantic_reason = _failure_reason(exc)
                 failed_channels.append(f"{CHANNEL_SEMANTIC}:{type(exc).__name__}")
@@ -289,6 +303,12 @@ class ContextEngineService:
             try:
                 code_raw = self._code.search(validated, limit=limit)
             except Exception as exc:
+                log_channel_unavailable(
+                    channel=CHANNEL_CODE,
+                    exc=exc,
+                    tenant_id=validated.tenant_id,
+                    project_id=validated.project_id,
+                )
                 code_enabled = False
                 code_reason = _failure_reason(exc)
                 failed_channels.append(f"{CHANNEL_CODE}:{type(exc).__name__}")
@@ -336,6 +356,12 @@ class ContextEngineService:
                     project_id=validated.project_id,
                 )
             except Exception as exc:
+                log_channel_unavailable(
+                    channel=CHANNEL_PROVENANCE,
+                    exc=exc,
+                    tenant_id=validated.tenant_id,
+                    project_id=validated.project_id,
+                )
                 channel_diagnostics.append(
                     ChannelDiagnostic(
                         channel=CHANNEL_PROVENANCE,
@@ -387,6 +413,12 @@ class ContextEngineService:
                     date_to=validated.date_to,
                 )
             except Exception as exc:
+                log_channel_unavailable(
+                    channel=CHANNEL_DECISIONS,
+                    exc=exc,
+                    tenant_id=validated.tenant_id,
+                    project_id=validated.project_id,
+                )
                 channel_diagnostics.append(
                     ChannelDiagnostic(
                         channel=CHANNEL_DECISIONS,

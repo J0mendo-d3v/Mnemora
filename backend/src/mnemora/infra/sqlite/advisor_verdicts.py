@@ -1,11 +1,18 @@
-"""SQLite repositories for verdicts and their evidence snapshots (S9; D6)."""
+"""SQLite repositories for verdicts and their evidence snapshots (S9; D6).
+
+`advisor_verdicts.created_at` is written in a canonical fixed-width UTC ISO
+form (`YYYY-MM-DDTHH:MM:SS.ffffff+00:00`): naive datetimes are treated as UTC
+and any other offset is converted to UTC before formatting. Readers rely on
+this text form to order and compare dates on the raw column, so every write
+path must store times through `canonical_utc_text`.
+"""
 
 from __future__ import annotations
 
 import json
 import sqlite3
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import ClassVar
 
 from mnemora.advisor.enums import (
@@ -37,6 +44,12 @@ _VERDICT_COLUMNS = (
     "intervention_level, dictamen, context_hash, pip_version, effective_config, "
     "generator_id, generator_version, output_hash"
 )
+
+
+def canonical_utc_text(value: datetime) -> str:
+    """Return the canonical fixed-width UTC ISO text stored for verdict times."""
+    normalized = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    return normalized.isoformat(timespec="microseconds")
 
 
 def _verdict_from_row(row: sqlite3.Row) -> VerdictRecord:
@@ -92,7 +105,7 @@ class SqliteAdvisorVerdictRepository(Repository):
                 verdict.id,
                 verdict.tenant_id,
                 verdict.project_id,
-                verdict.created_at.isoformat(),
+                canonical_utc_text(verdict.created_at),
                 verdict.question,
                 verdict.impact.value,
                 verdict.status.value,

@@ -21,6 +21,11 @@ from mnemora.context_engine.errors import (
     ContextEngineError,
     ContextValidationError,
 )
+from mnemora.context_engine.logging import (
+    CHANNEL_UNAVAILABLE_EVENT,
+    log_channel_unavailable,
+    sanitize_log_value,
+)
 from mnemora.context_engine.models import (
     ALGORITHM_VERSION,
     DEFAULT_CONTEXT_BUDGET_BYTES,
@@ -92,6 +97,7 @@ __all__ = [
     "CHANNEL_CODE",
     "CHANNEL_LEXICAL",
     "CHANNEL_SEMANTIC",
+    "CHANNEL_UNAVAILABLE_EVENT",
     "DEFAULT_CONSTRAINT_KEYWORDS",
     "DEFAULT_CONTEXT_BUDGET_BYTES",
     "DEFAULT_PROTECTED_KINDS",
@@ -145,10 +151,12 @@ __all__ = [
     "build_citations",
     "compute_context_hash",
     "item_key",
+    "log_channel_unavailable",
     "matches_constraint_keywords",
     "measure_item_bytes",
     "memory_kind_for",
     "reciprocal_rank_fusion",
+    "sanitize_log_value",
     "scrub_text",
     "translate_validation_error",
     "validate_context_request",
