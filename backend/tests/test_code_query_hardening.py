@@ -48,8 +48,8 @@ def test_explore_rejects_tiny_max_bytes_and_oversized_query_and_focus(
         {"query": "x" * 2001},
         {"query": "User", "focus_symbols": [f"f{index}" for index in range(21)]},
         {"query": "User", "focus_paths": [f"p{index}.py" for index in range(21)]},
-        {"query": "User", "focus_symbols": ["x" * 501]},
-        {"query": "User", "focus_paths": ["a/" + "x" * 510 + ".py"]},
+        {"query": "User", "focus_symbols": ["x" * 513]},
+        {"query": "User", "focus_paths": ["a/" + "x" * 508 + ".py"]},
     ):
         response = client.post("/v1/projects/python_project/code/explore", json=payload)
         assert response.status_code == 422, payload
@@ -83,6 +83,16 @@ def test_explore_rejects_tiny_max_bytes_and_oversized_query_and_focus(
         },
     )
     assert accepted_focus.status_code == 200, accepted_focus.text
+
+    exact_focus_bounds = client.post(
+        "/v1/projects/python_project/code/explore",
+        json={
+            "query": "User",
+            "focus_symbols": ["x" * 512],
+            "focus_paths": ["a/" + "x" * 507 + ".py"],
+        },
+    )
+    assert exact_focus_bounds.status_code == 200, exact_focus_bounds.text
 
 
 @pytest.mark.parametrize(

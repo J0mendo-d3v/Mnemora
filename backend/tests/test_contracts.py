@@ -6,6 +6,7 @@ import pytest
 
 from mnemora.contracts.export import (
     CONTRACTS_DIR,
+    SCHEMA_MODELS,
     build_openapi_document,
     find_drift,
     rendered_contracts,
@@ -38,6 +39,27 @@ def test_generated_openapi_includes_memory_endpoints() -> None:
     assert "post" in paths["/v1/memory/ingest"]
     assert "get" in paths["/v1/memory/search"]
     assert "get" in paths["/v1/memory/{memory_id}"]
+
+
+def test_every_schema_model_has_a_committed_schema_file() -> None:
+    missing = [name for name in SCHEMA_MODELS if not (CONTRACTS_DIR / "schemas" / name).is_file()]
+    assert missing == []
+
+
+def test_openapi_declares_bearer_auth_and_tenant_error_responses() -> None:
+    document: dict[str, Any] = build_openapi_document()
+
+    schemes = document["components"]["securitySchemes"]
+    assert any(scheme.get("scheme") == "bearer" for scheme in schemes.values())
+    for path, methods in document["paths"].items():
+        if not path.startswith("/v1/"):
+            continue
+        for method, operation in methods.items():
+            if method not in {"get", "post", "put", "patch", "delete"}:
+                continue
+            assert operation.get("security"), (path, method)
+            assert "401" in operation["responses"], (path, method)
+            assert "403" in operation["responses"], (path, method)
 
 
 def test_generated_openapi_includes_code_endpoints() -> None:

@@ -128,13 +128,13 @@ def test_projects_tenants_and_indexed_content_are_isolated(
         root=root_python,
         languages=["python"],
     )
-    register_and_index(
-        client,
-        project_id="shared",
-        root=root_shared_ts,
-        languages=["typescript"],
-        tenant_id="other",
+    foreign_register = client.put(
+        "/v1/projects/shared/code",
+        params={"tenant_id": "other"},
+        json={"root": str(root_shared_ts), "languages": ["typescript"]},
     )
+    assert foreign_register.status_code == 403
+    assert foreign_register.json() == {"detail": "tenant not allowed"}
     python_symbol_id = symbol_id_for(client, "proj-a", "app.models.User")
 
     b_search = client.get("/v1/projects/proj-b/code/search", params={"q": "User", "limit": 50})
@@ -152,15 +152,15 @@ def test_projects_tenants_and_indexed_content_are_isolated(
         "/v1/projects/proj-a/code/search",
         params={"q": "User", "tenant_id": "other"},
     )
-    assert cross_tenant_search.status_code == 404
-    assert cross_tenant_search.json() == {"detail": "project not found"}
+    assert cross_tenant_search.status_code == 403
+    assert cross_tenant_search.json() == {"detail": "tenant not allowed"}
 
     cross_tenant_impact = client.get(
         "/v1/projects/proj-a/code/impact",
         params={"qualified_name": "app.models.User", "tenant_id": "other"},
     )
-    assert cross_tenant_impact.status_code == 404
-    assert cross_tenant_impact.json() == {"detail": "project not found"}
+    assert cross_tenant_impact.status_code == 403
+    assert cross_tenant_impact.json() == {"detail": "tenant not allowed"}
 
     default_shared = client.get(
         "/v1/projects/shared/code/search", params={"q": "User", "limit": 50}
@@ -177,8 +177,5 @@ def test_projects_tenants_and_indexed_content_are_isolated(
         "/v1/projects/shared/code/search",
         params={"q": "User", "limit": 50, "tenant_id": "other"},
     )
-    assert other_shared.status_code == 200
-    assert any(
-        item["qualified_name"] == "src/models.User" for item in other_shared.json()["results"]
-    )
-    assert all(not item["file_path"].startswith("app/") for item in other_shared.json()["results"])
+    assert other_shared.status_code == 403
+    assert other_shared.json() == {"detail": "tenant not allowed"}
