@@ -11,7 +11,17 @@ from mnemora.api.errors import (
     unexpected_exception_handler,
     validation_exception_handler,
 )
-from mnemora.api.routers import advisor, code, context, diagnostics, health, memory, profile
+from mnemora.api.routers import (
+    advisor,
+    capture,
+    code,
+    context,
+    diagnostics,
+    health,
+    memory,
+    profile,
+    ready,
+)
 from mnemora.config.settings import Settings, get_settings
 from mnemora.infra.sqlite.migrations import initialize_database
 from mnemora.logging import configure_logging
@@ -52,10 +62,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.version = config.version
     app.state.started_at = time.monotonic()
     app.include_router(health.router)
+    app.include_router(ready.router)
     app.include_router(diagnostics.router)
     app.include_router(memory.router)
     app.include_router(code.router)
     app.include_router(advisor.router)
     app.include_router(profile.router)
     app.include_router(context.router)
+    app.include_router(capture.router)
     return app

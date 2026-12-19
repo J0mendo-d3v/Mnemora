@@ -1,0 +1,241 @@
+"""HTTP adapters for `/v1/capture` journal endpoints (S6, S7; D3, D4)."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+
+from mnemora.api.auth import AUTH_ERROR_RESPONSES, get_effective_tenant, require_api_token
+from mnemora.api.capture_schemas import (
+    CaptureEventRequest,
+    CaptureEventsRequest,
+    CaptureEventsResponse,
+    CaptureSeqReportModel,
+    CaptureSessionListResponse,
+    CaptureSessionModel,
+    CaptureSnapshotResponse,
+    CaptureWatermarkModel,
+)
+from mnemora.api.dependencies import CaptureServices, get_capture_services
+from mnemora.api.errors import SanitizedErrorAPIRoute
+from mnemora.api.schemas import ErrorResponse
+from mnemora.capture.enums import CaptureOutcome
+from mnemora.capture.errors import CaptureValidationError
+from mnemora.capture.models import (
+    MAX_BATCH_BYTES,
+    CaptureBatch,
+    CaptureEvent,
+)
+from mnemora.capture.ports import MAX_SESSION_LIST_LIMIT, MAX_SESSION_LIST_OFFSET
+from mnemora.capture.service import DEFAULT_SESSION_LIST_LIMIT
+
+CAPTURE_BODY_TOO_LARGE_DETAIL = "request body too large"
+
+
+def _storage_unavailable_response() -> dict[str, Any]:
+    return {
+        "model": ErrorResponse,
+        "description": "SQLite is busy or locked; retry later",
+        "headers": {
+            "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {"type": "integer", "example": 1},
+            }
+        },
+    }
+
+
+ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **AUTH_ERROR_RESPONSES,
+    404: {"model": ErrorResponse, "description": "Capture session not found in scope"},
+    413: {"model": ErrorResponse, "description": "Serialized request body exceeds 256 KiB"},
+    422: {"model": ErrorResponse, "description": "Invalid capture input or domain rule"},
+    500: {"model": ErrorResponse, "description": "Internal error"},
+    503: _storage_unavailable_response(),
+}
+
+
+router = APIRouter(
+    prefix="/v1",
+    tags=["capture"],
+    route_class=SanitizedErrorAPIRoute,
+    dependencies=[Depends(require_api_token)],
+)
+
+CaptureServicesDep = Annotated[CaptureServices, Depends(get_capture_services)]
+EffectiveTenant = Annotated[str, Depends(get_effective_tenant)]
+ProjectQuery = Annotated[str, Query(min_length=1)]
+
+
+async def enforce_capture_body_limit(request: Request) -> None:
+    """Reject oversized capture bodies from Content-Length or a bounded read."""
+    raw_length = request.headers.get("content-length")
+    if raw_length is not None:
+        try:
+            declared = int(raw_length)
+        except ValueError:
+            declared = -1
+        if declared > MAX_BATCH_BYTES:
+            raise HTTPException(status_code=413, detail=CAPTURE_BODY_TOO_LARGE_DETAIL)
+    received = 0
+    async for chunk in request.stream():
+        received += len(chunk)
+        if received > MAX_BATCH_BYTES:
+            raise HTTPException(status_code=413, detail=CAPTURE_BODY_TOO_LARGE_DETAIL)
+
+
+def _capture_error_detail(exc: CaptureValidationError, *, prefix: str | None = None) -> str:
+    text = str(exc)
+    for model_prefix in ("CaptureBatch: ", "CaptureEvent: "):
+        if text.startswith(model_prefix):
+            text = text[len(model_prefix) :]
+    text = text.replace("Value error, ", "")
+    if prefix is not None:
+        return f"{prefix}: {text}" if text else f"{prefix}: invalid value"
+    return text or "invalid capture batch"
+
+
+def _event_payload(
+    item: CaptureEventRequest,
+    *,
+    index: int,
+    tenant_id: str,
+    project_id: str,
+) -> dict[str, object]:
+    if item.tenant_id is not None and item.tenant_id != tenant_id:
+        raise HTTPException(status_code=403, detail="tenant not allowed")
+    if item.project_id is not None and item.project_id != project_id:
+        raise HTTPException(
+            status_code=422,
+            detail=f"events.{index}.project_id: must match project_id",
+        )
+    data = item.model_dump(mode="python")
+    data["tenant_id"] = tenant_id
+    data["project_id"] = project_id
+    event_type = item.event_type
+    data["event_type"] = event_type.value
+    outcome = item.outcome
+    data["outcome"] = None if outcome is None else CaptureOutcome(outcome).value
+    return data
+
+
+def _batch_from_request(payload: CaptureEventsRequest, *, tenant_id: str) -> CaptureBatch:
+    events: list[CaptureEvent] = []
+    for index, item in enumerate(payload.events):
+        data = _event_payload(
+            item,
+            index=index,
+            tenant_id=tenant_id,
+            project_id=payload.project_id,
+        )
+        try:
+            events.append(CaptureEvent.parse(data))
+        except CaptureValidationError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=_capture_error_detail(exc, prefix=f"events.{index}"),
+            ) from exc
+    try:
+        return CaptureBatch.parse({"events": events})
+    except CaptureValidationError as exc:
+        raise HTTPException(status_code=422, detail=_capture_error_detail(exc)) from exc
+
+
+@router.post(
+    "/capture/events",
+    response_model=CaptureEventsResponse,
+    responses=ERROR_RESPONSES,
+    dependencies=[Depends(enforce_capture_body_limit)],
+)
+def submit_capture_events(
+    payload: CaptureEventsRequest,
+    services: CaptureServicesDep,
+    tenant_id: EffectiveTenant,
+) -> CaptureEventsResponse:
+    """Append one idempotent, redacted capture batch and report watermarks."""
+    batch = _batch_from_request(payload, tenant_id=tenant_id)
+    result = services.service.ingest_batch(batch)
+    session_ids = sorted({item.session_id for item in batch.events})
+    watermarks: list[CaptureWatermarkModel] = []
+    with services.unit_of_work.read() as repos:
+        for session_id in session_ids:
+            for watermark in repos.events.list_watermarks(
+                tenant_id=tenant_id,
+                project_id=payload.project_id,
+                session_id=session_id,
+            ):
+                watermarks.append(
+                    CaptureWatermarkModel(
+                        session_id=session_id,
+                        source=watermark.source,
+                        last_seq=watermark.last_seq,
+                        last_contiguous_seq=watermark.last_contiguous_seq,
+                    )
+                )
+    return CaptureEventsResponse(
+        accepted=result.accepted,
+        duplicates=result.duplicate,
+        redactions=result.redactions,
+        watermarks=watermarks,
+        gaps=[CaptureSeqReportModel.model_validate(report.model_dump()) for report in result.gaps],
+        out_of_order=[
+            CaptureSeqReportModel.model_validate(report.model_dump())
+            for report in result.out_of_order
+        ],
+    )
+
+
+@router.get(
+    "/capture/sessions",
+    response_model=CaptureSessionListResponse,
+    responses=ERROR_RESPONSES,
+)
+def list_capture_sessions(
+    services: CaptureServicesDep,
+    tenant_id: EffectiveTenant,
+    project_id: ProjectQuery,
+    limit: Annotated[int, Query(ge=1, le=MAX_SESSION_LIST_LIMIT)] = DEFAULT_SESSION_LIST_LIMIT,
+    offset: Annotated[int, Query(ge=0, le=MAX_SESSION_LIST_OFFSET)] = 0,
+) -> CaptureSessionListResponse:
+    """List capture sessions of one project ordered by recent activity."""
+    try:
+        sessions = services.service.list_sessions(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            limit=limit,
+            offset=offset,
+        )
+    except CaptureValidationError as exc:
+        raise HTTPException(status_code=422, detail=_capture_error_detail(exc)) from exc
+    return CaptureSessionListResponse(
+        project_id=project_id,
+        limit=limit,
+        offset=offset,
+        results=[CaptureSessionModel.model_validate(item.model_dump()) for item in sessions],
+    )
+
+
+@router.get(
+    "/capture/sessions/{session_id}/snapshot",
+    response_model=CaptureSnapshotResponse,
+    responses=ERROR_RESPONSES,
+)
+def get_capture_snapshot(
+    session_id: Annotated[str, Path(min_length=1)],
+    services: CaptureServicesDep,
+    tenant_id: EffectiveTenant,
+    project_id: ProjectQuery,
+) -> CaptureSnapshotResponse:
+    """Return the deterministic compact snapshot for one session in scope."""
+    try:
+        snapshot = services.service.get_snapshot(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            session_id=session_id,
+        )
+    except CaptureValidationError as exc:
+        raise HTTPException(status_code=422, detail=_capture_error_detail(exc)) from exc
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="capture session not found")
+    return CaptureSnapshotResponse.model_validate(snapshot.model_dump())
