@@ -1,0 +1,71 @@
+"""Ports for the advisor context (D1, D2, D6)."""
+
+from collections.abc import Sequence
+from typing import Protocol
+
+from mnemora.advisor.models import (
+    AdvisorRequest,
+    DecisionRecord,
+    Dictamen,
+    VerdictEvidenceRef,
+    VerdictRecord,
+)
+from mnemora.config.pip import ProjectProfile
+from mnemora.context_engine import ContextPackage
+
+
+class DictamenGenerator(Protocol):
+    """Generates a deterministic, evidence-based dictamen (D1)."""
+
+    def generate(
+        self,
+        request: AdvisorRequest,
+        context_package: ContextPackage,
+        profile: ProjectProfile,
+    ) -> Dictamen: ...
+
+
+class AdvisorProfileRepository(Protocol):
+    """Persistence port for per-project PIP configurations (D6)."""
+
+    def get(self, tenant_id: str, project_id: str) -> ProjectProfile | None: ...
+
+    def upsert(self, profile: ProjectProfile) -> ProjectProfile: ...
+
+
+class AdvisorVerdictRepository(Protocol):
+    """Persistence port for verdict records (D6)."""
+
+    def add(self, verdict: VerdictRecord) -> None: ...
+
+    def get(self, verdict_id: str, *, tenant_id: str, project_id: str) -> VerdictRecord | None: ...
+
+    def list_by_project(
+        self, *, tenant_id: str, project_id: str, limit: int = 20, offset: int = 0
+    ) -> tuple[VerdictRecord, ...]: ...
+
+
+class AdvisorVerdictEvidenceRepository(Protocol):
+    """Persistence port for verdict evidence traceability rows (D6)."""
+
+    def add_many(
+        self,
+        tenant_id: str,
+        project_id: str,
+        verdict_id: str,
+        refs: Sequence[VerdictEvidenceRef],
+    ) -> None: ...
+
+    def list_for_verdict(
+        self, verdict_id: str, *, tenant_id: str, project_id: str
+    ) -> tuple[VerdictEvidenceRef, ...]: ...
+
+
+class AdvisorDecisionRepository(Protocol):
+    """Append-only persistence port for human decisions on verdicts (D6)."""
+
+    def append(self, decision: DecisionRecord) -> DecisionRecord: ...
+
+    def list_for_verdict(
+        self, verdict_id: str, *, tenant_id: str, project_id: str
+    ) -> tuple[DecisionRecord, ...]: ...
