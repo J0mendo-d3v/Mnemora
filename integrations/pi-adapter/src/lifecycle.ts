@@ -14,12 +14,25 @@ import {
   type EventStamp,
 } from './events';
 import type { PiContext, PiHost } from './host';
-import { createSequence, type IdSource, type SequenceCounter } from './ids';
+import {
+  adapterSource,
+  createSequence,
+  isValidRunNonce,
+  normalizeRunNonce,
+  type IdSource,
+  type SequenceCounter,
+} from './ids';
 import { looksLikeSecret, sanitizePath } from './redact';
 import { systemTimer, type Clock, type Timer } from './time';
 
 const STATUS_KEY = 'mnemora';
 const MAX_TRACKED_CALLS = 10_000;
+// Per-session sequence counters survive shutdown so a reload/resume/fork of the
+// same host session id never restarts at seq 0 (which would collide with stored
+// (session_id, source, seq) keys and be silently dropped as duplicates).
+const MAX_TRACKED_SESSIONS = 64;
+// Low-frequency readiness re-probe while the footer is degraded.
+const REPROBE_INTERVAL_MS = 30_000;
 const FILE_WRITE_TOOLS: ReadonlySet<string> = new Set(['write', 'edit']);
 // docs/extensions.md documents read.input.path and examples protected-paths.ts reads
 // write/edit input.path; only those documented tools contribute path_refs.
@@ -30,6 +43,8 @@ export type StatusState = 'ok' | 'degraded' | 'off';
 export interface CaptureSink {
   enqueue(event: CaptureEvent): boolean;
   flush(deadlineMs: number): Promise<unknown>;
+  // Cheap, network-free health snapshot used to derive the footer status.
+  snapshot?(): { readonly status: StatusState };
 }
 
 export interface ReadyProbe {
@@ -43,6 +58,7 @@ export interface LifecycleDeps {
   readonly clock: Clock;
   readonly timer?: Timer;
   readonly idSource: IdSource;
+  readonly reprobeIntervalMs?: number;
 }
 
 export interface LifecycleStats {
@@ -114,20 +130,63 @@ function sanitizeToolPath(raw: unknown, cwd: string): string | null {
 export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): LifecycleCapture {
   const { config, sink, client, clock, idSource } = deps;
   const timer = deps.timer ?? systemTimer;
+  const reprobeIntervalMs = deps.reprobeIntervalMs ?? REPROBE_INTERVAL_MS;
   const enabled = config.mode === 'observer' && config.canSend;
 
   let errors = 0;
   let dropped = 0;
   let duplicates = 0;
   let status: StatusState | null = null;
+  let probeDegraded = false;
   let sessionId: string | null = null;
   let sequence: SequenceCounter | null = null;
-  let fallbackSessionId: string | null = null;
   let compactionReported = false;
   let generation = 0;
+  let reprobeHandle: unknown = null;
+  // One run nonce per adapter instance, so a new process or a reload (new
+  // instance) never reuses the (session_id, source, seq) keys of an earlier run.
+  let epoch = 0;
+  const runNonce = initRunNonce();
 
   const starts = new BoundedTable<string, StartRecord>(MAX_TRACKED_CALLS);
   const seen = new BoundedTable<string, true>(MAX_TRACKED_CALLS);
+  const counters = new BoundedTable<string, SequenceCounter>(MAX_TRACKED_SESSIONS);
+
+  function initRunNonce(): string {
+    try {
+      const raw: unknown = idSource.nextRunNonce();
+      if (typeof raw !== 'string' || !isValidRunNonce(raw)) {
+        errors += 1;
+        return normalizeRunNonce(typeof raw === 'string' ? raw : '');
+      }
+      return raw;
+    } catch {
+      errors += 1;
+      return normalizeRunNonce('');
+    }
+  }
+
+  function currentSource(): string {
+    return adapterSource(runNonce, epoch);
+  }
+
+  // (session_id, source, seq) is the backend idempotency key and a duplicate key
+  // means "already stored", so a reused key would silently lose the new event.
+  // Counters live per session id and survive shutdown. The table is bounded to
+  // 64 sessions; evicting a session increments the instance epoch, which moves
+  // every later event to a new source (pi-adapter.<nonce>e<epoch>), so a later
+  // session that restarts at seq 0 still has keys never used before.
+  function sequenceFor(id: string): SequenceCounter {
+    const existing = counters.get(id);
+    if (existing !== undefined) {
+      counters.set(id, existing);
+      return existing;
+    }
+    if (counters.size >= MAX_TRACKED_SESSIONS) epoch += 1;
+    const counter = createSequence(id);
+    counters.set(id, counter);
+    return counter;
+  }
 
   function safeUi(action: () => void): void {
     try {
@@ -150,18 +209,58 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     }
   }
 
-  function fallbackId(): string {
-    if (fallbackSessionId === null) fallbackSessionId = idSource.nextSessionId();
-    return fallbackSessionId;
+  function sinkHealth(): StatusState | null {
+    if (sink.snapshot === undefined) return null;
+    try {
+      return sink.snapshot().status;
+    } catch {
+      errors += 1;
+      return null;
+    }
   }
 
+  function derivedStatus(): StatusState {
+    const health = sinkHealth();
+    if (health === 'off') return 'off';
+    if (health === 'degraded' || probeDegraded) return 'degraded';
+    return 'ok';
+  }
+
+  function clearReprobe(): void {
+    if (reprobeHandle === null) return;
+    timer.clearTimeout(reprobeHandle);
+    reprobeHandle = null;
+  }
+
+  function scheduleReprobe(ctx: PiContext): void {
+    if (reprobeHandle !== null) return;
+    const atGeneration = generation;
+    reprobeHandle = timer.setTimeout(() => {
+      reprobeHandle = null;
+      if (!enabled || generation !== atGeneration || status !== 'degraded') return;
+      launchProbe(ctx, atGeneration);
+      scheduleReprobe(ctx);
+    }, reprobeIntervalMs);
+  }
+
+  // Truthful footer status: derived from the sink health snapshot after every
+  // enqueue/flush outcome and from the readiness probe, never guessed once.
+  function refreshStatus(ctx: PiContext): void {
+    const next = derivedStatus();
+    applyStatus(next, ctx);
+    if (next === 'degraded') scheduleReprobe(ctx);
+    else clearReprobe();
+  }
+
+  // Fallback session ids are generated per session_start (never memoized across
+  // starts): each one gets its own session id and its own sequence counter.
   function resolveSessionId(ctx: PiContext): string {
     let raw: unknown;
     try {
       raw = ctx.sessionManager.getSessionId();
     } catch {
       errors += 1;
-      return fallbackId();
+      return idSource.nextSessionId();
     }
     if (
       typeof raw === 'string' &&
@@ -171,13 +270,14 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     ) {
       return raw;
     }
-    return fallbackId();
+    return idSource.nextSessionId();
   }
 
-  function record(build: (stamp: EventStamp) => CaptureEvent | null): boolean {
+  function record(ctx: PiContext, build: (stamp: EventStamp) => CaptureEvent | null): boolean {
     if (sessionId === null || sequence === null) return false;
     const stamp: EventStamp = {
       sessionId,
+      source: currentSource(),
       seq: sequence.current(),
       occurredAt: formatUtcTimestamp(clock.now()),
     };
@@ -188,9 +288,11 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     }
     if (!sink.enqueue(event)) {
       dropped += 1;
+      refreshStatus(ctx);
       return false;
     }
     sequence.advance();
+    refreshStatus(ctx);
     return true;
   }
 
@@ -201,31 +303,32 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
       .then(
         (result) => {
           if (!isCurrent()) return;
-          applyStatus(result.ok ? 'ok' : 'degraded', ctx);
+          probeDegraded = !result.ok;
+          refreshStatus(ctx);
         },
         () => {
           errors += 1;
           if (!isCurrent()) return;
-          applyStatus('degraded', ctx);
+          probeDegraded = true;
+          refreshStatus(ctx);
         },
       );
   }
 
   function handleSessionStart(_payload: unknown, ctx: PiContext): void {
     if (!enabled) {
+      clearReprobe();
       applyStatus('off', ctx);
       return;
     }
-    const id = resolveSessionId(ctx);
-    if (id !== sessionId) {
-      sessionId = id;
-      sequence = createSequence(id);
-    }
+    clearReprobe();
+    sessionId = resolveSessionId(ctx);
+    sequence = sequenceFor(sessionId);
     compactionReported = false;
     generation += 1;
     const current = generation;
-    record(buildSessionStarted);
-    if (status === null) applyStatus('ok', ctx);
+    record(ctx, buildSessionStarted);
+    if (status === null) refreshStatus(ctx);
     launchProbe(ctx, current);
   }
 
@@ -250,7 +353,7 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     starts.set(toolCallId, { at: clock.now(), pathRef });
   }
 
-  function handleToolEnd(payload: unknown, _ctx: PiContext): void {
+  function handleToolEnd(payload: unknown, ctx: PiContext): void {
     if (!enabled) return;
     const record_ = asRecord(payload);
     if (record_ === null) {
@@ -281,7 +384,7 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     const durationMs = start === undefined ? null : Math.max(0, clock.now() - start.at);
     const pathRef = start === undefined ? null : start.pathRef;
     seen.set(toolCallId, true);
-    const recorded = record((stamp) =>
+    const recorded = record(ctx, (stamp) =>
       buildToolEvent(mapping.eventType, {
         stamp,
         toolName,
@@ -296,7 +399,7 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
       FILE_WRITE_TOOLS.has(toolName) &&
       pathRef !== null
     ) {
-      record((stamp) => buildFileChanged(stamp, pathRef));
+      record(ctx, (stamp) => buildFileChanged(stamp, pathRef));
     }
   }
 
@@ -305,14 +408,14 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     compactionReported = false;
   }
 
-  function handleCompaction(_payload: unknown, _ctx: PiContext): void {
+  function handleCompaction(_payload: unknown, ctx: PiContext): void {
     if (!enabled) return;
     if (compactionReported) return;
     compactionReported = true;
-    record(buildSessionCompacted);
+    record(ctx, buildSessionCompacted);
   }
 
-  async function boundedFlush(): Promise<void> {
+  async function boundedFlush(ctx: PiContext): Promise<void> {
     const deadlineMs = config.limits.shutdownDeadlineMs;
     let timerStarted = false;
     let handle: unknown;
@@ -334,20 +437,26 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
       errors += 1;
     } finally {
       if (timerStarted) timer.clearTimeout(handle);
+      refreshStatus(ctx);
     }
   }
 
   async function handleShutdown(_payload: unknown, ctx: PiContext): Promise<void> {
     const hadSession = sessionId !== null;
     if (enabled && hadSession) {
-      record(buildSessionEnded);
+      record(ctx, buildSessionEnded);
     }
+    // The sequence counters stay in the bounded table: a later resume/fork of
+    // the same session id continues its sequence instead of restarting at 0.
     sessionId = null;
     sequence = null;
     compactionReported = false;
     generation += 1;
-    if (enabled) await boundedFlush();
+    clearReprobe();
+    if (enabled) await boundedFlush(ctx);
+    clearReprobe();
     status = null;
+    probeDegraded = false;
     safeUi(() => ctx.ui.setStatus(STATUS_KEY, undefined));
   }
 
