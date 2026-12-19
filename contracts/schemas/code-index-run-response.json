@@ -22,6 +22,16 @@
     "CodeFreshnessModel": {
       "description": "Freshness block attached to every code query response (D8).",
       "properties": {
+        "age_ms": {
+          "default": 0,
+          "title": "Age Ms",
+          "type": "integer"
+        },
+        "cached": {
+          "default": false,
+          "title": "Cached",
+          "type": "boolean"
+        },
         "created": {
           "title": "Created",
           "type": "integer"

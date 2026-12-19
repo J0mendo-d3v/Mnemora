@@ -147,6 +147,10 @@ All endpoints live under `/v1/projects/{project_id}/code` and accept an optional
   over-cap `PUT`/`index`/`sync` return `422`, while `status`/queries/`explore`
   report freshness `DEGRADED` with reason `walk_limit_exceeded`. Optional
   `MNEMORA_CODE_ALLOWED_ROOTS` is a colon-separated allowlist (empty = none).
+  `MNEMORA_CODE_FRESHNESS_CACHE_MS` (default `0` = live freshness check on every
+  query) opts into a per-process bounded freshness cache; cached freshness blocks
+  report `cached: true` and `age_ms` and are invalidated by `index`, `sync`, `PUT`
+  or TTL expiry.
 - `POST .../code/index` and `POST .../code/sync` — synchronous full rebuild and
   incremental content-hash sync; sync retries only unresolved refs plausibly
   affected by changed/created/deleted/moved files (external-dependency and dynamic
@@ -163,22 +167,37 @@ All endpoints live under `/v1/projects/{project_id}/code` and accept an optional
   `/inheritance`, `/implementations`, `/neighborhood` and `/impact` — bounded
   traversals (default `max_depth=2`/max 4, `max_nodes=200`/max 500,
   `max_edges=500`/max 1000) over definitive edges only; ambiguous/unresolved/
-  dynamic refs are reported separately and never traversed as edges.
-- `POST .../code/explore` — structured S11 response with an overall serialized
-  JSON budget (`max_bytes`, default 65536, max 262144; section caps 30 relevant
-  symbols, 60 call paths, 60 dependency edges, 30 unresolved refs, 20 x 40-line
-  snippets): summary, relevant symbols, call paths/dependencies, hash-verified
-  bounded snippets (character budget, `STALE` marker when changed, `[REDACTED]`
-  for secret-like content), impact with assumptions, unresolved refs, freshness,
-  evidence/provenance and context limits reporting `response_bytes` and trunca-
-  tion flags. Deterministic tail-first shrinking keeps the response within budget.
+  dynamic refs are reported separately and never traversed as edges. Every
+  response caps unresolved refs with `unresolved_limit` (default `100`, hard max
+  `500`; above returns `422`) and reports `unresolved_total` and
+  `unresolved_truncated`.
+- `POST .../code/explore` — structured S11 response with a guaranteed overall
+  serialized JSON budget (`max_bytes`, default 65536, min 4096, max 262144;
+  section caps 30 relevant symbols, 60 call paths, 60 dependency edges, 30
+  unresolved refs, 20 x 40-line snippets): summary, relevant symbols, call
+  paths/dependencies, hash-verified bounded snippets (character budget that
+  accounts for `STALE`/`[REDACTED]` marker length before emitting, `STALE` marker
+  when changed, `[REDACTED]` for secret-like content), impact with assumptions,
+  unresolved refs, freshness, evidence/provenance and context limits reporting
+  `response_bytes`, per-category truncation flags, `truncated_response_budget`,
+  `truncated_summary`, `query_truncated`, `unresolved_limit`/`unresolved_total`/
+  `unresolved_truncated` and `dropped_blocks`. Requests cap `query` at 2,000
+  characters (echoed truncated to 200 with `query_truncated`), `focus_symbols` at
+  20 entries × 500 chars and `focus_paths` at 20 entries × 512 chars (`422`
+  above). Shrinking is deterministic and progressive: lists first (lowest rank
+  first), then summary/impact text and assumptions, then snippet text, then
+  optional blocks in the documented order `evidence`, `call_paths`,
+  `dependencies`, `snippets`, `impact`, `unresolved_refs`, `relations`,
+  `relevant_symbols`; `freshness`, `context_limits`, `summary` and `evidence`
+  core fields are never dropped.
 
 Errors always use `{"detail": "..."}`. Unexpected failures return `500` with the
 generic body `{"detail": "internal error"}` (logged without paths or file content).
 SQLite lock/busy returns `503` with `Retry-After: 1` via the shared translation,
 and rejected requests write no rows. POSIX filenames with backslashes, spaces,
-unicode or leading dashes are indexed normally; undecodable names are skipped and
-counted as `invalid_name`.
+unicode or leading dashes are indexed normally; `.` and `..`/empty segments are
+rejected (`422`) in `focus_paths` and `path_prefix`; undecodable names are
+skipped and counted as `invalid_name`.
 See the measured D12 benchmark numbers in
 [`docs/benchmarks/code-intel-phase3.md`](docs/benchmarks/code-intel-phase3.md).
 

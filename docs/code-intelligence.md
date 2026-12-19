@@ -20,8 +20,9 @@ only code-intelligence mechanisms, and vector similarity never produces edges.
   extractor and resolver.
 - SQLite adapters (`backend/src/mnemora/infra/sqlite/code_*.py`): migration 0009
   owns `code_projects`, `code_files`, `code_symbols`, `code_edges`,
-  `code_unresolved_refs`, `code_index_runs` and `code_symbol_fts`. Only metadata,
-  spans, hashes and derived relations are stored — never file content.
+  `code_unresolved_refs`, `code_unresolved_candidates`, `code_index_runs` and
+  `code_symbol_fts`. Only metadata, spans, hashes and derived relations are stored
+  — never file content.
 - HTTP (`backend/src/mnemora/api/`): `routers/code.py`, `code_schemas.py` and the
   per-request `CodeServices` wiring in `dependencies.py`. Endpoints validate and
   delegate to the pure services; they contain no indexing or graph logic.
@@ -88,6 +89,7 @@ variables; see `backend/src/mnemora/config/settings.py` and README):
 | `code_allowed_roots`         | `MNEMORA_CODE_ALLOWED_ROOTS`         | empty (no allowlist)                | Colon-separated canonical allowlist roots when non-empty  |
 | `code_max_files_per_project` | `MNEMORA_CODE_MAX_FILES_PER_PROJECT` | `100000`                            | Maximum discovered source files per project walk          |
 | `code_max_walk_entries`      | `MNEMORA_CODE_MAX_WALK_ENTRIES`      | `500000`                            | Maximum directory entries visited per discovery/freshness |
+| `code_freshness_cache_ms`    | `MNEMORA_CODE_FRESHNESS_CACHE_MS`    | `0` (always check)                  | Opt-in bounded freshness cache TTL per project in ms      |
 | `database_path`              | `MNEMORA_DATABASE_PATH`              | `~/.local/share/mnemora/mnemora.db` | SQLite database path; its directory is refused as a root  |
 
 Discovery and freshness stop at either cap with a typed `ProjectTooLargeError`.
@@ -97,7 +99,8 @@ unbounded trees.
 
 Repository-relative paths in the domain accept any legal POSIX filename,
 including backslashes, spaces, unicode and leading dashes; only NUL bytes,
-absolute paths, empty segments and `..` segments are rejected. An entry whose
+absolute paths, empty, `.` and `..` segments are rejected (`./src`, `a/./b`,
+`a//b` return `422` for `focus_paths` and `search` `path_prefix`). An entry whose
 undecodable name cannot be represented as UTF-8 (POSIX surrogateescape bytes) is
 skipped and counted with reason `invalid_name` instead of aborting the walk.
 
@@ -127,6 +130,15 @@ Indexing is read-only and never executes repository code.
   matching the specifier, can change them), and unrelated unchanged files are not
   re-extracted. A file with a parse error is recorded (`PARSE_ERROR` or `PARTIAL`)
   without stopping the run. Watchers are deferred; there is no background loop.
+  Incremental sync builds the resolver `ProjectIndex` symbols only for the
+  affected files plus their import/export module closure (bounded by depth 32)
+  while still exposing the full known-path set to resolvers for path/module
+  classification; the result tables are identical to a fresh full `index` (the
+  fixed-seed property test compares both). Old-state lookups for retry matching
+  query only changed/deleted paths and candidate symbol ids, not the whole
+  project. The scoped build keeps one-file sync time and peak RSS independent of
+  unrelated modules; measured 5,000-file scaling is recorded in
+  `docs/benchmarks/code-intel-phase3.md`.
 - `GET .../code/status` and every query response carry a `freshness` block from
   `FreshnessService`: status `SYNCED`, `PENDING` (created/modified/deleted files)
   or `DEGRADED` (parse errors/partial files, skipped files, pending resolution,
@@ -135,6 +147,14 @@ Indexing is read-only and never executes repository code.
   `PENDING`/`DEGRADED` data is never presented as current. Snippet text is read at
   query time and verified against the stored file hash; a mismatch returns the
   `STALE` marker and `stale: true` instead of stale code.
+- Freshness checks run live by default (`MNEMORA_CODE_FRESHNESS_CACHE_MS=0`). A
+  deployment with a large tree may opt into a bounded staleness window by setting
+  a positive TTL in milliseconds: per-process results are keyed by tenant,
+  project and root, return within the TTL, and are invalidated by any `index`,
+  `sync`, `PUT` or TTL expiry. Every freshness block exposes `cached: bool` and
+  `age_ms: int`, so a cached answer is never presented as a live check; the
+  trade-off is that `PENDING` filesystem changes may be missed until the TTL
+  expires or an explicit run invalidates the cache.
 
 ## Bounded queries and `code.explore` (S10, S11, D10)
 
@@ -151,31 +171,65 @@ applied bounds. Traversals supported by `CodeQueryService`:
 `REFERENCES`, direct and transitive, with assumptions such as `dynamic dispatch
 unresolved` and relevant unresolved references listed separately).
 
+Unresolved-reference collection is bounded per response with `unresolved_limit`
+(default `100`, hard max `500`; values outside `1..500` return `422`). It runs
+with a SQL-level deterministic `ORDER BY` + `LIMIT`, and every symbol, graph,
+impact and explore response reports `unresolved_limit`, `unresolved_total` and
+`unresolved_truncated` (in `context_limits` for explore), where the total is the
+full match count before the limit. Candidates are stored normalized in
+`code_unresolved_candidates` (`tenant_id`, `project_id`, `unresolved_ref_id` FK
+`ON DELETE CASCADE`, nullable `candidate_symbol_id`, `candidate_qualified_name`)
+with indexes on `(tenant_id, project_id, candidate_symbol_id)` and qualified
+name. The unresolved repository populates it in the same transaction as the
+reference, including replacement and `target_removed` conversion; queries use
+chunked `IN (...)` lookups (chunks of at most 400 ids) and never `LIKE` scans or
+one-`OR`-per-id chains. The legacy JSON `candidates` column is retained for
+retry/listing readers.
+
 `POST .../code/explore` (`CodeExploreService`) takes a query, optional focus
 symbols/paths and budgets; it runs FTS5 candidates -> ranking -> bounded graph
 expansion -> hash-verified snippets and returns:
 `summary`, `relevant_symbols`, `relations`, `call_paths`, `dependencies`,
 `snippets`, `impact`, `unresolved_refs`, `evidence`, `freshness` and
-`context_limits`. Snippets are at most 40 lines and 20 snippets, skip module/file
-symbols so whole files are never returned, respect the total character budget
-(default 8000), are marked `stale` with text `STALE` when the stored hash differs,
-and are replaced by `[REDACTED]` with `redacted: true` when secret-like. The
-serialized response obeys an overall budget (`max_bytes`, default 65536 bytes of
-compact JSON, configurable per request up to hard max 262144; above the hard max
-returns `422`), together with section caps of 30 relevant symbols, 60 call paths,
-60 dependency edges and 30 unresolved refs. When over budget it shrinks
-deterministically by dropping the lowest-ranked symbols, call paths, dependency
-edges, graph/impact edges, unresolved refs and snippet tails/entries first, and
-reports in `context_limits` the final `response_bytes` and every truncation flag;
-`freshness`, `summary` and `context_limits` are never dropped. Graph query
-endpoints still use the D10 traversal bounds. Results are deterministic for the
-same index state.
+`context_limits`. Request input is capped: `query` at 2,000 characters,
+`focus_symbols` at 20 entries (each at most 500 characters), `focus_paths` at 20
+entries (each at most 512 characters, validated as relative paths) and
+`unresolved_limit` at 1–500; larger values return `422`. The echoed `query` in
+the response is truncated to 200 characters with `context_limits.query_truncated`
+set when truncation occurred. Snippets are at most 40 lines and 20 snippets, skip
+module/file symbols so whole files are never returned, respect the total
+character budget (default 8000), account for marker length before emitting
+`STALE` or `[REDACTED]` text (a snippet is skipped rather than exceeding
+`max_chars` when the remaining budget is smaller than the marker), are marked
+`stale` with text `STALE` when the stored hash differs, and are replaced by
+`[REDACTED]` with `redacted: true` when secret-like.
+
+The serialized response obeys an overall budget as a guarantee: `max_bytes`
+(default 65536 bytes of compact JSON, minimum 4096, hard max 262144; values
+below 4096 or above the hard max return `422`). Together with section caps of 30
+relevant symbols, 60 call paths, 60 dependency edges and 30 unresolved refs, it
+shrinks deterministically and progressively until `response_bytes <= max_bytes`:
+(1) lists first from lowest rank/tail (relevant symbols, call paths,
+dependencies, relations, impact transitive/direct/relations, unresolved refs,
+evidence); (2) summary text and impact assumptions/roots; (3) snippet text;
+(4) as a last resort optional response blocks in the documented order `evidence`,
+`call_paths`, `dependencies`, `snippets`, `impact`, `unresolved_refs`,
+`relations`, `relevant_symbols`. `freshness`, `context_limits`, `summary` and
+`evidence` core fields are never omitted. `context_limits` reports the final
+`response_bytes`, every per-category truncation flag, `truncated_response_budget`,
+`truncated_summary`, `query_truncated`, `unresolved_limit`/`unresolved_total`/
+`unresolved_truncated` and `dropped_blocks` (wholesale dropped optional blocks).
+Property-style tests cover budgets from 4096 bytes to 256 KiB on both corpora and
+a dense synthetic project. Graph query endpoints still use the D10 traversal
+bounds. Results are deterministic for the same index state.
 
 ## HTTP endpoints (S13)
 
 All endpoints are under `/v1/projects/{project_id}/code` and take an optional
 `tenant_id` query parameter (default `default`); `project_id` is explicit and every
-query is isolated by tenant and project. Errors use `{"detail": "..."}`.
+query is isolated by tenant and project. Symbol, graph and impact endpoints accept
+`unresolved_limit` (default `100`, hard max `500`), and `explore` accepts it in its
+body. Errors use `{"detail": "..."}`.
 
 | Method | Path                             | Purpose                                                                                     | Success |
 | ------ | -------------------------------- | ------------------------------------------------------------------------------------------- | ------: |
@@ -198,8 +252,9 @@ Error codes:
 
 - `404` unknown project (or the project of another tenant) or unknown symbol.
 - `409` another non-stale `RUNNING` index/sync run exists for the project.
-- `422` invalid body/query/bounds/focus path/explore response budget, invalid
-  `search` `path_prefix` (validated like `focus_paths`), root missing or not a
+- `422` invalid body/query/bounds/unresolved limit/focus list/focus path/explore
+  response budget, invalid `search` `path_prefix` (validated like `focus_paths`),
+  root missing or not a
   directory on `PUT`, refused root (`project root not allowed: <reason>`),
   walk/file cap exceeded (`ProjectTooLargeError`), or an authorized root that can
   no longer be listed by `index`/`sync`.
@@ -243,5 +298,10 @@ curl -X POST "http://127.0.0.1:8000/v1/projects/demo/code/explore" \
 - No authentication/permission layer beyond explicit tenant/project scoping; no
   file watcher; one authorized root per `(tenant_id, project_id)`.
 - Benchmark and test evidence are recorded only for the committed fixture corpora,
-  this repository's `backend/src`+`apps/web/src`, and a synthetic ~1k-file project;
-  no absolute latency targets are claimed (19.5).
+  this repository's `backend/src`+`apps/web/src`, a synthetic ~1k-file project and
+  a synthetic 5,000-file Python/TypeScript project used for the sync scale
+  decision; no absolute latency targets are claimed (19.5). The supported project
+  size is bounded by the configured caps (`100000` files / `500000` walk entries)
+  and by the measured index/freshness costs in
+  `docs/benchmarks/code-intel-phase3.md`; incremental sync no longer scales its
+  resolver index with the full symbol count.

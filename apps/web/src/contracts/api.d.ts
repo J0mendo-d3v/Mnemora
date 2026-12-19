@@ -471,6 +471,8 @@ export interface components {
      * @description Budgets applied and truncation counters for `code.explore`.
      */
     CodeExploreContextLimitsModel: {
+      /** Dropped Blocks */
+      dropped_blocks: string[];
       /** Max Bytes */
       max_bytes: number;
       /** Max Chars */
@@ -485,6 +487,8 @@ export interface components {
       max_snippet_lines: number;
       /** Max Snippets */
       max_snippets: number;
+      /** Query Truncated */
+      query_truncated: boolean;
       /** Redacted Snippets */
       redacted_snippets: number;
       /** Response Bytes */
@@ -525,8 +529,16 @@ export interface components {
       truncated_response_budget: boolean;
       /** Truncated Snippets */
       truncated_snippets: boolean;
+      /** Truncated Summary */
+      truncated_summary: boolean;
       /** Truncated Unresolved Refs */
       truncated_unresolved_refs: boolean;
+      /** Unresolved Limit */
+      unresolved_limit: number;
+      /** Unresolved Total */
+      unresolved_total: number;
+      /** Unresolved Truncated */
+      unresolved_truncated: boolean;
     };
     /**
      * CodeExploreRequest
@@ -574,6 +586,11 @@ export interface components {
       max_snippets: number;
       /** Query */
       query: string;
+      /**
+       * Unresolved Limit
+       * @default 100
+       */
+      unresolved_limit: number;
     };
     /**
      * CodeExploreResponseModel
@@ -607,6 +624,16 @@ export interface components {
      * @description Freshness block attached to every code query response (D8).
      */
     CodeFreshnessModel: {
+      /**
+       * Age Ms
+       * @default 0
+       */
+      age_ms: number;
+      /**
+       * Cached
+       * @default false
+       */
+      cached: boolean;
       /** Created */
       created: number;
       /** Deleted */
@@ -681,8 +708,14 @@ export interface components {
       truncated_edges: boolean;
       /** Truncated Nodes */
       truncated_nodes: boolean;
+      /** Unresolved Limit */
+      unresolved_limit: number;
       /** Unresolved Refs */
       unresolved_refs: components['schemas']['CodeUnresolvedModel'][];
+      /** Unresolved Total */
+      unresolved_total: number;
+      /** Unresolved Truncated */
+      unresolved_truncated: boolean;
     };
     /**
      * CodeImpactResponseModel
@@ -716,8 +749,14 @@ export interface components {
       truncated_edges: boolean;
       /** Truncated Nodes */
       truncated_nodes: boolean;
+      /** Unresolved Limit */
+      unresolved_limit: number;
       /** Unresolved Refs */
       unresolved_refs: components['schemas']['CodeUnresolvedModel'][];
+      /** Unresolved Total */
+      unresolved_total: number;
+      /** Unresolved Truncated */
+      unresolved_truncated: boolean;
     };
     /**
      * CodeImpactSummaryModel
@@ -1071,8 +1110,14 @@ export interface components {
     CodeSymbolResponseModel: {
       freshness: components['schemas']['CodeFreshnessModel'];
       symbol: components['schemas']['CodeSymbolModel'];
+      /** Unresolved Limit */
+      unresolved_limit: number;
       /** Unresolved Refs */
       unresolved_refs: components['schemas']['CodeUnresolvedModel'][];
+      /** Unresolved Total */
+      unresolved_total: number;
+      /** Unresolved Truncated */
+      unresolved_truncated: boolean;
     };
     /**
      * CodeUnresolvedModel
@@ -1706,6 +1751,7 @@ export interface operations {
         max_depth?: number;
         max_nodes?: number;
         max_edges?: number;
+        unresolved_limit?: number;
       };
       header?: never;
       path: {
@@ -1783,6 +1829,7 @@ export interface operations {
         max_depth?: number;
         max_nodes?: number;
         max_edges?: number;
+        unresolved_limit?: number;
       };
       header?: never;
       path: {
@@ -1861,6 +1908,7 @@ export interface operations {
         max_depth?: number;
         max_nodes?: number;
         max_edges?: number;
+        unresolved_limit?: number;
       };
       header?: never;
       path: {
@@ -2014,6 +2062,7 @@ export interface operations {
         max_depth?: number;
         max_nodes?: number;
         max_edges?: number;
+        unresolved_limit?: number;
       };
       header?: never;
       path: {
@@ -2092,6 +2141,7 @@ export interface operations {
         max_depth?: number;
         max_nodes?: number;
         max_edges?: number;
+        unresolved_limit?: number;
       };
       header?: never;
       path: {
@@ -2242,6 +2292,7 @@ export interface operations {
         max_depth?: number;
         max_nodes?: number;
         max_edges?: number;
+        unresolved_limit?: number;
       };
       header?: never;
       path: {
@@ -2320,6 +2371,7 @@ export interface operations {
         max_depth?: number;
         max_nodes?: number;
         max_edges?: number;
+        unresolved_limit?: number;
       };
       header?: never;
       path: {
@@ -2544,6 +2596,7 @@ export interface operations {
         qualified_name?: string | null;
         /** @description Tenant scope */
         tenant_id?: string;
+        unresolved_limit?: number;
       };
       header?: never;
       path: {

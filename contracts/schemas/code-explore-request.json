@@ -3,22 +3,28 @@
   "properties": {
     "focus_paths": {
       "items": {
+        "maxLength": 512,
+        "minLength": 1,
         "type": "string"
       },
+      "maxItems": 20,
       "title": "Focus Paths",
       "type": "array"
     },
     "focus_symbols": {
       "items": {
+        "maxLength": 500,
+        "minLength": 1,
         "type": "string"
       },
+      "maxItems": 20,
       "title": "Focus Symbols",
       "type": "array"
     },
     "max_bytes": {
       "default": 65536,
       "maximum": 262144,
-      "minimum": 1,
+      "minimum": 4096,
       "title": "Max Bytes",
       "type": "integer"
     },
@@ -65,10 +71,17 @@
       "type": "integer"
     },
     "query": {
-      "maxLength": 256,
+      "maxLength": 2000,
       "minLength": 1,
       "title": "Query",
       "type": "string"
+    },
+    "unresolved_limit": {
+      "default": 100,
+      "maximum": 500,
+      "minimum": 1,
+      "title": "Unresolved Limit",
+      "type": "integer"
     }
   },
   "required": [

@@ -196,6 +196,13 @@
       "CodeExploreContextLimitsModel": {
         "description": "Budgets applied and truncation counters for `code.explore`.",
         "properties": {
+          "dropped_blocks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dropped Blocks",
+            "type": "array"
+          },
           "max_bytes": {
             "title": "Max Bytes",
             "type": "integer"
@@ -223,6 +230,10 @@
           "max_snippets": {
             "title": "Max Snippets",
             "type": "integer"
+          },
+          "query_truncated": {
+            "title": "Query Truncated",
+            "type": "boolean"
           },
           "redacted_snippets": {
             "title": "Redacted Snippets",
@@ -304,8 +315,24 @@
             "title": "Truncated Snippets",
             "type": "boolean"
           },
+          "truncated_summary": {
+            "title": "Truncated Summary",
+            "type": "boolean"
+          },
           "truncated_unresolved_refs": {
             "title": "Truncated Unresolved Refs",
+            "type": "boolean"
+          },
+          "unresolved_limit": {
+            "title": "Unresolved Limit",
+            "type": "integer"
+          },
+          "unresolved_total": {
+            "title": "Unresolved Total",
+            "type": "integer"
+          },
+          "unresolved_truncated": {
+            "title": "Unresolved Truncated",
             "type": "boolean"
           }
         },
@@ -337,7 +364,13 @@
           "truncated_unresolved_refs",
           "truncated_evidence",
           "truncated_impact",
-          "truncated_response_budget"
+          "truncated_response_budget",
+          "truncated_summary",
+          "query_truncated",
+          "unresolved_limit",
+          "unresolved_total",
+          "unresolved_truncated",
+          "dropped_blocks"
         ],
         "title": "CodeExploreContextLimitsModel",
         "type": "object"
@@ -347,22 +380,28 @@
         "properties": {
           "focus_paths": {
             "items": {
+              "maxLength": 512,
+              "minLength": 1,
               "type": "string"
             },
+            "maxItems": 20,
             "title": "Focus Paths",
             "type": "array"
           },
           "focus_symbols": {
             "items": {
+              "maxLength": 500,
+              "minLength": 1,
               "type": "string"
             },
+            "maxItems": 20,
             "title": "Focus Symbols",
             "type": "array"
           },
           "max_bytes": {
             "default": 65536,
             "maximum": 262144.0,
-            "minimum": 1.0,
+            "minimum": 4096.0,
             "title": "Max Bytes",
             "type": "integer"
           },
@@ -409,10 +448,17 @@
             "type": "integer"
           },
           "query": {
-            "maxLength": 256,
+            "maxLength": 2000,
             "minLength": 1,
             "title": "Query",
             "type": "string"
+          },
+          "unresolved_limit": {
+            "default": 100,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Unresolved Limit",
+            "type": "integer"
           }
         },
         "required": [
@@ -511,6 +557,16 @@
       "CodeFreshnessModel": {
         "description": "Freshness block attached to every code query response (D8).",
         "properties": {
+          "age_ms": {
+            "default": 0,
+            "title": "Age Ms",
+            "type": "integer"
+          },
+          "cached": {
+            "default": false,
+            "title": "Cached",
+            "type": "boolean"
+          },
           "created": {
             "title": "Created",
             "type": "integer"
@@ -697,12 +753,24 @@
             "title": "Truncated Nodes",
             "type": "boolean"
           },
+          "unresolved_limit": {
+            "title": "Unresolved Limit",
+            "type": "integer"
+          },
           "unresolved_refs": {
             "items": {
               "$ref": "#/components/schemas/CodeUnresolvedModel"
             },
             "title": "Unresolved Refs",
             "type": "array"
+          },
+          "unresolved_total": {
+            "title": "Unresolved Total",
+            "type": "integer"
+          },
+          "unresolved_truncated": {
+            "title": "Unresolved Truncated",
+            "type": "boolean"
           }
         },
         "required": [
@@ -712,6 +780,9 @@
           "nodes",
           "relations",
           "unresolved_refs",
+          "unresolved_limit",
+          "unresolved_total",
+          "unresolved_truncated",
           "assumptions",
           "bounds",
           "truncated",
@@ -801,12 +872,24 @@
             "title": "Truncated Nodes",
             "type": "boolean"
           },
+          "unresolved_limit": {
+            "title": "Unresolved Limit",
+            "type": "integer"
+          },
           "unresolved_refs": {
             "items": {
               "$ref": "#/components/schemas/CodeUnresolvedModel"
             },
             "title": "Unresolved Refs",
             "type": "array"
+          },
+          "unresolved_total": {
+            "title": "Unresolved Total",
+            "type": "integer"
+          },
+          "unresolved_truncated": {
+            "title": "Unresolved Truncated",
+            "type": "boolean"
           }
         },
         "required": [
@@ -816,6 +899,9 @@
           "nodes",
           "relations",
           "unresolved_refs",
+          "unresolved_limit",
+          "unresolved_total",
+          "unresolved_truncated",
           "assumptions",
           "bounds",
           "truncated",
@@ -1677,17 +1763,32 @@
           "symbol": {
             "$ref": "#/components/schemas/CodeSymbolModel"
           },
+          "unresolved_limit": {
+            "title": "Unresolved Limit",
+            "type": "integer"
+          },
           "unresolved_refs": {
             "items": {
               "$ref": "#/components/schemas/CodeUnresolvedModel"
             },
             "title": "Unresolved Refs",
             "type": "array"
+          },
+          "unresolved_total": {
+            "title": "Unresolved Total",
+            "type": "integer"
+          },
+          "unresolved_truncated": {
+            "title": "Unresolved Truncated",
+            "type": "boolean"
           }
         },
         "required": [
           "symbol",
           "unresolved_refs",
+          "unresolved_limit",
+          "unresolved_total",
+          "unresolved_truncated",
           "freshness"
         ],
         "title": "CodeSymbolResponseModel",
@@ -2957,6 +3058,18 @@
               "title": "Max Edges",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "unresolved_limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Unresolved Limit",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -3131,6 +3244,18 @@
               "maximum": 1000,
               "minimum": 1,
               "title": "Max Edges",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unresolved_limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Unresolved Limit",
               "type": "integer"
             }
           }
@@ -3322,6 +3447,18 @@
               "maximum": 1000,
               "minimum": 1,
               "title": "Max Edges",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unresolved_limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Unresolved Limit",
               "type": "integer"
             }
           }
@@ -3616,6 +3753,18 @@
               "title": "Max Edges",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "unresolved_limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Unresolved Limit",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -3805,6 +3954,18 @@
               "maximum": 1000,
               "minimum": 1,
               "title": "Max Edges",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unresolved_limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Unresolved Limit",
               "type": "integer"
             }
           }
@@ -4104,6 +4265,18 @@
               "title": "Max Edges",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "unresolved_limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Unresolved Limit",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -4293,6 +4466,18 @@
               "maximum": 1000,
               "minimum": 1,
               "title": "Max Edges",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unresolved_limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Unresolved Limit",
               "type": "integer"
             }
           }
@@ -4732,6 +4917,18 @@
               "minLength": 1,
               "title": "Tenant Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unresolved_limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Unresolved Limit",
+              "type": "integer"
             }
           }
         ],

@@ -92,6 +92,16 @@
     "CodeFreshnessModel": {
       "description": "Freshness block attached to every code query response (D8).",
       "properties": {
+        "age_ms": {
+          "default": 0,
+          "title": "Age Ms",
+          "type": "integer"
+        },
+        "cached": {
+          "default": false,
+          "title": "Cached",
+          "type": "boolean"
+        },
         "created": {
           "title": "Created",
           "type": "integer"
@@ -690,12 +700,24 @@
       "title": "Truncated Nodes",
       "type": "boolean"
     },
+    "unresolved_limit": {
+      "title": "Unresolved Limit",
+      "type": "integer"
+    },
     "unresolved_refs": {
       "items": {
         "$ref": "#/$defs/CodeUnresolvedModel"
       },
       "title": "Unresolved Refs",
       "type": "array"
+    },
+    "unresolved_total": {
+      "title": "Unresolved Total",
+      "type": "integer"
+    },
+    "unresolved_truncated": {
+      "title": "Unresolved Truncated",
+      "type": "boolean"
     }
   },
   "required": [
@@ -705,6 +727,9 @@
     "nodes",
     "relations",
     "unresolved_refs",
+    "unresolved_limit",
+    "unresolved_total",
+    "unresolved_truncated",
     "assumptions",
     "bounds",
     "truncated",

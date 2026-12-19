@@ -176,6 +176,13 @@
     "CodeExploreContextLimitsModel": {
       "description": "Budgets applied and truncation counters for `code.explore`.",
       "properties": {
+        "dropped_blocks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Dropped Blocks",
+          "type": "array"
+        },
         "max_bytes": {
           "title": "Max Bytes",
           "type": "integer"
@@ -203,6 +210,10 @@
         "max_snippets": {
           "title": "Max Snippets",
           "type": "integer"
+        },
+        "query_truncated": {
+          "title": "Query Truncated",
+          "type": "boolean"
         },
         "redacted_snippets": {
           "title": "Redacted Snippets",
@@ -284,8 +295,24 @@
           "title": "Truncated Snippets",
           "type": "boolean"
         },
+        "truncated_summary": {
+          "title": "Truncated Summary",
+          "type": "boolean"
+        },
         "truncated_unresolved_refs": {
           "title": "Truncated Unresolved Refs",
+          "type": "boolean"
+        },
+        "unresolved_limit": {
+          "title": "Unresolved Limit",
+          "type": "integer"
+        },
+        "unresolved_total": {
+          "title": "Unresolved Total",
+          "type": "integer"
+        },
+        "unresolved_truncated": {
+          "title": "Unresolved Truncated",
           "type": "boolean"
         }
       },
@@ -317,7 +344,13 @@
         "truncated_unresolved_refs",
         "truncated_evidence",
         "truncated_impact",
-        "truncated_response_budget"
+        "truncated_response_budget",
+        "truncated_summary",
+        "query_truncated",
+        "unresolved_limit",
+        "unresolved_total",
+        "unresolved_truncated",
+        "dropped_blocks"
       ],
       "title": "CodeExploreContextLimitsModel",
       "type": "object"
@@ -325,6 +358,16 @@
     "CodeFreshnessModel": {
       "description": "Freshness block attached to every code query response (D8).",
       "properties": {
+        "age_ms": {
+          "default": 0,
+          "title": "Age Ms",
+          "type": "integer"
+        },
+        "cached": {
+          "default": false,
+          "title": "Cached",
+          "type": "boolean"
+        },
         "created": {
           "title": "Created",
           "type": "integer"
