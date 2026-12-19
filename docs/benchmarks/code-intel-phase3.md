@@ -194,6 +194,17 @@ fresh full index), drops 5,000-file one-file sync peak RSS from 82.6 to 52.2 MiB
 sync cost is dominated by content-hash discovery over the project's files and
 per-file transactions rather than resolver index memory.
 
+Later review correction (R3-scoped-sync-equivalence): the depth-32 closure above
+followed only direct import/export edges and did not supply dependency file
+extractions, so cyclic base-class, `__init__.py`/barrel re-export chains and
+merge-case member calls could differ from a full index. The closure was replaced
+by a cycle-safe fixed-point over every resolver-reachable cross-file reference
+(see `backend/src/mnemora/infra/sqlite/code_project_index.py` and
+`docs/code-intelligence.md`), pinned by corpus (40-step), synthetic and
+`backend/src` equivalence tests. The 5,000-file numbers in this historical table
+were measured before that correction and were not re-run; dense cyclic graphs can
+grow the closure toward the full project.
+
 ## R4-005 super-linear full `index` fix and scale re-measurement
 
 Date: 2026-12-18 (branch `feat/phase-3-code-intelligence`, base `f6a6ef6`). Scope:
@@ -291,3 +302,77 @@ edges=17500, unresolved=5000). s/1k is flat from 1k to 5k (1.05x, inside the
 ~1.5x target). Pre-fix history for the same generator: 501 files 6.363 s
 (12.701 s/1k), 1,001 files 24.203 s (24.179 s/1k), 2,001 files 98.064 s
 (49.007 s/1k), 5,001 files 771.411 s (154.251 s/1k).
+
+## R5 sync closure narrowing and retry-selection precision
+
+Date: 2026-12-18 (branch `feat/phase-3-code-intelligence`, base commit `02aa200`).
+Scope: **S9, S14, D7, 19.5**. The cycle-safe fixed point over every
+resolver-reachable reference made one-file sync follow plain import chains
+transitively across the whole synthetic project; a modified file's unchanged
+member tokens also over-selected every owner with a matching unresolved member
+name. The task-reported pre-fix measurement was 15.5 s and 101.9 MiB at 5,001
+files.
+
+### What changed
+
+- `backend/src/mnemora/code_intel/indexer.py` (`_SyncClosureBuilder`): sync
+  resolution now includes depth-1 direct import/export targets with their
+  symbols/exports and expands transitively only along re-export chains
+  (Python `from M import X` bindings consulted when M lacks X, package
+  `__init__.py`/barrel re-exports, aliases; TypeScript `export * from` /
+  `export { x } from`, barrel-of-barrels and cyclic re-exports) and base-class
+  `EXTENDS` chains for inherited member lookup. Plain imports of an imported
+  module are not followed. Cycles stop at the visited sets; a transitive depth
+  over 32 or a closure over 25% of discovered project files falls back to the
+  full project index, so correctness never depends on the bound. The exact
+  cross-file facts are documented in `code_project_index.py` and pinned by
+  `backend/tests/test_code_sync_closure.py`.
+- Modified files contribute retry-selection tokens only from symbol identities
+  actually added or removed (unchanged methods/functions no longer select
+  unrelated unresolved-reference owners).
+- `backend/benchmarks/run_code_intel_sync_scale_benchmark.py` now counts
+  `extractor_calls`, `resolver_calls` and `resolved_extractions` for both
+  phases.
+- Equivalence tests were extended (unchanged files kept intact) with
+  `test_code_sync_closure.py` (direct-import-only closure, retry precision,
+  depth-bound and size-bound fallback) and
+  `test_code_sync_equivalence.py::test_adversarial_closure_shapes_match_full_index`
+  (5-deep re-export chain, barrel of barrels, base class 3 re-export modules away,
+  cyclic re-exports, alias-only import, `src/` layout and moved file). All remain
+  green alongside `test_code_sync_equivalence.py`, `test_code_indexer_property.py`,
+  both corpora and `backend/src` equivalence.
+
+### Measurements
+
+Commands (each foreground with `timeout 900`):
+
+```bash
+cd /home/j0mendo-d3v/Documentos/Pr0-D3v/Mnemora
+timeout 900 backend/.venv/bin/python \
+  backend/benchmarks/run_code_intel_sync_scale_benchmark.py --phase sync --files 1000
+timeout 900 backend/.venv/bin/python \
+  backend/benchmarks/run_code_intel_sync_scale_benchmark.py --phase sync --files 5000
+```
+
+Machine: Intel(R) Core(TM) i5-4200M @ 2.50 GHz (4 logical CPUs), 11.6 GiB RAM,
+Linux 7.3.8-300.fc45.x86_64, Python 3.12.16, SQLite 3.55.0. The pre-fix rows
+were measured on the same branch with only the benchmark counters added before
+the closure/retry changes.
+
+| Build / files                       | Wall s | Peak RSS MiB | Extractor calls | Resolved extractions | Run counts                                              |
+| ----------------------------------- | -----: | -----------: | --------------: | -------------------: | ------------------------------------------------------- |
+| before (fixed-point closure), 1,001 |  2.360 |         56.7 |           1,001 |                1,001 | modified=1, symbols=2009, edges=2504, unresolved=502    |
+| before (fixed-point closure), 5,001 | 11.417 |        102.4 |           5,001 |                5,001 | modified=1, symbols=10009, edges=12504, unresolved=2502 |
+| after (narrow closure), 1,001       |  0.351 |         45.2 |               3 |                    3 | modified=1, symbols=9, edges=4, unresolved=2            |
+| after (narrow closure), 5,001       |  1.721 |         53.1 |               3 |                    3 | modified=1, symbols=9, edges=4, unresolved=2            |
+
+At 5,001 files one-file sync is now **1.721 s** (vs the 2.47 s narrower-closure
+baseline and 15.5 s / 11.417 s fixed-point regression), within ~2x of the 2.47 s
+target (actual ratio 0.70x), and peak RSS dropped from 102.4 to 53.1 MiB.
+Extractor invocations for the one-file sync dropped from **5,001 to 3** (changed
+`py/mod_0000.py`, its single edge owner `py/mod_4999.py`, and its depth-1 direct
+import target `py/mod_0001.py`); the other 5,000 files and plain import chain are
+no longer extracted. The same reduction at 1,001 files is 1,001 -> 3
+(2.360 s -> 0.351 s). Counts match the pre-regression baseline
+(`modified=1, symbols=9, edges=4, unresolved=2`), and equivalence is proven by
+the unchanged plus extended sync equivalence/property tests above.

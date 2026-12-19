@@ -120,25 +120,46 @@ Indexing is read-only and never executes repository code.
   created/modified/unchanged, moved files are delete + add, deleted files cascade
   to symbols/edges/unresolved refs, per-file derived rows and resolution are
   replaced atomically, and affected files are re-resolved. An unchanged file's
-  unresolved reference is retried only when its reason is `target_removed`,
+  unresolved reference is retried when its reason is `target_removed`,
   `module_not_found`, `no_definition` or `multiple_candidates` and its
   name/module specifier or candidate qualified names match a module name,
-  exported symbol name or qualified name of a file created, modified with a changed
-  symbol set, deleted or moved in that run. References whose reason is
-  `external_dependency`, dynamic dispatch, `tsconfig_path` or unsupported syntax
-  are not retried by sync (only a full `index`, or a newly added project module
-  matching the specifier, can change them), and unrelated unchanged files are not
-  re-extracted. A file with a parse error is recorded (`PARSE_ERROR` or `PARTIAL`)
-  without stopping the run. Watchers are deferred; there is no background loop.
-  Incremental sync builds the resolver `ProjectIndex` symbols only for the
-  affected files plus their import/export module closure (bounded by depth 32)
-  while still exposing the full known-path set to resolvers for path/module
-  classification; the result tables are identical to a fresh full `index` (the
-  fixed-seed property test compares both). Old-state lookups for retry matching
-  query only changed/deleted paths and candidate symbol ids, not the whole
-  project. The scoped build keeps one-file sync time and peak RSS independent of
-  unrelated modules; measured 5,000-file scaling is recorded in
-  `docs/benchmarks/code-intel-phase3.md`.
+  exported symbol name, member name or qualified name of a file created,
+  deleted, moved or modified in that run. For a modified file only the symbols
+  whose identity was actually added or removed contribute matching tokens
+  (unchanged methods/functions no longer re-select unrelated owners, so sync does
+  not over-select files sharing a common member name).
+  `tsconfig_path` references are also retried when their specifier tokens match
+  a changed project path (a created/deleted/moved module can flip the
+  tsconfig-path classification); `external_dependency` references are retried
+  for a newly added project module matching the specifier, while dynamic
+  dispatch and unsupported syntax are not retried by sync. Unrelated unchanged
+  files are not re-extracted. A file with a parse error is recorded
+  (`PARSE_ERROR` or `PARTIAL`) without stopping the run. Watchers are deferred;
+  there is no background loop.
+  Incremental sync builds the resolver batch and `ProjectIndex` symbols from the
+  affected files plus a bounded dependency closure: depth-1 direct import/export
+  targets (their symbols/exports), plus transitive expansion only along
+  re-export chains (`from M import X` bindings consulted when M lacks X, package
+  `__init__.py` and barrel re-exports, TypeScript `export * from`/`export {x}
+from`, alias chains) and base-class `EXTENDS` chains (for inherited member
+  lookup). Plain imports of an imported module are not followed transitively.
+  The closed set includes Python absolute/relative imports, root and `src/`
+  layouts, aliases and submodules; TypeScript relative imports/exports, `.js`->
+  `.ts` mapping, directory indexes, default/namespace/aliased imports and cyclic
+  re-exports. The closure is cycle-safe and bounded by depth 32 and a size
+  threshold of 25% of discovered project files; hitting either bound falls back
+  to the full project index so correctness never depends on the bound. The full
+  known-path set is still exposed for path/module classification, and
+  references neither resolver maps to a project file (tsconfig paths,
+  `node_modules`, stdlib, dynamic calls) stay unresolved in both modes. The
+  result tables are identical to a fresh full `index`; the fixed-seed property
+  test, adversarial closure shapes and synthetic/backend-src comparisons check
+  symbols, edges with evidence/confidence, unresolved references with retry
+  state, candidates, FTS and file fingerprints (closure documentation in
+  `backend/src/mnemora/infra/sqlite/code_project_index.py`). Old-state lookups
+  for retry matching query only changed/deleted paths and candidate symbol ids,
+  not the whole project. Measured 1,000/5,000-file scaling and extractor counts
+  are recorded in `docs/benchmarks/code-intel-phase3.md`.
 - `GET .../code/status` and every query response carry a `freshness` block from
   `FreshnessService`: status `SYNCED`, `PENDING` (created/modified/deleted files)
   or `DEGRADED` (parse errors/partial files, skipped files, pending resolution,
@@ -176,7 +197,12 @@ Unresolved-reference collection is bounded per response with `unresolved_limit`
 with a SQL-level deterministic `ORDER BY` + `LIMIT`, and every symbol, graph,
 impact and explore response reports `unresolved_limit`, `unresolved_total` and
 `unresolved_truncated` (in `context_limits` for explore), where the total is the
-full match count before the limit. Candidates are stored normalized in
+full match count before the limit. Explore honors the requested
+`unresolved_limit` end to end (default `100`, hard max `500`) without a second
+fixed slice; its `context_limits` also reports `unresolved_effective_limit`, the
+limit actually applied after the guaranteed `max_bytes` budget shrinks the list,
+and budget shrinking is reported through `truncated_response_budget` and
+`truncated_unresolved_refs`. Candidates are stored normalized in
 `code_unresolved_candidates` (`tenant_id`, `project_id`, `unresolved_ref_id` FK
 `ON DELETE CASCADE`, nullable `candidate_symbol_id`, `candidate_qualified_name`)
 with indexes on `(tenant_id, project_id, candidate_symbol_id)` and qualified
@@ -280,6 +306,24 @@ curl -X POST "http://127.0.0.1:8000/v1/projects/demo/code/explore" \
   -d '{"query": "UserService", "max_snippets": 10, "max_chars": 4000, "max_bytes": 32768}'
 ```
 
+## Behavior notes
+
+- `code.explore` requires `max_bytes` between `4096` and `262144`; values below
+  `4096` or above the hard max return `422`. The API validation detail for a
+  too-small budget is exactly
+  `body.max_bytes: Input should be greater than or equal to 4096`.
+- Repository-relative paths (`explore` `focus_paths`, `search` `path_prefix`)
+  reject empty, `.` and `..` segments instead of normalizing them: `./src`,
+  `a/./b` and `a//b` return `422`. The API details are exactly
+  `invalid focus path: relative path contains an invalid segment: '<value>'`
+  for `explore` and
+  `invalid path_prefix: relative path contains an invalid segment: '<value>'`
+  for `search`. Backslashes, spaces, unicode and leading dashes remain legal
+  filename characters.
+- Both behavior changes are intentional hardening relative to the pre-review
+  baseline and are pinned by
+  `backend/tests/test_code_query_hardening.py`.
+
 ## Known limitations (measured/observed)
 
 - tsconfig `paths`, `node_modules` and package imports remain `UNRESOLVED`
@@ -291,10 +335,11 @@ curl -X POST "http://127.0.0.1:8000/v1/projects/demo/code/explore" \
   nodes are not produced in V1 (D3).
 - Code embeddings are postponed (S15, ADR-015); search is FTS5/BM25 plus graph
   relations only.
-- Sync retries only precisely affected unresolved references; external-dependency,
-  dynamic, tsconfig and unsupported references still require a full `index` (or a
-  newly added project module matching the specifier) to change (see
-  `docs/benchmarks/code-intel-phase3.md`).
+- Sync retries only precisely affected unresolved references; external-dependency
+  references still require a full `index` or a newly added project module
+  matching the specifier, and dynamic/unsupported references require a full
+  `index`; tsconfig-path references also re-evaluate when changed project paths
+  match their specifier (see `docs/benchmarks/code-intel-phase3.md`).
 - No authentication/permission layer beyond explicit tenant/project scoping; no
   file watcher; one authorized root per `(tenant_id, project_id)`.
 - Benchmark and test evidence are recorded only for the committed fixture corpora,
@@ -303,5 +348,7 @@ curl -X POST "http://127.0.0.1:8000/v1/projects/demo/code/explore" \
   decision; no absolute latency targets are claimed (19.5). The supported project
   size is bounded by the configured caps (`100000` files / `500000` walk entries)
   and by the measured index/freshness costs in
-  `docs/benchmarks/code-intel-phase3.md`; incremental sync no longer scales its
-  resolver index with the full symbol count.
+  `docs/benchmarks/code-intel-phase3.md`; incremental sync scopes its resolver
+  index to the affected files plus depth-1 direct imports and transitive
+  re-export/base-class chains, falling back to the full project index when the
+  closure bound (depth 32 or >25% of discovered files) is hit.

@@ -303,6 +303,10 @@
           "title": "Truncated Unresolved Refs",
           "type": "boolean"
         },
+        "unresolved_effective_limit": {
+          "title": "Unresolved Effective Limit",
+          "type": "integer"
+        },
         "unresolved_limit": {
           "title": "Unresolved Limit",
           "type": "integer"
@@ -348,6 +352,7 @@
         "truncated_summary",
         "query_truncated",
         "unresolved_limit",
+        "unresolved_effective_limit",
         "unresolved_total",
         "unresolved_truncated",
         "dropped_blocks"
