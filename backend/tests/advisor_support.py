@@ -7,6 +7,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from mnemora.advisor import (
+    AdvisorRequest,
+    Alternative,
     AlternativeEvaluation,
     Confidence,
     DecisionOutcome,
@@ -19,6 +21,19 @@ from mnemora.advisor import (
     VerdictEvidenceRef,
     VerdictRecord,
     compute_output_hash,
+)
+from mnemora.code_intel.freshness import FreshnessStatus
+from mnemora.config.pip import ProjectProfile
+from mnemora.context_engine import (
+    DEFAULT_CONTEXT_BUDGET_BYTES,
+    BudgetReport,
+    Citation,
+    ContextItem,
+    ContextItemKind,
+    ContextPackage,
+    ContextRequest,
+    Provenance,
+    compute_context_hash,
 )
 from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.migrations import apply_migrations
@@ -263,3 +278,117 @@ def decision_record(
 
 def utc_time(hour: int = 12) -> datetime:
     return datetime(2026, 2, 3, hour, 0, tzinfo=UTC)
+
+
+def context_item(
+    kind: ContextItemKind = ContextItemKind.MEMORY,
+    text: str = "sqlite wal journaling",
+    score: float = 1.0,
+    *,
+    memory_id: str | None = "memory-1",
+    version_id: str | None = "version-1",
+    source_ids: tuple[str, ...] = ("source-1",),
+    evidence_ids: tuple[str, ...] = ("evidence-1",),
+    event_id: str | None = None,
+    code_symbol_id: str | None = None,
+    path: str | None = None,
+    freshness: FreshnessStatus | None = None,
+) -> ContextItem:
+    """Build one context item with explicit provenance for advisor tests."""
+    return ContextItem(
+        kind=kind,
+        text=text,
+        score=score,
+        channel_scores={"lexical": score},
+        provenance=Provenance(
+            memory_id=memory_id,
+            version_id=version_id,
+            source_ids=source_ids,
+            evidence_ids=evidence_ids,
+            event_id=event_id,
+            code_symbol_id=code_symbol_id,
+            path=path,
+            freshness=freshness,
+        ),
+    )
+
+
+def cite(
+    citation_id: str, kind: ContextItemKind, label: str, locator: str | None = None
+) -> Citation:
+    """Build one package citation."""
+    return Citation(citation_id=citation_id, kind=kind, label=label, locator=locator)
+
+
+def context_package(
+    sections: dict[ContextItemKind, tuple[ContextItem, ...]],
+    *,
+    citations: tuple[Citation, ...] = (),
+    truncated: bool = False,
+) -> ContextPackage:
+    """Build a hashed context package from explicit sections."""
+    bytes_used = sum(
+        len(item.text.encode("utf-8")) for items in sections.values() for item in items
+    )
+    budget = BudgetReport(
+        budget_bytes=max(DEFAULT_CONTEXT_BUDGET_BYTES, bytes_used),
+        bytes_used=bytes_used,
+        token_estimate=bytes_used // 4,
+        truncated=truncated,
+    )
+    package = ContextPackage(
+        items_by_section=sections,
+        citations=citations,
+        budget=budget,
+        pip_version=1,
+    )
+    return package.model_copy(update={"context_hash": compute_context_hash(package)})
+
+
+def profile(
+    *,
+    tenant_id: str = TENANT,
+    project_id: str = PROJECT,
+    **overrides: object,
+) -> ProjectProfile:
+    """Build an assisted-mode project profile."""
+    return ProjectProfile(tenant_id=tenant_id, project_id=project_id, **overrides)  # type: ignore[arg-type]
+
+
+def alternative(
+    alternative_id: str = "a1", title: str = "Adopt SQLite WAL journaling"
+) -> Alternative:
+    """Build one caller-supplied alternative."""
+    return Alternative(id=alternative_id, title=title)
+
+
+def request_for(
+    *,
+    tenant_id: str = TENANT,
+    project_id: str = PROJECT,
+    question: str = "Should the project adopt SQLite WAL journaling?",
+    alternatives: tuple[Alternative, ...] = (),
+    impact: Impact = Impact.LOW,
+    context_budget_bytes: int = DEFAULT_CONTEXT_BUDGET_BYTES,
+) -> AdvisorRequest:
+    """Build one advisor evaluation request."""
+    return AdvisorRequest(
+        tenant_id=tenant_id,
+        project_id=project_id,
+        question=question,
+        alternatives=alternatives,
+        impact=impact,
+        context_budget_bytes=context_budget_bytes,
+    )
+
+
+class ScriptedContextBuilder:
+    """Fake ContextBuilder returning a prepared package and recording requests."""
+
+    def __init__(self, package: ContextPackage | None = None) -> None:
+        self._package = package if package is not None else context_package({})
+        self.requests: list[ContextRequest] = []
+
+    def build(self, request: ContextRequest) -> ContextPackage:
+        self.requests.append(request)
+        return self._package

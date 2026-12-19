@@ -17,6 +17,8 @@ FORBIDDEN_PHASE4_MODULES = (
     "mnemora.infra.sqlite.memory_uow",
     "mnemora.infra.sqlite.memory_index",
     "mnemora.infra.sqlite.memory_embeddings",
+    "mnemora.infra",
+    "mnemora.api",
 )
 NETWORK_ROOTS = ("httpx", "requests", "socket", "urllib")
 
@@ -58,3 +60,20 @@ def test_advisor_and_context_engine_never_import_write_or_ingestion_contexts() -
 
 def test_advisor_never_imports_network_modules_in_phase_four() -> None:
     assert _violations(("advisor",), NETWORK_ROOTS) == []
+
+
+def test_advisor_scan_covers_generator_service_and_rules() -> None:
+    scanned = {path.name for path in (SRC / "advisor").rglob("*.py")}
+    assert {"generator.py", "service.py", "rules.py", "ports.py"} <= scanned
+
+
+def test_advisor_service_and_generator_import_no_write_or_network_modules() -> None:
+    forbidden = (*FORBIDDEN_PHASE4_MODULES, *NETWORK_ROOTS)
+    for name in ("generator.py", "service.py", "rules.py", "ports.py", "models.py"):
+        path = SRC / "advisor" / name
+        matched = sorted(
+            module
+            for module in _imported_modules(path)
+            if any(module == item or module.startswith(f"{item}.") for item in forbidden)
+        )
+        assert matched == [], f"{name}:{matched}"
