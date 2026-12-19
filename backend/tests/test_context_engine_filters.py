@@ -29,6 +29,7 @@ from mnemora.context_engine import (
     RrfParams,
 )
 from mnemora.infra.sqlite.advisor_profiles import SqliteAdvisorProfileRepository
+from mnemora.infra.sqlite.advisor_verdicts import canonical_utc_text
 from mnemora.infra.sqlite.connection import transaction
 from mnemora.infra.sqlite.context_channels import (
     SqliteLexicalMemoryChannel,
@@ -719,5 +720,142 @@ def test_provenance_reader_chunks_more_than_four_hundred_ids(tmp_path) -> None:
         assert resolved["mem-0399"].evidence_ids == ("evi-mem-0399",)
         assert resolved["mem-0400"].source_ids == ("src-mem-0400",)
         assert resolved["mem-0449"].evidence[0].reference == "ref-mem-0449"
+    finally:
+        connection.close()
+
+
+def test_decisions_reader_orders_and_filters_on_raw_canonical_text(tmp_path) -> None:
+    connection = open_database(tmp_path / "decision_raw.db")
+    try:
+        lower = datetime(2026, 1, 2, 3, 4, 5, 123456, tzinfo=UTC)
+        upper = lower + timedelta(seconds=2)
+        add_verdict(
+            connection,
+            "verdict-before",
+            created_at=lower - timedelta(microseconds=1),
+            question="Keep wal mode?",
+        )
+        add_verdict(connection, "verdict-lower", created_at=lower, question="Keep wal mode?")
+        add_verdict(
+            connection,
+            "verdict-middle",
+            created_at=lower + timedelta(seconds=1),
+            question="Keep wal mode?",
+        )
+        add_verdict(connection, "verdict-upper", created_at=upper, question="Keep wal mode?")
+        add_verdict(
+            connection,
+            "verdict-after",
+            created_at=upper + timedelta(microseconds=1),
+            question="Keep wal mode?",
+        )
+        spy = RecordingConnection(connection)
+        reader = SqliteAcceptedDecisionReader(spy)  # type: ignore[arg-type]
+
+        listed = reader.list_accepted(
+            tenant_id=TENANT,
+            project_id=PROJECT,
+            limit=10,
+            date_from=lower,
+            date_to=upper,
+        )
+
+        assert [decision.verdict_id for decision in listed] == [
+            "verdict-upper",
+            "verdict-middle",
+            "verdict-lower",
+        ]
+        assert len(spy.statements) == 1
+        sql, params = spy.statements[0]
+        assert "ORDER BY created_at DESC, id DESC" in sql
+        assert "created_at >= ?" in sql
+        assert "created_at <= ?" in sql
+        assert "strftime" not in sql
+        assert "substr" not in sql
+        assert params == (
+            TENANT,
+            PROJECT,
+            "ACCEPTED",
+            canonical_utc_text(lower),
+            canonical_utc_text(upper),
+            10,
+        )
+    finally:
+        connection.close()
+
+
+def test_decisions_query_plan_uses_an_index(tmp_path) -> None:
+    connection = open_database(tmp_path / "decision_plan.db")
+    try:
+        for index in range(20):
+            add_verdict(
+                connection,
+                f"verdict-{index:02d}",
+                created_at=NOW + timedelta(minutes=index),
+            )
+        spy = RecordingConnection(connection)
+        SqliteAcceptedDecisionReader(spy).list_accepted(  # type: ignore[arg-type]
+            tenant_id=TENANT,
+            project_id=PROJECT,
+            limit=10,
+            date_from=NOW,
+            date_to=NOW + timedelta(minutes=5),
+        )
+        sql, params = spy.statements[0]
+
+        plan = connection.execute(f"EXPLAIN QUERY PLAN {sql}", params).fetchall()
+        details = " ".join(str(row["detail"]) for row in plan)
+
+        assert "advisor_verdicts" in details
+        assert "USING INDEX" in details or "USING COVERING INDEX" in details
+    finally:
+        connection.close()
+
+
+def test_decisions_scan_is_bounded_over_five_thousand_accepted_verdicts(tmp_path) -> None:
+    path = tmp_path / "decision_scan.db"
+    connection = open_database(path)
+    try:
+        with transaction(connection):
+            for index in range(5000):
+                add_verdict(
+                    connection,
+                    f"verdict-{index:05d}",
+                    created_at=NOW + timedelta(seconds=index),
+                    question=f"Keep wal mode? item {index}",
+                )
+        SqliteAdvisorProfileRepository(connection).upsert(
+            ProjectProfile(
+                tenant_id=TENANT,
+                project_id=PROJECT,
+                rrf=RrfParams(candidate_limit=5),
+            )
+        )
+        spy = _CountingConnection(connection)
+        service = build_context_engine(spy, settings_for(path))  # type: ignore[arg-type]
+
+        result = service.build_detailed(
+            ContextRequest(
+                tenant_id=TENANT,
+                project_id=PROJECT,
+                query="wal mode",
+                channels={"lexical": False, "semantic": False, "code": False},
+            )
+        )
+
+        decisions = result.package.items_by_section[ContextItemKind.DECISION]
+        assert len(decisions) == 5
+        statement_sql, statement_params = next(
+            (sql, params)
+            for sql, params in spy.statements
+            if "FROM advisor_verdicts" in sql and "ORDER BY" in sql
+        )
+        assert "strftime" not in statement_sql
+        assert "substr" not in statement_sql
+        assert "ORDER BY created_at DESC, id DESC" in statement_sql
+        assert statement_params[-1] == 50
+        assert spy.fetched
+        assert max(spy.fetched) <= 50
+        assert 50 in spy.fetched
     finally:
         connection.close()

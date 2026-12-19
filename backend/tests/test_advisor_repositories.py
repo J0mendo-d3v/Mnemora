@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -608,5 +609,40 @@ def test_add_verdict_with_evidence_handles_large_evidence_lists(tmp_path: Path) 
         listed = evidence.list_for_verdict("verdict-large", tenant_id=TENANT, project_id=PROJECT)
         assert len(listed) == 300
         assert [ref.position for ref in listed] == list(range(300))
+    finally:
+        connection.close()
+
+
+def test_verdict_add_writes_created_at_in_canonical_utc_text(tmp_path: Path) -> None:
+    connection = _connection(tmp_path)
+    try:
+        repository = SqliteAdvisorVerdictRepository(connection)
+        cases = (
+            ("naive", datetime(2026, 1, 2, 3, 4, 5)),
+            ("offset", datetime(2026, 1, 2, 5, 4, 5, tzinfo=timezone(timedelta(hours=2)))),
+            ("utc", datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)),
+            ("micro-naive", datetime(2026, 1, 2, 3, 4, 5, 123456)),
+            (
+                "micro-offset",
+                datetime(2026, 1, 2, 5, 4, 5, 123456, tzinfo=timezone(timedelta(hours=2))),
+            ),
+        )
+        for verdict_id, created_at in cases:
+            repository.add(verdict_record(verdict_id, created_at=created_at))
+
+        stored = {
+            str(row["id"]): str(row["created_at"])
+            for row in connection.execute("SELECT id, created_at FROM advisor_verdicts")
+        }
+        assert stored["naive"] == "2026-01-02T03:04:05.000000+00:00"
+        assert stored["offset"] == "2026-01-02T03:04:05.000000+00:00"
+        assert stored["utc"] == "2026-01-02T03:04:05.000000+00:00"
+        assert stored["micro-naive"] == "2026-01-02T03:04:05.123456+00:00"
+        assert stored["micro-offset"] == "2026-01-02T03:04:05.123456+00:00"
+
+        loaded = repository.get("offset", tenant_id=TENANT, project_id=PROJECT)
+        assert loaded is not None
+        assert loaded.created_at == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        assert loaded.created_at.utcoffset() == timedelta(0)
     finally:
         connection.close()

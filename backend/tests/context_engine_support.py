@@ -11,6 +11,7 @@ from pathlib import Path
 
 from mnemora.config.settings import Settings
 from mnemora.curator.service import CuratorService
+from mnemora.infra.sqlite.advisor_verdicts import canonical_utc_text
 from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.memory_uow import SqliteMemoryUnitOfWork
 from mnemora.infra.sqlite.migrations import apply_migrations
@@ -119,7 +120,7 @@ def add_verdict(
             verdict_id,
             tenant_id,
             project_id,
-            created_at.isoformat(),
+            canonical_utc_text(created_at),
             question,
             dictamen,
             "c" * 64,
