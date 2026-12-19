@@ -1,0 +1,146 @@
+{
+  "$defs": {
+    "ChannelSelection": {
+      "additionalProperties": false,
+      "description": "Enabled retrieval channels (D3).",
+      "properties": {
+        "code": {
+          "default": true,
+          "title": "Code",
+          "type": "boolean"
+        },
+        "lexical": {
+          "default": true,
+          "title": "Lexical",
+          "type": "boolean"
+        },
+        "semantic": {
+          "default": false,
+          "title": "Semantic",
+          "type": "boolean"
+        }
+      },
+      "title": "ChannelSelection",
+      "type": "object"
+    },
+    "Language": {
+      "description": "Source languages indexed in V1 (S4).",
+      "enum": [
+        "python",
+        "typescript",
+        "tsx",
+        "javascript",
+        "jsx"
+      ],
+      "title": "Language",
+      "type": "string"
+    },
+    "MemoryState": {
+      "description": "Memory lifecycle states; DELETED is terminal.",
+      "enum": [
+        "CANDIDATE",
+        "ACTIVE",
+        "UNCERTAIN",
+        "DEPRECATED",
+        "DELETED"
+      ],
+      "title": "MemoryState",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Request body for the provisional `POST /v1/context/build` endpoint.",
+  "properties": {
+    "budget_bytes": {
+      "default": 32768,
+      "maximum": 131072,
+      "minimum": 2048,
+      "title": "Budget Bytes",
+      "type": "integer"
+    },
+    "channels": {
+      "$ref": "#/$defs/ChannelSelection"
+    },
+    "date_from": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Date From"
+    },
+    "date_to": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Date To"
+    },
+    "focus_paths": {
+      "items": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Focus Paths",
+      "type": "array"
+    },
+    "focus_symbols": {
+      "items": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Focus Symbols",
+      "type": "array"
+    },
+    "languages": {
+      "items": {
+        "$ref": "#/$defs/Language"
+      },
+      "title": "Languages",
+      "type": "array"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "query": {
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Query",
+      "type": "string"
+    },
+    "source_kinds": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Source Kinds",
+      "type": "array"
+    },
+    "state_filter": {
+      "$ref": "#/$defs/MemoryState",
+      "default": "ACTIVE"
+    }
+  },
+  "required": [
+    "project_id",
+    "query"
+  ],
+  "title": "ContextBuildRequest",
+  "type": "object"
+}

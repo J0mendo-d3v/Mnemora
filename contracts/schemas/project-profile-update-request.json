@@ -1,0 +1,127 @@
+{
+  "$defs": {
+    "AdvisorMode": {
+      "description": "Advisor authority modes (spec 3.4).",
+      "enum": [
+        "assisted_decision",
+        "autonomous_decision"
+      ],
+      "title": "AdvisorMode",
+      "type": "string"
+    },
+    "ChannelSelection": {
+      "additionalProperties": false,
+      "description": "Enabled retrieval channels (D3).",
+      "properties": {
+        "code": {
+          "default": true,
+          "title": "Code",
+          "type": "boolean"
+        },
+        "lexical": {
+          "default": true,
+          "title": "Lexical",
+          "type": "boolean"
+        },
+        "semantic": {
+          "default": false,
+          "title": "Semantic",
+          "type": "boolean"
+        }
+      },
+      "title": "ChannelSelection",
+      "type": "object"
+    },
+    "ChannelWeights": {
+      "additionalProperties": false,
+      "description": "Per-channel Reciprocal Rank Fusion weights (D3).",
+      "properties": {
+        "code": {
+          "default": 1.0,
+          "minimum": 0.0,
+          "title": "Code",
+          "type": "number"
+        },
+        "lexical": {
+          "default": 1.0,
+          "minimum": 0.0,
+          "title": "Lexical",
+          "type": "number"
+        },
+        "semantic": {
+          "default": 1.0,
+          "minimum": 0.0,
+          "title": "Semantic",
+          "type": "number"
+        }
+      },
+      "title": "ChannelWeights",
+      "type": "object"
+    },
+    "MemoryState": {
+      "description": "Memory lifecycle states; DELETED is terminal.",
+      "enum": [
+        "CANDIDATE",
+        "ACTIVE",
+        "UNCERTAIN",
+        "DEPRECATED",
+        "DELETED"
+      ],
+      "title": "MemoryState",
+      "type": "string"
+    },
+    "RrfParams": {
+      "additionalProperties": false,
+      "description": "Configurable Reciprocal Rank Fusion parameters (D3; no universal weights).",
+      "properties": {
+        "candidate_limit": {
+          "default": 50,
+          "minimum": 1,
+          "title": "Candidate Limit",
+          "type": "integer"
+        },
+        "k": {
+          "default": 60,
+          "minimum": 1,
+          "title": "K",
+          "type": "integer"
+        },
+        "weights": {
+          "$ref": "#/$defs/ChannelWeights"
+        }
+      },
+      "title": "RrfParams",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Request body for `PUT /v1/projects/{project_id}/profile`.",
+  "properties": {
+    "advisor_mode": {
+      "$ref": "#/$defs/AdvisorMode",
+      "default": "assisted_decision"
+    },
+    "channels": {
+      "$ref": "#/$defs/ChannelSelection"
+    },
+    "context_budget_bytes": {
+      "default": 32768,
+      "title": "Context Budget Bytes",
+      "type": "integer"
+    },
+    "default_state_filter": {
+      "$ref": "#/$defs/MemoryState",
+      "default": "ACTIVE"
+    },
+    "external_models_allowed": {
+      "default": false,
+      "title": "External Models Allowed",
+      "type": "boolean"
+    },
+    "rrf": {
+      "$ref": "#/$defs/RrfParams"
+    }
+  },
+  "title": "ProfileUpdateRequest",
+  "type": "object"
+}

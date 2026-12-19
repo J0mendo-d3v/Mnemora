@@ -44,6 +44,106 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/advisor/evaluate': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Evaluate Advisor Question
+     * @description Evaluate one question into a deterministic, persisted dictamen.
+     */
+    post: operations['evaluate_advisor_question_v1_advisor_evaluate_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/advisor/verdicts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Advisor Verdicts
+     * @description List persisted verdicts of one project with optional status filter.
+     */
+    get: operations['list_advisor_verdicts_v1_advisor_verdicts_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/advisor/verdicts/{verdict_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Advisor Verdict
+     * @description Return one verdict scoped by tenant and project.
+     */
+    get: operations['get_advisor_verdict_v1_advisor_verdicts__verdict_id__get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/advisor/verdicts/{verdict_id}/decision': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Record Advisor Decision
+     * @description Record the human ACCEPT/REJECT decision on a PROPOSED verdict.
+     */
+    post: operations['record_advisor_decision_v1_advisor_verdicts__verdict_id__decision_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/context/build': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Build Context
+     * @description Provisional endpoint: the Phase 4 specification names no context endpoint. This route exposes the Context Engine package and build diagnostics for inspection and may change.
+     */
+    post: operations['build_context_v1_context_build_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/memory/ingest': {
     parameters: {
       query?: never;
@@ -384,10 +484,225 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/projects/{project_id}/profile': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Project Profile
+     * @description Return the effective profile plus whether a stored profile exists.
+     */
+    get: operations['get_project_profile_v1_projects__project_id__profile_get'];
+    /**
+     * Update Project Profile
+     * @description Validate and persist the project profile, incrementing its version.
+     */
+    put: operations['update_project_profile_v1_projects__project_id__profile_put'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /**
+     * AdvisorAlternativeRequest
+     * @description One caller-supplied alternative in an advisor evaluation request.
+     */
+    AdvisorAlternativeRequest: {
+      /**
+       * Description
+       * @default
+       */
+      description: string;
+      /** Id */
+      id: string;
+      /** Title */
+      title: string;
+    };
+    /**
+     * AdvisorEvaluateRequest
+     * @description Request body for `POST /v1/advisor/evaluate`.
+     */
+    AdvisorEvaluateRequest: {
+      /** Alternatives */
+      alternatives?: components['schemas']['AdvisorAlternativeRequest'][];
+      /**
+       * Context Budget Bytes
+       * @default 32768
+       */
+      context_budget_bytes: number;
+      /** @default LOW */
+      impact: components['schemas']['Impact'];
+      /** Project Id */
+      project_id: string;
+      /** Question */
+      question: string;
+    };
+    /**
+     * AdvisorEvaluateResponse
+     * @description Response body for `POST /v1/advisor/evaluate`.
+     */
+    AdvisorEvaluateResponse: {
+      /** Citations */
+      citations: components['schemas']['CitationModel'][];
+      /** Context Hash */
+      context_hash: string;
+      diagnostics: components['schemas']['EvaluateDiagnosticsModel'];
+      dictamen: components['schemas']['DictamenModel'];
+      /** Generator Id */
+      generator_id: string;
+      /** Generator Version */
+      generator_version: string;
+      intervention_level: components['schemas']['InterventionLevel'];
+      /** Pip Version */
+      pip_version: number;
+      status: components['schemas']['VerdictStatus'];
+      /** Verdict Id */
+      verdict_id: string;
+    };
+    /**
+     * AdvisorMode
+     * @description Advisor authority modes (spec 3.4).
+     * @enum {string}
+     */
+    AdvisorMode: 'assisted_decision' | 'autonomous_decision';
+    /**
+     * AlternativeEvaluationModel
+     * @description Evaluation of one alternative inside the dictamen.
+     */
+    AlternativeEvaluationModel: {
+      /** Alternative Id */
+      alternative_id: string;
+      /** Opposing Evidence Refs */
+      opposing_evidence_refs: string[];
+      /** Risks */
+      risks: string[];
+      /** Score */
+      score: number;
+      /** Supporting Evidence Refs */
+      supporting_evidence_refs: string[];
+    };
+    /**
+     * AuthorityRequired
+     * @description Who must decide; always USER in assisted mode (S7, D5).
+     * @enum {string}
+     */
+    AuthorityRequired: 'USER';
+    /**
+     * BudgetReportModel
+     * @description Byte budget accounting with an explicitly estimated token count.
+     */
+    BudgetReportModel: {
+      /** Budget Bytes */
+      budget_bytes: number;
+      /** Bytes Used */
+      bytes_used: number;
+      /** Dropped Items */
+      dropped_items: number;
+      /** Token Estimate */
+      token_estimate: number;
+      /** Token Estimate Is Estimate */
+      token_estimate_is_estimate: boolean;
+      /** Truncated */
+      truncated: boolean;
+      /** Truncated Sections */
+      truncated_sections: components['schemas']['ContextItemKind'][];
+    };
+    /**
+     * BuildDiagnosticsModel
+     * @description Deterministic diagnostics block of one context build.
+     */
+    BuildDiagnosticsModel: {
+      /** Algorithm Version */
+      algorithm_version: string;
+      /** Channels */
+      channels: components['schemas']['ChannelDiagnosticModel'][];
+      /** Fused Candidates */
+      fused_candidates: number;
+      /** Pip Version */
+      pip_version: number;
+      /** Redactions */
+      redactions: number;
+      /** Scope Violations Dropped */
+      scope_violations_dropped: number;
+    };
+    /**
+     * ChannelDiagnosticModel
+     * @description Whether one retrieval channel ran, why not, and its candidate count.
+     */
+    ChannelDiagnosticModel: {
+      /** Candidates */
+      candidates: number;
+      /** Channel */
+      channel: string;
+      /** Reason */
+      reason: string | null;
+      /** Used */
+      used: boolean;
+    };
+    /**
+     * ChannelSelection
+     * @description Enabled retrieval channels (D3).
+     */
+    ChannelSelection: {
+      /**
+       * Code
+       * @default true
+       */
+      code: boolean;
+      /**
+       * Lexical
+       * @default true
+       */
+      lexical: boolean;
+      /**
+       * Semantic
+       * @default false
+       */
+      semantic: boolean;
+    };
+    /**
+     * ChannelWeights
+     * @description Per-channel Reciprocal Rank Fusion weights (D3).
+     */
+    ChannelWeights: {
+      /**
+       * Code
+       * @default 1
+       */
+      code: number;
+      /**
+       * Lexical
+       * @default 1
+       */
+      lexical: number;
+      /**
+       * Semantic
+       * @default 1
+       */
+      semantic: number;
+    };
+    /**
+     * CitationModel
+     * @description One citation from the context package.
+     */
+    CitationModel: {
+      /** Citation Id */
+      citation_id: string;
+      kind: components['schemas']['ContextItemKind'];
+      /** Label */
+      label: string;
+      /** Locator */
+      locator: string | null;
+    };
     /**
      * CodeCallPathModel
      * @description A bounded chain of CALLS edges starting from an explore seed.
@@ -1160,7 +1475,131 @@ export interface components {
      * @description Confidence level, a dimension separate from memory state.
      * @enum {string}
      */
-    Confidence: 'LOW' | 'MEDIUM' | 'HIGH' | 'VERIFIED';
+    'Confidence-Input': 'LOW' | 'MEDIUM' | 'HIGH' | 'VERIFIED';
+    /**
+     * ContextBuildRequest
+     * @description Request body for the provisional `POST /v1/context/build` endpoint.
+     */
+    ContextBuildRequest: {
+      /**
+       * Budget Bytes
+       * @default 32768
+       */
+      budget_bytes: number;
+      channels?: components['schemas']['ChannelSelection'];
+      /** Date From */
+      date_from?: string | null;
+      /** Date To */
+      date_to?: string | null;
+      /** Focus Paths */
+      focus_paths?: string[];
+      /** Focus Symbols */
+      focus_symbols?: string[];
+      /** Languages */
+      languages?: components['schemas']['Language'][];
+      /** Project Id */
+      project_id: string;
+      /** Query */
+      query: string;
+      /** Source Kinds */
+      source_kinds?: string[];
+      /** @default ACTIVE */
+      state_filter: components['schemas']['MemoryState'];
+    };
+    /**
+     * ContextBuildResponse
+     * @description Response body for the provisional `POST /v1/context/build` endpoint.
+     */
+    ContextBuildResponse: {
+      diagnostics: components['schemas']['BuildDiagnosticsModel'];
+      package: components['schemas']['ContextPackageModel'];
+    };
+    /**
+     * ContextItemKind
+     * @description Sections of a ContextPackage (S4).
+     * @enum {string}
+     */
+    ContextItemKind:
+      'CONSTRAINT' | 'MEMORY' | 'EVIDENCE' | 'CODE_SYMBOL' | 'DECISION' | 'UNCERTAIN_FACT';
+    /**
+     * ContextItemModel
+     * @description One packaged context item with scores and provenance.
+     */
+    ContextItemModel: {
+      /** Channel Scores */
+      channel_scores: {
+        [key: string]: number;
+      };
+      kind: components['schemas']['ContextItemKind'];
+      provenance: components['schemas']['ProvenanceModel'];
+      /** Score */
+      score: number;
+      /** Text */
+      text: string;
+    };
+    /**
+     * ContextPackageModel
+     * @description Deterministic, hashable context snapshot.
+     */
+    ContextPackageModel: {
+      /** Algorithm Version */
+      algorithm_version: string;
+      budget: components['schemas']['BudgetReportModel'];
+      /** Citations */
+      citations: components['schemas']['CitationModel'][];
+      /** Context Hash */
+      context_hash: string;
+      /** Items By Section */
+      items_by_section: {
+        [key: string]: components['schemas']['ContextItemModel'][];
+      };
+      /** Pip Version */
+      pip_version: number;
+      /** Recoverable Pointers */
+      recoverable_pointers: string[];
+    };
+    /**
+     * DecisionOutcome
+     * @description Human decision outcomes on a proposed verdict (D6).
+     * @enum {string}
+     */
+    DecisionOutcome: 'ACCEPT' | 'REJECT';
+    /**
+     * DecisionRequest
+     * @description Request body for `POST /v1/advisor/verdicts/{verdict_id}/decision`.
+     */
+    DecisionRequest: {
+      outcome: components['schemas']['DecisionOutcome'];
+      /**
+       * Reason
+       * @default
+       */
+      reason: string;
+    };
+    /**
+     * DecisionResponse
+     * @description Append-only decision record returned by the decision endpoint.
+     */
+    DecisionResponse: {
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Decided By */
+      decided_by: string;
+      /** Id */
+      id: string;
+      outcome: components['schemas']['DecisionOutcome'];
+      /** Project Id */
+      project_id: string;
+      /** Reason */
+      reason: string;
+      /** Tenant Id */
+      tenant_id: string;
+      /** Verdict Id */
+      verdict_id: string;
+    };
     /**
      * DiagnosticsResponse
      * @description Response contract for `GET /diagnostics`.
@@ -1184,6 +1623,39 @@ export interface components {
       vector_extension_available: boolean;
       /** Vector Version */
       vector_version?: string | null;
+    };
+    /**
+     * DictamenModel
+     * @description Full structured dictamen with every S7 field.
+     */
+    DictamenModel: {
+      /** Alternatives Considered */
+      alternatives_considered: components['schemas']['AlternativeEvaluationModel'][];
+      authority_required: components['schemas']['AuthorityRequired'];
+      confidence: components['schemas']['mnemora__advisor__enums__Confidence'];
+      /** Context And Constraints */
+      context_and_constraints: string;
+      /** Context Hash */
+      context_hash: string;
+      /** Effective Config */
+      effective_config: {
+        [key: string]: unknown;
+      };
+      /** Evaluation And Risks */
+      evaluation_and_risks: string;
+      /** Evidence And Sources */
+      evidence_and_sources: string[];
+      /** Generator Id */
+      generator_id: string;
+      /** Generator Version */
+      generator_version: string;
+      intervention_level: components['schemas']['InterventionLevel'];
+      /** Pip Version */
+      pip_version: number;
+      /** Question */
+      question: string;
+      /** Recommendation */
+      recommendation: string;
     };
     /**
      * EdgeKind
@@ -1233,6 +1705,22 @@ export interface components {
       detail: string;
     };
     /**
+     * EvaluateDiagnosticsModel
+     * @description Diagnostics summary returned with an evaluation response.
+     */
+    EvaluateDiagnosticsModel: {
+      /** Channels Unavailable */
+      channels_unavailable: components['schemas']['UnavailableChannelModel'][];
+      /** Dropped Items */
+      dropped_items: number;
+      /** Scope Violations Dropped */
+      scope_violations_dropped: number;
+      /** Truncated */
+      truncated: boolean;
+      /** Truncated Sections */
+      truncated_sections: components['schemas']['ContextItemKind'][];
+    };
+    /**
      * FreshnessStatus
      * @description Freshness state reported at query start (D8).
      * @enum {string}
@@ -1255,6 +1743,12 @@ export interface components {
       version: string;
     };
     /**
+     * Impact
+     * @description Decision impact classes; high-impact classes force escalation (S7, D5).
+     * @enum {string}
+     */
+    Impact: 'LOW' | 'MEDIUM' | 'HIGH' | 'IRREVERSIBLE' | 'LEGAL' | 'PRIVACY' | 'SECURITY';
+    /**
      * IndexRunKind
      * @description Run kind persisted in `code_index_runs`.
      * @enum {string}
@@ -1267,6 +1761,12 @@ export interface components {
      */
     IndexRunStatus: 'RUNNING' | 'SUCCEEDED' | 'PARTIAL' | 'FAILED';
     /**
+     * InterventionLevel
+     * @description Intervention levels named by S7; BLOCK is only ever recommended (D5).
+     * @enum {string}
+     */
+    InterventionLevel: 'OBSERVATION' | 'OBJECTION' | 'BLOCK' | 'ESCALATION';
+    /**
      * Language
      * @description Source languages indexed in V1 (S4).
      * @enum {string}
@@ -1277,7 +1777,7 @@ export interface components {
      * @description Response contract for `GET /v1/memory/{memory_id}`.
      */
     MemoryDetailResponse: {
-      confidence: components['schemas']['Confidence'];
+      confidence: components['schemas']['mnemora__memory__enums__Confidence'];
       /** Content */
       content: string;
       /** Memory Id */
@@ -1303,7 +1803,7 @@ export interface components {
       /** Artifact Ref */
       artifact_ref?: string | null;
       /** @default MEDIUM */
-      confidence: components['schemas']['Confidence'];
+      confidence: components['schemas']['Confidence-Input'];
       /** Content */
       content: string;
       /** Event Type */
@@ -1367,7 +1867,7 @@ export interface components {
      * @description One ranked hit with the memory's current version content and state.
      */
     MemorySearchResult: {
-      confidence: components['schemas']['Confidence'];
+      confidence: components['schemas']['mnemora__memory__enums__Confidence'];
       /** Content */
       content: string;
       /** Memory Id */
@@ -1406,6 +1906,78 @@ export interface components {
       latest_version?: number | null;
     };
     /**
+     * ProfileResponse
+     * @description Effective project profile plus whether a stored row exists.
+     */
+    ProfileResponse: {
+      advisor_mode: components['schemas']['AdvisorMode'];
+      channels: components['schemas']['ChannelSelection'];
+      /** Context Budget Bytes */
+      context_budget_bytes: number;
+      default_state_filter: components['schemas']['MemoryState'];
+      /** External Models Allowed */
+      external_models_allowed: boolean;
+      /** Profile Version */
+      profile_version: number;
+      /** Project Id */
+      project_id: string;
+      rrf: components['schemas']['RrfParams'];
+      /** Stored */
+      stored: boolean;
+      /** Tenant Id */
+      tenant_id: string;
+    };
+    /**
+     * ProfileUpdateRequest
+     * @description Request body for `PUT /v1/projects/{project_id}/profile`.
+     */
+    ProfileUpdateRequest: {
+      /** @default assisted_decision */
+      advisor_mode: components['schemas']['AdvisorMode'];
+      channels?: components['schemas']['ChannelSelection'];
+      /**
+       * Context Budget Bytes
+       * @default 32768
+       */
+      context_budget_bytes: number;
+      /** @default ACTIVE */
+      default_state_filter: components['schemas']['MemoryState'];
+      /**
+       * External Models Allowed
+       * @default false
+       */
+      external_models_allowed: boolean;
+      rrf?: components['schemas']['RrfParams'];
+    };
+    /**
+     * ProvenanceModel
+     * @description Traceable origin of one context item.
+     */
+    ProvenanceModel: {
+      /** Code Symbol Id */
+      code_symbol_id: string | null;
+      /** Decision Id */
+      decision_id: string | null;
+      /** Event Id */
+      event_id: string | null;
+      /** Evidence Id */
+      evidence_id: string | null;
+      /** Evidence Ids */
+      evidence_ids: string[];
+      freshness: components['schemas']['FreshnessStatus'] | null;
+      /** Memory Id */
+      memory_id: string | null;
+      /** Path */
+      path: string | null;
+      /** Source Ids */
+      source_ids: string[];
+      span: components['schemas']['SpanModel'] | null;
+      /** Stale */
+      stale: boolean;
+      /** Version Id */
+      version_id: string | null;
+    };
+    /**
      * ReferenceKind
      * @description Reference kinds emitted by extractors and consumed by resolvers (S6).
      * @enum {string}
@@ -1431,6 +2003,37 @@ export interface components {
     ResolutionStrategy:
       'declaration' | 'local_definition' | 'import_resolution' | 'member_lookup' | 'name_only';
     /**
+     * RrfParams
+     * @description Configurable Reciprocal Rank Fusion parameters (D3; no universal weights).
+     */
+    RrfParams: {
+      /**
+       * Candidate Limit
+       * @default 50
+       */
+      candidate_limit: number;
+      /**
+       * K
+       * @default 60
+       */
+      k: number;
+      weights?: components['schemas']['ChannelWeights'];
+    };
+    /**
+     * SpanModel
+     * @description 1-based source span of a code symbol provenance record.
+     */
+    SpanModel: {
+      /** End Column */
+      end_column: number;
+      /** End Line */
+      end_line: number;
+      /** Start Column */
+      start_column: number;
+      /** Start Line */
+      start_line: number;
+    };
+    /**
      * SymbolKind
      * @description Symbol kinds persisted in `code_symbols` (S5, D3).
      *
@@ -1452,6 +2055,16 @@ export interface components {
       | 'type_alias'
       | 'enum';
     /**
+     * UnavailableChannelModel
+     * @description One retrieval channel that did not run and why.
+     */
+    UnavailableChannelModel: {
+      /** Channel */
+      channel: string;
+      /** Reason */
+      reason: string | null;
+    };
+    /**
      * UnresolvedReason
      * @description Deterministic reason codes for references that are not definitive edges (S7, D9).
      * @enum {string}
@@ -1465,6 +2078,77 @@ export interface components {
       | 'dynamic_dispatch'
       | 'unsupported_syntax'
       | 'target_removed';
+    /**
+     * VerdictListResponse
+     * @description Paginated verdict listing for one project.
+     */
+    VerdictListResponse: {
+      /** Limit */
+      limit: number;
+      /** Offset */
+      offset: number;
+      /** Project Id */
+      project_id: string;
+      /** Results */
+      results: components['schemas']['VerdictResponseModel'][];
+      status: components['schemas']['VerdictStatus'] | null;
+    };
+    /**
+     * VerdictResponseModel
+     * @description Persisted verdict representation for lookup and listing.
+     */
+    VerdictResponseModel: {
+      confidence: components['schemas']['mnemora__advisor__enums__Confidence'];
+      /** Context Hash */
+      context_hash: string;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      dictamen: components['schemas']['DictamenModel'];
+      /** Effective Config */
+      effective_config: {
+        [key: string]: unknown;
+      };
+      /** Generator Id */
+      generator_id: string;
+      /** Generator Version */
+      generator_version: string;
+      /** Id */
+      id: string;
+      impact: components['schemas']['Impact'];
+      intervention_level: components['schemas']['InterventionLevel'];
+      /** Output Hash */
+      output_hash: string;
+      /** Pip Version */
+      pip_version: number;
+      /** Project Id */
+      project_id: string;
+      /** Question */
+      question: string;
+      status: components['schemas']['VerdictStatus'];
+      /** Tenant Id */
+      tenant_id: string;
+    };
+    /**
+     * VerdictStatus
+     * @description Verdict lifecycle states (D6).
+     * @enum {string}
+     */
+    VerdictStatus: 'PROPOSED' | 'ACCEPTED' | 'REJECTED' | 'SUPERSEDED';
+    /**
+     * Confidence
+     * @description Advisor confidence levels; VERIFIED is impossible for the Advisor (D5).
+     * @enum {string}
+     */
+    mnemora__advisor__enums__Confidence: 'LOW' | 'MEDIUM' | 'HIGH';
+    /**
+     * Confidence
+     * @description Confidence level, a dimension separate from memory state.
+     * @enum {string}
+     */
+    mnemora__memory__enums__Confidence: 'LOW' | 'MEDIUM' | 'HIGH' | 'VERIFIED';
   };
   responses: never;
   parameters: never;
@@ -1510,6 +2194,460 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['HealthResponse'];
+        };
+      };
+    };
+  };
+  evaluate_advisor_question_v1_advisor_evaluate_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AdvisorEvaluateRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AdvisorEvaluateResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Verdict not found in scope */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Profile changed or verdict already decided */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input or domain rule */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  list_advisor_verdicts_v1_advisor_verdicts_get: {
+    parameters: {
+      query: {
+        project_id: string;
+        status?: components['schemas']['VerdictStatus'] | null;
+        limit?: number;
+        offset?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['VerdictListResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Verdict not found in scope */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Profile changed or verdict already decided */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input or domain rule */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_advisor_verdict_v1_advisor_verdicts__verdict_id__get: {
+    parameters: {
+      query: {
+        project_id: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        verdict_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['VerdictResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Verdict not found in scope */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Profile changed or verdict already decided */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input or domain rule */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  record_advisor_decision_v1_advisor_verdicts__verdict_id__decision_post: {
+    parameters: {
+      query: {
+        project_id: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        verdict_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['DecisionRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DecisionResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Verdict not found in scope */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Profile changed or verdict already decided */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input or domain rule */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  build_context_v1_context_build_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ContextBuildRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContextBuildResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid context request or bound */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
     };
@@ -3055,6 +4193,158 @@ export interface operations {
         };
       };
       /** @description Invalid input, bound or root */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_project_profile_v1_projects__project_id__profile_get: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProfileResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid profile or unavailable phase guard */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  update_project_profile_v1_projects__project_id__profile_put: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ProfileUpdateRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProfileResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid profile or unavailable phase guard */
       422: {
         headers: {
           [name: string]: unknown;

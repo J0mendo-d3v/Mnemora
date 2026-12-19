@@ -1,0 +1,340 @@
+{
+  "$defs": {
+    "AlternativeEvaluationModel": {
+      "description": "Evaluation of one alternative inside the dictamen.",
+      "properties": {
+        "alternative_id": {
+          "title": "Alternative Id",
+          "type": "string"
+        },
+        "opposing_evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Opposing Evidence Refs",
+          "type": "array"
+        },
+        "risks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Risks",
+          "type": "array"
+        },
+        "score": {
+          "title": "Score",
+          "type": "number"
+        },
+        "supporting_evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Supporting Evidence Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "alternative_id",
+        "supporting_evidence_refs",
+        "opposing_evidence_refs",
+        "score",
+        "risks"
+      ],
+      "title": "AlternativeEvaluationModel",
+      "type": "object"
+    },
+    "AuthorityRequired": {
+      "description": "Who must decide; always USER in assisted mode (S7, D5).",
+      "enum": [
+        "USER"
+      ],
+      "title": "AuthorityRequired",
+      "type": "string"
+    },
+    "CitationModel": {
+      "description": "One citation from the context package.",
+      "properties": {
+        "citation_id": {
+          "title": "Citation Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ContextItemKind"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "locator": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Locator"
+        }
+      },
+      "required": [
+        "citation_id",
+        "kind",
+        "label",
+        "locator"
+      ],
+      "title": "CitationModel",
+      "type": "object"
+    },
+    "Confidence": {
+      "description": "Advisor confidence levels; VERIFIED is impossible for the Advisor (D5).",
+      "enum": [
+        "LOW",
+        "MEDIUM",
+        "HIGH"
+      ],
+      "title": "Confidence",
+      "type": "string"
+    },
+    "ContextItemKind": {
+      "description": "Sections of a ContextPackage (S4).",
+      "enum": [
+        "CONSTRAINT",
+        "MEMORY",
+        "EVIDENCE",
+        "CODE_SYMBOL",
+        "DECISION",
+        "UNCERTAIN_FACT"
+      ],
+      "title": "ContextItemKind",
+      "type": "string"
+    },
+    "DictamenModel": {
+      "description": "Full structured dictamen with every S7 field.",
+      "properties": {
+        "alternatives_considered": {
+          "items": {
+            "$ref": "#/$defs/AlternativeEvaluationModel"
+          },
+          "title": "Alternatives Considered",
+          "type": "array"
+        },
+        "authority_required": {
+          "$ref": "#/$defs/AuthorityRequired"
+        },
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "context_and_constraints": {
+          "title": "Context And Constraints",
+          "type": "string"
+        },
+        "context_hash": {
+          "title": "Context Hash",
+          "type": "string"
+        },
+        "effective_config": {
+          "additionalProperties": true,
+          "title": "Effective Config",
+          "type": "object"
+        },
+        "evaluation_and_risks": {
+          "title": "Evaluation And Risks",
+          "type": "string"
+        },
+        "evidence_and_sources": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence And Sources",
+          "type": "array"
+        },
+        "generator_id": {
+          "title": "Generator Id",
+          "type": "string"
+        },
+        "generator_version": {
+          "title": "Generator Version",
+          "type": "string"
+        },
+        "intervention_level": {
+          "$ref": "#/$defs/InterventionLevel"
+        },
+        "pip_version": {
+          "title": "Pip Version",
+          "type": "integer"
+        },
+        "question": {
+          "title": "Question",
+          "type": "string"
+        },
+        "recommendation": {
+          "title": "Recommendation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "context_and_constraints",
+        "alternatives_considered",
+        "evidence_and_sources",
+        "evaluation_and_risks",
+        "recommendation",
+        "confidence",
+        "authority_required",
+        "intervention_level",
+        "pip_version",
+        "effective_config",
+        "context_hash",
+        "generator_id",
+        "generator_version"
+      ],
+      "title": "DictamenModel",
+      "type": "object"
+    },
+    "EvaluateDiagnosticsModel": {
+      "description": "Diagnostics summary returned with an evaluation response.",
+      "properties": {
+        "channels_unavailable": {
+          "items": {
+            "$ref": "#/$defs/UnavailableChannelModel"
+          },
+          "title": "Channels Unavailable",
+          "type": "array"
+        },
+        "dropped_items": {
+          "title": "Dropped Items",
+          "type": "integer"
+        },
+        "scope_violations_dropped": {
+          "title": "Scope Violations Dropped",
+          "type": "integer"
+        },
+        "truncated": {
+          "title": "Truncated",
+          "type": "boolean"
+        },
+        "truncated_sections": {
+          "items": {
+            "$ref": "#/$defs/ContextItemKind"
+          },
+          "title": "Truncated Sections",
+          "type": "array"
+        }
+      },
+      "required": [
+        "channels_unavailable",
+        "scope_violations_dropped",
+        "truncated",
+        "truncated_sections",
+        "dropped_items"
+      ],
+      "title": "EvaluateDiagnosticsModel",
+      "type": "object"
+    },
+    "InterventionLevel": {
+      "description": "Intervention levels named by S7; BLOCK is only ever recommended (D5).",
+      "enum": [
+        "OBSERVATION",
+        "OBJECTION",
+        "BLOCK",
+        "ESCALATION"
+      ],
+      "title": "InterventionLevel",
+      "type": "string"
+    },
+    "UnavailableChannelModel": {
+      "description": "One retrieval channel that did not run and why.",
+      "properties": {
+        "channel": {
+          "title": "Channel",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reason"
+        }
+      },
+      "required": [
+        "channel",
+        "reason"
+      ],
+      "title": "UnavailableChannelModel",
+      "type": "object"
+    },
+    "VerdictStatus": {
+      "description": "Verdict lifecycle states (D6).",
+      "enum": [
+        "PROPOSED",
+        "ACCEPTED",
+        "REJECTED",
+        "SUPERSEDED"
+      ],
+      "title": "VerdictStatus",
+      "type": "string"
+    }
+  },
+  "description": "Response body for `POST /v1/advisor/evaluate`.",
+  "properties": {
+    "citations": {
+      "items": {
+        "$ref": "#/$defs/CitationModel"
+      },
+      "title": "Citations",
+      "type": "array"
+    },
+    "context_hash": {
+      "title": "Context Hash",
+      "type": "string"
+    },
+    "diagnostics": {
+      "$ref": "#/$defs/EvaluateDiagnosticsModel"
+    },
+    "dictamen": {
+      "$ref": "#/$defs/DictamenModel"
+    },
+    "generator_id": {
+      "title": "Generator Id",
+      "type": "string"
+    },
+    "generator_version": {
+      "title": "Generator Version",
+      "type": "string"
+    },
+    "intervention_level": {
+      "$ref": "#/$defs/InterventionLevel"
+    },
+    "pip_version": {
+      "title": "Pip Version",
+      "type": "integer"
+    },
+    "status": {
+      "$ref": "#/$defs/VerdictStatus"
+    },
+    "verdict_id": {
+      "title": "Verdict Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "verdict_id",
+    "status",
+    "dictamen",
+    "intervention_level",
+    "context_hash",
+    "citations",
+    "pip_version",
+    "generator_id",
+    "generator_version",
+    "diagnostics"
+  ],
+  "title": "AdvisorEvaluateResponse",
+  "type": "object"
+}

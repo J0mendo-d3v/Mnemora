@@ -1,0 +1,88 @@
+{
+  "$defs": {
+    "AdvisorAlternativeRequest": {
+      "additionalProperties": false,
+      "description": "One caller-supplied alternative in an advisor evaluation request.",
+      "properties": {
+        "description": {
+          "default": "",
+          "maxLength": 2000,
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "title": "AdvisorAlternativeRequest",
+      "type": "object"
+    },
+    "Impact": {
+      "description": "Decision impact classes; high-impact classes force escalation (S7, D5).",
+      "enum": [
+        "LOW",
+        "MEDIUM",
+        "HIGH",
+        "IRREVERSIBLE",
+        "LEGAL",
+        "PRIVACY",
+        "SECURITY"
+      ],
+      "title": "Impact",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Request body for `POST /v1/advisor/evaluate`.",
+  "properties": {
+    "alternatives": {
+      "items": {
+        "$ref": "#/$defs/AdvisorAlternativeRequest"
+      },
+      "maxItems": 10,
+      "title": "Alternatives",
+      "type": "array"
+    },
+    "context_budget_bytes": {
+      "default": 32768,
+      "maximum": 131072,
+      "minimum": 2048,
+      "title": "Context Budget Bytes",
+      "type": "integer"
+    },
+    "impact": {
+      "$ref": "#/$defs/Impact",
+      "default": "LOW"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "question": {
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Question",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project_id",
+    "question"
+  ],
+  "title": "AdvisorEvaluateRequest",
+  "type": "object"
+}
