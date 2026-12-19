@@ -2,6 +2,12 @@
 
 - [`pi-adapter.md`](pi-adapter.md) — Pi extension: install, configuration,
   threat model, troubleshooting and manual real-session checklist.
+- [`console.md`](console.md) — read-only console API: overview, projects,
+  index state, bounded memory list and latest evaluation report.
+- [`evaluation.md`](evaluation.md) — integral evaluation harness: isolation,
+  quality, latency, consumption, failures and baseline checks.
+- [`web-console.md`](web-console.md) — minimal read-only web console: run,
+  pages, environment variables and security model.
 - [`capture.md`](capture.md) — capture journal event model, limits, redaction,
   idempotency, snapshots, HTTP API and readiness.
 - [`code-intelligence.md`](code-intelligence.md) — code index, graph queries and
