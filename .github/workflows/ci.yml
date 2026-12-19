@@ -91,3 +91,39 @@ jobs:
 
       - name: Contracts drift check
         run: pnpm contracts:check
+
+  adapter-e2e:
+    name: Pi adapter e2e (Node 22 + Python 3.12)
+    runs-on: ubuntu-latest
+    needs: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: 'latest'
+          python-version: '3.12'
+          enable-cache: true
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --frozen
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.29.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run adapter e2e
+        run: pnpm --filter @mnemora/pi-adapter test:e2e

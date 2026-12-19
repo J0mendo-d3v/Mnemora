@@ -13,7 +13,11 @@ tools, audit and traceability.
   validators.
 - `contracts/` — generated OpenAPI document (`openapi.json`) and JSON Schema artifacts
   (`schemas/`), committed as the shared machine-readable contract.
+- `integrations/pi-adapter/` — experimental Pi extension (`@mnemora/pi-adapter`); see
+  [`docs/pi-adapter.md`](docs/pi-adapter.md).
 - `odd/` — ODD task specifications and logs.
+
+Documentation index: [`docs/README.md`](docs/README.md).
 
 ## Development
 
@@ -335,7 +339,22 @@ cd ..
 pnpm contracts:check
 ```
 
+### Pi Adapter (Phase 5)
+
+The experimental Pi adapter is the workspace package `integrations/pi-adapter`.
+It observes Pi lifecycle events (observer mode only), sends redacted metadata to
+the capture journal, and exposes grouped memory, code, advisor and context
+tools plus human-only commands. Install and configuration, the threat model,
+troubleshooting and the manual real-session checklist are documented in
+[`docs/pi-adapter.md`](docs/pi-adapter.md); the capture journal API lives in
+[`docs/capture.md`](docs/capture.md).
+
+```bash
+pnpm --filter @mnemora/pi-adapter test
+pnpm --filter @mnemora/pi-adapter test:e2e   # needs backend/.venv/bin/python
+```
+
 ### Checks
 
-`make contracts`, `make backend-test`, `make web-test` and `make check` wrap the
-commands above.
+`make contracts`, `make backend-test`, `make web-test`, `make adapter-test`,
+`make adapter-e2e` and `make check` wrap the commands above.

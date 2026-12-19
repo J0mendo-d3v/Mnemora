@@ -6,12 +6,57 @@ events and sends redacted metadata to the Mnemora capture journal, or reads
 authorized context through the HTTP API. It never writes project files or
 memory directly (S2, S3; D1, D2).
 
-The Pi package manifest entry (`pi.extensions` pointing to `./src/extension.ts`)
-is intentionally deferred to T5. Until then the package only carries the
-`pi-package` keyword and the T2 modules below.
+The package is a Pi package: `package.json` declares `keywords: ["pi-package"]`,
+`pi.extensions: ["./src/index.ts"]`, `exports` and `files` pointing at the source
+entry. Pi loads TypeScript extensions through jiti (docs/extensions.md "Writing an
+Extension"), so no build step is required; the package has no runtime dependencies
+beyond Node built-ins, and its default export receives the structural `PiHost`
+subset documented in `src/host.ts` (D1).
+
+## Install
+
+The extension is local to this repository (`integrations/pi-adapter`). Use any
+documented Pi mechanism:
+
+- From the repository root, install the local package into your user settings:
+  `pi install ./integrations/pi-adapter` (writes `~/.pi/agent/settings.json`).
+- Or load it for one invocation without changing settings:
+  `pi -e ./integrations/pi-adapter`.
+- Or add the package to `~/.pi/agent/settings.json` (global) or
+  `.pi/settings.json` (project, loaded only after project trust) per
+  docs/packages.md and docs/settings.md "Resources":
+
+```json
+{
+  "packages": ["/absolute/path/to/Mnemora/integrations/pi-adapter"]
+}
+```
+
+Or point `extensions` directly at the source entry:
+
+```json
+{
+  "extensions": ["/absolute/path/to/Mnemora/integrations/pi-adapter/src/index.ts"]
+}
+```
+
+Relative paths resolve from the settings file that contains them. Start the
+Mnemora backend first (`cd backend && uv run uvicorn mnemora.api.app:create_app
+--factory --host 127.0.0.1 --port 8000`), export the adapter environment
+variables below before launching `pi`, and check `/mnemora:status` inside the
+session. `MNEMORA_ADAPTER_MODE=off` disables capture and tool/command network
+calls while still registering the disabled command/tool responses.
 
 ## Modules
 
+- `src/index.ts`: default-export Pi extension factory `(pi: PiHost) => void`;
+  wraps the whole wiring in a try/catch so no adapter error reaches Pi.
+- `src/wiring.ts`: `installExtension(host, options)` builds config
+  (`loadConfig`), `MnemoraClient`, `CircuitBreaker`, `Flusher` (with its bounded
+  queue), `PendingTracker`, lifecycle capture (periodic interval flush on the
+  injected timer, cleared at shutdown), `registerTools` and `registerCommands`.
+  `options` exists for tests (env/cwd/clock/timer/fetch/idSource/sink) and
+  defaults to `process.env`, `process.cwd()` and the system clock/timer.
 - `src/config.ts`: environment-only configuration, bounds, URL policy and
   `describeConfig` (never prints the token).
 - `src/redact.ts`: TypeScript port of capture redaction patterns plus
@@ -88,14 +133,14 @@ is intentionally deferred to T5. Until then the package only carries the
 
 Hooks used (all observer-only, notification handlers):
 
-| Pi hook                  | Adapter behavior                                                                                                                                                                    |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session_start`          | Emits `SESSION_STARTED`, sets footer `mnemora: ok` when no status exists yet, launches a non-blocking `client.ready()` probe (result flips status to `ok`/`degraded`)               |
-| `tool_execution_start`   | Records start time and the sanitized project-relative path arg (`read`, `write`, `edit`) in a bounded 10k table keyed by `toolCallId`                                               |
-| `tool_execution_end`     | Single writer for tool events: `TOOL_EXECUTED` (`isError !== true`) or `TOOL_FAILED` (`isError === true`), plus `FILE_CHANGED` after a successful `write`/`edit` (observation only) |
-| `session_before_compact` | Arms compaction de-duplication; emits nothing                                                                                                                                       |
-| `session_compact`        | Emits `SESSION_COMPACTED` once per compaction; repeated events without a new `session_before_compact` are ignored                                                                   |
-| `session_shutdown`       | Emits `SESSION_ENDED`, flushes within `MNEMORA_SHUTDOWN_DEADLINE_MS` (hard deadline, never throws) and clears the footer status                                                     |
+| Pi hook                  | Adapter behavior                                                                                                                                                                                       |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `session_start`          | Emits `SESSION_STARTED`, sets footer `mnemora: ok` when no status exists yet, starts the periodic flush timer, launches a non-blocking `client.ready()` probe (result flips status to `ok`/`degraded`) |
+| `tool_execution_start`   | Records start time and the sanitized project-relative path arg (`read`, `write`, `edit`) in a bounded 10k table keyed by `toolCallId`                                                                  |
+| `tool_execution_end`     | Single writer for tool events: `TOOL_EXECUTED` (`isError !== true`) or `TOOL_FAILED` (`isError === true`), plus `FILE_CHANGED` after a successful `write`/`edit` (observation only)                    |
+| `session_before_compact` | Arms compaction de-duplication; emits nothing                                                                                                                                                          |
+| `session_compact`        | Emits `SESSION_COMPACTED` once per compaction; repeated events without a new `session_before_compact` are ignored                                                                                      |
+| `session_shutdown`       | Emits `SESSION_ENDED`, clears the periodic flush timer, flushes within `MNEMORA_SHUTDOWN_DEADLINE_MS` (hard deadline, never throws) and clears the footer status                                       |
 
 Hooks NOT registered (observer mode, S5/D2): `before_agent_start`, `context`,
 `context_with_system`, `tool_call`, `tool_result`, `message_*`, `turn_*`,
@@ -154,7 +199,8 @@ harness: "pi", actor: "developer" }`; `seq` increases from 0 per session id
   launched without awaiting, so a slow backend never delays a hook.
 - When `mode` is `off` or sending is disabled (invalid token, refused remote
   URL), handlers do nothing except set the footer `mnemora: off` once; the
-  shutdown handler still clears the status line.
+  extension wiring also emits one `mnemora: off (<reason>)` notification on the
+  first `session_start`, and the shutdown handler still clears the status line.
 
 Footer status and notifications:
 
@@ -184,6 +230,13 @@ Footer status and notifications:
   timer, `reprobeIntervalMs`, default `30000`). The timer exists only while
   degraded and is cleared on recovery, on the next `session_start` and at
   `session_shutdown`, so no timer leaks.
+- The extension wiring starts a periodic flush every `MNEMORA_FLUSH_INTERVAL_MS`
+  (default 2 s) on `session_start`, using the injected timer; each periodic
+  flush is bounded by `MNEMORA_REQUEST_TIMEOUT_MS` and is cleared at
+  `session_shutdown` before the bounded shutdown flush. In `off` mode (or with
+  invalid configuration) no timer is started and no network call is made; the
+  footer shows `mnemora: off` and one `mnemora: off (<reason>)` notification is
+  emitted at the first `session_start`.
 - `ctx.ui.notify` fires once per `ok -> degraded` transition (warning) and once
   per `degraded -> ok` transition (info); a repeated state never notifies.
 
@@ -302,6 +355,7 @@ verdicts, and no ODD confirmation or workflow is changed (S2, S9, D5).
 | Footer healthy, no pending verdicts     | `mnemora: ok`                                                                |
 | Footer healthy, pending verdicts        | `mnemora: pending N` (`N` = `99+` when capped)                               |
 | Footer degraded / disabled              | `mnemora: degraded` / `mnemora: off` (unchanged)                             |
+| Extension wiring disabled at startup    | `mnemora: off (<reason>)` (one notification, first `session_start`)          |
 | Pending verdicts found at session start | `N pending verdict(s): /mnemora:pending` (once per session start)            |
 | Advisor evaluate created a verdict      | `advisor verdict created: <id> (<impact>, <intervention>)`                   |
 | Memory candidate saved                  | `memory candidate saved: <id>` (once per newly saved candidate, no content)  |
@@ -357,6 +411,128 @@ A code tool on an unregistered project reports:
 mnemora_code explore failed: not_found — register the project root in the backend first (or the symbol was not found)
 ```
 
+## Threat model
+
+- **Observer-only, no prompt or tool interference (S5, D2).** The adapter
+  registers only notification hooks (`session_start`,
+  `tool_execution_start`, `tool_execution_end`, `session_before_compact`,
+  `session_compact`, `session_shutdown`). It never registers `tool_call`,
+  `tool_result`, `before_agent_start`, `context` or message/turn handlers, never
+  blocks a tool, never mutates arguments or outputs, never injects into the
+  prompt and never writes project files. ODD confirmations and workflow
+  permissions are unchanged (S2, S9).
+- **No content capture (S3, S6).** Capture events carry only identity,
+  `tool_name`, `outcome`, `duration_ms`, sanitized relative `path_refs` and small
+  `counts`. Tool output text (`tool_execution_end.result`), tool arguments
+  other than the sanitized `read`/`write`/`edit` path, prompts, messages and
+  private reasoning are never read into an event. The builder copies only
+  contract fields and rejects unknown keys; redaction runs in the adapter and
+  again in the backend. Memory content and Advisor questions travel only
+  through their explicit tool endpoints, never through the capture journal.
+- **Human-only decisions (S2, D5).** No tool accepts or rejects an Advisor
+  verdict. `/mnemora:decide` requires an interactive UI (`ctx.hasUI`) and a
+  positive `ctx.ui.confirm` showing the verdict id, outcome and fresh
+  recommendation; without UI or on denial nothing is sent.
+- **No direct memory writes or database credentials (S3).** The adapter holds
+  no database credentials and never opens the SQLite database or modifies
+  memory/code/advisor tables. It sends lifecycle events and authorized API
+  requests only. `mnemora_memory submit_observation` creates a `CANDIDATE` for
+  the Curator; it cannot promote or delete memories. Code project registration
+  and indexing are never exposed.
+- **Local-only default and URL policy (D7).** `MNEMORA_URL` defaults to
+  `http://127.0.0.1:8000`. Loopback hosts accept `http:` or `https:`.
+  Non-loopback hosts are refused unless `MNEMORA_ALLOW_REMOTE=1`, a valid token
+  is set and the URL uses `https:`; a remote plain `http:` URL is refused with
+  `remote-requires-https`. URLs carrying credentials are refused and never
+  echoed in status or errors.
+- **Token handling.** `MNEMORA_API_TOKEN` is read from the environment, never
+  persisted, never logged, never placed in event payloads, notifications or
+  status text (`describeConfig` prints `set`/`unset` only), and is sent only as
+  the `Authorization: Bearer` header. Invalid tokens (blank, too short,
+  whitespace/control characters) disable sending with a typed reason and are
+  not echoed. The server tenant is authoritative; the adapter never sends a
+  tenant override.
+- **Trust boundary.** Pi extensions run with full user permissions (Pi docs
+  extensions.md). Install the adapter only from this reviewed repository, and
+  remember project-local `.pi/settings.json` packages load only after project
+  trust is granted. The backend binds loopback by default; exposing it beyond
+  loopback requires configuring `MNEMORA_API_TOKEN`.
+
+## Troubleshooting
+
+- Footer shows `mnemora: off (<reason>)`: check `MNEMORA_ADAPTER_MODE`
+  (`observer`/`off`), `MNEMORA_API_TOKEN` (at least 16 chars, no whitespace or
+  control characters), `MNEMORA_URL` (loopback or HTTPS remote with
+  `MNEMORA_ALLOW_REMOTE=1` and a token). `/mnemora:status` prints the typed
+  `disabledReason` without echoing secrets.
+- Footer shows `mnemora: degraded`: the backend is unreachable or failing
+  readiness/sends. Check `GET /ready` and `GET /health`, the backend bind host
+  and port, and whether `MNEMORA_URL` matches. The adapter retries with backoff,
+  keeps queued events until the deadline, and re-probes every 30 s; queued
+  events are retried after recovery, and status flips back to `mnemora: ok` with
+  one recovery notification.
+- `401 unauthorized`: the token configured in Pi differs from the backend's
+  `MNEMORA_API_TOKEN` (or is missing on one side). `403 forbidden`: the request
+  named a foreign tenant (the adapter never does; check custom clients).
+- `404` from code tools: register the authorized project root in the backend
+  first (`PUT /v1/projects/{project_id}/code` then `POST .../code/index`). A
+  `404` on snapshot or memory get means the id is unknown or out of project
+  scope.
+- `no active session id`: the host `ctx.sessionManager.getSessionId()` is
+  missing, empty, too long or secret-looking; actions that need a session
+  (`mnemora_context snapshot`, `mnemora_memory submit_observation`) refuse
+  instead of inventing an id.
+- Tool errors keep detail-free text (`failed: <kind>`); server error bodies,
+  URLs and tokens are never shown. Invalid tool input returns `invalid` with a
+  validation message; secret-looking inputs are refused locally before any
+  network call.
+- Extension not loaded in Pi: verify the local path resolves from the settings
+  file or install from the repository root, and grant project trust for a
+  project-local `.pi/settings.json`. Local packages are not installed or
+  modified by Pi; the package declares no runtime dependencies.
+- `test:e2e` is skipped with `requires backend/.venv/bin/python` when the
+  backend virtualenv is missing; run `cd backend && uv sync --frozen` first.
+  The suite starts its own uvicorn child on a random loopback port with a temp
+  database and always terminates it in `afterAll`.
+
+## Manual real-session checklist
+
+No Pi binary is installed in this development environment, so a human should
+verify the following in a real Pi session:
+
+1. Start the backend on loopback with a runtime token and export `MNEMORA_URL`,
+   `MNEMORA_API_TOKEN` and (optionally) `MNEMORA_PROJECT_ID` in the shell that
+   launches `pi`.
+2. Load the extension (`pi install ./integrations/pi-adapter` or
+   `pi -e ./integrations/pi-adapter`) and confirm the footer reaches
+   `mnemora: ok`; run `/mnemora:status` and confirm it reports `token: set` and
+   never the token value.
+3. Run a few tool calls (for example `read`, `write`, `edit` and one failing
+   shell command) and `/mnemora:snapshot`: tool counts, failure counts and
+   `modified_files` should reflect the calls, while no tool output or extra
+   arguments appear in the capture tables (`GET /v1/capture/sessions/{id}/snapshot`
+   and `GET /v1/capture/sessions`).
+4. Trigger a manual compaction and confirm `compaction_count` increases once.
+5. Use `mnemora_memory submit_observation` with a small non-secret note; confirm
+   the notification shows the candidate id and `mnemora_memory get` reports
+   `CANDIDATE`. It must not appear in default ACTIVE search until the Curator
+   promotes it.
+6. Use `mnemora_advisor evaluate`; confirm the created verdict notification and
+   `/mnemora:pending` listing. Run `/mnemora:decide <id> accept <reason>` and
+   confirm the interactive confirmation dialog describes the verdict and
+   outcome; re-running the decision should report it was already decided.
+7. Stop the backend mid-session and confirm the footer becomes
+   `mnemora: degraded` with one `Mnemora backend unavailable` notification and
+   no Pi error; restart it on the same database and confirm `Mnemora backend
+recovered` and queued events arrive without loss or duplicates.
+8. Quit the session and confirm `SESSION_ENDED` is flushed within the shutdown
+   deadline and the footer status clears; reload/resume the same session id and
+   confirm new events use a fresh source and the snapshot shows all prior events
+   with no duplicate keys.
+9. Confirm ODD confirmation prompts, tool permissions and project files are
+   unchanged, and that `MNEMORA_ADAPTER_MODE=off` shows `mnemora: off` once with
+   no backend requests.
+
 ## Configuration
 
 All configuration is read from the environment; nothing is stored.
@@ -370,7 +546,7 @@ All configuration is read from the environment; nothing is stored.
 | `MNEMORA_ALLOW_REMOTE`         | unset                   | `1` requires a valid token                                |
 | `MNEMORA_BATCH_SIZE`           | `20`                    | Clamped to 1..100                                         |
 | `MNEMORA_QUEUE_SIZE`           | `500`                   | Clamped to 50..5000                                       |
-| `MNEMORA_FLUSH_INTERVAL_MS`    | `2000`                  | Clamped to 250..30000                                     |
+| `MNEMORA_FLUSH_INTERVAL_MS`    | `2000`                  | Periodic flush interval; clamped to 250..30000            |
 | `MNEMORA_REQUEST_TIMEOUT_MS`   | `2000`                  | Clamped to 200..30000                                     |
 | `MNEMORA_SHUTDOWN_DEADLINE_MS` | `1500`                  | Clamped to 100..5000                                      |
 
@@ -407,7 +583,15 @@ From the repository root:
 pnpm --filter @mnemora/pi-adapter typecheck
 pnpm --filter @mnemora/pi-adapter lint
 pnpm --filter @mnemora/pi-adapter test
+pnpm --filter @mnemora/pi-adapter test:e2e   # skipped without backend/.venv/bin/python
 ```
+
+The default `test` project excludes `test/e2e/`; the e2e project starts the real
+FastAPI app via `backend/.venv/bin/python -m uvicorn` on a random 127.0.0.1 port
+with a temporary database, drives the extension wiring with `FakeHost`, and
+always kills the child process (SIGTERM then SIGKILL) and removes its own temp
+directory. `make adapter-lint`, `make adapter-typecheck`, `make adapter-test`
+and `make adapter-e2e` wrap the adapter commands.
 
 Redaction parity vectors live in
 `integrations/pi-adapter/test/fixtures/redaction-vectors.json`; the fixture's
