@@ -2,21 +2,28 @@
 
 Every channel receives the already-validated `ContextRequest` scope and filters
 so filtering happens before retrieval. Whatever a channel returns is re-checked
-for tenant, project and memory state before packaging, and each violator is
-dropped and counted in `scope_violations_dropped`. The service never queries
-storage itself: it only talks to the injected ports.
+for tenant, project, state and date range before packaging, and each violator is
+dropped and counted in `scope_violations_dropped`. Every optional channel and
+reader (lexical, semantic, code, provenance, decisions) degrades independently
+on any `Exception`, reporting `used=False` with a sanitized
+`unavailable:<ErrorClass>` reason; when every enabled retrieval channel fails
+the build raises `ContextBuildError`. The service never queries storage itself:
+it only talks to the injected ports.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict
 
 from mnemora.context_engine.budget import ContextBudgetManager
 from mnemora.context_engine.enums import ContextItemKind
+from mnemora.context_engine.errors import ContextBuildError
 from mnemora.context_engine.models import (
     ALGORITHM_VERSION,
     ChannelSelection,
@@ -33,6 +40,7 @@ from mnemora.context_engine.ports import (
     DecisionCandidate,
     LexicalMemoryChannel,
     MemoryCandidate,
+    MemoryProvenance,
     MemoryProvenanceReader,
     ProfileReader,
     SemanticMemoryChannel,
@@ -50,7 +58,6 @@ from mnemora.context_engine.sections import (
     memory_kind_for,
 )
 from mnemora.context_engine.validation import validate_context_request
-from mnemora.embeddings.errors import EmbeddingDomainError
 from mnemora.memory.enums import MemoryState
 
 if TYPE_CHECKING:
@@ -59,11 +66,22 @@ if TYPE_CHECKING:
 CHANNEL_LEXICAL = "lexical"
 CHANNEL_SEMANTIC = "semantic"
 CHANNEL_CODE = "code"
+CHANNEL_PROVENANCE = "provenance"
+CHANNEL_DECISIONS = "decisions"
+DECISION_SOURCE_KIND = "decision"
 MEMORY_KEY_PREFIX = "mem:"
 CODE_KEY_PREFIX = "code:"
 REASON_DISABLED_BY_REQUEST = "disabled_by_request"
 REASON_DISABLED_BY_PROFILE = "disabled_by_profile"
 REASON_NO_ADAPTER = "provider_unavailable"
+REASON_SOURCE_KINDS_EXCLUDED = "source_kinds_excludes_decision"
+REASON_UNAVAILABLE_PREFIX = "unavailable:"
+# Accepted decisions are ranked by term overlap before recency, so the reader
+# scans a bounded multiple of `candidate_limit` (recency ordered) to give the
+# ranking candidates to choose from.
+DECISION_SCAN_FACTOR = 10
+
+_TERM_PATTERN = re.compile(r"\w+")
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
@@ -80,7 +98,20 @@ class ChannelDiagnostic(BaseModel):
 
 
 class BuildDiagnostics(BaseModel):
-    """Deterministic diagnostics block of one context build (S5)."""
+    """Deterministic diagnostics block of one context build (S4, S5).
+
+    `channels` reports the three retrieval channels followed by the provenance
+    and decisions readers. A failing stage is reported with `used=False` and a
+    sanitized `unavailable:<ErrorClass>` reason. `decision_filters` lists which
+    filters ran over accepted decisions (`tenant`, `project`, `date_from`,
+    `date_to` when bounded, `source_kind` when `source_kinds` is set, then
+    `term_overlap_rank` and `candidate_limit`). `code_hits_unverified` counts
+    code hits left unverified after the per-build verification budget.
+    Decisions honor the request date range on the verdict creation time and are
+    skipped when `source_kinds` is set without the `decision` pseudo kind; they
+    are never filtered by query relevance, only ranked by term overlap with the
+    query and then recency, and capped at `candidate_limit`.
+    """
 
     model_config = _FROZEN
 
@@ -90,6 +121,8 @@ class BuildDiagnostics(BaseModel):
     fused_candidates: int
     scope_violations_dropped: int
     redactions: int
+    code_hits_unverified: int = 0
+    decision_filters: tuple[str, ...] = ()
 
 
 class ContextBuildResult(BaseModel):
@@ -115,6 +148,41 @@ def _channel_state(request_flag: bool, profile_flag: bool) -> tuple[bool, str | 
     if not profile_flag:
         return False, REASON_DISABLED_BY_PROFILE
     return True, None
+
+
+def _failure_reason(exc: Exception) -> str:
+    """Return a sanitized failure reason carrying only the error class name."""
+    return f"{REASON_UNAVAILABLE_PREFIX}{type(exc).__name__}"
+
+
+def _as_utc(value: datetime) -> datetime:
+    """Normalize a datetime to UTC; naive values are treated as UTC."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def _utc_micros(value: datetime) -> int:
+    delta = _as_utc(value) - datetime(1970, 1, 1, tzinfo=UTC)
+    return delta.days * 86400 * 1_000_000 + delta.seconds * 1_000_000 + delta.microseconds
+
+
+def _decision_filters(request: ContextRequest) -> tuple[str, ...]:
+    filters = ["tenant", "project"]
+    if request.date_from is not None:
+        filters.append("date_from")
+    if request.date_to is not None:
+        filters.append("date_to")
+    if request.source_kinds:
+        filters.append("source_kind")
+    filters.extend(["term_overlap_rank", "candidate_limit"])
+    return tuple(filters)
+
+
+def _terms(text: str) -> frozenset[str]:
+    return frozenset(_TERM_PATTERN.findall(text.casefold()))
+
+
+def _decision_overlap(decision: DecisionCandidate, query_terms: frozenset[str]) -> int:
+    return len(query_terms & _terms(f"{decision.question} {decision.recommendation}"))
 
 
 class ContextEngineService:
@@ -153,14 +221,27 @@ class ContextEngineService:
         payloads: dict[str, MemoryCandidate | CodeSymbolCandidate] = {}
         violations = 0
         channel_diagnostics: list[ChannelDiagnostic] = []
+        failed_channels: list[str] = []
+        succeeded_channels: list[str] = []
+        code_hits_unverified = 0
+        lexical_raw: Sequence[MemoryCandidate] = ()
+        raw_semantic: Sequence[MemoryCandidate] = ()
+        code_raw: Sequence[CodeSymbolCandidate] = ()
 
         lexical_enabled, lexical_reason = _channel_state(
             validated.channels.lexical, profile_channels.lexical
         )
         if lexical_enabled:
-            keys, candidates, dropped = self._collect_memory_ranking(
-                self._lexical.search(validated, limit=limit), validated
-            )
+            try:
+                lexical_raw = self._lexical.search(validated, limit=limit)
+            except Exception as exc:
+                lexical_enabled = False
+                lexical_reason = _failure_reason(exc)
+                failed_channels.append(f"{CHANNEL_LEXICAL}:{type(exc).__name__}")
+            else:
+                succeeded_channels.append(CHANNEL_LEXICAL)
+        if lexical_enabled:
+            keys, candidates, dropped = self._collect_memory_ranking(lexical_raw, validated)
             rankings[CHANNEL_LEXICAL] = keys
             payloads.update(candidates)
             violations += dropped
@@ -181,19 +262,21 @@ class ContextEngineService:
             assert self._semantic is not None
             try:
                 raw_semantic = self._semantic.search(validated, limit=limit)
-            except EmbeddingDomainError as exc:
+            except Exception as exc:
                 semantic_enabled = False
-                semantic_reason = f"unavailable:{type(exc).__name__}"
-                raw_semantic = ()
-            if semantic_enabled:
-                keys, candidates, dropped = self._collect_memory_ranking(raw_semantic, validated)
-                rankings[CHANNEL_SEMANTIC] = keys
-                payloads.update(candidates)
-                violations += dropped
-                channel_diagnostics.append(
-                    ChannelDiagnostic(channel=CHANNEL_SEMANTIC, used=True, candidates=len(keys))
-                )
-        if not semantic_enabled:
+                semantic_reason = _failure_reason(exc)
+                failed_channels.append(f"{CHANNEL_SEMANTIC}:{type(exc).__name__}")
+            else:
+                succeeded_channels.append(CHANNEL_SEMANTIC)
+        if semantic_enabled:
+            keys, candidates, dropped = self._collect_memory_ranking(raw_semantic, validated)
+            rankings[CHANNEL_SEMANTIC] = keys
+            payloads.update(candidates)
+            violations += dropped
+            channel_diagnostics.append(
+                ChannelDiagnostic(channel=CHANNEL_SEMANTIC, used=True, candidates=len(keys))
+            )
+        else:
             channel_diagnostics.append(
                 ChannelDiagnostic(channel=CHANNEL_SEMANTIC, used=False, reason=semantic_reason)
             )
@@ -203,12 +286,22 @@ class ContextEngineService:
             code_enabled, code_reason = False, REASON_NO_ADAPTER
         if code_enabled:
             assert self._code is not None
-            code_keys, code_candidates, dropped = self._collect_code_ranking(
-                self._code.search(validated, limit=limit), validated
-            )
+            try:
+                code_raw = self._code.search(validated, limit=limit)
+            except Exception as exc:
+                code_enabled = False
+                code_reason = _failure_reason(exc)
+                failed_channels.append(f"{CHANNEL_CODE}:{type(exc).__name__}")
+            else:
+                succeeded_channels.append(CHANNEL_CODE)
+        if code_enabled:
+            code_keys, code_candidates, dropped = self._collect_code_ranking(code_raw, validated)
             rankings[CHANNEL_CODE] = code_keys
             payloads.update(code_candidates)
             violations += dropped
+            code_hits_unverified = sum(
+                1 for candidate in code_candidates.values() if not candidate.verified
+            )
             channel_diagnostics.append(
                 ChannelDiagnostic(channel=CHANNEL_CODE, used=True, candidates=len(code_keys))
             )
@@ -216,6 +309,9 @@ class ContextEngineService:
             channel_diagnostics.append(
                 ChannelDiagnostic(channel=CHANNEL_CODE, used=False, reason=code_reason)
             )
+
+        if failed_channels and not succeeded_channels:
+            raise ContextBuildError("all retrieval channels failed: " + ", ".join(failed_channels))
 
         entries = reciprocal_rank_fusion(rankings, effective.rrf) if rankings else []
         selected_memory: list[tuple[FusedEntry, MemoryCandidate, ContextItemKind]] = []
@@ -231,15 +327,34 @@ class ContextEngineService:
             elif isinstance(candidate, CodeSymbolCandidate):
                 selected_code.append((entry, candidate))
 
-        resolved_provenance = (
-            self._provenance.provenance_for(
-                tuple(candidate.memory_id for _, candidate, _ in selected_memory),
-                tenant_id=validated.tenant_id,
-                project_id=validated.project_id,
+        resolved_provenance: Mapping[str, MemoryProvenance] = {}
+        if selected_memory:
+            try:
+                resolved_provenance = self._provenance.provenance_for(
+                    tuple(candidate.memory_id for _, candidate, _ in selected_memory),
+                    tenant_id=validated.tenant_id,
+                    project_id=validated.project_id,
+                )
+            except Exception as exc:
+                channel_diagnostics.append(
+                    ChannelDiagnostic(
+                        channel=CHANNEL_PROVENANCE,
+                        used=False,
+                        reason=_failure_reason(exc),
+                    )
+                )
+            else:
+                channel_diagnostics.append(
+                    ChannelDiagnostic(
+                        channel=CHANNEL_PROVENANCE,
+                        used=True,
+                        candidates=len(selected_memory),
+                    )
+                )
+        else:
+            channel_diagnostics.append(
+                ChannelDiagnostic(channel=CHANNEL_PROVENANCE, used=True, candidates=0)
             )
-            if selected_memory
-            else {}
-        )
 
         channel_items: list[ContextItem] = []
         evidence_items: list[ContextItem] = []
@@ -253,14 +368,56 @@ class ContextEngineService:
             channel_items.append(build_code_item(candidate, entry))
 
         decision_items: list[ContextItem] = []
-        accepted = self._decisions.list_accepted(
-            tenant_id=validated.tenant_id, project_id=validated.project_id, limit=limit
-        )
-        for decision in accepted:
-            if not self._decision_in_scope(decision, validated):
-                violations += 1
-                continue
-            decision_items.append(build_decision_item(decision))
+        decision_filters = _decision_filters(validated)
+        if validated.source_kinds and DECISION_SOURCE_KIND not in validated.source_kinds:
+            channel_diagnostics.append(
+                ChannelDiagnostic(
+                    channel=CHANNEL_DECISIONS,
+                    used=False,
+                    reason=REASON_SOURCE_KINDS_EXCLUDED,
+                )
+            )
+        else:
+            try:
+                accepted = self._decisions.list_accepted(
+                    tenant_id=validated.tenant_id,
+                    project_id=validated.project_id,
+                    limit=limit * DECISION_SCAN_FACTOR,
+                    date_from=validated.date_from,
+                    date_to=validated.date_to,
+                )
+            except Exception as exc:
+                channel_diagnostics.append(
+                    ChannelDiagnostic(
+                        channel=CHANNEL_DECISIONS,
+                        used=False,
+                        reason=_failure_reason(exc),
+                    )
+                )
+            else:
+                query_terms = _terms(validated.query)
+                in_scope_decisions: list[DecisionCandidate] = []
+                for decision in accepted:
+                    if not self._decision_in_scope(decision, validated):
+                        violations += 1
+                        continue
+                    in_scope_decisions.append(decision)
+                ranked_decisions = sorted(
+                    in_scope_decisions,
+                    key=lambda decision: (
+                        -_decision_overlap(decision, query_terms),
+                        -_utc_micros(decision.created_at),
+                        decision.verdict_id,
+                    ),
+                )[:limit]
+                decision_items = [build_decision_item(item) for item in ranked_decisions]
+                channel_diagnostics.append(
+                    ChannelDiagnostic(
+                        channel=CHANNEL_DECISIONS,
+                        used=True,
+                        candidates=len(decision_items),
+                    )
+                )
 
         redactions = 0
         scrubbed: list[ContextItem] = []
@@ -294,6 +451,8 @@ class ContextEngineService:
             fused_candidates=len(entries),
             scope_violations_dropped=violations,
             redactions=redactions,
+            code_hits_unverified=code_hits_unverified,
+            decision_filters=decision_filters,
         )
         return ContextBuildResult(package=hashed, diagnostics=diagnostics)
 
@@ -327,9 +486,12 @@ class ContextEngineService:
         )
 
     def _decision_in_scope(self, candidate: DecisionCandidate, request: ContextRequest) -> bool:
-        return (
-            candidate.tenant_id == request.tenant_id and candidate.project_id == request.project_id
-        )
+        if candidate.tenant_id != request.tenant_id or candidate.project_id != request.project_id:
+            return False
+        created = _as_utc(candidate.created_at)
+        if request.date_from is not None and created < _as_utc(request.date_from):
+            return False
+        return not (request.date_to is not None and created > _as_utc(request.date_to))
 
     def _collect_memory_ranking(
         self, raw: Sequence[MemoryCandidate], request: ContextRequest
@@ -372,8 +534,12 @@ class ContextEngineService:
 
 __all__ = [
     "CHANNEL_CODE",
+    "CHANNEL_DECISIONS",
     "CHANNEL_LEXICAL",
+    "CHANNEL_PROVENANCE",
     "CHANNEL_SEMANTIC",
+    "DECISION_SOURCE_KIND",
+    "REASON_SOURCE_KINDS_EXCLUDED",
     "BuildDiagnostics",
     "ChannelDiagnostic",
     "ContextBuildResult",

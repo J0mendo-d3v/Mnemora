@@ -38,7 +38,12 @@ class MemoryCandidate:
 
 @dataclass(frozen=True, slots=True)
 class CodeSymbolCandidate:
-    """One ranked code symbol hit with its span, freshness and stale flag."""
+    """One ranked code symbol hit with its span, freshness and stale flag.
+
+    `verified` is False when the channel hit its verification budget for the
+    build: such items are packaged with an explicit `[UNVERIFIED] ` marker and
+    reported in the diagnostics counter instead of being checked.
+    """
 
     symbol_id: str
     tenant_id: str
@@ -55,6 +60,7 @@ class CodeSymbolCandidate:
     score: float
     freshness: FreshnessStatus
     stale: bool
+    verified: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,7 +88,7 @@ class MemoryProvenance:
 
 @dataclass(frozen=True, slots=True)
 class DecisionCandidate:
-    """One ACCEPTED advisor verdict of the project, most recent first."""
+    """One ACCEPTED advisor verdict of the project."""
 
     verdict_id: str
     tenant_id: str
@@ -119,10 +125,20 @@ class MemoryProvenanceReader(Protocol):
 
 
 class AcceptedDecisionReader(Protocol):
-    """Lists ACCEPTED advisor verdicts of one tenant/project (S4)."""
+    """Lists ACCEPTED advisor verdicts of one tenant/project, newest first (S4).
+
+    When given, `date_from` and `date_to` bound the verdict creation time
+    inclusively; naive bounds and naive stored values are treated as UTC.
+    """
 
     def list_accepted(
-        self, *, tenant_id: str, project_id: str, limit: int
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        limit: int,
+        date_from: datetime | None = None,
+        date_to: datetime | None = None,
     ) -> tuple[DecisionCandidate, ...]: ...
 
 

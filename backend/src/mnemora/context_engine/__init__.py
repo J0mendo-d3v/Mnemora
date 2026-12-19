@@ -16,7 +16,11 @@ from mnemora.context_engine.budget import (
     measure_item_bytes,
 )
 from mnemora.context_engine.enums import ContextItemKind
-from mnemora.context_engine.errors import ContextEngineError, ContextValidationError
+from mnemora.context_engine.errors import (
+    ContextBuildError,
+    ContextEngineError,
+    ContextValidationError,
+)
 from mnemora.context_engine.models import (
     ALGORITHM_VERSION,
     DEFAULT_CONTEXT_BUDGET_BYTES,
@@ -52,7 +56,14 @@ from mnemora.context_engine.ports import (
     SemanticMemoryChannel,
 )
 from mnemora.context_engine.rrf import FusedEntry, reciprocal_rank_fusion
-from mnemora.context_engine.scrub import SECRET_PATTERNS, ScrubResult, scrub_text
+from mnemora.context_engine.scrub import (
+    BLOCK_SECRET_PATTERNS,
+    PEM_BLOCK_PATTERN,
+    SECRET_PATTERNS,
+    SINGLE_LINE_SECRET_PATTERNS,
+    ScrubResult,
+    scrub_text,
+)
 from mnemora.context_engine.sections import (
     DEFAULT_CONSTRAINT_KEYWORDS,
     SECTION_ORDER,
@@ -76,6 +87,7 @@ from mnemora.context_engine.validation import (
 
 __all__ = [
     "ALGORITHM_VERSION",
+    "BLOCK_SECRET_PATTERNS",
     "BUDGET_OVERHEAD_BYTES",
     "CHANNEL_CODE",
     "CHANNEL_LEXICAL",
@@ -89,10 +101,12 @@ __all__ = [
     "ELLIPSIS_MARKER",
     "HARD_MAX_CONTEXT_BUDGET_BYTES",
     "MIN_CONTEXT_BUDGET_BYTES",
+    "PEM_BLOCK_PATTERN",
     "POINTER_REASON_DROPPED",
     "POINTER_REASON_SHRUNK",
     "SECRET_PATTERNS",
     "SECTION_ORDER",
+    "SINGLE_LINE_SECRET_PATTERNS",
     "AcceptedDecisionReader",
     "BudgetReport",
     "BudgetResult",
@@ -104,6 +118,7 @@ __all__ = [
     "CodeSymbolCandidate",
     "CodeSymbolChannel",
     "ContextBudgetManager",
+    "ContextBuildError",
     "ContextBuildResult",
     "ContextBuilder",
     "ContextEngineError",

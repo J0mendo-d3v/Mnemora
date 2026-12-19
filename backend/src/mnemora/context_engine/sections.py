@@ -33,6 +33,7 @@ DEFAULT_CONSTRAINT_KEYWORDS: tuple[str, ...] = (
     "nunca",
 )
 STALE_MARKER = "[STALE]"
+UNVERIFIED_MARKER = "[UNVERIFIED]"
 UNCERTAIN_LABEL = "UNCERTAIN: "
 DECISION_SEPARATOR = " -> "
 
@@ -132,6 +133,8 @@ def build_code_item(candidate: CodeSymbolCandidate, entry: FusedEntry) -> Contex
     )
     if candidate.stale:
         text = f"{STALE_MARKER} {text}"
+    elif not candidate.verified:
+        text = f"{UNVERIFIED_MARKER} {text}"
     return ContextItem(
         kind=ContextItemKind.CODE_SYMBOL,
         text=text,
@@ -216,6 +219,7 @@ __all__ = [
     "SECTION_ORDER",
     "STALE_MARKER",
     "UNCERTAIN_LABEL",
+    "UNVERIFIED_MARKER",
     "build_citations",
     "build_code_item",
     "build_decision_item",

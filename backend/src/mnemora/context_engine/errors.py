@@ -7,3 +7,7 @@ class ContextEngineError(Exception):
 
 class ContextValidationError(ValueError, ContextEngineError):
     """Raised when a context request or package violates a domain invariant."""
+
+
+class ContextBuildError(ContextEngineError):
+    """Raised when every enabled retrieval channel fails in one context build."""

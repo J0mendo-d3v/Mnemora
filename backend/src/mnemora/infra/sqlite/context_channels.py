@@ -10,7 +10,6 @@ symbol stale when its file content no longer matches the indexed hash.
 from __future__ import annotations
 
 import sqlite3
-from datetime import UTC, datetime
 from typing import ClassVar
 
 from mnemora.code_intel.extraction import SourceSpan
@@ -30,7 +29,11 @@ from mnemora.embeddings.vector_store import VectorStore
 from mnemora.infra.sqlite.advisor_profiles import SqliteAdvisorProfileRepository
 from mnemora.infra.sqlite.code_queries import SqliteCodeQueryReadPort, load_registered_project
 from mnemora.infra.sqlite.code_uow import SqliteCodeUnitOfWork
-from mnemora.infra.sqlite.context_decisions import SqliteAcceptedDecisionReader
+from mnemora.infra.sqlite.context_decisions import (
+    SqliteAcceptedDecisionReader,
+    utc_micros,
+    utc_micros_sql,
+)
 from mnemora.infra.sqlite.context_provenance import SqliteMemoryProvenanceReader
 from mnemora.infra.sqlite.error_translation import translate_storage_errors
 from mnemora.infra.sqlite.repository import Repository
@@ -41,21 +44,9 @@ from mnemora.retrieval.semantic import SemanticSearchService
 
 MAX_CODE_QUERY_LIMIT = 100
 FOCUS_NAME_FALLBACK_LIMIT = 5
+MAX_VERIFIED_CODE_HITS = 50
 
-
-def _utc_micros(value: datetime) -> int:
-    """Return UTC microseconds since epoch; naive values are treated as UTC."""
-    normalized = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
-    delta = normalized - datetime(1970, 1, 1, tzinfo=UTC)
-    return delta.days * 86400 * 1_000_000 + delta.seconds * 1_000_000 + delta.microseconds
-
-
-_CREATED_AT_MICROS_SQL = (
-    "(CAST(strftime('%s', memory_items.created_at) AS INTEGER) * 1000000 + "
-    "CASE WHEN instr(memory_items.created_at, '.') = 0 THEN 0 "
-    "ELSE CAST(substr(substr(memory_items.created_at, "
-    "instr(memory_items.created_at, '.') + 1), 1, 6) AS INTEGER) END)"
-)
+_CREATED_AT_MICROS_SQL = utc_micros_sql("memory_items.created_at")
 
 
 def _allowed_states(request: ContextRequest) -> tuple[MemoryState, ...]:
@@ -94,10 +85,10 @@ def _filter_clauses(request: ContextRequest) -> tuple[list[str], list[object]]:
         params.extend(kinds)
     if request.date_from is not None:
         clauses.append(f"{_CREATED_AT_MICROS_SQL} >= ?")
-        params.append(_utc_micros(request.date_from))
+        params.append(utc_micros(request.date_from))
     if request.date_to is not None:
         clauses.append(f"{_CREATED_AT_MICROS_SQL} <= ?")
-        params.append(_utc_micros(request.date_to))
+        params.append(utc_micros(request.date_to))
     return clauses, params
 
 
@@ -238,6 +229,40 @@ class SqliteSemanticMemoryChannel(Repository):
         return tuple(candidates)
 
 
+class _SpanVerifier:
+    """Checks code spans with one freshness check per file per build.
+
+    Every candidate hit consumes one unit of the verification budget so the
+    channel never verifies more than `max_verified_hits` hits per build; a file
+    already checked in the same build is reused instead of read again. Spans of
+    a file whose content still matches the indexed hash are inside the indexed
+    line range, so the first hit decides staleness for the rest of the file.
+    Once the budget is spent the remaining hits are marked unverified.
+    """
+
+    def __init__(
+        self,
+        freshness: FreshnessService,
+        project: RegisteredProject,
+        max_verified_hits: int,
+    ) -> None:
+        self._freshness = freshness
+        self._project = project
+        self._budget = max_verified_hits
+        self._stale_by_path: dict[str, bool] = {}
+
+    def staleness(self, file_path: str, span: SourceSpan) -> bool | None:
+        """Return True when stale, False when fresh, None when unverified."""
+        if self._budget < 1:
+            return None
+        self._budget -= 1
+        cached = self._stale_by_path.get(file_path)
+        if cached is None:
+            cached = self._freshness.verify_span_text(self._project, file_path, span) == STALE
+            self._stale_by_path[file_path] = cached
+        return cached
+
+
 class SqliteCodeSymbolChannel(Repository):
     """Code-symbol channel wrapping `CodeQueryService` over its read port."""
 
@@ -248,8 +273,15 @@ class SqliteCodeSymbolChannel(Repository):
         "code_symbol_fts",
     )
 
-    def __init__(self, connection: sqlite3.Connection, *, settings: Settings) -> None:
+    def __init__(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        settings: Settings,
+        max_verified_hits: int = MAX_VERIFIED_CODE_HITS,
+    ) -> None:
         super().__init__(connection)
+        self._max_verified_hits = max(0, max_verified_hits)
         file_system = LocalFileSystem()
         self._freshness = FreshnessService(
             file_system=file_system,
@@ -307,6 +339,7 @@ class SqliteCodeSymbolChannel(Repository):
         *,
         score: float,
         freshness_status: FreshnessStatus,
+        verifier: _SpanVerifier,
     ) -> CodeSymbolCandidate:
         span = SourceSpan(
             start_line=symbol.start_line,
@@ -314,7 +347,7 @@ class SqliteCodeSymbolChannel(Repository):
             end_line=symbol.end_line,
             end_column=symbol.end_column,
         )
-        stale = self._freshness.verify_span_text(project, symbol.file_path, span) == STALE
+        staleness = verifier.staleness(symbol.file_path, span)
         return CodeSymbolCandidate(
             symbol_id=symbol.id,
             tenant_id=symbol.tenant_id,
@@ -330,7 +363,8 @@ class SqliteCodeSymbolChannel(Repository):
             signature=symbol.signature,
             score=score,
             freshness=freshness_status,
-            stale=stale,
+            stale=staleness is True,
+            verified=staleness is not None,
         )
 
     def search(self, request: ContextRequest, *, limit: int) -> tuple[CodeSymbolCandidate, ...]:
@@ -343,6 +377,7 @@ class SqliteCodeSymbolChannel(Repository):
         allowed_languages = set(request.languages)
         query_limit = min(limit, MAX_CODE_QUERY_LIMIT)
         freshness_status = self._freshness.check(project).status
+        verifier = _SpanVerifier(self._freshness, project, self._max_verified_hits)
         focus_paths: tuple[str | None, ...] = tuple(request.focus_paths) or (None,)
         focus_symbols = self._resolve_focus_symbols(project, request.focus_symbols)
         focus_ids = {symbol.id for symbol in focus_symbols}
@@ -356,6 +391,7 @@ class SqliteCodeSymbolChannel(Repository):
                     symbol,
                     score=0.0,
                     freshness_status=freshness_status,
+                    verifier=verifier,
                 ),
                 True,
             )
@@ -384,6 +420,7 @@ class SqliteCodeSymbolChannel(Repository):
                                     hit,
                                     score=hit.score,
                                     freshness_status=response.freshness.status,
+                                    verifier=verifier,
                                 ),
                                 True,
                             )
@@ -394,6 +431,7 @@ class SqliteCodeSymbolChannel(Repository):
                             hit,
                             score=hit.score,
                             freshness_status=response.freshness.status,
+                            verifier=verifier,
                         ),
                         focused,
                     )
@@ -402,8 +440,6 @@ class SqliteCodeSymbolChannel(Repository):
             key=lambda pair: (
                 0 if pair[1] else 1,
                 -pair[0].score,
-                pair[0].qualified_name,
-                pair[0].file_path,
                 pair[0].symbol_id,
             ),
         )
@@ -433,6 +469,7 @@ def build_context_engine(
 
 
 __all__ = [
+    "MAX_VERIFIED_CODE_HITS",
     "SqliteCodeSymbolChannel",
     "SqliteLexicalMemoryChannel",
     "SqliteSemanticMemoryChannel",
