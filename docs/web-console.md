@@ -1,0 +1,105 @@
+# Mnemora — Minimal Read-only Web Console (Phase 6)
+
+The web app in `apps/web` is the minimal read-only console described by Phase 6
+(S1, S2, D2). It is a Next.js App Router application made of React server
+components. Pages render on the server and call the read-only console API and the
+existing read/query endpoints through a server-only backend client. There are no
+forms that write data, no server actions, no client-side state store and no 3D
+view.
+
+## Run
+
+Start the backend on loopback (see the repository `README.md`) and then run the
+web app:
+
+```bash
+pnpm --filter @mnemora/web dev
+```
+
+The app serves on `http://localhost:3000` by default. The console reads its
+backend configuration from the server environment:
+
+| Variable               | Default                 | Notes                                                                                  |
+| ---------------------- | ----------------------- | -------------------------------------------------------------------------------------- |
+| `MNEMORA_URL`          | `http://127.0.0.1:8000` | Loopback (`http:` or `https:`) or remote HTTPS; URLs with credentials are refused.     |
+| `MNEMORA_API_TOKEN`    | unset                   | Optional on loopback; required for remote hosts. Sent only as `Authorization: Bearer`. |
+| `MNEMORA_ALLOW_REMOTE` | unset                   | Must be `1` to reach a non-loopback host.                                              |
+
+### URL policy
+
+Loopback hosts (`127.0.0.1`, `localhost`, `::1`) accept `http:` and `https:`. A
+non-loopback host is refused unless `MNEMORA_ALLOW_REMOTE=1`, a valid token is
+set and the URL uses `https:`; remote plain `http:` is refused. This mirrors the
+Pi adapter rule. Invalid configuration produces the degraded state with the
+`config` reason kind and never echoes the URL or token.
+
+## Screens
+
+- `/` — dashboard: health and readiness, memory totals by state and type,
+  capture sessions, pending Advisor verdicts and the latest integral evaluation
+  summary (quality, time, consumption, failures).
+- `/projects` — paginated known projects with per-project counters.
+- `/projects/[id]` — code index state for one project: files, symbols, edges,
+  languages, last indexed time, registration and freshness.
+- `/memories` — paginated read-only memory list with `project`, `state` and
+  `type` filters. A search box uses the existing `GET /v1/memory/search` endpoint
+  and requires a project. Invalid filter or pagination values are ignored or
+  clamped safely. Rows link to the memory detail page.
+- `/memories/[id]` — one memory inspected through the existing
+  `GET /v1/memory/{memory_id}` endpoint with `project_id` in the query. Content
+  is rendered as plain text, never as HTML.
+- `/code` — code explore form (project and question) over the existing
+  `POST /v1/projects/{project_id}/code/explore` read-only query endpoint. Results
+  render as plain text and show a truncation notice when the response reports
+  context-limit truncation.
+
+Screens use Spanish interface text, semantic landmarks, headings, table
+captions, labels, visible keyboard focus, `prefers-color-scheme` styling and
+`prefers-reduced-motion` handling in one `globals.css` file. No CSS framework or
+new runtime dependency is added.
+
+## Security model (D2)
+
+- **Server-only backend access.** `src/server/backend.ts` reads `MNEMORA_URL`,
+  `MNEMORA_API_TOKEN` and `MNEMORA_ALLOW_REMOTE` only on the server. No client
+  component imports it, no server action exists and no token is exposed through
+  `NEXT_PUBLIC_*`. A source-boundary test scans `src/` for client imports and
+  environment-token references outside `src/server`.
+- **Token handling.** The token is placed only in the `Authorization: Bearer`
+  header of backend requests. It is never logged, persisted, placed in URLs or
+  included in rendered output or error text. Backend errors carry only a typed
+  reason `kind` (`config`, `unavailable`, `timeout`, `oversize`, `schema`,
+  `unauthorized`, `forbidden`, `not_found`, `invalid_request`, `server`, `http`).
+  Unknown or unavailable backends render a clear `Backend no disponible` section
+  with the reason kind only.
+- **Read-only behavior.** Requests use the shared GET helper with a 3 second
+  timeout and a bounded response size (256 KiB). The only non-GET request is the
+  existing read-only code explore query, which its backend contract exposes as
+  `POST /v1/projects/{project_id}/code/explore`; no write endpoint, no
+  `PUT`/`PATCH`/`DELETE` and no server action is used anywhere. A test asserts
+  this boundary.
+- **Validated responses.** Every JSON response body is parsed with Zod against
+  the generated console and read contracts (`src/contracts/api.d.ts`). Invalid
+  JSON, schema mismatches and oversized responses become typed errors instead of
+  crashes.
+- **Safe rendering.** Memory content, summaries and code snippets are rendered
+  as React text nodes/preformatted text, never with `dangerouslySetInnerHTML`.
+  React escapes `<script>` content as plain text.
+- **Error boundaries.** `src/app/error.tsx` renders a generic recovery boundary
+  without echoing internal error text, `src/app/not-found.tsx` handles unknown
+  routes and `src/app/loading.tsx` provides the loading state.
+
+## Tests
+
+```bash
+pnpm --filter @mnemora/web test
+pnpm --filter @mnemora/web typecheck
+```
+
+The suite covers the backend client (success, timeout, oversized response,
+schema mismatch, HTTP status mapping and token-safe error messages), every page
+with a fake client for populated, empty and degraded states, pagination links,
+filter query handling and invalid input, XSS escaping, no mutation requests and
+the server-only boundary. Evaluation reports and console API contracts are
+documented in [`console.md`](console.md); the code explore API is documented in
+[`code-intelligence.md`](code-intelligence.md).

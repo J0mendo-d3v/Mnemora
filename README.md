@@ -42,6 +42,11 @@ requires configuring `MNEMORA_API_TOKEN` (see the threat model in
 
 ### Web
 
+The minimal read-only console (dashboard, projects, memories and code explore)
+renders on the server against the console API and the existing read endpoints; see
+[`docs/web-console.md`](docs/web-console.md) for pages, environment variables and
+the security model.
+
 ```bash
 pnpm install --frozen-lockfile
 pnpm dev          # or: pnpm --filter @mnemora/web dev
