@@ -297,6 +297,57 @@ def test_freshness_reports_last_run_partial(tmp_path: Path) -> None:
         connection.close()
 
 
+def test_freshness_cache_default_off_hit_invalidation_and_expiry(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    source = "def greet():\n    return 'hi'\n"
+    _write(root / "app" / "a.py", source)
+    registered = register_project(root, project_id="proj", languages=(Language.PYTHON,))
+    connection = open_database(tmp_path / "index.db")
+    try:
+        clock = FixedClock()
+        indexer, freshness = build_services(connection, clock=clock)
+        indexer.index(registered)
+
+        first = freshness.check(registered)
+        second = freshness.check(registered)
+        assert first.cached is False
+        assert first.age_ms == 0
+        assert second.cached is False
+        assert second.age_ms == 0
+
+        cached_indexer, cached_service = build_services(
+            connection, clock=clock, freshness_cache_ms=1000
+        )
+        live = cached_service.check(registered)
+        assert live.cached is False
+        assert live.age_ms == 0
+
+        clock.advance(0.25)
+        hit = cached_service.check(registered)
+        assert hit.cached is True
+        assert hit.age_ms == 250
+        assert hit.status == live.status
+
+        clock.advance(0.8)
+        expired = cached_service.check(registered)
+        assert expired.cached is False
+        assert expired.age_ms == 0
+
+        clock.advance(0.1)
+        hit_again = cached_service.check(registered)
+        assert hit_again.cached is True
+        assert hit_again.age_ms == 100
+
+        _write(root / "app" / "a.py", "def greet():\n    return 'bye'\n")
+        cached_indexer.sync(registered)
+        after_sync = cached_service.check(registered)
+        assert after_sync.cached is False
+        assert after_sync.age_ms == 0
+        assert after_sync.status == FreshnessStatus.SYNCED
+    finally:
+        connection.close()
+
+
 def test_verify_span_text_returns_lines_and_stale_after_edit(tmp_path: Path) -> None:
     root = tmp_path / "repo"
     source = "def greet():\n    return 'hi'\n\nVALUE = 1\n"

@@ -34,6 +34,7 @@ INDEX_TABLES = (
     "code_symbols",
     "code_edges",
     "code_unresolved_refs",
+    "code_unresolved_candidates",
     "code_symbol_fts",
 )
 
@@ -141,20 +142,27 @@ def build_services(
     unit_of_work: CodeUnitOfWork | None = None,
     extractors: ExtractorRegistry | None = None,
     resolvers: ResolverRegistry | None = None,
+    freshness_cache_ms: int = 0,
 ) -> tuple[CodeIndexerService, FreshnessService]:
     fs = file_system or LocalFileSystem()
     registry = DefaultCodeLanguageRegistry()
     uow = unit_of_work or SqliteCodeUnitOfWork(connection)
+    resolved_clock = clock or FixedClock()
     indexer = CodeIndexerService(
         discovery=discovery or FileDiscovery(fs),
         extractors=extractors or registry,
         resolvers=resolvers or registry,
         unit_of_work=uow,
         file_system=fs,
-        clock=clock or FixedClock(),
+        clock=resolved_clock,
         stale_run_timeout=stale_run_timeout,
     )
-    freshness = FreshnessService(file_system=fs, repository=uow)
+    freshness = FreshnessService(
+        file_system=fs,
+        repository=uow,
+        cache_ms=freshness_cache_ms,
+        clock=resolved_clock,
+    )
     return indexer, freshness
 
 

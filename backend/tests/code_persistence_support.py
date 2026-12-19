@@ -30,6 +30,7 @@ CODE_TABLES = (
     "code_symbols",
     "code_edges",
     "code_unresolved_refs",
+    "code_unresolved_candidates",
     "code_index_runs",
     "code_symbol_fts",
 )

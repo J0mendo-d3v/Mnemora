@@ -30,6 +30,7 @@ SCOPED_TABLES = (
     "code_symbols",
     "code_edges",
     "code_unresolved_refs",
+    "code_unresolved_candidates",
     "code_index_runs",
 )
 
@@ -49,7 +50,12 @@ EXPECTED_INDEXES = {
     "idx_code_edges_target",
     "idx_code_edges_kind",
     "idx_code_unresolved_source",
+    "idx_code_unresolved_name",
+    "idx_code_unresolved_candidates_symbol",
+    "idx_code_unresolved_candidates_qualified",
+    "idx_code_unresolved_candidates_ref",
     "idx_code_index_runs_project",
+    "idx_code_symbol_fts_content_symbol_id",
 }
 
 
