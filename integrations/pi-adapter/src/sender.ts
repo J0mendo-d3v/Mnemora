@@ -149,10 +149,9 @@ export class Flusher {
         }
         if (!this.breaker.allowRequest()) break;
         const batch = this.inflight;
-        const result = await this.sendWithDeadline(batch, deadlineAt);
+        const result = await this.attempt(batch, deadlineAt);
         if (result === null) break;
         if (result.ok) {
-          this.breaker.recordSuccess();
           this.batchesSent += 1;
           this.eventsSent += batch.length;
           this.consecutiveFailures = 0;
@@ -161,7 +160,6 @@ export class Flusher {
           continue;
         }
         if (result.error.kind === 'unavailable') {
-          this.breaker.recordFailure();
           this.failures += 1;
           this.consecutiveFailures += 1;
           this.lastError = this.sanitizeReason(`${result.error.kind}: ${result.error.message}`);
@@ -179,7 +177,6 @@ export class Flusher {
           }
           continue;
         }
-        this.breaker.recordSuccess();
         this.inflight = null;
         this.batchesDropped += 1;
         this.eventsDropped += batch.length;
@@ -191,6 +188,28 @@ export class Flusher {
       this.lastError = 'unexpected sender error';
     }
     return this.snapshot();
+  }
+
+  private async attempt(
+    batch: readonly CaptureEvent[],
+    deadlineAt: number,
+  ): Promise<Result<CaptureEventsResponse> | null> {
+    let recorded = false;
+    try {
+      const result = await this.sendWithDeadline(batch, deadlineAt);
+      if (result === null) return null;
+      if (result.ok) {
+        this.breaker.recordSuccess();
+      } else if (result.error.kind === 'unavailable') {
+        this.breaker.recordFailure();
+      } else {
+        this.breaker.recordSuccess();
+      }
+      recorded = true;
+      return result;
+    } finally {
+      if (!recorded) this.breaker.releaseProbe();
+    }
   }
 
   private async sendWithDeadline(

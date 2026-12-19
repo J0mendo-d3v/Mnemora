@@ -266,10 +266,16 @@ export class MnemoraClient {
   private parseRetryAfter(raw: string | null): number | null {
     if (raw === null) return null;
     const trimmed = raw.trim();
-    if (!/^\d+$/.test(trimmed)) return null;
-    const seconds = Number(trimmed);
-    if (!Number.isFinite(seconds)) return null;
-    return Math.min(MAX_RETRY_AFTER_MS, seconds * 1000);
+    if (/^\d+$/.test(trimmed)) {
+      const seconds = Number(trimmed);
+      if (!Number.isFinite(seconds)) return null;
+      return Math.min(MAX_RETRY_AFTER_MS, seconds * 1000);
+    }
+    const at = Date.parse(trimmed);
+    if (Number.isNaN(at)) return null;
+    const delta = at - this.clock.now();
+    if (delta <= 0) return 0;
+    return Math.min(MAX_RETRY_AFTER_MS, delta);
   }
 
   private async readBody(response: Response, controller: AbortController): Promise<BodyRead> {
@@ -371,6 +377,18 @@ export class MnemoraClient {
       if (status === 413) return fail('too_large', 'request too large', status);
       if (status === 422) {
         return fail('invalid', this.parseInvalidDetail(read.text), status);
+      }
+      if (status === 408) {
+        const retryAfterMs = this.parseRetryAfter(response.headers.get('retry-after'));
+        return fail('unavailable', 'request timeout', status, retryAfterMs);
+      }
+      if (status === 425) {
+        const retryAfterMs = this.parseRetryAfter(response.headers.get('retry-after'));
+        return fail('unavailable', 'too early', status, retryAfterMs);
+      }
+      if (status === 429) {
+        const retryAfterMs = this.parseRetryAfter(response.headers.get('retry-after'));
+        return fail('unavailable', 'too many requests', status, retryAfterMs);
       }
       if (status === 503) {
         const retryAfterMs = this.parseRetryAfter(response.headers.get('retry-after'));

@@ -17,6 +17,7 @@ export type ConfigDisabledReason =
   | 'url-credentials'
   | 'unsupported-scheme'
   | 'remote-host-refused'
+  | 'remote-requires-https'
   | 'remote-requires-token';
 
 export interface AdapterLimits {
@@ -122,10 +123,13 @@ export function loadConfig(env: Record<string, string | undefined>, cwd: string)
 
   let urlReason: ConfigDisabledReason | null = parsedUrl.reason;
   if (urlReason === null && parsedUrl.url !== null) {
-    const host = new URL(parsedUrl.url).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    const remoteUrl = new URL(parsedUrl.url);
+    const host = remoteUrl.hostname.replace(/^\[|\]$/g, '').toLowerCase();
     if (!LOOPBACK_HOSTS.has(host)) {
       if (!allowRemote) {
         urlReason = 'remote-host-refused';
+      } else if (remoteUrl.protocol !== 'https:') {
+        urlReason = 'remote-requires-https';
       } else if (token === null) {
         urlReason = 'remote-requires-token';
       }
