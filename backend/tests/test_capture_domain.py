@@ -7,7 +7,14 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
 
-from capture_support import event, event_data
+from capture_support import (
+    event,
+    event_data,
+    hex_token,
+    identifier_credential_samples,
+    ksuid_like,
+    ulid_like,
+)
 from mnemora.capture import (
     MAX_BATCH_BYTES,
     CaptureBatch,
@@ -16,6 +23,7 @@ from mnemora.capture import (
     CaptureLimitError,
     CaptureOutcome,
     CaptureValidationError,
+    ensure_utc,
     serialized_bytes,
 )
 
@@ -243,3 +251,35 @@ def test_parse_translates_validation_errors_and_models_are_frozen() -> None:
         parsed.seq = 5
     with pytest.raises(ValidationError):
         parsed.counts = {"a": 1}
+
+
+def test_identifier_fields_reject_credential_shaped_values() -> None:
+    fields = ("actor", "harness", "session_id", "source")
+    for field in fields:
+        for sample in identifier_credential_samples():
+            with pytest.raises(CaptureValidationError, match=field):
+                CaptureEvent.parse(event_data(**{field: sample}))
+
+
+def test_identifier_fields_accept_uuid_ulid_ksuid_and_plain_hex() -> None:
+    uuid_value = "2f1c8a14-7d2b-4f3c-9a6e-5b8d7c1e9f02"
+    ulid = ulid_like()
+    ksuid = ksuid_like()
+    plain_hex = hex_token()
+    for field in ("actor", "harness", "session_id"):
+        for value in (uuid_value, ulid, ksuid, plain_hex):
+            assert CaptureEvent.parse(event_data(**{field: value})).model_dump()[field] == value
+    for value in (ulid, ksuid):
+        assert CaptureEvent.parse(event_data(source=value)).source == value
+    prefixed = "x" + "o" + "x" + "b" + "-" + plain_hex[5:]
+    with pytest.raises(CaptureValidationError, match="actor"):
+        CaptureEvent.parse(event_data(actor=prefixed))
+
+
+def test_event_timestamp_overflow_is_a_typed_validation_error() -> None:
+    for raw in ("0001-01-01T00:00:00+05:00", "9999-12-31T23:59:59-05:00"):
+        with pytest.raises(CaptureValidationError, match="occurred_at"):
+            CaptureEvent.parse(event_data(occurred_at=raw))
+    with pytest.raises(ValueError, match="occurred_at"):
+        parsed = datetime.fromisoformat("0001-01-01T00:00:00+05:00")
+        ensure_utc(parsed, field="occurred_at")

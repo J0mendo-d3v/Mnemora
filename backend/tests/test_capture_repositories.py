@@ -343,3 +343,53 @@ def test_duplicate_resend_does_not_recount_redactions(tmp_path: Path) -> None:
         assert int(row["redactions"]) == 1
     finally:
         connection.close()
+
+
+def _watermark_pair(connection) -> tuple[int, int]:
+    row = connection.execute(
+        "SELECT last_seq, last_contiguous_seq FROM capture_watermarks "
+        "WHERE tenant_id = ? AND project_id = ? AND session_id = ? AND source = ?",
+        (TENANT, PROJECT, SESSION, SOURCE),
+    ).fetchone()
+    assert row is not None
+    return (int(row["last_seq"]), int(row["last_contiguous_seq"]))
+
+
+def test_gap_fill_extends_prefix_across_stored_later_events(tmp_path: Path) -> None:
+    connection = open_database(tmp_path / "db.sqlite")
+    try:
+        service = _service(connection)
+        service.ingest_batch(batch(event(seq=2), event(seq=3), event(seq=4)))
+        assert _watermark_pair(connection) == (4, -1)
+
+        service.ingest_batch(batch(event(seq=0)))
+        assert _watermark_pair(connection) == (4, 0)
+        fill = service.ingest_batch(batch(event(seq=1)))
+
+        assert fill.accepted == 1
+        assert fill.gaps == ()
+        assert [item.seq for item in fill.out_of_order] == [1]
+        assert _watermark_pair(connection) == (4, 4)
+    finally:
+        connection.close()
+
+
+def test_out_of_order_and_duplicates_keep_prefix_consistent(tmp_path: Path) -> None:
+    connection = open_database(tmp_path / "db.sqlite")
+    try:
+        service = _service(connection)
+        mixed = service.ingest_batch(batch(event(seq=2), event(seq=0)))
+        assert mixed.accepted == 2
+        assert [item.seq for item in mixed.out_of_order] == [0]
+        assert _watermark_pair(connection) == (2, 0)
+
+        gap_fill = service.ingest_batch(batch(event(seq=1), event(seq=1)))
+        assert (gap_fill.accepted, gap_fill.duplicate) == (1, 1)
+        assert _watermark_pair(connection) == (2, 2)
+
+        resend = service.ingest_batch(batch(event(seq=0), event(seq=1), event(seq=2)))
+        assert (resend.accepted, resend.duplicate) == (0, 3)
+        assert _watermark_pair(connection) == (2, 2)
+        assert connection.execute("SELECT COUNT(*) FROM capture_events").fetchone()[0] == 3
+    finally:
+        connection.close()

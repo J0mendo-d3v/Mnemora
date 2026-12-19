@@ -21,6 +21,7 @@ from capture_support import (
     event,
     file_event,
     foreign_table_rows,
+    insert_event_row,
     open_database,
     tool_event,
 )
@@ -28,15 +29,15 @@ from mnemora.capture import (
     MAX_MODIFIED_FILES,
     MAX_TOP_TOOL_COUNTS,
     SNAPSHOT_ALGORITHM_VERSION,
-    CaptureEventRecord,
     CaptureEventType,
     CaptureService,
-    CaptureSessionState,
     CaptureSnapshot,
     CaptureValidationError,
     build_snapshot,
 )
+from mnemora.capture.snapshot import SnapshotProjection
 from mnemora.infra.sqlite.capture_uow import SqliteCaptureUnitOfWork
+from mnemora.infra.sqlite.connection import transaction
 
 
 def _service(connection) -> CaptureService:
@@ -47,47 +48,43 @@ def _at(hour: int, minute: int = 0) -> datetime:
     return datetime(2026, 2, 3, hour, minute, tzinfo=UTC)
 
 
-def _session_state() -> CaptureSessionState:
-    return CaptureSessionState(
-        tenant_id=TENANT,
-        project_id=PROJECT,
-        session_id=SESSION,
-        harness="pi",
-        first_seen_at=_at(9),
-        last_seen_at=_at(11),
+def _projection() -> SnapshotProjection:
+    return SnapshotProjection(
+        event_counts={"TOOL_EXECUTED": 3},
+        tool_counts={"bash": 1, "read": 1},
+        tool_failure_counts={},
+        modified_files=("a.py", "b.py"),
+        modified_files_total=2,
+        compaction_count=0,
+        started_at=_at(9),
         ended_at=_at(11),
-        event_count=3,
     )
 
 
-def test_build_snapshot_is_deterministic_for_shuffled_records() -> None:
-    records = (
-        CaptureEventRecord(
-            event=tool_event(1, "bash", occurred_at=_at(9, 30)), received_at=_at(9, 31)
-        ),
-        CaptureEventRecord(
-            event=file_event(2, "b.py", "a.py", occurred_at=_at(10)), received_at=_at(10, 1)
-        ),
-        CaptureEventRecord(
-            event=tool_event(3, "read", occurred_at=_at(10, 30)), received_at=_at(10, 31)
-        ),
-    )
+def test_build_snapshot_is_deterministic_for_equivalent_projections() -> None:
     kwargs = {
         "tenant_id": TENANT,
         "project_id": PROJECT,
         "session_id": SESSION,
-        "session": _session_state(),
         "watermarks": {"pi": 3},
         "pending_verdicts": 2,
     }
 
-    forward = build_snapshot(events=records, **kwargs)
-    reversed_snapshot = build_snapshot(events=records[::-1], **kwargs)
-    shuffled_snapshot = build_snapshot(events=(records[1], records[2], records[0]), **kwargs)
+    forward = build_snapshot(projection=_projection(), **kwargs)
+    reordered_projection = SnapshotProjection(
+        event_counts={"TOOL_EXECUTED": 3},
+        tool_counts={"read": 1, "bash": 1},
+        tool_failure_counts={},
+        modified_files=("b.py", "a.py"),
+        modified_files_total=2,
+        compaction_count=0,
+        started_at=_at(9),
+        ended_at=_at(11),
+    )
+    reordered = build_snapshot(projection=reordered_projection, **kwargs)
 
-    assert forward.snapshot_hash == reversed_snapshot.snapshot_hash
-    assert forward.snapshot_hash == shuffled_snapshot.snapshot_hash
-    assert forward == reversed_snapshot == shuffled_snapshot
+    assert forward.snapshot_hash == reordered.snapshot_hash
+    assert forward == reordered
     assert forward.algorithm_version == SNAPSHOT_ALGORITHM_VERSION
     assert len(forward.snapshot_hash) == 64
     payload = forward.model_dump(mode="json", exclude={"snapshot_hash"})
@@ -193,6 +190,8 @@ def test_snapshot_aggregates_counts_tools_files_compactions_and_watermarks(
         assert snapshot.modified_files_total == 3
         assert snapshot.compaction_count == 1
         assert snapshot.last_seq_by_source == {"pi": 8, "shell": 0}
+        assert snapshot.sources_total == 2
+        assert snapshot.sources_truncated is False
         assert snapshot.pending_verdicts == 0
     finally:
         connection.close()
@@ -356,3 +355,86 @@ def _snapshot_payload(**overrides: object) -> dict[str, object]:
     }
     payload.update(overrides)
     return payload
+
+
+def test_snapshot_caps_sources_with_total_and_truncation_flag(tmp_path: Path) -> None:
+    connection = open_database(tmp_path / "db.sqlite")
+    try:
+        service = _service(connection)
+        events = [
+            event(seq=index, source=f"s{index:02d}", occurred_at=_at(9)) for index in range(25)
+        ]
+        service.ingest_batch(batch(*events))
+
+        snapshot = service.get_snapshot(tenant_id=TENANT, project_id=PROJECT, session_id=SESSION)
+
+        assert snapshot is not None
+        assert snapshot.sources_total == 25
+        assert snapshot.sources_truncated is True
+        assert len(snapshot.last_seq_by_source) == 20
+        expected = {f"s{index:02d}": index for index in range(5, 25)}
+        assert snapshot.last_seq_by_source == expected
+    finally:
+        connection.close()
+
+
+def test_snapshot_is_consistent_when_a_writer_commits_between_reads(
+    tmp_path: Path,
+) -> None:
+    reader = open_database(tmp_path / "db.sqlite")
+    writer = open_database(tmp_path / "db.sqlite")
+    canonical = "2026-02-03T12:00:00.000000+00:00"
+    try:
+        _service(reader).ingest_batch(batch(event(seq=0)))
+        fired = False
+
+        def trace(statement: str) -> None:
+            nonlocal fired
+            if fired or "GROUP BY event_type" not in statement:
+                return
+            fired = True
+            with transaction(writer):
+                for seq in range(1, 6):
+                    insert_event_row(
+                        writer,
+                        seq=seq,
+                        event_type="TOOL_EXECUTED",
+                        tool_name="bash",
+                        occurred_at=canonical,
+                        received_at=canonical,
+                    )
+                writer.execute(
+                    "UPDATE capture_sessions SET event_count = 6, last_seen_at = ? "
+                    "WHERE session_id = ?",
+                    (canonical, SESSION),
+                )
+                writer.execute(
+                    "UPDATE capture_watermarks SET last_seq = 5, last_contiguous_seq = 5, "
+                    "updated_at = ? WHERE session_id = ?",
+                    (canonical, SESSION),
+                )
+
+        reader.set_trace_callback(trace)
+        try:
+            snapshot = _service(reader).get_snapshot(
+                tenant_id=TENANT, project_id=PROJECT, session_id=SESSION
+            )
+        finally:
+            reader.set_trace_callback(None)
+
+        assert fired is True
+        assert snapshot is not None
+        assert snapshot.event_counts == {"SESSION_STARTED": 1}
+        assert snapshot.tool_counts == {}
+        assert snapshot.last_seq_by_source == {"pi": 0}
+
+        after = _service(reader).get_snapshot(
+            tenant_id=TENANT, project_id=PROJECT, session_id=SESSION
+        )
+        assert after is not None
+        assert after.event_counts == {"SESSION_STARTED": 1, "TOOL_EXECUTED": 5}
+        assert after.tool_counts == {"bash": 5}
+        assert after.last_seq_by_source == {"pi": 5}
+    finally:
+        reader.close()
+        writer.close()
