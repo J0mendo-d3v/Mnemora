@@ -4,7 +4,8 @@ The Context Engine cannot import the API logging helpers, so this module keeps
 its own small sanitizer with the same control-character neutralization and
 length bound. A failed stage emits one warning carrying only the channel name,
 the error class and sanitized tenant/project identifiers: never the exception
-message or the query. Its traceback is logged separately at debug level.
+message or the query. Its traceback is logged separately at debug level. A
+failing logging pipeline is swallowed: callers degrade regardless.
 """
 
 from __future__ import annotations
@@ -35,15 +36,22 @@ def log_channel_unavailable(
     tenant_id: str,
     project_id: str,
 ) -> None:
-    """Log one sanitized warning for a failed stage and a debug traceback."""
-    logger.warning(
-        CHANNEL_UNAVAILABLE_EVENT,
-        channel=channel,
-        error_class=type(exc).__name__,
-        tenant_id=sanitize_log_value(tenant_id),
-        project_id=sanitize_log_value(project_id),
-    )
-    logger.debug(CHANNEL_UNAVAILABLE_EVENT, channel=channel, exc_info=True)
+    """Log one sanitized warning for a failed stage and a debug traceback.
+
+    Logging is best-effort: any failure raised by the logging pipeline is
+    swallowed so a degraded stage still degrades instead of failing the build.
+    """
+    try:
+        logger.warning(
+            CHANNEL_UNAVAILABLE_EVENT,
+            channel=channel,
+            error_class=type(exc).__name__,
+            tenant_id=sanitize_log_value(tenant_id),
+            project_id=sanitize_log_value(project_id),
+        )
+        logger.debug(CHANNEL_UNAVAILABLE_EVENT, channel=channel, exc_info=exc)
+    except Exception:
+        return
 
 
 __all__ = [

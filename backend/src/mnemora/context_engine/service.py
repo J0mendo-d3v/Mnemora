@@ -233,19 +233,15 @@ class ContextEngineService:
         lexical_enabled, lexical_reason = _channel_state(
             validated.channels.lexical, profile_channels.lexical
         )
+        lexical_error: Exception | None = None
         if lexical_enabled:
             try:
                 lexical_raw = self._lexical.search(validated, limit=limit)
             except Exception as exc:
-                log_channel_unavailable(
-                    channel=CHANNEL_LEXICAL,
-                    exc=exc,
-                    tenant_id=validated.tenant_id,
-                    project_id=validated.project_id,
-                )
                 lexical_enabled = False
                 lexical_reason = _failure_reason(exc)
                 failed_channels.append(f"{CHANNEL_LEXICAL}:{type(exc).__name__}")
+                lexical_error = exc
             else:
                 succeeded_channels.append(CHANNEL_LEXICAL)
         if lexical_enabled:
@@ -260,26 +256,29 @@ class ContextEngineService:
             channel_diagnostics.append(
                 ChannelDiagnostic(channel=CHANNEL_LEXICAL, used=False, reason=lexical_reason)
             )
+            if lexical_error is not None:
+                log_channel_unavailable(
+                    channel=CHANNEL_LEXICAL,
+                    exc=lexical_error,
+                    tenant_id=validated.tenant_id,
+                    project_id=validated.project_id,
+                )
 
         semantic_enabled, semantic_reason = _channel_state(
             validated.channels.semantic, profile_channels.semantic
         )
         if semantic_enabled and self._semantic is None:
             semantic_enabled, semantic_reason = False, REASON_NO_ADAPTER
+        semantic_error: Exception | None = None
         if semantic_enabled:
             assert self._semantic is not None
             try:
                 raw_semantic = self._semantic.search(validated, limit=limit)
             except Exception as exc:
-                log_channel_unavailable(
-                    channel=CHANNEL_SEMANTIC,
-                    exc=exc,
-                    tenant_id=validated.tenant_id,
-                    project_id=validated.project_id,
-                )
                 semantic_enabled = False
                 semantic_reason = _failure_reason(exc)
                 failed_channels.append(f"{CHANNEL_SEMANTIC}:{type(exc).__name__}")
+                semantic_error = exc
             else:
                 succeeded_channels.append(CHANNEL_SEMANTIC)
         if semantic_enabled:
@@ -294,24 +293,27 @@ class ContextEngineService:
             channel_diagnostics.append(
                 ChannelDiagnostic(channel=CHANNEL_SEMANTIC, used=False, reason=semantic_reason)
             )
+            if semantic_error is not None:
+                log_channel_unavailable(
+                    channel=CHANNEL_SEMANTIC,
+                    exc=semantic_error,
+                    tenant_id=validated.tenant_id,
+                    project_id=validated.project_id,
+                )
 
         code_enabled, code_reason = _channel_state(validated.channels.code, profile_channels.code)
         if code_enabled and self._code is None:
             code_enabled, code_reason = False, REASON_NO_ADAPTER
+        code_error: Exception | None = None
         if code_enabled:
             assert self._code is not None
             try:
                 code_raw = self._code.search(validated, limit=limit)
             except Exception as exc:
-                log_channel_unavailable(
-                    channel=CHANNEL_CODE,
-                    exc=exc,
-                    tenant_id=validated.tenant_id,
-                    project_id=validated.project_id,
-                )
                 code_enabled = False
                 code_reason = _failure_reason(exc)
                 failed_channels.append(f"{CHANNEL_CODE}:{type(exc).__name__}")
+                code_error = exc
             else:
                 succeeded_channels.append(CHANNEL_CODE)
         if code_enabled:
@@ -329,6 +331,13 @@ class ContextEngineService:
             channel_diagnostics.append(
                 ChannelDiagnostic(channel=CHANNEL_CODE, used=False, reason=code_reason)
             )
+            if code_error is not None:
+                log_channel_unavailable(
+                    channel=CHANNEL_CODE,
+                    exc=code_error,
+                    tenant_id=validated.tenant_id,
+                    project_id=validated.project_id,
+                )
 
         if failed_channels and not succeeded_channels:
             raise ContextBuildError("all retrieval channels failed: " + ", ".join(failed_channels))
@@ -356,18 +365,18 @@ class ContextEngineService:
                     project_id=validated.project_id,
                 )
             except Exception as exc:
-                log_channel_unavailable(
-                    channel=CHANNEL_PROVENANCE,
-                    exc=exc,
-                    tenant_id=validated.tenant_id,
-                    project_id=validated.project_id,
-                )
                 channel_diagnostics.append(
                     ChannelDiagnostic(
                         channel=CHANNEL_PROVENANCE,
                         used=False,
                         reason=_failure_reason(exc),
                     )
+                )
+                log_channel_unavailable(
+                    channel=CHANNEL_PROVENANCE,
+                    exc=exc,
+                    tenant_id=validated.tenant_id,
+                    project_id=validated.project_id,
                 )
             else:
                 channel_diagnostics.append(
@@ -413,18 +422,18 @@ class ContextEngineService:
                     date_to=validated.date_to,
                 )
             except Exception as exc:
-                log_channel_unavailable(
-                    channel=CHANNEL_DECISIONS,
-                    exc=exc,
-                    tenant_id=validated.tenant_id,
-                    project_id=validated.project_id,
-                )
                 channel_diagnostics.append(
                     ChannelDiagnostic(
                         channel=CHANNEL_DECISIONS,
                         used=False,
                         reason=_failure_reason(exc),
                     )
+                )
+                log_channel_unavailable(
+                    channel=CHANNEL_DECISIONS,
+                    exc=exc,
+                    tenant_id=validated.tenant_id,
+                    project_id=validated.project_id,
                 )
             else:
                 query_terms = _terms(validated.query)
