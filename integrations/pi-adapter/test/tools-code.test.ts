@@ -241,4 +241,18 @@ describe('mnemora_code error mapping and validation', () => {
     }
     expect(client.calls).toEqual([]);
   });
+
+  it('refuses secret-looking explore and search queries without client calls', async () => {
+    const { host, client, ctx } = setupTools();
+    // Built at runtime so no realistic credential literal lives in the suite.
+    const fakeKey = ['sk', '-', 'A1b2C3d4E5f6G7h8I9j0'].join('');
+    for (const action of ['explore', 'search']) {
+      const result = await runTool(host, 'mnemora_code', { action, query: `find ${fakeKey}` }, ctx);
+      expect(result.isError).toBe(true);
+      expect(resultText(result)).toContain('invalid input');
+      expect(resultText(result)).toContain('secret');
+      expect(resultText(result)).not.toContain(fakeKey);
+    }
+    expect(client.calls).toEqual([]);
+  });
 });

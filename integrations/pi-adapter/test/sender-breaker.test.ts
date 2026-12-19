@@ -72,6 +72,38 @@ describe('Flusher breaker and off mode', () => {
     expect(recovered.batchesSent).toBe(1);
   });
 
+  it('neither trips the breaker nor retries when a send returns aborted', async () => {
+    const time = new FakeTime();
+    const config = loadConfig({ MNEMORA_BATCH_SIZE: '1' }, '/tmp/proj');
+    const breaker = new CircuitBreaker({ failureThreshold: 1, cooldownMs: 100, clock: time });
+    let calls = 0;
+    const client = {
+      postCaptureEvents(): Promise<Result<CaptureEventsResponse>> {
+        calls += 1;
+        return Promise.resolve({
+          ok: false,
+          error: { kind: 'aborted', message: 'request aborted', status: null, retryAfterMs: null },
+        });
+      },
+    };
+    const flusher = new Flusher({
+      config,
+      client,
+      clock: time,
+      timer: time,
+      breaker,
+      backoff: { baseMs: 5, maxMs: 20, jitterFraction: 0, random: () => 0 },
+    });
+
+    flusher.enqueue(event(1));
+    const snapshot = await flusher.flush(1000);
+
+    expect(calls).toBe(1);
+    expect(snapshot.breakerState).toBe('closed');
+    expect(snapshot.failures).toBe(0);
+    expect(snapshot.retries).toBe(0);
+  });
+
   it('stays off and does not call the client when config disables sending', async () => {
     const time = new FakeTime();
     const config = loadConfig({ MNEMORA_ADAPTER_MODE: 'off' }, '/tmp/proj');

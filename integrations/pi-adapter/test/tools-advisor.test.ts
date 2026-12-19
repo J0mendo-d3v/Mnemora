@@ -55,6 +55,7 @@ describe('mnemora_advisor evaluate', () => {
       { message: 'advisor verdict created: ver-1 (HIGH, OBSERVATION)', level: 'info' },
     ]);
     expect(pending.refreshCalls).toBe(1);
+    expect(pending.forceRefreshCalls).toBe(1);
   });
 });
 
@@ -141,6 +142,33 @@ describe('mnemora_advisor validation and decision boundary', () => {
       const result = await runTool(host, 'mnemora_advisor', params, ctx);
       expect(result.isError).toBe(true);
       expect(resultText(result)).toContain('invalid input');
+    }
+    expect(client.calls).toEqual([]);
+  });
+
+  it('refuses secret-looking question, alternative title and description without client calls', async () => {
+    const { host, client, ctx } = setupTools();
+    // Built at runtime so no realistic credential literal lives in the suite.
+    const fakeKey = ['sk', '-', 'A1b2C3d4E5f6G7h8I9j0'].join('');
+    const cases: unknown[] = [
+      { action: 'evaluate', question: `should we use ${fakeKey}` },
+      {
+        action: 'evaluate',
+        question: 'safe question',
+        alternatives: [{ title: `credential ${fakeKey}` }],
+      },
+      {
+        action: 'evaluate',
+        question: 'safe question',
+        alternatives: [{ title: 'safe title', description: `value ${fakeKey}` }],
+      },
+    ];
+    for (const params of cases) {
+      const result = await runTool(host, 'mnemora_advisor', params, ctx);
+      expect(result.isError).toBe(true);
+      expect(resultText(result)).toContain('invalid input');
+      expect(resultText(result)).toContain('secret');
+      expect(resultText(result)).not.toContain(fakeKey);
     }
     expect(client.calls).toEqual([]);
   });

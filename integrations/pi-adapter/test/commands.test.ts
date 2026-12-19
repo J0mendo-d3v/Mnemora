@@ -169,7 +169,7 @@ describe('/mnemora:decide confirmation flow', () => {
     expect(notifiedText(ctx)).toContain('cancelled');
   });
 
-  it('sends one decision after a positive confirmation and refreshes pending', async () => {
+  it('sends one decision after a positive confirmation and forces a pending refresh', async () => {
     const { host, client, pending, ctx } = setupCommands({
       configure: (fake) => {
         fake.handlers.advisorDecide = async () => ({
@@ -187,13 +187,121 @@ describe('/mnemora:decide confirmation flow', () => {
         });
       },
     });
+    pending.setVerdict({
+      id: 'ver-1',
+      impact: 'HIGH',
+      intervention_level: 'BLOCK',
+      status: 'PROPOSED',
+      created_at: '2026-02-03T12:00:05+00:00',
+      recommendation: 'avoid deleting the index',
+    });
 
     await runCommand(host, 'mnemora:decide', 'ver-1 accept because reasons', ctx);
 
     expect(client.callsOf('advisorDecide')).toEqual([['ver-1', 'ACCEPT', 'because reasons']]);
     expect(pending.refreshCalls).toBe(1);
+    expect(pending.forceRefreshCalls).toBe(1);
     expect(notifiedText(ctx)).toContain('decision recorded for ver-1: ACCEPT');
-    expect(ctx.ui.confirms[0]?.message).toContain('Recommendation: (not loaded)');
+    expect(ctx.ui.confirms[0]?.message).toContain('Recommendation: avoid deleting the index');
+  });
+
+  it('fetches a fresh verdict summary before confirming when the cache is stale or missing', async () => {
+    const stale = setupCommands({
+      configure: (fake) => {
+        fake.handlers.advisorDecide = async () => ({
+          ok: true,
+          value: {
+            id: 'dec-1',
+            tenant_id: 'default',
+            project_id: 'proj',
+            verdict_id: 'ver-1',
+            decided_by: 'human',
+            outcome: 'ACCEPT',
+            reason: 'ok',
+            created_at: '2026-02-03T12:00:05+00:00',
+          },
+        });
+      },
+    });
+    stale.pending.setVerdict(
+      {
+        id: 'ver-1',
+        impact: 'HIGH',
+        intervention_level: 'BLOCK',
+        status: 'PROPOSED',
+        created_at: '2026-02-03T12:00:05+00:00',
+        recommendation: 'stale recommendation',
+      },
+      false,
+    );
+    stale.pending.onRefresh = (options) => {
+      expect(options.force).toBe(true);
+      stale.pending.setVerdict(
+        {
+          id: 'ver-1',
+          impact: 'HIGH',
+          intervention_level: 'BLOCK',
+          status: 'PROPOSED',
+          created_at: '2026-02-03T12:00:05+00:00',
+          recommendation: 'fresh recommendation',
+        },
+        true,
+      );
+    };
+
+    await runCommand(stale.host, 'mnemora:decide', 'ver-1 accept ok', stale.ctx);
+
+    expect(stale.ctx.ui.confirms[0]?.message).toContain('Recommendation: fresh recommendation');
+    expect(stale.pending.forceRefreshCalls).toBe(2);
+    expect(stale.client.callsOf('advisorDecide')).toEqual([['ver-1', 'ACCEPT', 'ok']]);
+
+    const missing = setupCommands();
+    missing.pending.onRefresh = () => {
+      missing.pending.setVerdict(
+        {
+          id: 'ver-1',
+          impact: 'LOW',
+          intervention_level: 'OBSERVATION',
+          status: 'PROPOSED',
+          created_at: '2026-02-03T12:00:05+00:00',
+          recommendation: 'loaded recommendation',
+        },
+        true,
+      );
+    };
+
+    await runCommand(missing.host, 'mnemora:decide', 'ver-1 accept ok', missing.ctx);
+
+    expect(missing.ctx.ui.confirms[0]?.message).toContain('Recommendation: loaded recommendation');
+    expect(missing.pending.forceRefreshCalls).toBe(2);
+  });
+
+  it('does not proceed when a fresh verdict summary cannot be fetched', async () => {
+    const stale = setupCommands();
+    stale.pending.setVerdict(
+      {
+        id: 'ver-1',
+        impact: 'HIGH',
+        intervention_level: 'BLOCK',
+        status: 'PROPOSED',
+        created_at: '2026-02-03T12:00:05+00:00',
+        recommendation: 'stale recommendation',
+      },
+      false,
+    );
+    await runCommand(stale.host, 'mnemora:decide', 'ver-1 accept ok', stale.ctx);
+    expect(stale.ctx.ui.confirms).toEqual([]);
+    expect(stale.client.calls).toEqual([]);
+    expect(stale.pending.refreshCalls).toBe(1);
+    expect(notifiedText(stale.ctx)).toContain('verdict summary unavailable');
+    expect(notifiedText(stale.ctx)).toContain('decision cancelled');
+
+    const missing = setupCommands();
+    await runCommand(missing.host, 'mnemora:decide', 'ver-1 accept ok', missing.ctx);
+    expect(missing.ctx.ui.confirms).toEqual([]);
+    expect(missing.client.calls).toEqual([]);
+    expect(missing.pending.refreshCalls).toBe(1);
+    expect(notifiedText(missing.ctx)).toContain('verdict summary unavailable');
   });
 });
 
@@ -207,9 +315,18 @@ describe('/mnemora:decide conflict and validation', () => {
         });
       },
     });
+    pending.setVerdict({
+      id: 'ver-1',
+      impact: 'HIGH',
+      intervention_level: 'BLOCK',
+      status: 'PROPOSED',
+      created_at: '2026-02-03T12:00:05+00:00',
+      recommendation: 'avoid deleting the index',
+    });
     await runCommand(host, 'mnemora:decide', 'ver-1 reject too late', ctx);
     expect(notifiedText(ctx)).toContain('already decided');
     expect(pending.refreshCalls).toBe(1);
+    expect(pending.forceRefreshCalls).toBe(1);
   });
 
   it('validates args and reason limits before confirming and never throws on rejection', async () => {
@@ -249,6 +366,14 @@ describe('/mnemora:decide conflict and validation', () => {
 
     const throwing = setupCommands();
     throwing.client.throwAll = true;
+    throwing.pending.setVerdict({
+      id: 'ver-1',
+      impact: 'HIGH',
+      intervention_level: 'BLOCK',
+      status: 'PROPOSED',
+      created_at: '2026-02-03T12:00:05+00:00',
+      recommendation: 'avoid deleting the index',
+    });
     await expect(
       runCommand(throwing.host, 'mnemora:decide', 'ver-1 accept', throwing.ctx),
     ).resolves.toBeUndefined();

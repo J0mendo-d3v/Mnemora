@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { registerCommands } from '../src/commands';
 import { installLifecycleCapture } from '../src/lifecycle';
 import { footerStatusText, PendingTracker } from '../src/pending';
 import { FakeTime } from './fake-time';
@@ -11,6 +12,7 @@ import {
   RecordingSink,
   type ProbeMode,
 } from './support/lifecycle-fixtures';
+import { runCommand } from './support/command-fixtures';
 import { sampleVerdictListWith } from './support/tool-samples';
 
 function setup(list?: (client: FakeClient) => void) {
@@ -107,6 +109,88 @@ describe('PendingTracker throttling', () => {
   });
 });
 
+describe('PendingTracker forced refresh and failures', () => {
+  it('bypasses the 10 s throttle with force and still throttles later normal refreshes', async () => {
+    let total = 1;
+    const { time, client, tracker } = setup((fake) => {
+      fake.handlers.advisorListVerdicts = async () => ({
+        ok: true,
+        value: sampleVerdictListWith(total, total),
+      });
+    });
+
+    await tracker.refresh();
+    expect(tracker.current()?.count).toBe(1);
+    total = 2;
+    await tracker.refresh({ force: true });
+    expect(tracker.current()?.count).toBe(2);
+    expect(client.callsOf('advisorListVerdicts').length).toBe(2);
+
+    total = 3;
+    await tracker.refresh();
+    expect(client.callsOf('advisorListVerdicts').length).toBe(2);
+    expect(tracker.current()?.count).toBe(2);
+
+    await time.advance(10_000);
+    await tracker.refresh();
+    expect(client.callsOf('advisorListVerdicts').length).toBe(3);
+    expect(tracker.current()?.count).toBe(3);
+  });
+
+  it('schedules exactly one follow-up refresh when forced while a refresh is in flight', async () => {
+    const { time, client, tracker } = setup();
+    let calls = 0;
+    const gate = deferred();
+    client.handlers.advisorListVerdicts = () => {
+      calls += 1;
+      if (calls === 1) return gate.promise;
+      return Promise.resolve({ ok: true, value: sampleVerdictListWith(2, 2) });
+    };
+
+    const first = tracker.refresh();
+    const forcedOne = tracker.refresh({ force: true });
+    const forcedTwo = tracker.refresh({ force: true });
+    expect(calls).toBe(1);
+    expect(forcedOne).toBe(forcedTwo);
+
+    gate.resolve({ ok: true, value: sampleVerdictListWith(1, 1) });
+    await first;
+    await forcedOne;
+    await time.flush();
+
+    expect(calls).toBe(2);
+    expect(tracker.current()).toEqual({ count: 2, display: '2' });
+  });
+
+  it('does not stamp lastAttemptAt on failure and keeps a 2 s failure backoff', async () => {
+    let failing = false;
+    let total = 2;
+    const { time, client, tracker } = setup((fake) => {
+      fake.handlers.advisorListVerdicts = async () => {
+        if (failing) return unavailable();
+        return { ok: true, value: sampleVerdictListWith(total, total) };
+      };
+    });
+
+    await tracker.refresh();
+    expect(client.callsOf('advisorListVerdicts').length).toBe(1);
+    await time.advance(10_000);
+    failing = true;
+    expect(await tracker.refresh()).toEqual({ count: 2, display: '2' });
+    expect(client.callsOf('advisorListVerdicts').length).toBe(2);
+
+    await time.advance(1_999);
+    await tracker.refresh();
+    expect(client.callsOf('advisorListVerdicts').length).toBe(2);
+
+    await time.advance(1);
+    failing = false;
+    total = 5;
+    expect(await tracker.refresh()).toEqual({ count: 5, display: '5' });
+    expect(client.callsOf('advisorListVerdicts').length).toBe(3);
+  });
+});
+
 describe('PendingTracker resilience', () => {
   it('never throws, keeps the last summary on failure and accepts custom intervals', async () => {
     const time = new FakeTime();
@@ -178,6 +262,115 @@ describe('lifecycle pending footer and notification', () => {
 
     await host.emit('session_shutdown', { reason: 'quit' }, ctx);
     expect(ctx.ui.statusTexts().at(-1)).toBeUndefined();
+  });
+});
+
+describe('lifecycle footer after decide', () => {
+  it('updates the footer pending count through the forced post-decide refresh', async () => {
+    const host = new FakeHost();
+    const time = new FakeTime();
+    const sink = new RecordingSink();
+    const probe = new FakeProbe();
+    const client = new FakeClient();
+    const config = observerConfig();
+    const tracker = new PendingTracker({ client, clock: time });
+    installLifecycleCapture(host, {
+      config,
+      sink,
+      client: probe,
+      clock: time,
+      timer: time,
+      idSource: new CountingIdSource(),
+      pending: tracker,
+    });
+    registerCommands(host, {
+      config,
+      client,
+      pending: tracker,
+      source: () => 'test-source',
+    });
+    const ctx = new FakeContext();
+    let total = 1;
+    client.handlers.advisorListVerdicts = async () => ({
+      ok: true,
+      value: sampleVerdictListWith(total, total),
+    });
+    client.handlers.advisorDecide = async () => ({
+      ok: true,
+      value: {
+        id: 'dec-1',
+        tenant_id: 'default',
+        project_id: 'proj',
+        verdict_id: 'ver-1',
+        decided_by: 'human',
+        outcome: 'ACCEPT',
+        reason: 'yes',
+        created_at: '2026-02-03T12:00:05+00:00',
+      },
+    });
+
+    await host.emit('session_start', { reason: 'startup' }, ctx);
+    await time.flush();
+    expect(ctx.ui.statusTexts().at(-1)).toBe('mnemora: pending 1');
+
+    total = 0;
+    ctx.ui.answer = true;
+    await runCommand(host, 'mnemora:decide', 'ver-1 accept yes', ctx);
+    await time.flush();
+
+    expect(client.callsOf('advisorDecide')).toEqual([['ver-1', 'ACCEPT', 'yes']]);
+    expect(ctx.ui.statusTexts().at(-1)).toBe('mnemora: ok');
+  });
+
+  it('refreshes a stale cached verdict summary before the decide confirmation', async () => {
+    const host = new FakeHost();
+    const time = new FakeTime();
+    const sink = new RecordingSink();
+    const probe = new FakeProbe();
+    const client = new FakeClient();
+    const config = observerConfig();
+    const tracker = new PendingTracker({ client, clock: time });
+    installLifecycleCapture(host, {
+      config,
+      sink,
+      client: probe,
+      clock: time,
+      timer: time,
+      idSource: new CountingIdSource(),
+      pending: tracker,
+    });
+    registerCommands(host, { config, client, pending: tracker, source: () => 'test-source' });
+    const ctx = new FakeContext();
+    let recommendation = 'old recommendation';
+    client.handlers.advisorListVerdicts = async () => ({
+      ok: true,
+      value: sampleVerdictListWith(1, 1, recommendation),
+    });
+    client.handlers.advisorDecide = async () => ({
+      ok: true,
+      value: {
+        id: 'dec-1',
+        tenant_id: 'default',
+        project_id: 'proj',
+        verdict_id: 'ver-1',
+        decided_by: 'human',
+        outcome: 'ACCEPT',
+        reason: 'yes',
+        created_at: '2026-02-03T12:00:05+00:00',
+      },
+    });
+
+    await host.emit('session_start', { reason: 'startup' }, ctx);
+    await time.flush();
+    await time.advance(10_001);
+    recommendation = 'fresh recommendation';
+    ctx.ui.answer = true;
+
+    await runCommand(host, 'mnemora:decide', 'ver-1 accept yes', ctx);
+    await time.flush();
+
+    expect(ctx.ui.confirms[0]?.message).toContain('Recommendation: fresh recommendation');
+    expect(client.callsOf('advisorListVerdicts').length).toBe(3);
   });
 });
 

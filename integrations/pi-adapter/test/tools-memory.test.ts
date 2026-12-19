@@ -118,7 +118,7 @@ describe('mnemora_memory submit_observation', () => {
     const evidenceRef = 'src/app.py:10';
     const content = '  remember   this  ';
     const expectedKey = createHash('sha256')
-      .update(`sess-1\nremember this\n${evidenceRef}`)
+      .update(`sess-1\nPROJECT_MEMORY\nMEDIUM\nremember this\n${evidenceRef}`)
       .digest('hex')
       .slice(0, 32);
 
@@ -189,9 +189,69 @@ describe('mnemora_memory submit_observation', () => {
     });
     expect(ctx.ui.notifications).toEqual([]);
   });
+
+  it('derives a deterministic idempotency key from scope and confidence too', async () => {
+    const { host, client, ctx } = setupTools({
+      configure: (fake) => {
+        fake.handlers.memoryIngest = async () => ({ ok: true, value: sampleMemoryIngest });
+      },
+    });
+    const base = {
+      action: 'submit_observation',
+      content: 'remember this',
+      evidence_ref: 'src/app.py:10',
+    };
+    const send = async (extra: Record<string, unknown>) => {
+      await runTool(host, 'mnemora_memory', { ...base, ...extra }, ctx);
+      return (client.callsOf('memoryIngest').at(-1)?.[0] as MemoryIngestRequest).idempotency_key;
+    };
+
+    const baseKey = await send({});
+    expect(await send({})).toBe(baseKey);
+    const highConfidence = await send({ confidence: 'HIGH' });
+    const userMemory = await send({ memory_type: 'USER_MEMORY' });
+    expect(highConfidence).not.toBe(baseKey);
+    expect(userMemory).not.toBe(baseKey);
+    expect(highConfidence).not.toBe(userMemory);
+  });
 });
 
 describe('mnemora_memory submit_observation local refusal', () => {
+  it('requires an active session id and makes no client call when it is missing', async () => {
+    const { host, client, ids, ctx } = setupTools({
+      configure: (fake) => {
+        fake.handlers.memoryIngest = async () => ({ ok: true, value: sampleMemoryIngest });
+      },
+    });
+    ctx.sessionId = null;
+    const result = await runTool(
+      host,
+      'mnemora_memory',
+      { action: 'submit_observation', content: 'note', evidence_ref: 'src/app.py' },
+      ctx,
+    );
+    expect(result.isError).toBe(true);
+    expect(resultText(result)).toContain('no active session id');
+    expect(client.calls).toEqual([]);
+    expect(ids.calls).toBe(0);
+  });
+
+  it('refuses a secret-looking search query before any network call', async () => {
+    const { host, client, ctx } = setupTools();
+    const fakeKey = ['sk', '-', 'A1b2C3d4E5f6G7h8I9j0'].join('');
+    const result = await runTool(
+      host,
+      'mnemora_memory',
+      { action: 'search', query: `token ${fakeKey}` },
+      ctx,
+    );
+    expect(result.isError).toBe(true);
+    expect(resultText(result)).toContain('invalid input');
+    expect(resultText(result)).toContain('secret');
+    expect(resultText(result)).not.toContain(fakeKey);
+    expect(client.calls).toEqual([]);
+  });
+
   it('refuses secret-looking content and evidence refs before any network call', async () => {
     const { host, client, ctx } = setupTools({
       configure: (fake) => {

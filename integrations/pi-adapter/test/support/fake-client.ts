@@ -1,4 +1,4 @@
-import type { ClientError, Result } from '../../src/client';
+import type { ClientError, RequestOptions, Result } from '../../src/client';
 import type {
   AdvisorEvaluateRequest,
   AdvisorEvaluateResponse,
@@ -40,15 +40,27 @@ export interface FakeCall {
   readonly args: readonly unknown[];
 }
 
+export interface FakeRequest {
+  readonly method: string;
+  readonly args: readonly unknown[];
+  readonly signal: AbortSignal | undefined;
+}
+
 // Structural fake of MnemoraClient used by tool/command tests. Every method
 // records its call; tests configure handlers per method or set throwAll.
 export class FakeClient {
   readonly calls: FakeCall[] = [];
+  readonly requests: FakeRequest[] = [];
   readonly handlers: Record<string, FakeHandler | undefined> = {};
   throwAll = false;
 
-  private async invoke(method: string, args: readonly unknown[]): Promise<unknown> {
+  private async invoke(
+    method: string,
+    args: readonly unknown[],
+    options?: RequestOptions,
+  ): Promise<unknown> {
     this.calls.push({ method, args });
+    this.requests.push({ method, args, signal: options?.signal });
     if (this.throwAll) throw new Error('client exploded');
     const handler = this.handlers[method];
     if (handler !== undefined) return handler(...args);
@@ -65,55 +77,95 @@ export class FakeClient {
 
   reset(): void {
     this.calls.length = 0;
+    this.requests.length = 0;
   }
 
-  memorySearch(q: string, limit?: number): Promise<FakeResult<MemorySearchResponse>> {
-    return this.invoke('memorySearch', [q, limit]) as Promise<FakeResult<MemorySearchResponse>>;
+  memorySearch(
+    q: string,
+    limit?: number,
+    options?: RequestOptions,
+  ): Promise<FakeResult<MemorySearchResponse>> {
+    return this.invoke('memorySearch', [q, limit], options) as Promise<
+      FakeResult<MemorySearchResponse>
+    >;
   }
 
-  memoryGet(id: string): Promise<FakeResult<MemoryDetailResponse>> {
-    return this.invoke('memoryGet', [id]) as Promise<FakeResult<MemoryDetailResponse>>;
+  memoryGet(id: string, options?: RequestOptions): Promise<FakeResult<MemoryDetailResponse>> {
+    return this.invoke('memoryGet', [id], options) as Promise<FakeResult<MemoryDetailResponse>>;
   }
 
-  memoryIngest(observation: MemoryIngestRequest): Promise<FakeResult<MemoryIngestResponse>> {
-    return this.invoke('memoryIngest', [observation]) as Promise<FakeResult<MemoryIngestResponse>>;
+  memoryIngest(
+    observation: MemoryIngestRequest,
+    options?: RequestOptions,
+  ): Promise<FakeResult<MemoryIngestResponse>> {
+    return this.invoke('memoryIngest', [observation], options) as Promise<
+      FakeResult<MemoryIngestResponse>
+    >;
   }
 
-  codeExplore(args: CodeExploreRequest): Promise<FakeResult<CodeExploreResponse>> {
-    return this.invoke('codeExplore', [args]) as Promise<FakeResult<CodeExploreResponse>>;
+  codeExplore(
+    args: CodeExploreRequest,
+    options?: RequestOptions,
+  ): Promise<FakeResult<CodeExploreResponse>> {
+    return this.invoke('codeExplore', [args], options) as Promise<FakeResult<CodeExploreResponse>>;
   }
 
   codeSearch(
     q: string,
     limit?: number,
     pathPrefix?: string,
+    options?: RequestOptions,
   ): Promise<FakeResult<CodeSearchResponse>> {
-    return this.invoke('codeSearch', [q, limit, pathPrefix]) as Promise<
+    return this.invoke('codeSearch', [q, limit, pathPrefix], options) as Promise<
       FakeResult<CodeSearchResponse>
     >;
   }
 
-  codeCallers(symbol: string, maxNodes?: number): Promise<FakeResult<CodeGraphResponse>> {
-    return this.invoke('codeCallers', [symbol, maxNodes]) as Promise<FakeResult<CodeGraphResponse>>;
+  codeCallers(
+    symbol: string,
+    maxNodes?: number,
+    options?: RequestOptions,
+  ): Promise<FakeResult<CodeGraphResponse>> {
+    return this.invoke('codeCallers', [symbol, maxNodes], options) as Promise<
+      FakeResult<CodeGraphResponse>
+    >;
   }
 
-  codeCallees(symbol: string, maxNodes?: number): Promise<FakeResult<CodeGraphResponse>> {
-    return this.invoke('codeCallees', [symbol, maxNodes]) as Promise<FakeResult<CodeGraphResponse>>;
+  codeCallees(
+    symbol: string,
+    maxNodes?: number,
+    options?: RequestOptions,
+  ): Promise<FakeResult<CodeGraphResponse>> {
+    return this.invoke('codeCallees', [symbol, maxNodes], options) as Promise<
+      FakeResult<CodeGraphResponse>
+    >;
   }
 
-  codeImpact(symbol: string, maxNodes?: number): Promise<FakeResult<CodeImpactResponse>> {
-    return this.invoke('codeImpact', [symbol, maxNodes]) as Promise<FakeResult<CodeImpactResponse>>;
+  codeImpact(
+    symbol: string,
+    maxNodes?: number,
+    options?: RequestOptions,
+  ): Promise<FakeResult<CodeImpactResponse>> {
+    return this.invoke('codeImpact', [symbol, maxNodes], options) as Promise<
+      FakeResult<CodeImpactResponse>
+    >;
   }
 
-  advisorEvaluate(args: AdvisorEvaluateRequest): Promise<FakeResult<AdvisorEvaluateResponse>> {
-    return this.invoke('advisorEvaluate', [args]) as Promise<FakeResult<AdvisorEvaluateResponse>>;
+  advisorEvaluate(
+    args: AdvisorEvaluateRequest,
+    options?: RequestOptions,
+  ): Promise<FakeResult<AdvisorEvaluateResponse>> {
+    return this.invoke('advisorEvaluate', [args], options) as Promise<
+      FakeResult<AdvisorEvaluateResponse>
+    >;
   }
 
   advisorListVerdicts(
     status: VerdictStatus | null = null,
     limit?: number,
+    options?: RequestOptions,
   ): Promise<FakeResult<VerdictListResponse>> {
-    return this.invoke('advisorListVerdicts', [status, limit]) as Promise<
+    return this.invoke('advisorListVerdicts', [status, limit], options) as Promise<
       FakeResult<VerdictListResponse>
     >;
   }
@@ -122,21 +174,27 @@ export class FakeClient {
     id: string,
     outcome: DecisionOutcome,
     reason: string,
+    options?: RequestOptions,
   ): Promise<FakeResult<DecisionResponse>> {
-    return this.invoke('advisorDecide', [id, outcome, reason]) as Promise<
+    return this.invoke('advisorDecide', [id, outcome, reason], options) as Promise<
       FakeResult<DecisionResponse>
     >;
   }
 
-  contextBuild(args: ContextBuildRequest): Promise<FakeResult<ContextBuildResponse>> {
-    return this.invoke('contextBuild', [args]) as Promise<FakeResult<ContextBuildResponse>>;
+  contextBuild(
+    args: ContextBuildRequest,
+    options?: RequestOptions,
+  ): Promise<FakeResult<ContextBuildResponse>> {
+    return this.invoke('contextBuild', [args], options) as Promise<
+      FakeResult<ContextBuildResponse>
+    >;
   }
 
-  getSnapshot(sessionId: string): Promise<FakeResult<CaptureSnapshot>> {
-    return this.invoke('getSnapshot', [sessionId]) as Promise<FakeResult<CaptureSnapshot>>;
+  getSnapshot(sessionId: string, options?: RequestOptions): Promise<FakeResult<CaptureSnapshot>> {
+    return this.invoke('getSnapshot', [sessionId], options) as Promise<FakeResult<CaptureSnapshot>>;
   }
 
-  ready(): Promise<FakeResult<ReadyResponse>> {
-    return this.invoke('ready', []) as Promise<FakeResult<ReadyResponse>>;
+  ready(options?: RequestOptions): Promise<FakeResult<ReadyResponse>> {
+    return this.invoke('ready', [], options) as Promise<FakeResult<ReadyResponse>>;
   }
 }

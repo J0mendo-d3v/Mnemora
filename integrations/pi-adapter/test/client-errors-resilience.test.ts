@@ -39,6 +39,52 @@ describe('client resilience limits', () => {
     }
   });
 
+  it('reports aborted and skips fetch when the caller signal is already aborted', async () => {
+    const harness = createFetch(() => jsonResponse(sampleReady));
+    const client = makeClient(harness.fetchImpl);
+    const controller = new AbortController();
+    controller.abort();
+
+    const result = await client.ready({ signal: controller.signal });
+
+    expect(harness.requests).toEqual([]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.kind).toBe('aborted');
+      expect(result.error.status).toBeNull();
+    }
+  });
+
+  it('cancels an in-flight request and reports aborted when the caller signal fires', async () => {
+    let aborted = false;
+    const harness = createFetch((request) => {
+      return new Promise<Response>((_resolve, reject) => {
+        request.signal?.addEventListener('abort', () => {
+          aborted = true;
+          const error = new Error('aborted');
+          error.name = 'AbortError';
+          reject(error);
+        });
+      });
+    });
+    const client = makeClient(harness.fetchImpl);
+    const controller = new AbortController();
+
+    const pending = client.memorySearch('needle', 5, { signal: controller.signal });
+    expect(harness.requests).toHaveLength(1);
+    controller.abort();
+    const result = await pending;
+
+    expect(aborted).toBe(true);
+    expect(harness.requests).toHaveLength(1);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.kind).toBe('aborted');
+      expect(result.error.message).toContain('aborted');
+      expect(result.error.status).toBeNull();
+    }
+  });
+
   it('aborts responses larger than the body cap', async () => {
     const harness = createFetch(() => jsonResponse(sampleReady));
     const client = makeClient(harness.fetchImpl, { maxResponseBytes: 16 });

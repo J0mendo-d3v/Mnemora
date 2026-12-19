@@ -25,7 +25,6 @@ export function setupTools(options: ToolSetupOptions = {}) {
     config,
     client,
     clock: time,
-    idSource: ids,
     pending: options.pending,
   });
   const ctx = new FakeContext(options.context);
@@ -43,8 +42,9 @@ export async function runTool(
   name: string,
   params: unknown,
   ctx: FakeContext,
+  signal?: AbortSignal,
 ): Promise<ToolResult> {
-  return toolFor(host, name).execute('call-1', params, undefined, undefined, ctx);
+  return toolFor(host, name).execute('call-1', params, signal, undefined, ctx);
 }
 
 export function resultText(result: ToolResult): string {

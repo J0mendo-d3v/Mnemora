@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { sampleContextBuild, sampleSnapshot } from './samples';
 import { allActionParams, resultText, runTool, setupTools } from './support/tool-fixtures';
+import { sampleMemorySearch } from './support/tool-samples';
 
 describe('tool registration', () => {
   it('registers exactly the four grouped tools with strict schemas', () => {
@@ -135,7 +136,7 @@ describe('mnemora_context actions', () => {
     });
   });
 
-  it('uses a generated fallback session id and rejects invalid context input', async () => {
+  it('requires an active session id for snapshot and rejects invalid context input', async () => {
     const { host, client, ids, ctx } = setupTools({
       configure: (fake) => {
         fake.handlers.getSnapshot = async () => ({ ok: true, value: sampleSnapshot });
@@ -143,9 +144,11 @@ describe('mnemora_context actions', () => {
     });
     ctx.sessionId = null;
 
-    await runTool(host, 'mnemora_context', { action: 'snapshot' }, ctx);
-    expect(client.callsOf('getSnapshot')).toEqual([['pi-fallback']]);
-    expect(ids.calls).toBe(1);
+    const result = await runTool(host, 'mnemora_context', { action: 'snapshot' }, ctx);
+    expect(result.isError).toBe(true);
+    expect(resultText(result)).toContain('no active session id');
+    expect(client.calls).toEqual([]);
+    expect(ids.calls).toBe(0);
 
     const cases: unknown[] = [
       { action: 'build' },
@@ -154,10 +157,67 @@ describe('mnemora_context actions', () => {
       { action: 'snapshot', query: 'nope' },
     ];
     for (const params of cases) {
-      const result = await runTool(host, 'mnemora_context', params, ctx);
-      expect(result.isError).toBe(true);
-      expect(resultText(result)).toContain('invalid input');
+      const invalid = await runTool(host, 'mnemora_context', params, ctx);
+      expect(invalid.isError).toBe(true);
+      expect(resultText(invalid)).toContain('invalid input');
     }
+  });
+
+  it('keeps session-free build and search working when no session id exists', async () => {
+    const { host, client, ctx } = setupTools({
+      configure: (fake) => {
+        fake.handlers.contextBuild = async () => ({ ok: true, value: sampleContextBuild });
+        fake.handlers.memorySearch = async () => ({ ok: true, value: sampleMemorySearch });
+      },
+    });
+    ctx.sessionId = null;
+
+    const build = await runTool(host, 'mnemora_context', { action: 'build', query: 'ctx' }, ctx);
+    const search = await runTool(host, 'mnemora_memory', { action: 'search', query: 'note' }, ctx);
+    expect(build.isError).toBeUndefined();
+    expect(search.isError).toBeUndefined();
+    expect(client.methods()).toEqual(['contextBuild', 'memorySearch']);
+  });
+
+  it('refuses a secret-looking context build query without client calls', async () => {
+    const { host, client, ctx } = setupTools();
+    const fakeKey = ['sk', '-', 'A1b2C3d4E5f6G7h8I9j0'].join('');
+    const result = await runTool(
+      host,
+      'mnemora_context',
+      { action: 'build', query: `context ${fakeKey}` },
+      ctx,
+    );
+    expect(result.isError).toBe(true);
+    expect(resultText(result)).toContain('invalid input');
+    expect(resultText(result)).toContain('secret');
+    expect(resultText(result)).not.toContain(fakeKey);
+    expect(client.calls).toEqual([]);
+  });
+});
+
+describe('tool abort signal', () => {
+  it('returns an aborted error with zero client calls when already aborted at entry', async () => {
+    const { host, client, ctx } = setupTools();
+    const controller = new AbortController();
+    controller.abort();
+    for (const { name, params } of allActionParams) {
+      const result = await runTool(host, name, params, ctx, controller.signal);
+      expect(result.isError, name).toBe(true);
+      expect(resultText(result), name).toContain('aborted');
+      expect(result.details, name).toEqual({ error: 'aborted' });
+    }
+    expect(client.calls).toEqual([]);
+  });
+
+  it('passes the execute signal to every client call', async () => {
+    const { host, client, ctx } = setupTools();
+    const controller = new AbortController();
+    for (const { name, params } of allActionParams) {
+      await runTool(host, name, params, ctx, controller.signal);
+    }
+    expect(client.requests.length).toBe(allActionParams.length);
+    expect(client.requests.every((request) => request.signal === controller.signal)).toBe(true);
   });
 });
 
