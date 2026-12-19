@@ -5,7 +5,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -28,6 +28,7 @@ from mnemora.code_intel.extraction import (
     ExtractionResult,
 )
 from mnemora.code_intel.filesystem import RepositoryFileSystem
+from mnemora.code_intel.freshness import invalidate_freshness_cache
 from mnemora.code_intel.ids import symbol_id
 from mnemora.code_intel.index_ports import (
     Clock,
@@ -93,6 +94,138 @@ def _path_tokens(relative_path: str) -> frozenset[str]:
         if parent not in {"", "."}:
             tokens.update(_name_tokens(parent))
     return frozenset(tokens)
+
+
+_TS_SOURCE_EXTENSIONS = (
+    ".ts",
+    ".tsx",
+    ".mts",
+    ".cts",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+)
+_TS_EMITTED_TO_SOURCE_EXTENSION = {
+    ".js": ".ts",
+    ".jsx": ".tsx",
+    ".mjs": ".mts",
+    ".cjs": ".cts",
+}
+
+
+def _python_module_name(relative_path: str) -> str:
+    parts = tuple(relative_path.split("/"))
+    if len(parts) > 1 and parts[0] == "src":
+        parts = parts[1:]
+    file_name = parts[-1]
+    stem = PurePosixPath(file_name).stem
+    directories = parts[:-1]
+    module_parts = directories if stem == "__init__" else (*directories, stem)
+    if not module_parts:
+        return stem
+    return ".".join(module_parts)
+
+
+def _python_package_parts(relative_path: str) -> tuple[str, ...]:
+    parts = tuple(relative_path.split("/"))
+    if len(parts) > 1 and parts[0] == "src":
+        parts = parts[1:]
+    return parts[:-1]
+
+
+def _typescript_relative_target(
+    importer_path: str,
+    specifier: str,
+    known_paths: set[str],
+) -> str | None:
+    segments = list(importer_path.split("/")[:-1])
+    for part in specifier.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not segments:
+                return None
+            segments.pop()
+        else:
+            segments.append(part)
+    if not segments:
+        return None
+    base = "/".join(segments)
+    lowered = base.lower()
+    for emitted, source in _TS_EMITTED_TO_SOURCE_EXTENSION.items():
+        if lowered.endswith(emitted):
+            stem = base[: -len(emitted)]
+            candidates = [stem + source, stem + ".d" + source]
+            candidates.extend(stem + ext for ext in _TS_SOURCE_EXTENSIONS)
+            for candidate in candidates:
+                if candidate in known_paths:
+                    return candidate
+            return None
+    if base in known_paths:
+        return base
+    if any(lowered.endswith(ext) for ext in _TS_SOURCE_EXTENSIONS):
+        return None
+    for ext in _TS_SOURCE_EXTENSIONS:
+        candidate = base + ext
+        if candidate in known_paths:
+            return candidate
+    for ext in _TS_SOURCE_EXTENSIONS:
+        candidate = f"{base}/index{ext}"
+        if candidate in known_paths:
+            return candidate
+    return None
+
+
+def _scoped_dependency_paths(
+    context: Mapping[str, ExtractionResult],
+    known_languages: Mapping[str, Language],
+) -> set[str]:
+    """Select context files plus importing/exporting modules reachable from them."""
+    selected = set(context)
+    known_paths = set(known_languages)
+    python_modules: dict[str, set[str]] = {}
+    for path, language in known_languages.items():
+        if language is Language.PYTHON:
+            python_modules.setdefault(_python_module_name(path), set()).add(path)
+    for path, extraction in context.items():
+        for reference in extraction.references:
+            if extraction.language is Language.PYTHON:
+                qnames: set[str] = set()
+                extra = reference.extra
+                module = extra.get("module", "")
+                try:
+                    level = max(int(extra.get("level", "0") or 0), 0)
+                except ValueError:
+                    level = 0
+                parts = [part for part in module.split(".") if part]
+                if level > 0:
+                    package = list(_python_package_parts(path))
+                    drop = level - 1
+                    if drop <= len(package):
+                        base = package[: len(package) - drop] if drop else package
+                        parts = [*base, *parts]
+                if parts:
+                    qualified = ".".join(parts)
+                    qnames.add(qualified)
+                    imported = extra.get("imported")
+                    if imported and imported != "*":
+                        qnames.add(f"{qualified}.{imported}")
+                target = reference.target
+                if target:
+                    target_parts = [part for part in target.split(".") if part]
+                    for size in range(1, len(target_parts) + 1):
+                        qnames.add(".".join(target_parts[:size]))
+                for qname in qnames:
+                    selected.update(python_modules.get(qname, ()))
+            elif reference.kind in (
+                ReferenceKind.IMPORTS,
+                ReferenceKind.EXPORTS,
+            ) and reference.target.startswith("."):
+                target_path = _typescript_relative_target(path, reference.target, known_paths)
+                if target_path is not None:
+                    selected.add(target_path)
+    return selected & known_paths
 
 
 def _symbol_tokens(symbols: Iterable[IndexedSymbol | ExtractedSymbol]) -> frozenset[str]:
@@ -469,6 +602,7 @@ class CodeIndexerService:
                 kind=kind.value,
                 started_at=started_at,
             )
+        invalidate_freshness_cache(project.tenant_id, project.project_id)
         return run_id, started
 
     def _execute(self, project: RegisteredProject, kind: IndexRunKind) -> IndexRunResult:
@@ -569,7 +703,24 @@ class CodeIndexerService:
         if kind is IndexRunKind.SYNC and classification.has_changes:
             targets = sorted({*classification.changed, *classification.deleted_all})
             with self._unit_of_work.read() as repos:
-                old_project_index = repos.project_index.build(tenant_id, project_id)
+                initial_retryable = repos.unresolved.retryable_unresolved_refs(
+                    tenant_id, project_id
+                )
+                candidate_ids = sorted(
+                    {
+                        candidate
+                        for reference in initial_retryable
+                        for candidate in reference.candidates
+                        if candidate
+                    }
+                )
+                old_project_index = repos.project_index.build_scoped(
+                    tenant_id,
+                    project_id,
+                    paths=targets,
+                    symbol_ids=candidate_ids,
+                    include_known_paths=False,
+                )
                 edge_owners = repos.edges.source_files_with_edges_into(
                     tenant_id, project_id, targets
                 )
@@ -580,6 +731,7 @@ class CodeIndexerService:
                     indexed_symbol
                 )
                 old_symbol_by_id[indexed_symbol.symbol_id] = indexed_symbol
+            del old_project_index
 
         for old_path in classification.deleted_all:
             with self._unit_of_work.transaction() as repos:
@@ -741,12 +893,26 @@ class CodeIndexerService:
             include_paths=None if kind is IndexRunKind.INDEX else resolution_targets,
         )
         resolution_targets &= set(context)
+        scoped_paths = (
+            sorted(
+                _scoped_dependency_paths(
+                    context,
+                    {path: file.language for path, file in discovered.items()},
+                )
+            )
+            if kind is IndexRunKind.SYNC
+            else None
+        )
+        old_symbols_by_path.clear()
+        old_symbol_by_id.clear()
+        old_language_by_path.clear()
         self._resolve_and_store(
             project,
             context,
             sorted(resolution_targets),
             already_stored=set(extractions),
             counters=counters,
+            scoped_paths=scoped_paths,
         )
         return self._finish(
             project,
@@ -938,11 +1104,20 @@ class CodeIndexerService:
         *,
         already_stored: set[str],
         counters: _Counters,
+        scoped_paths: list[str] | None = None,
     ) -> None:
         tenant_id = project.tenant_id
         project_id = project.project_id
         with self._unit_of_work.read() as repos:
-            project_index: ProjectIndex = repos.project_index.build(tenant_id, project_id)
+            if scoped_paths is None:
+                project_index: ProjectIndex = repos.project_index.build(tenant_id, project_id)
+            else:
+                project_index = repos.project_index.build_scoped(
+                    tenant_id,
+                    project_id,
+                    paths=scoped_paths,
+                    include_known_paths=True,
+                )
 
         source_to_path: dict[str, str] = {}
         for extraction in context.values():
@@ -1038,6 +1213,7 @@ class CodeIndexerService:
                 error_summary=error_summary,
                 duration_ms=duration_ms,
             )
+        invalidate_freshness_cache(project.tenant_id, project.project_id)
         return IndexRunResult(
             run_id=run_id,
             tenant_id=project.tenant_id,

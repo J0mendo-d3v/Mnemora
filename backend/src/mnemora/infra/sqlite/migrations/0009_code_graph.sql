@@ -1,8 +1,17 @@
 -- 0009 was amended before its first release (code_index_runs status and
 -- count/duration parity with the index run result; code_files
 -- resolution_pending marker for atomic per-file resolution; separate
--- code_index_runs.unsupported_constructs counter); from the first release on,
--- schema changes require a new numbered migration.
+-- code_index_runs.unsupported_constructs counter; normalized
+-- code_unresolved_candidates table keyed by a surrogate code_unresolved_refs.id
+-- with candidate indexes and a name index on code_unresolved_refs instead of
+-- JSON LIKE scans; scoped foreign-key child indexes on code_symbols.parent,
+-- code_edges.source/target and code_unresolved_refs.source so per-file upserts
+-- no longer scan a whole project per row; code_symbols file index extended with
+-- id so `WHERE ... file_path = ? ORDER BY id` stays a file lookup rather than
+-- scanning the project's symbol id index; an index over the FTS5 content
+-- shadow table's symbol_id column so per-file stale-row cleanup no longer scans
+-- the whole FTS table); from the first release on, schema changes require a new
+-- numbered migration.
 -- Phase 3 code intelligence graph schema (S8, S9, S12; decisions D4, D5, D6).
 -- Stores only metadata, spans, hashes and derived relations: never file
 -- content. Soft-coded tenant_id/project_id scope on every table; deleting a
@@ -92,7 +101,7 @@ CREATE TABLE code_symbols (
 );
 
 CREATE INDEX idx_code_symbols_file
-    ON code_symbols (tenant_id, project_id, file_path);
+    ON code_symbols (tenant_id, project_id, file_path, id);
 
 CREATE INDEX idx_code_symbols_kind
     ON code_symbols (tenant_id, project_id, kind);
@@ -104,7 +113,7 @@ CREATE INDEX idx_code_symbols_qualified_name
     ON code_symbols (tenant_id, project_id, qualified_name);
 
 CREATE INDEX idx_code_symbols_parent
-    ON code_symbols (parent_symbol_id);
+    ON code_symbols (tenant_id, project_id, parent_symbol_id);
 
 CREATE TABLE code_edges (
     tenant_id TEXT NOT NULL DEFAULT 'default',
@@ -157,15 +166,16 @@ CREATE TABLE code_edges (
 );
 
 CREATE INDEX idx_code_edges_source
-    ON code_edges (source_symbol_id, edge_kind);
+    ON code_edges (tenant_id, project_id, source_symbol_id, edge_kind);
 
 CREATE INDEX idx_code_edges_target
-    ON code_edges (target_symbol_id, edge_kind);
+    ON code_edges (tenant_id, project_id, target_symbol_id, edge_kind);
 
 CREATE INDEX idx_code_edges_kind
     ON code_edges (tenant_id, project_id, edge_kind);
 
 CREATE TABLE code_unresolved_refs (
+    id INTEGER PRIMARY KEY,
     tenant_id TEXT NOT NULL DEFAULT 'default',
     project_id TEXT NOT NULL,
     source_symbol_id TEXT NOT NULL,
@@ -214,16 +224,39 @@ CREATE TABLE code_unresolved_refs (
     )),
     retry_count INTEGER NOT NULL DEFAULT 0 CHECK (retry_count >= 0),
     last_attempt_at TEXT,
-    PRIMARY KEY (source_symbol_id, kind, name, confidence, reason),
+    UNIQUE (source_symbol_id, kind, name, confidence, reason),
+    UNIQUE (tenant_id, project_id, id),
     FOREIGN KEY (tenant_id, project_id, source_symbol_id)
         REFERENCES code_symbols(tenant_id, project_id, id) ON DELETE CASCADE
 );
 
 CREATE INDEX idx_code_unresolved_source
-    ON code_unresolved_refs (source_symbol_id);
+    ON code_unresolved_refs (tenant_id, project_id, source_symbol_id);
 
 CREATE INDEX idx_code_unresolved_retry
     ON code_unresolved_refs (tenant_id, project_id, retry_state);
+
+CREATE INDEX idx_code_unresolved_name
+    ON code_unresolved_refs (tenant_id, project_id, name);
+
+CREATE TABLE code_unresolved_candidates (
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    project_id TEXT NOT NULL,
+    unresolved_ref_id INTEGER NOT NULL,
+    candidate_symbol_id TEXT,
+    candidate_qualified_name TEXT NOT NULL,
+    FOREIGN KEY (tenant_id, project_id, unresolved_ref_id)
+        REFERENCES code_unresolved_refs(tenant_id, project_id, id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_code_unresolved_candidates_symbol
+    ON code_unresolved_candidates (tenant_id, project_id, candidate_symbol_id);
+
+CREATE INDEX idx_code_unresolved_candidates_qualified
+    ON code_unresolved_candidates (tenant_id, project_id, candidate_qualified_name);
+
+CREATE INDEX idx_code_unresolved_candidates_ref
+    ON code_unresolved_candidates (unresolved_ref_id);
 
 CREATE TABLE code_index_runs (
     id TEXT PRIMARY KEY,
@@ -271,3 +304,10 @@ CREATE VIRTUAL TABLE code_symbol_fts USING fts5(
     path,
     tokenize = 'unicode61 remove_diacritics 2'
 );
+
+-- FTS5 stores column values for UNINDEXED columns in its content shadow table
+-- (`id` is the FTS rowid, `c0` is the first declared column: symbol_id). The
+-- per-file stale-row cleanup looks up live symbol ids; indexing c0 keeps that
+-- lookup a point query instead of a full virtual-table scan.
+CREATE INDEX idx_code_symbol_fts_content_symbol_id
+    ON code_symbol_fts_content (c0);

@@ -40,6 +40,8 @@ from mnemora.code_intel.indexer import (
 from mnemora.code_intel.kinds import Language, SymbolKind
 from mnemora.code_intel.paths import validate_relative_path
 from mnemora.code_intel.query_ports import (
+    DEFAULT_UNRESOLVED_LIMIT,
+    HARD_MAX_UNRESOLVED_LIMIT,
     CodeQueryValidationError,
     freshness_info,
 )
@@ -307,11 +309,19 @@ def get_code_symbol(
     symbol_id: SymbolIdQuery = None,
     qualified_name: QualifiedNameQuery = None,
     tenant_id: TenantQuery = "default",
+    unresolved_limit: Annotated[
+        int, Query(ge=1, le=HARD_MAX_UNRESOLVED_LIMIT)
+    ] = DEFAULT_UNRESOLVED_LIMIT,
 ) -> CodeSymbolResponseModel:
     """Return one symbol definition by id or qualified name."""
     project = _load_project(services, project_id, tenant_id)
     try:
-        result = services.query.symbol(project, symbol_id=symbol_id, qualified_name=qualified_name)
+        result = services.query.symbol(
+            project,
+            symbol_id=symbol_id,
+            qualified_name=qualified_name,
+            unresolved_limit=unresolved_limit,
+        )
     except CodeQueryValidationError as exc:
         raise _graph_error(exc) from exc
     if result is None:
@@ -333,6 +343,9 @@ def get_code_callers(
     max_depth: Annotated[int, Query(ge=0, le=4)] = 2,
     max_nodes: Annotated[int, Query(ge=1, le=500)] = 200,
     max_edges: Annotated[int, Query(ge=1, le=1000)] = 500,
+    unresolved_limit: Annotated[
+        int, Query(ge=1, le=HARD_MAX_UNRESOLVED_LIMIT)
+    ] = DEFAULT_UNRESOLVED_LIMIT,
 ) -> CodeGraphResponseModel:
     """Return bounded direct and transitive callers via incoming CALLS edges."""
     project = _load_project(services, project_id, tenant_id)
@@ -344,6 +357,7 @@ def get_code_callers(
             max_depth=max_depth,
             max_nodes=max_nodes,
             max_edges=max_edges,
+            unresolved_limit=unresolved_limit,
         )
     except CodeQueryValidationError as exc:
         raise _graph_error(exc) from exc
@@ -366,6 +380,9 @@ def get_code_callees(
     max_depth: Annotated[int, Query(ge=0, le=4)] = 2,
     max_nodes: Annotated[int, Query(ge=1, le=500)] = 200,
     max_edges: Annotated[int, Query(ge=1, le=1000)] = 500,
+    unresolved_limit: Annotated[
+        int, Query(ge=1, le=HARD_MAX_UNRESOLVED_LIMIT)
+    ] = DEFAULT_UNRESOLVED_LIMIT,
 ) -> CodeGraphResponseModel:
     """Return bounded direct and transitive callees via outgoing CALLS edges."""
     project = _load_project(services, project_id, tenant_id)
@@ -377,6 +394,7 @@ def get_code_callees(
             max_depth=max_depth,
             max_nodes=max_nodes,
             max_edges=max_edges,
+            unresolved_limit=unresolved_limit,
         )
     except CodeQueryValidationError as exc:
         raise _graph_error(exc) from exc
@@ -400,6 +418,9 @@ def get_code_dependencies(
     max_depth: Annotated[int, Query(ge=0, le=4)] = 2,
     max_nodes: Annotated[int, Query(ge=1, le=500)] = 200,
     max_edges: Annotated[int, Query(ge=1, le=1000)] = 500,
+    unresolved_limit: Annotated[
+        int, Query(ge=1, le=HARD_MAX_UNRESOLVED_LIMIT)
+    ] = DEFAULT_UNRESOLVED_LIMIT,
 ) -> CodeGraphResponseModel:
     """Return bounded module-to-module IMPORTS/EXPORTS dependencies."""
     project = _load_project(services, project_id, tenant_id)
@@ -412,6 +433,7 @@ def get_code_dependencies(
             max_depth=max_depth,
             max_nodes=max_nodes,
             max_edges=max_edges,
+            unresolved_limit=unresolved_limit,
         )
     except CodeQueryValidationError as exc:
         raise _graph_error(exc) from exc
@@ -435,6 +457,9 @@ def get_code_inheritance(
     max_depth: Annotated[int, Query(ge=0, le=4)] = 2,
     max_nodes: Annotated[int, Query(ge=1, le=500)] = 200,
     max_edges: Annotated[int, Query(ge=1, le=1000)] = 500,
+    unresolved_limit: Annotated[
+        int, Query(ge=1, le=HARD_MAX_UNRESOLVED_LIMIT)
+    ] = DEFAULT_UNRESOLVED_LIMIT,
 ) -> CodeGraphResponseModel:
     """Return bounded EXTENDS relations in the requested direction(s)."""
     project = _load_project(services, project_id, tenant_id)
@@ -447,6 +472,7 @@ def get_code_inheritance(
             max_depth=max_depth,
             max_nodes=max_nodes,
             max_edges=max_edges,
+            unresolved_limit=unresolved_limit,
         )
     except CodeQueryValidationError as exc:
         raise _graph_error(exc) from exc
@@ -470,6 +496,9 @@ def get_code_implementations(
     max_depth: Annotated[int, Query(ge=0, le=4)] = 2,
     max_nodes: Annotated[int, Query(ge=1, le=500)] = 200,
     max_edges: Annotated[int, Query(ge=1, le=1000)] = 500,
+    unresolved_limit: Annotated[
+        int, Query(ge=1, le=HARD_MAX_UNRESOLVED_LIMIT)
+    ] = DEFAULT_UNRESOLVED_LIMIT,
 ) -> CodeGraphResponseModel:
     """Return bounded IMPLEMENTS relations in the requested direction(s)."""
     project = _load_project(services, project_id, tenant_id)
@@ -482,6 +511,7 @@ def get_code_implementations(
             max_depth=max_depth,
             max_nodes=max_nodes,
             max_edges=max_edges,
+            unresolved_limit=unresolved_limit,
         )
     except CodeQueryValidationError as exc:
         raise _graph_error(exc) from exc
@@ -505,6 +535,9 @@ def get_code_neighborhood(
     max_depth: Annotated[int, Query(ge=0, le=4)] = 2,
     max_nodes: Annotated[int, Query(ge=1, le=500)] = 200,
     max_edges: Annotated[int, Query(ge=1, le=1000)] = 500,
+    unresolved_limit: Annotated[
+        int, Query(ge=1, le=HARD_MAX_UNRESOLVED_LIMIT)
+    ] = DEFAULT_UNRESOLVED_LIMIT,
 ) -> CodeGraphResponseModel:
     """Return bounded neighborhood relations of a symbol in both directions."""
     project = _load_project(services, project_id, tenant_id)
@@ -517,6 +550,7 @@ def get_code_neighborhood(
             max_depth=max_depth,
             max_nodes=max_nodes,
             max_edges=max_edges,
+            unresolved_limit=unresolved_limit,
         )
     except CodeQueryValidationError as exc:
         raise _graph_error(exc) from exc
@@ -539,6 +573,9 @@ def get_code_impact(
     max_depth: Annotated[int, Query(ge=0, le=4)] = 2,
     max_nodes: Annotated[int, Query(ge=1, le=500)] = 200,
     max_edges: Annotated[int, Query(ge=1, le=1000)] = 500,
+    unresolved_limit: Annotated[
+        int, Query(ge=1, le=HARD_MAX_UNRESOLVED_LIMIT)
+    ] = DEFAULT_UNRESOLVED_LIMIT,
 ) -> CodeImpactResponseModel:
     """Return bounded direct/transitive impact plus unresolved refs and assumptions."""
     project = _load_project(services, project_id, tenant_id)
@@ -550,6 +587,7 @@ def get_code_impact(
             max_depth=max_depth,
             max_nodes=max_nodes,
             max_edges=max_edges,
+            unresolved_limit=unresolved_limit,
         )
     except CodeQueryValidationError as exc:
         raise _graph_error(exc) from exc
@@ -578,6 +616,7 @@ def explore_code(
         max_depth=payload.max_depth,
         max_nodes=payload.max_nodes,
         max_edges=payload.max_edges,
+        unresolved_limit=payload.unresolved_limit,
         max_snippets=payload.max_snippets,
         max_snippet_lines=payload.max_snippet_lines,
         max_chars=payload.max_chars,

@@ -79,6 +79,7 @@ class CodeServices:
 
     def save_project_and_check(self, project: RegisteredProject, *, now: str) -> FreshnessReport:
         """Persist the project and compute its first freshness atomically."""
+        self.freshness.invalidate(project)
         with self.unit_of_work.transaction() as repos:
             repos.projects.ensure(project, now=now)
             return self.freshness.check(project, strict_limits=True)
@@ -96,11 +97,14 @@ def get_code_services(request: Request) -> Iterator[CodeServices]:
         file_system = LocalFileSystem()
         unit_of_work = SqliteCodeUnitOfWork(connection)
         read_port = SqliteCodeQueryReadPort(connection)
+        clock = SystemClock()
         freshness = FreshnessService(
             file_system=file_system,
             repository=unit_of_work,
             max_files_per_project=settings.code_max_files_per_project,
             max_walk_entries=settings.code_max_walk_entries,
+            cache_ms=settings.code_freshness_cache_ms,
+            clock=clock,
         )
         registration = ProjectRegistration(
             file_system,
@@ -108,7 +112,6 @@ def get_code_services(request: Request) -> Iterator[CodeServices]:
             database_path=settings.database_path,
         )
         registry = DefaultCodeLanguageRegistry()
-        clock = SystemClock()
         query = CodeQueryService(read_port=read_port, freshness=freshness)
         explore = CodeExploreService(read_port=read_port, freshness=freshness)
         indexer = CodeIndexerService(

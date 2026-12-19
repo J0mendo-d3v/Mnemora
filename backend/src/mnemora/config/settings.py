@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     code_allowed_roots: Annotated[list[Path], NoDecode] = Field(default_factory=list)
     code_max_files_per_project: int = Field(default=DEFAULT_CODE_MAX_FILES_PER_PROJECT, ge=1)
     code_max_walk_entries: int = Field(default=DEFAULT_CODE_MAX_WALK_ENTRIES, ge=1)
+    code_freshness_cache_ms: int = Field(default=0, ge=0)
 
     @field_validator("code_allowed_roots", mode="before")
     @classmethod

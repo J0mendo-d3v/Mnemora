@@ -75,7 +75,36 @@ def _unresolved_from_row(row: sqlite3.Row) -> StoredUnresolvedReference:
 class SqliteCodeUnresolvedRefRepository(Repository):
     """Writes and lists `code_unresolved_refs` rows deterministically."""
 
-    tables: ClassVar[tuple[str, ...]] = ("code_unresolved_refs",)
+    tables: ClassVar[tuple[str, ...]] = (
+        "code_unresolved_refs",
+        "code_unresolved_candidates",
+    )
+
+    def _qualified_names(
+        self,
+        tenant_id: str,
+        project_id: str,
+        identifiers: Sequence[str],
+    ) -> dict[str, str]:
+        unique = sorted({item for item in identifiers if item})
+        if not unique:
+            return {}
+        mapping: dict[str, str] = {}
+        chunk_size = 400
+        for offset in range(0, len(unique), chunk_size):
+            chunk = unique[offset : offset + chunk_size]
+            placeholders = ", ".join("?" for _ in chunk)
+            rows = self.connection.execute(
+                f"""
+                SELECT id, qualified_name FROM code_symbols
+                WHERE tenant_id = ? AND project_id = ?
+                  AND id IN ({placeholders})
+                """,
+                (tenant_id, project_id, *chunk),
+            ).fetchall()
+            for row in rows:
+                mapping[str(row["id"])] = str(row["qualified_name"])
+        return mapping
 
     def add_many(
         self,
@@ -83,6 +112,11 @@ class SqliteCodeUnresolvedRefRepository(Repository):
         project_id: str,
         references: Sequence[UnresolvedReference],
     ) -> int:
+        candidate_names = self._qualified_names(
+            tenant_id,
+            project_id,
+            [item for reference in references for item in reference.candidates],
+        )
         inserted = 0
         for reference in references:
             cursor = self.connection.execute(
@@ -108,7 +142,35 @@ class SqliteCodeUnresolvedRefRepository(Repository):
                     reference.reference_span.end_column,
                 ),
             )
-            inserted += max(cursor.rowcount, 0)
+            inserted_now = max(cursor.rowcount, 0)
+            inserted += inserted_now
+            if inserted_now == 0:
+                continue
+            if cursor.lastrowid is None:
+                raise RuntimeError("inserted unresolved reference has no rowid")
+            unresolved_ref_id = int(cursor.lastrowid)
+            for candidate in reference.candidates:
+                if reference.reason is UnresolvedReason.TARGET_REMOVED:
+                    candidate_symbol_id: str | None = None
+                    candidate_qualified_name = candidate
+                else:
+                    candidate_symbol_id = candidate
+                    candidate_qualified_name = candidate_names.get(candidate, candidate)
+                self.connection.execute(
+                    """
+                    INSERT INTO code_unresolved_candidates (
+                        tenant_id, project_id, unresolved_ref_id,
+                        candidate_symbol_id, candidate_qualified_name
+                    ) VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        tenant_id,
+                        project_id,
+                        unresolved_ref_id,
+                        candidate_symbol_id,
+                        candidate_qualified_name,
+                    ),
+                )
         return inserted
 
     def list_unresolved(

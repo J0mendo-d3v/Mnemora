@@ -24,6 +24,8 @@ DEFAULT_MAX_NODES = 200
 HARD_MAX_NODES = 500
 DEFAULT_MAX_EDGES = 500
 HARD_MAX_EDGES = 1000
+DEFAULT_UNRESOLVED_LIMIT = 100
+HARD_MAX_UNRESOLVED_LIMIT = 500
 DEFAULT_MAX_SNIPPETS = 20
 HARD_MAX_SNIPPETS = 20
 DEFAULT_MAX_SNIPPET_LINES = 40
@@ -32,8 +34,14 @@ DEFAULT_MAX_CHARS = 8000
 MIN_MAX_CHARS = 200
 HARD_MAX_CHARS = 200000
 DEFAULT_MAX_BYTES = 64 * 1024
-MIN_MAX_BYTES = 1
+MIN_MAX_BYTES = 4096
 HARD_MAX_BYTES = 256 * 1024
+MAX_EXPLORE_QUERY_CHARS = 2000
+ECHO_MAX_QUERY_CHARS = 200
+MAX_FOCUS_SYMBOLS = 20
+MAX_FOCUS_PATHS = 20
+MAX_FOCUS_SYMBOL_CHARS = 500
+MAX_FOCUS_PATH_CHARS = 512
 
 
 class CodeQueryValidationError(ValueError):
@@ -192,6 +200,14 @@ class CodeUnresolvedView:
 
 
 @dataclass(frozen=True, slots=True)
+class QueryUnresolvedResult:
+    """One bounded unresolved-reference query result plus its total match count."""
+
+    references: tuple[QueryUnresolvedRef, ...] = ()
+    total: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class CodeRunSummary:
     """Persisted run summary embedded in freshness and status responses."""
 
@@ -220,6 +236,8 @@ class CodeFreshnessInfo:
     sample_paths: tuple[str, ...]
     reasons: tuple[str, ...]
     last_run: CodeRunSummary | None
+    cached: bool = False
+    age_ms: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,6 +268,9 @@ class CodeSymbolResponse:
 
     symbol: CodeSymbolView
     unresolved_refs: tuple[CodeUnresolvedView, ...]
+    unresolved_limit: int
+    unresolved_total: int
+    unresolved_truncated: bool
     freshness: CodeFreshnessInfo
 
 
@@ -263,6 +284,9 @@ class CodeGraphResponse:
     nodes: tuple[CodeGraphNode, ...]
     relations: tuple[CodeEdgeView, ...]
     unresolved_refs: tuple[CodeUnresolvedView, ...]
+    unresolved_limit: int
+    unresolved_total: int
+    unresolved_truncated: bool
     assumptions: tuple[str, ...]
     bounds: CodeGraphBounds
     truncated: bool
@@ -285,6 +309,9 @@ class CodeImpactResponse:
     nodes: tuple[CodeGraphNode, ...]
     relations: tuple[CodeEdgeView, ...]
     unresolved_refs: tuple[CodeUnresolvedView, ...]
+    unresolved_limit: int
+    unresolved_total: int
+    unresolved_truncated: bool
     assumptions: tuple[str, ...]
     bounds: CodeGraphBounds
     truncated: bool
@@ -391,6 +418,12 @@ class CodeExploreContextLimits:
     truncated_evidence: bool
     truncated_impact: bool
     truncated_response_budget: bool
+    truncated_summary: bool
+    query_truncated: bool
+    unresolved_limit: int
+    unresolved_total: int
+    unresolved_truncated: bool
+    dropped_blocks: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -478,7 +511,8 @@ class CodeQueryReadPort(Protocol):
         source_symbol_ids: Sequence[str] = (),
         candidate_symbol_ids: Sequence[str] = (),
         target_names: Sequence[str] = (),
-    ) -> tuple[QueryUnresolvedRef, ...]: ...
+        limit: int = DEFAULT_UNRESOLVED_LIMIT,
+    ) -> QueryUnresolvedResult: ...
 
 
 def validate_traversal_bounds(
@@ -494,6 +528,14 @@ def validate_traversal_bounds(
         raise CodeQueryValidationError(f"max_nodes must be between 1 and {HARD_MAX_NODES}")
     if max_edges < 1 or max_edges > HARD_MAX_EDGES:
         raise CodeQueryValidationError(f"max_edges must be between 1 and {HARD_MAX_EDGES}")
+
+
+def validate_unresolved_limit(limit: int) -> None:
+    """Reject unresolved-reference limits outside the documented hard range."""
+    if limit < 1 or limit > HARD_MAX_UNRESOLVED_LIMIT:
+        raise CodeQueryValidationError(
+            f"unresolved_limit must be between 1 and {HARD_MAX_UNRESOLVED_LIMIT}"
+        )
 
 
 def run_summary(run: StoredRun | None) -> CodeRunSummary | None:
@@ -526,4 +568,6 @@ def freshness_info(report: FreshnessReport) -> CodeFreshnessInfo:
         sample_paths=report.sample_paths,
         reasons=report.reasons,
         last_run=run_summary(report.last_run),
+        cached=report.cached,
+        age_ms=report.age_ms,
     )

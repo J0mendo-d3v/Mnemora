@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from mnemora.code_intel.freshness import FreshnessStatus
 from mnemora.code_intel.index_ports import RunCounts
@@ -16,6 +18,19 @@ from mnemora.code_intel.kinds import (
     SymbolKind,
     UnresolvedReason,
 )
+from mnemora.code_intel.query_ports import (
+    DEFAULT_UNRESOLVED_LIMIT,
+    HARD_MAX_UNRESOLVED_LIMIT,
+    MAX_EXPLORE_QUERY_CHARS,
+    MAX_FOCUS_PATH_CHARS,
+    MAX_FOCUS_PATHS,
+    MAX_FOCUS_SYMBOL_CHARS,
+    MAX_FOCUS_SYMBOLS,
+    MIN_MAX_BYTES,
+)
+
+FocusSymbol = Annotated[str, StringConstraints(min_length=1, max_length=MAX_FOCUS_SYMBOL_CHARS)]
+FocusPath = Annotated[str, StringConstraints(min_length=1, max_length=MAX_FOCUS_PATH_CHARS)]
 
 
 class CodeModel(BaseModel):
@@ -87,6 +102,8 @@ class CodeFreshnessModel(CodeModel):
     sample_paths: list[str]
     reasons: list[str]
     last_run: CodeRunSummaryModel | None
+    cached: bool = False
+    age_ms: int = 0
 
 
 class CodeSymbolModel(CodeModel):
@@ -165,6 +182,9 @@ class CodeSymbolResponseModel(CodeModel):
 
     symbol: CodeSymbolModel
     unresolved_refs: list[CodeUnresolvedModel]
+    unresolved_limit: int
+    unresolved_total: int
+    unresolved_truncated: bool
     freshness: CodeFreshnessModel
 
 
@@ -214,6 +234,9 @@ class CodeGraphResponseModel(CodeModel):
     nodes: list[CodeGraphNodeModel]
     relations: list[CodeEdgeModel]
     unresolved_refs: list[CodeUnresolvedModel]
+    unresolved_limit: int
+    unresolved_total: int
+    unresolved_truncated: bool
     assumptions: list[str]
     bounds: CodeGraphBoundsModel
     truncated: bool
@@ -235,6 +258,9 @@ class CodeImpactResponseModel(CodeModel):
     nodes: list[CodeGraphNodeModel]
     relations: list[CodeEdgeModel]
     unresolved_refs: list[CodeUnresolvedModel]
+    unresolved_limit: int
+    unresolved_total: int
+    unresolved_truncated: bool
     assumptions: list[str]
     bounds: CodeGraphBoundsModel
     truncated: bool
@@ -313,16 +339,19 @@ class CodeStatusResponseModel(CodeModel):
 class CodeExploreRequest(BaseModel):
     """Request body for `POST .../code/explore` (S11, D10)."""
 
-    query: str = Field(min_length=1, max_length=256)
-    focus_symbols: list[str] = Field(default_factory=list)
-    focus_paths: list[str] = Field(default_factory=list)
+    query: str = Field(min_length=1, max_length=MAX_EXPLORE_QUERY_CHARS)
+    focus_symbols: list[FocusSymbol] = Field(default_factory=list, max_length=MAX_FOCUS_SYMBOLS)
+    focus_paths: list[FocusPath] = Field(default_factory=list, max_length=MAX_FOCUS_PATHS)
     max_depth: int = Field(default=2, ge=0, le=4)
     max_nodes: int = Field(default=200, ge=1, le=500)
     max_edges: int = Field(default=500, ge=1, le=1000)
+    unresolved_limit: int = Field(
+        default=DEFAULT_UNRESOLVED_LIMIT, ge=1, le=HARD_MAX_UNRESOLVED_LIMIT
+    )
     max_snippets: int = Field(default=20, ge=1, le=20)
     max_snippet_lines: int = Field(default=40, ge=1, le=40)
     max_chars: int = Field(default=8000, ge=200, le=200000)
-    max_bytes: int = Field(default=65536, ge=1, le=262144)
+    max_bytes: int = Field(default=65536, ge=MIN_MAX_BYTES, le=262144)
 
 
 class CodeSnippetModel(CodeModel):
@@ -427,6 +456,12 @@ class CodeExploreContextLimitsModel(CodeModel):
     truncated_evidence: bool
     truncated_impact: bool
     truncated_response_budget: bool
+    truncated_summary: bool
+    query_truncated: bool
+    unresolved_limit: int
+    unresolved_total: int
+    unresolved_truncated: bool
+    dropped_blocks: list[str]
 
 
 class CodeExploreResponseModel(CodeModel):

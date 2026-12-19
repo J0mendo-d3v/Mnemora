@@ -234,6 +234,16 @@ class ProjectIndexRepository(Protocol):
 
     def build(self, tenant_id: str, project_id: str) -> ProjectIndex: ...
 
+    def build_scoped(
+        self,
+        tenant_id: str,
+        project_id: str,
+        *,
+        paths: Sequence[str],
+        symbol_ids: Sequence[str] = (),
+        include_known_paths: bool = True,
+    ) -> ProjectIndex: ...
+
 
 @dataclass(frozen=True, slots=True)
 class CodeRepositories:

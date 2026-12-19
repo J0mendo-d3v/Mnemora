@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 from enum import StrEnum
 from pathlib import PurePosixPath
+from threading import Lock
 
 from mnemora.code_intel.discovery import (
     DEFAULT_MAX_FILES_PER_PROJECT,
@@ -26,10 +28,12 @@ from mnemora.code_intel.filesystem import (
     RepositoryFileSystem,
 )
 from mnemora.code_intel.index_ports import (
+    Clock,
     CodeDiscovery,
     CodeUnitOfWork,
     StoredFile,
     StoredRun,
+    SystemClock,
     read_source_chunks,
 )
 from mnemora.code_intel.kinds import language_for_path
@@ -61,6 +65,82 @@ class FreshnessReport:
     sample_paths: tuple[str, ...] = ()
     last_run: StoredRun | None = None
     reasons: tuple[str, ...] = ()
+    cached: bool = False
+    age_ms: int = 0
+
+
+CacheKey = tuple[str, str, str, tuple[str, ...], tuple[str, ...]]
+
+
+@dataclass(frozen=True, slots=True)
+class _FreshnessCacheEntry:
+    stored_at: datetime
+    report: FreshnessReport
+
+
+class _ProcessFreshnessCache:
+    """Process-wide opt-in freshness cache with TTL and explicit invalidation."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._entries: dict[CacheKey, _FreshnessCacheEntry] = {}
+
+    def get(self, key: CacheKey, *, now: datetime, ttl_ms: int) -> FreshnessReport | None:
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None:
+                return None
+            age_ms = max(0, int((now - entry.stored_at).total_seconds() * 1000))
+            if age_ms >= ttl_ms:
+                del self._entries[key]
+                return None
+            return replace(entry.report, cached=True, age_ms=age_ms)
+
+    def put(self, key: CacheKey, *, now: datetime, report: FreshnessReport) -> None:
+        with self._lock:
+            self._entries[key] = _FreshnessCacheEntry(
+                stored_at=now,
+                report=replace(report, cached=False, age_ms=0),
+            )
+
+    def invalidate(self, tenant_id: str, project_id: str) -> None:
+        with self._lock:
+            for key in [
+                item for item in self._entries if item[0] == tenant_id and item[1] == project_id
+            ]:
+                del self._entries[key]
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+
+_PROCESS_FRESHNESS_CACHE = _ProcessFreshnessCache()
+
+
+def invalidate_freshness_cache(tenant_id: str, project_id: str) -> None:
+    """Drop every cached freshness report for one tenant/project pair."""
+    _PROCESS_FRESHNESS_CACHE.invalidate(tenant_id, project_id)
+
+
+def clear_freshness_cache() -> None:
+    """Clear all cached freshness reports (test isolation helper)."""
+    _PROCESS_FRESHNESS_CACHE.clear()
+
+
+def _freshness_cache_key(project: RegisteredProject) -> CacheKey:
+    return (
+        project.tenant_id,
+        project.project_id,
+        project.canonical_root,
+        tuple(
+            sorted(
+                language.value if hasattr(language, "value") else str(language)
+                for language in project.languages
+            )
+        ),
+        tuple(project.extra_ignores),
+    )
 
 
 class HintFileDiscovery(FileDiscovery):
@@ -121,9 +201,15 @@ class FreshnessService:
         discovery: CodeDiscovery | None = None,
         max_files_per_project: int = DEFAULT_MAX_FILES_PER_PROJECT,
         max_walk_entries: int = DEFAULT_MAX_WALK_ENTRIES,
+        cache_ms: int = 0,
+        clock: Clock | None = None,
     ) -> None:
+        if cache_ms < 0:
+            raise ValueError("cache_ms must be non-negative")
         self._file_system = file_system
         self._repository = repository
+        self._cache_ms = cache_ms
+        self._clock: Clock = clock if clock is not None else SystemClock()
         self._discovery: CodeDiscovery = (
             discovery
             if discovery is not None
@@ -134,8 +220,28 @@ class FreshnessService:
             )
         )
 
+    def invalidate(self, project: RegisteredProject) -> None:
+        """Invalidate cached freshness reports for one project."""
+        _PROCESS_FRESHNESS_CACHE.invalidate(project.tenant_id, project.project_id)
+
     def check(self, project: RegisteredProject, *, strict_limits: bool = False) -> FreshnessReport:
         """Return SYNCED, PENDING or DEGRADED with counts and last run info."""
+        use_cache = self._cache_ms > 0
+        key = _freshness_cache_key(project)
+        now = self._clock.now()
+        if use_cache and not strict_limits:
+            cached = _PROCESS_FRESHNESS_CACHE.get(key, now=now, ttl_ms=self._cache_ms)
+            if cached is not None:
+                return cached
+        report = self._check_live(project, strict_limits=strict_limits)
+        if use_cache:
+            _PROCESS_FRESHNESS_CACHE.put(key, now=now, report=report)
+        return report
+
+    def _check_live(
+        self, project: RegisteredProject, *, strict_limits: bool = False
+    ) -> FreshnessReport:
+        """Perform the live discovery comparison without consulting the cache."""
         with self._repository.read() as repos:
             stored_list = repos.files.list_files(project.tenant_id, project.project_id)
             last_runs = repos.runs.list_runs(project.tenant_id, project.project_id, limit=1)

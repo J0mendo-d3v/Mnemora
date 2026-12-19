@@ -225,6 +225,7 @@ class SqliteCodeSymbolRepository(Repository):
         "code_symbols",
         "code_edges",
         "code_unresolved_refs",
+        "code_unresolved_candidates",
         "code_symbol_fts",
     )
 
@@ -331,8 +332,6 @@ class SqliteCodeSymbolRepository(Repository):
                         parent_symbol_id
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (id) DO UPDATE SET
-                        tenant_id = excluded.tenant_id,
-                        project_id = excluded.project_id,
                         file_path = excluded.file_path,
                         kind = excluded.kind,
                         name = excluded.name,
@@ -390,14 +389,18 @@ class SqliteCodeSymbolRepository(Repository):
             for offset in range(0, len(live_ids), chunk_size):
                 chunk = live_ids[offset : offset + chunk_size]
                 placeholders = ", ".join("?" for _ in chunk)
+                # FTS5 exposes UNINDEXED columns only through its content shadow
+                # table (`c0` is symbol_id, `id` mirrors the FTS rowid); the
+                # index on `c0` keeps this lookup per-symbol instead of a full
+                # virtual-table scan per file.
                 stale_rows = self.connection.execute(
                     f"""
-                    SELECT rowid FROM code_symbol_fts
-                    WHERE symbol_id IN ({placeholders})
+                    SELECT id FROM code_symbol_fts_content
+                    WHERE c0 IN ({placeholders})
                     """,
                     chunk,
                 ).fetchall()
-                stale_rowids.update(int(row["rowid"]) for row in stale_rows)
+                stale_rowids.update(int(row["id"]) for row in stale_rows)
             fts_rowids_to_replace = {
                 rowid_by_id[identifier] for identifier in live_ids
             } | stale_rowids

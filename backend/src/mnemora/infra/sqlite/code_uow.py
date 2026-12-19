@@ -376,6 +376,23 @@ class _SqliteProjectIndexRepository:
     def build(self, tenant_id: str, project_id: str) -> ProjectIndex:
         return self._builder.build(tenant_id, project_id)
 
+    def build_scoped(
+        self,
+        tenant_id: str,
+        project_id: str,
+        *,
+        paths: Sequence[str],
+        symbol_ids: Sequence[str] = (),
+        include_known_paths: bool = True,
+    ) -> ProjectIndex:
+        return self._builder.build_scoped(
+            tenant_id,
+            project_id,
+            paths=paths,
+            symbol_ids=symbol_ids,
+            include_known_paths=include_known_paths,
+        )
+
 
 class SqliteCodeUnitOfWork:
     """Opens explicit code transactions and binds repositories to one connection."""
@@ -386,6 +403,7 @@ class SqliteCodeUnitOfWork:
         "code_symbols",
         "code_edges",
         "code_unresolved_refs",
+        "code_unresolved_candidates",
         "code_index_runs",
         "code_symbol_fts",
     )

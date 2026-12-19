@@ -18,6 +18,7 @@ from mnemora.code_intel.query_ports import (
     DEFAULT_MAX_DEPTH,
     DEFAULT_MAX_EDGES,
     DEFAULT_MAX_NODES,
+    DEFAULT_UNRESOLVED_LIMIT,
     CodeEdgeView,
     CodeFreshnessInfo,
     CodeGraphBounds,
@@ -36,6 +37,7 @@ from mnemora.code_intel.query_ports import (
     QueryUnresolvedRef,
     freshness_info,
     validate_traversal_bounds,
+    validate_unresolved_limit,
 )
 from mnemora.code_intel.registration import RegisteredProject
 from mnemora.ingestion.sanitization import contains_secret_like
@@ -82,6 +84,15 @@ class TraversalOutcome:
     @property
     def truncated(self) -> bool:
         return self.truncated_nodes or self.truncated_edges or self.truncated_depth
+
+
+@dataclass(frozen=True, slots=True)
+class UnresolvedOutcome:
+    """Bounded unresolved-reference collection plus its total match count."""
+
+    references: tuple[CodeUnresolvedView, ...]
+    total: int
+    truncated: bool
 
 
 def _sanitize_text(value: str | None) -> str | None:
@@ -395,18 +406,21 @@ def collect_unresolved(
     *,
     node_ids: Sequence[str],
     target_names: Sequence[str] = (),
-) -> tuple[CodeUnresolvedView, ...]:
+    limit: int = DEFAULT_UNRESOLVED_LIMIT,
+) -> UnresolvedOutcome:
     """Fetch relevant non-definitive references in deterministic order."""
+    validate_unresolved_limit(limit)
     unique_ids = tuple(sorted(set(node_ids)))
     unique_names = tuple(sorted(set(target_names)))
-    references = read_port.unresolved_refs(
+    result = read_port.unresolved_refs(
         tenant_id=project.tenant_id,
         project_id=project.project_id,
         source_symbol_ids=unique_ids,
         candidate_symbol_ids=unique_ids,
         target_names=unique_names,
+        limit=limit,
     )
-    views = [_unresolved_view(reference) for reference in references]
+    views = [_unresolved_view(reference) for reference in result.references]
     views.sort(
         key=lambda item: (
             item.source_qualified_name,
@@ -421,7 +435,12 @@ def collect_unresolved(
             item.source_id,
         )
     )
-    return tuple(views)
+    bounded = tuple(views[:limit])
+    return UnresolvedOutcome(
+        references=bounded,
+        total=result.total,
+        truncated=result.total > len(bounded),
+    )
 
 
 def resolve_symbol(
@@ -517,6 +536,7 @@ class CodeQueryService:
         *,
         symbol_id: str | None = None,
         qualified_name: str | None = None,
+        unresolved_limit: int = DEFAULT_UNRESOLVED_LIMIT,
     ) -> CodeSymbolResponse | None:
         """Return one symbol definition with file, lines and its open references."""
         raw = resolve_symbol(
@@ -527,15 +547,20 @@ class CodeQueryService:
         )
         if raw is None:
             return None
+        validate_unresolved_limit(unresolved_limit)
         unresolved = collect_unresolved(
             self._read_port,
             project,
             node_ids=(raw.id,),
             target_names=(raw.name, raw.qualified_name),
+            limit=unresolved_limit,
         )
         return CodeSymbolResponse(
             symbol=symbol_view(raw),
-            unresolved_refs=unresolved,
+            unresolved_refs=unresolved.references,
+            unresolved_limit=unresolved_limit,
+            unresolved_total=unresolved.total,
+            unresolved_truncated=unresolved.truncated,
             freshness=self._freshness_info(project),
         )
 
@@ -550,8 +575,10 @@ class CodeQueryService:
         max_depth: int = DEFAULT_MAX_DEPTH,
         max_nodes: int = DEFAULT_MAX_NODES,
         max_edges: int = DEFAULT_MAX_EDGES,
+        unresolved_limit: int = DEFAULT_UNRESOLVED_LIMIT,
     ) -> CodeGraphResponse:
         validate_traversal_bounds(max_depth=max_depth, max_nodes=max_nodes, max_edges=max_edges)
+        validate_unresolved_limit(unresolved_limit)
         outcome = traverse_graph(
             self._read_port,
             project,
@@ -568,6 +595,7 @@ class CodeQueryService:
             project,
             node_ids=tuple(node.symbol.id for node in outcome.nodes),
             target_names=(root.name, root.qualified_name),
+            limit=unresolved_limit,
         )
         return CodeGraphResponse(
             direction=direction,
@@ -575,7 +603,10 @@ class CodeQueryService:
             root=symbol_view(root),
             nodes=outcome.nodes,
             relations=outcome.relations,
-            unresolved_refs=unresolved,
+            unresolved_refs=unresolved.references,
+            unresolved_limit=unresolved_limit,
+            unresolved_total=unresolved.total,
+            unresolved_truncated=unresolved.truncated,
             assumptions=GRAPH_ASSUMPTIONS,
             bounds=CodeGraphBounds(max_depth=max_depth, max_nodes=max_nodes, max_edges=max_edges),
             truncated=outcome.truncated,
@@ -597,6 +628,7 @@ class CodeQueryService:
         max_depth: int = DEFAULT_MAX_DEPTH,
         max_nodes: int = DEFAULT_MAX_NODES,
         max_edges: int = DEFAULT_MAX_EDGES,
+        unresolved_limit: int = DEFAULT_UNRESOLVED_LIMIT,
     ) -> CodeGraphResponse | None:
         """Traverse incoming CALLS edges bounded by depth/nodes/edges."""
         raw = resolve_symbol(
@@ -615,6 +647,7 @@ class CodeQueryService:
             max_depth=max_depth,
             max_nodes=max_nodes,
             max_edges=max_edges,
+            unresolved_limit=unresolved_limit,
         )
 
     def callees(
@@ -626,6 +659,7 @@ class CodeQueryService:
         max_depth: int = DEFAULT_MAX_DEPTH,
         max_nodes: int = DEFAULT_MAX_NODES,
         max_edges: int = DEFAULT_MAX_EDGES,
+        unresolved_limit: int = DEFAULT_UNRESOLVED_LIMIT,
     ) -> CodeGraphResponse | None:
         """Traverse outgoing CALLS edges bounded by depth/nodes/edges."""
         raw = resolve_symbol(
@@ -644,6 +678,7 @@ class CodeQueryService:
             max_depth=max_depth,
             max_nodes=max_nodes,
             max_edges=max_edges,
+            unresolved_limit=unresolved_limit,
         )
 
     def dependencies(
@@ -656,6 +691,7 @@ class CodeQueryService:
         max_depth: int = DEFAULT_MAX_DEPTH,
         max_nodes: int = DEFAULT_MAX_NODES,
         max_edges: int = DEFAULT_MAX_EDGES,
+        unresolved_limit: int = DEFAULT_UNRESOLVED_LIMIT,
     ) -> CodeGraphResponse | None:
         """Traverse IMPORTS/EXPORTS module-to-module edges."""
         raw = resolve_symbol(
@@ -684,6 +720,7 @@ class CodeQueryService:
             max_depth=max_depth,
             max_nodes=max_nodes,
             max_edges=max_edges,
+            unresolved_limit=unresolved_limit,
         )
 
     def inheritance(
@@ -696,6 +733,7 @@ class CodeQueryService:
         max_depth: int = DEFAULT_MAX_DEPTH,
         max_nodes: int = DEFAULT_MAX_NODES,
         max_edges: int = DEFAULT_MAX_EDGES,
+        unresolved_limit: int = DEFAULT_UNRESOLVED_LIMIT,
     ) -> CodeGraphResponse | None:
         """Traverse EXTENDS edges in the requested direction(s)."""
         raw = resolve_symbol(
@@ -714,6 +752,7 @@ class CodeQueryService:
             max_depth=max_depth,
             max_nodes=max_nodes,
             max_edges=max_edges,
+            unresolved_limit=unresolved_limit,
         )
 
     def implementations(
@@ -726,6 +765,7 @@ class CodeQueryService:
         max_depth: int = DEFAULT_MAX_DEPTH,
         max_nodes: int = DEFAULT_MAX_NODES,
         max_edges: int = DEFAULT_MAX_EDGES,
+        unresolved_limit: int = DEFAULT_UNRESOLVED_LIMIT,
     ) -> CodeGraphResponse | None:
         """Traverse IMPLEMENTS edges in the requested direction(s)."""
         raw = resolve_symbol(
@@ -744,6 +784,7 @@ class CodeQueryService:
             max_depth=max_depth,
             max_nodes=max_nodes,
             max_edges=max_edges,
+            unresolved_limit=unresolved_limit,
         )
 
     def neighborhood(
@@ -756,6 +797,7 @@ class CodeQueryService:
         max_depth: int = DEFAULT_MAX_DEPTH,
         max_nodes: int = DEFAULT_MAX_NODES,
         max_edges: int = DEFAULT_MAX_EDGES,
+        unresolved_limit: int = DEFAULT_UNRESOLVED_LIMIT,
     ) -> CodeGraphResponse | None:
         """Traverse all definitive edge kinds around a symbol, bounded."""
         raw = resolve_symbol(
@@ -774,6 +816,7 @@ class CodeQueryService:
             max_depth=max_depth,
             max_nodes=max_nodes,
             max_edges=max_edges,
+            unresolved_limit=unresolved_limit,
         )
 
     def impact(
@@ -785,6 +828,7 @@ class CodeQueryService:
         max_depth: int = DEFAULT_MAX_DEPTH,
         max_nodes: int = DEFAULT_MAX_NODES,
         max_edges: int = DEFAULT_MAX_EDGES,
+        unresolved_limit: int = DEFAULT_UNRESOLVED_LIMIT,
     ) -> CodeImpactResponse | None:
         """Return bounded direct/transitive callers and dependents with assumptions."""
         raw = resolve_symbol(
@@ -796,6 +840,7 @@ class CodeQueryService:
         if raw is None:
             return None
         validate_traversal_bounds(max_depth=max_depth, max_nodes=max_nodes, max_edges=max_edges)
+        validate_unresolved_limit(unresolved_limit)
         outcome = traverse_graph(
             self._read_port,
             project,
@@ -811,10 +856,11 @@ class CodeQueryService:
             project,
             node_ids=tuple(node.symbol.id for node in outcome.nodes),
             target_names=(raw.name, raw.qualified_name),
+            limit=unresolved_limit,
         )
         assumptions = list(IMPACT_ASSUMPTIONS)
         dynamic_count = sum(
-            1 for item in unresolved if item.confidence.value == "UNSUPPORTED_DYNAMIC"
+            1 for item in unresolved.references if item.confidence.value == "UNSUPPORTED_DYNAMIC"
         )
         if dynamic_count:
             assumptions.append(
@@ -829,7 +875,10 @@ class CodeQueryService:
             transitive=transitive,
             nodes=outcome.nodes,
             relations=outcome.relations,
-            unresolved_refs=unresolved,
+            unresolved_refs=unresolved.references,
+            unresolved_limit=unresolved_limit,
+            unresolved_total=unresolved.total,
+            unresolved_truncated=unresolved.truncated,
             assumptions=tuple(assumptions),
             bounds=CodeGraphBounds(max_depth=max_depth, max_nodes=max_nodes, max_edges=max_edges),
             truncated=outcome.truncated,

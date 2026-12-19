@@ -17,10 +17,12 @@ from mnemora.code_intel.kinds import (
     UnresolvedReason,
 )
 from mnemora.code_intel.query_ports import (
+    DEFAULT_UNRESOLVED_LIMIT,
     QueryEdge,
     QuerySearchHit,
     QuerySymbol,
     QueryUnresolvedRef,
+    QueryUnresolvedResult,
 )
 from mnemora.code_intel.registration import RegisteredProject
 from mnemora.infra.sqlite.code_projects import SqliteCodeProjectRepository
@@ -133,6 +135,7 @@ class SqliteCodeQueryReadPort(Repository):
         "code_symbols",
         "code_edges",
         "code_unresolved_refs",
+        "code_unresolved_candidates",
         "code_files",
         "code_symbol_fts",
     )
@@ -387,26 +390,48 @@ class SqliteCodeQueryReadPort(Repository):
         source_symbol_ids: Sequence[str] = (),
         candidate_symbol_ids: Sequence[str] = (),
         target_names: Sequence[str] = (),
-    ) -> tuple[QueryUnresolvedRef, ...]:
-        criteria: list[str] = []
-        params: list[object] = [tenant_id, project_id]
+        limit: int = DEFAULT_UNRESOLVED_LIMIT,
+    ) -> QueryUnresolvedResult:
+        if limit <= 0:
+            raise ValueError("limit must be positive")
         source_ids = sorted(set(source_symbol_ids))
-        if source_ids:
-            placeholders = ", ".join("?" for _ in source_ids)
-            criteria.append(f"u.source_symbol_id IN ({placeholders})")
-            params.extend(source_ids)
         candidate_ids = sorted(set(candidate_symbol_ids))
-        for candidate in candidate_ids:
-            criteria.append("u.candidates LIKE ? ESCAPE '\\'")
-            params.append(f"%{_escape_like(candidate)}%")
         names = sorted(set(target_names))
-        if names:
-            placeholders = ", ".join("?" for _ in names)
-            criteria.append(f"u.name IN ({placeholders})")
-            params.extend(names)
-        if not criteria:
-            return ()
+        if not source_ids and not candidate_ids and not names:
+            return QueryUnresolvedResult()
+        chunk_size = 400
+        branches: list[str] = []
+        branch_params: list[object] = []
+        for offset in range(0, len(source_ids), chunk_size):
+            chunk = source_ids[offset : offset + chunk_size]
+            placeholders = ", ".join("?" for _ in chunk)
+            branches.append(
+                "SELECT id FROM code_unresolved_refs "
+                "WHERE tenant_id = ? AND project_id = ? "
+                f"AND source_symbol_id IN ({placeholders})"
+            )
+            branch_params.extend((tenant_id, project_id, *chunk))
+        for offset in range(0, len(candidate_ids), chunk_size):
+            chunk = candidate_ids[offset : offset + chunk_size]
+            placeholders = ", ".join("?" for _ in chunk)
+            branches.append(
+                "SELECT unresolved_ref_id AS id FROM code_unresolved_candidates "
+                "WHERE tenant_id = ? AND project_id = ? "
+                f"AND candidate_symbol_id IN ({placeholders})"
+            )
+            branch_params.extend((tenant_id, project_id, *chunk))
+        for offset in range(0, len(names), chunk_size):
+            chunk = names[offset : offset + chunk_size]
+            placeholders = ", ".join("?" for _ in chunk)
+            branches.append(
+                "SELECT id FROM code_unresolved_refs "
+                "WHERE tenant_id = ? AND project_id = ? "
+                f"AND name IN ({placeholders})"
+            )
+            branch_params.extend((tenant_id, project_id, *chunk))
+        cte = "WITH matched AS (" + " UNION ".join(branches) + ")"
         sql = f"""
+            {cte}
             SELECT u.source_symbol_id, u.kind, u.name, u.confidence, u.reason,
                    u.candidates, u.evidence_source, u.strategy,
                    u.ref_start_line, u.ref_start_column, u.ref_end_line,
@@ -418,14 +443,20 @@ class SqliteCodeQueryReadPort(Repository):
               ON s.id = u.source_symbol_id
              AND s.tenant_id = u.tenant_id
              AND s.project_id = u.project_id
+            JOIN matched m ON m.id = u.id
             WHERE u.tenant_id = ? AND u.project_id = ?
-              AND ({" OR ".join(criteria)})
             ORDER BY s.qualified_name, u.kind, u.name, u.confidence, u.reason,
                      u.ref_start_line, u.ref_start_column, u.ref_end_line,
                      u.ref_end_column, u.source_symbol_id
+            LIMIT ?
         """
+        count_sql = f"{cte} SELECT COUNT(*) AS total FROM matched"
         with translate_storage_errors():
-            rows = self.connection.execute(sql, params).fetchall()
+            total_row = self.connection.execute(count_sql, branch_params).fetchone()
+            total = 0 if total_row is None else int(total_row["total"])
+            rows = self.connection.execute(
+                sql, [*branch_params, tenant_id, project_id, limit]
+            ).fetchall()
         raw_candidate_lists: list[tuple[str, ...]] = []
         for row in rows:
             loaded = json.loads(str(row["candidates"]))
@@ -458,4 +489,4 @@ class SqliteCodeQueryReadPort(Repository):
                     retry_state=str(row["retry_state"]),
                 )
             )
-        return tuple(result)
+        return QueryUnresolvedResult(references=tuple(result), total=total)
