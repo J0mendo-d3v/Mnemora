@@ -16,6 +16,7 @@ from mnemora.api.routers import (
     advisor,
     capture,
     code,
+    console,
     context,
     diagnostics,
     health,
@@ -76,4 +77,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(profile.router)
     app.include_router(context.router)
     app.include_router(capture.router)
+    app.include_router(console.router)
     return app

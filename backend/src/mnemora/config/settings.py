@@ -35,12 +35,20 @@ class Settings(BaseSettings):
     tenant_id: str = Field(default="default", min_length=1)
     api_token: str | None = None
     database_path: Path = _DEFAULT_DATABASE_PATH
+    evaluation_dir: Path | None = None
     sqlite_busy_timeout_ms: int = 5000
     embedding_indexing_enabled: bool = False
     code_allowed_roots: Annotated[list[Path], NoDecode] = Field(default_factory=list)
     code_max_files_per_project: int = Field(default=DEFAULT_CODE_MAX_FILES_PER_PROJECT, ge=1)
     code_max_walk_entries: int = Field(default=DEFAULT_CODE_MAX_WALK_ENTRIES, ge=1)
     code_freshness_cache_ms: int = Field(default=0, ge=0)
+
+    @property
+    def resolved_evaluation_dir(self) -> Path:
+        """Return the configured evaluation directory or `<data dir>/evaluation`."""
+        if self.evaluation_dir is not None:
+            return self.evaluation_dir
+        return self.database_path.parent / "evaluation"
 
     @field_validator("api_token", mode="before")
     @classmethod
