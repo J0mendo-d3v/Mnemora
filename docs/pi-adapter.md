@@ -29,6 +29,98 @@ is intentionally deferred to T5. Until then the package only carries the
   status/counters and shutdown `flush(deadlineMs)` with a hard deadline. Every
   send attempt releases the breaker probe on all exit paths (success, failure,
   deadline abort, thrown error).
+- `src/host.ts`: structural `PiHost`/`PiContext` mirror of the documented Pi
+  Extension API subset (D1): `on`, `registerTool`, `registerCommand`, `ctx.ui`
+  (`notify`, `setStatus`, `confirm`), `ctx.cwd`, `ctx.hasUI`, `ctx.mode`,
+  `ctx.sessionManager.getSessionId()` and the event payloads for the six hooks
+  used by lifecycle capture. It mirrors docs/extensions.md sections
+  "ExtensionAPI Methods", "ExtensionContext", "Custom UI > Dialogs",
+  "Widgets, Status, and Footer", "Session Events" and
+  "tool_execution_start / tool_execution_update / tool_execution_end", plus the
+  examples `status-line.ts`, `notify.ts`, `permission-gate.ts`,
+  `protected-paths.ts` and `todo.ts`. Later units extend it additively.
+- `src/ids.ts`: fixed capture identity (`source: pi-adapter`, `harness: pi`,
+  `actor: developer`), fallback session id source (`pi-` prefix) and the
+  per-session sequence counter starting at 0.
+- `src/events.ts`: pure capture event builders and validator. Applies
+  `redactText`/`sanitizePath` and the docs/capture.md limits (4 KiB serialized,
+  20 path refs, 10 counts keys, `duration_ms` capped at 86,400,000), drops
+  events that fail validation instead of throwing, and rejects any key outside
+  the capture event field set.
+- `src/lifecycle.ts`: `installLifecycleCapture(host, deps)` registers the
+  observer-only hook handlers, footer status transitions, duplicate and bounded
+  table handling and the shutdown flush.
+
+## Lifecycle capture
+
+Hooks used (all observer-only, notification handlers):
+
+| Pi hook                  | Adapter behavior                                                                                                                                                                    |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session_start`          | Emits `SESSION_STARTED`, sets footer `mnemora: ok`, launches a non-blocking `client.ready()` probe (result flips status to `ok`/`degraded`)                                         |
+| `tool_execution_start`   | Records start time and the sanitized project-relative path arg (`read`, `write`, `edit`) in a bounded 10k table keyed by `toolCallId`                                               |
+| `tool_execution_end`     | Single writer for tool events: `TOOL_EXECUTED` (`isError !== true`) or `TOOL_FAILED` (`isError === true`), plus `FILE_CHANGED` after a successful `write`/`edit` (observation only) |
+| `session_before_compact` | Arms compaction de-duplication; emits nothing                                                                                                                                       |
+| `session_compact`        | Emits `SESSION_COMPACTED` once per compaction; repeated events without a new `session_before_compact` are ignored                                                                   |
+| `session_shutdown`       | Emits `SESSION_ENDED`, flushes within `MNEMORA_SHUTDOWN_DEADLINE_MS` (hard deadline, never throws) and clears the footer status                                                     |
+
+Hooks NOT registered (observer mode, S5/D2): `before_agent_start`, `context`,
+`context_with_system`, `tool_call`, `tool_result`, `message_*`, `turn_*`,
+`agent_*` and every other event. The adapter never blocks a tool, never mutates
+arguments, never rewrites output and never injects into the prompt; it does not
+infer `TASK_COMPLETED`, test/build results or any other event type outside the
+Phase 5 list.
+
+Event mapping:
+
+| Source                                       | Capture event       | Fields                                                                                    |
+| -------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------- |
+| `session_start`                              | `SESSION_STARTED`   | identity only                                                                             |
+| `tool_execution_end` with `isError !== true` | `TOOL_EXECUTED`     | `tool_name`, `outcome: OK`, `duration_ms` from the matching start, sanitized `path_refs`  |
+| `tool_execution_end` with `isError === true` | `TOOL_FAILED`       | `tool_name`, `outcome: ERROR` (or `CANCELLED` when the payload carries `cancelled: true`) |
+| successful `write`/`edit` end                | `FILE_CHANGED`      | one relative `path_refs` entry, `counts: { files: 1 }`                                    |
+| `session_compact` (once per compaction)      | `SESSION_COMPACTED` | identity only                                                                             |
+| `session_shutdown`                           | `SESSION_ENDED`     | identity only                                                                             |
+
+Event guarantees:
+
+- Identity is `{ session_id, source: "pi-adapter", seq, harness: "pi", actor:
+"developer" }`; `seq` increases from 0 per session and `(session_id, source,
+seq)` is deterministic across restarts within the same session.
+- `session_id` comes from `ctx.sessionManager.getSessionId()`; when it is
+  missing, empty, too long or secret-looking the adapter falls back to one
+  stable generated id per process prefixed `pi-`.
+- No tool output, tool arguments other than the sanitized path, prompts or
+  messages ever enter an event: the builder copies only the capture contract
+  fields and the validator rejects unknown keys. `tool_execution_end.result` is
+  never read.
+- Path refs are relative to `ctx.cwd`: absolute paths inside `cwd` become
+  relative, paths outside `cwd` and `..` escapes are dropped.
+- Duplicate `toolCallId` end events are suppressed by a bounded 10k set
+  with age eviction; the start table is bounded to 10k entries as well.
+- Every handler is wrapped: thrown errors or rejected promises are swallowed,
+  counted in an adapter-internal error counter and never reach Pi. `ready()` is
+  launched without awaiting, so a slow backend never delays a hook.
+- When `mode` is `off` or sending is disabled (invalid token, refused remote
+  URL), handlers do nothing except set the footer `mnemora: off` once; the
+  shutdown handler still clears the status line.
+
+Footer status and notifications:
+
+- `ctx.ui.setStatus("mnemora", "mnemora: ok | degraded | off")`; the same value
+  is never set twice in a row.
+- `ctx.ui.notify` fires once per `ok -> degraded` transition (warning) and once
+  per `degraded -> ok` transition (info); a repeated state never notifies.
+
+Documented API gaps:
+
+- `docs/extensions.md` documents `tool_execution_end.durationMs` but no
+  cancellation flag. The adapter computes `duration_ms` itself from
+  `tool_execution_start` (matching `toolCallId`) so there is one timing source,
+  and honors an explicit boolean `cancelled: true` when a host supplies it;
+  otherwise `isError: true` maps to `TOOL_FAILED`/`ERROR`.
+- The docs do not list `path` arguments for `grep`, `find` or `ls`; only the
+  documented `read`/`write`/`edit` path argument contributes `path_refs`.
 
 ## Configuration
 
