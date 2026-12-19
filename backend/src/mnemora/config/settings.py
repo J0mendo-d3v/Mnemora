@@ -1,5 +1,6 @@
 """Process settings loaded from the environment."""
 
+import re
 from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
@@ -18,6 +19,8 @@ _BLANK_API_TOKEN_MESSAGE = (
     "MNEMORA_API_TOKEN is set but empty; unset it to run without authentication "
     "or provide a token of at least 16 characters"
 )
+_TOKEN_WHITESPACE_MESSAGE = "MNEMORA_API_TOKEN must not contain whitespace or control characters"
+_WHITESPACE_OR_CONTROL_CHARACTERS = re.compile(r"[\s\x00-\x1f\x7f-\x9f]")
 
 
 class Settings(BaseSettings):
@@ -42,12 +45,14 @@ class Settings(BaseSettings):
     @field_validator("api_token", mode="before")
     @classmethod
     def _validate_api_token(cls, value: object) -> object:
-        """Reject blank or short tokens and keep non-blank tokens verbatim."""
+        """Reject blank, whitespace/control-bearing or short tokens."""
         if value is None:
             return None
         if isinstance(value, str):
             if not value.strip():
                 raise ValueError(_BLANK_API_TOKEN_MESSAGE)
+            if _WHITESPACE_OR_CONTROL_CHARACTERS.search(value):
+                raise ValueError(_TOKEN_WHITESPACE_MESSAGE)
             if len(value) < _MIN_API_TOKEN_LENGTH:
                 raise ValueError(
                     f"MNEMORA_API_TOKEN must be at least {_MIN_API_TOKEN_LENGTH} characters"

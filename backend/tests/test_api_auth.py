@@ -82,7 +82,7 @@ def test_api_token_absent_is_none_and_valid_token_kept_verbatim(
     monkeypatch.delenv("MNEMORA_API_TOKEN", raising=False)
     assert Settings(database_path=tmp_path / "absent.db").api_token is None
 
-    token = "  fixture-api-token  "
+    token = "fixture-secret-token"
     monkeypatch.setenv("MNEMORA_API_TOKEN", token)
     configured = Settings(database_path=tmp_path / "valid.db")
     assert configured.api_token == token
@@ -111,6 +111,33 @@ def test_api_token_too_short_is_rejected(monkeypatch: pytest.MonkeyPatch, tmp_pa
     with pytest.raises(ValidationError) as error:
         Settings(database_path=tmp_path / "short.db")
     assert "MNEMORA_API_TOKEN must be at least 16 characters" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "  fixture-api-token  ",
+        "fixture api token-1234",
+        "fixture-api-token\x00",
+        "fixture-api-token\t1234",
+        "fixture-api-token\n1234",
+        "fixture-api-token\x7f1234",
+        " " * 16 + "x",
+    ],
+)
+def test_api_token_with_whitespace_or_control_characters_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, value: str
+) -> None:
+    message = "MNEMORA_API_TOKEN must not contain whitespace or control characters"
+    if "\x00" not in value:
+        monkeypatch.setenv("MNEMORA_API_TOKEN", value)
+        with pytest.raises(ValidationError) as env_error:
+            Settings(database_path=tmp_path / "whitespace-env.db")
+        assert message in str(env_error.value)
+
+    with pytest.raises(ValidationError) as setting_error:
+        Settings(database_path=tmp_path / "whitespace-setting.db", api_token=value)
+    assert message in str(setting_error.value)
 
 
 def test_startup_warns_once_when_api_token_unset(
@@ -304,6 +331,29 @@ def test_bearer_token_required_on_every_v1_route_and_health_stays_open(tmp_path:
         for method, path, kwargs in requests:
             response = client.request(method, path, headers=headers, **kwargs)
             assert response.status_code < 400, (method, path, response.text)
+
+
+def test_bearer_token_http_exact_match_and_header_whitespace(tmp_path: Path) -> None:
+    token = "fixture-secret-token"
+    settings = Settings(
+        database_path=tmp_path / "http-token.db",
+        sqlite_busy_timeout_ms=1000,
+        api_token=token,
+    )
+    app = create_app(settings)
+    url = "/v1/projects/demo/code/status"
+    with TestClient(app) as client:
+        accepted = client.get(url, headers={"Authorization": f"Bearer {token}"})
+        assert accepted.status_code == 404, accepted.text
+
+        for variant in (token.upper(), token[:-1] + ("X" if token[-1] != "X" else "Y")):
+            rejected = client.get(url, headers={"Authorization": f"Bearer {variant}"})
+            assert rejected.status_code == 401, rejected.text
+            assert rejected.json() == {"detail": "authentication required"}
+            assert rejected.headers["WWW-Authenticate"] == "Bearer"
+
+        padded = client.get(url, headers={"Authorization": f"Bearer   {token}   "})
+        assert padded.status_code == 404, padded.text
 
 
 def test_bearer_token_uses_constant_time_comparison(

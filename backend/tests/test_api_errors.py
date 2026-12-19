@@ -136,6 +136,68 @@ def test_code_unexpected_exception_sanitizes_project_id_and_hides_auth_header(
         assert raw_control not in logged_project_id
 
 
+@pytest.mark.parametrize("route_kind", ["memory", "code"])
+def test_unexpected_exception_sanitizes_tenant_id_in_log_context(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    route_kind: str,
+) -> None:
+    raw_tenant_id = "tenant\x01\n\r\x1f" + "t" * 500
+    settings = Settings(
+        database_path=tmp_path / f"{route_kind}-tenant-log.db",
+        sqlite_busy_timeout_ms=1000,
+        tenant_id=raw_tenant_id,
+    )
+    app = create_app(settings)
+
+    if route_kind == "memory":
+
+        def failing_get_by_id(
+            self: RetrievalService,
+            memory_id: str,
+            *,
+            tenant_id: str | None = None,
+            project_id: str | None = None,
+        ) -> object:
+            del self, memory_id, tenant_id, project_id
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(RetrievalService, "get_by_id", failing_get_by_id)
+        method = "GET"
+        path = "/v1/memory/memory-1"
+        params: dict[str, str] = {"project_id": "proj-1"}
+        event_name = "unhandled_request_error"
+    else:
+
+        def failing_load(self: CodeServices, tenant_id: str, project_id: str) -> object:
+            del self, tenant_id, project_id
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(CodeServices, "load_project", failing_load)
+        method = "GET"
+        path = "/v1/projects/generic/code/status"
+        params = {}
+        event_name = "code_endpoint_internal_error"
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        capsys.readouterr()
+        response = client.request(method, path, params=params)
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "internal error"}
+    events = _log_events(capsys)
+    errors = [event for event in events if event.get("event") == event_name]
+    assert len(errors) == 1
+    logged_tenant_id = errors[0]["tenant_id"]
+    assert isinstance(logged_tenant_id, str)
+    assert len(logged_tenant_id) <= 128
+    assert logged_tenant_id.startswith("tenant")
+    assert not any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in logged_tenant_id)
+    for raw_control in ("\x01", "\n", "\r", "\x1f"):
+        assert raw_control not in logged_tenant_id
+
+
 def test_global_unexpected_exception_logs_traceback_and_keeps_generic_body(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

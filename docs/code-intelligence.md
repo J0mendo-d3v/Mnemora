@@ -110,7 +110,7 @@ variables; see `backend/src/mnemora/config/settings.py` and README):
 | Setting                      | Environment variable                 | Default                             | Meaning                                                                                 |
 | ---------------------------- | ------------------------------------ | ----------------------------------- | --------------------------------------------------------------------------------------- |
 | `tenant_id`                  | `MNEMORA_TENANT_ID`                  | `default`                           | Authoritative single-tenant scope for all `/v1` endpoints                               |
-| `api_token`                  | `MNEMORA_API_TOKEN`                  | unset                               | Optional bearer token required on every `/v1` route (min 16 chars; blank fails startup) |
+| `api_token`                  | `MNEMORA_API_TOKEN`                  | unset                               | Optional bearer token for every `/v1` route (min 16 chars, no whitespace/control characters; blank fails startup) |
 | `code_allowed_roots`         | `MNEMORA_CODE_ALLOWED_ROOTS`         | empty (no allowlist)                | Colon-separated canonical allowlist roots when non-empty                                |
 | `code_max_files_per_project` | `MNEMORA_CODE_MAX_FILES_PER_PROJECT` | `100000`                            | Maximum discovered source files per project walk                                        |
 | `code_max_walk_entries`      | `MNEMORA_CODE_MAX_WALK_ENTRIES`      | `500000`                            | Maximum directory entries visited per discovery/freshness                               |
@@ -209,10 +209,15 @@ required"}`. `GET /health` and `GET /diagnostics` stay open. `MNEMORA_API_TOKEN`
 validated at startup and fails closed: a present but blank or whitespace-only value
 raises a configuration validation error (`MNEMORA_API_TOKEN is set but empty; unset
 it to run without authentication or provide a token of at least 16 characters`),
-and a non-blank token shorter than 16 characters is rejected
-(`MNEMORA_API_TOKEN must be at least 16 characters`). A valid token is never
-stripped or normalized: surrounding whitespace is significant and the configured
-value is compared verbatim. When the variable is unset, local single-user
+a value containing whitespace or control characters is rejected
+(`MNEMORA_API_TOKEN must not contain whitespace or control characters`), and a
+non-blank token shorter than 16 characters is rejected
+(`MNEMORA_API_TOKEN must be at least 16 characters`). The 16-character minimum
+applies to the token itself. A valid token is never stripped or normalized and is
+compared verbatim; HTTP header parsing trims surrounding whitespace from the
+presented `Bearer` credential, so `Authorization: Bearer   <token>   ` is accepted
+and compared after trimming, while case or character differences return `401`.
+When the variable is unset, local single-user
 development behavior is unchanged and application startup logs exactly one warning
 event `api.unauthenticated` whose detail states `MNEMORA_API_TOKEN is not set`.
 
@@ -234,9 +239,10 @@ analysis, never executed, never transmitted externally, secret-like content
 redacted/excluded), and SQLite lock failures (translated to retryable `503`).
 Unexpected failures return the generic `500` body while logging a traceback with
 route name, method and project/tenant ids, without logging query text, request
-body, headers (including `Authorization`) or code snippets. The logged `project_id`
-is bounded and neutralized: truncated to 128 characters with control characters
-replaced. Tracebacks may still contain server file paths and exception messages,
+body, headers (including `Authorization`) or code snippets. The logged route,
+method, `project_id` and `tenant_id` are bounded and neutralized: truncated to 128
+characters with control characters replaced. Tracebacks may still contain server
+file paths and exception messages,
 so application logs must be treated as sensitive. Multi-tenant authentication,
 users and permissions are deferred and must come from the Core, never from query
 parameters.
@@ -383,8 +389,9 @@ Error codes:
 - `500` unexpected internal failure mapped to the generic body
   `{"detail": "internal error"}` (no stack trace, path or file content) and logged
   with `logger.exception` (traceback) plus route name, method and project/tenant ids;
-  the logged `project_id` is truncated to 128 characters with control characters
-  replaced, and query text, request body, headers (including `Authorization`) and
+  the logged route, method, `project_id` and `tenant_id` are truncated to 128
+  characters with control characters replaced, and query text, request body,
+  headers (including `Authorization`) and
   snippets are never logged. Tracebacks may contain server file paths, so logs must
   be treated as sensitive. `PUT` registration and its first freshness check share
   one transaction so a failed registration leaves `code_projects` unchanged.

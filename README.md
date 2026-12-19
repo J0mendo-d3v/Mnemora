@@ -61,9 +61,13 @@ All `/v1` routes share the same access model: when `MNEMORA_API_TOKEN` is set, e
 `/v1` route requires `Authorization: Bearer <token>` (`401` with
 `WWW-Authenticate: Bearer` otherwise), while `/health` and `/diagnostics` stay open.
 The token fails closed at startup: a present but blank or whitespace-only value is a
-configuration error, a token shorter than 16 characters is rejected, and a valid
-token is compared verbatim (surrounding whitespace is significant). When the token
-is unset, local single-user development works unchanged and startup logs one warning
+configuration error, any value containing whitespace or control characters is
+rejected (`MNEMORA_API_TOKEN must not contain whitespace or control characters`), a
+token shorter than 16 characters is rejected, and a valid token is compared
+verbatim. HTTP header parsing trims surrounding whitespace from the `Bearer`
+credential, so `Authorization: Bearer   <token>   ` is accepted and compared after
+trimming, while case or character differences return `401`. When the token is
+unset, local single-user development works unchanged and startup logs one warning
 that says `MNEMORA_API_TOKEN is not set`. Tenant scope is server-authoritative: a
 caller-supplied tenant can never select another tenant. Multi-user authentication is
 deferred to the Core and must never come from query parameters.
@@ -219,8 +223,9 @@ tenant or the request fails with `403` `{"detail": "tenant not allowed"}`.
 Errors always use `{"detail": "..."}`. Unexpected failures return `500` with the
 generic body `{"detail": "internal error"}` (response bodies never include paths or
 file content; the unexpected exception is logged with `logger.exception` traceback
-plus route name, method and project/tenant ids — the logged `project_id` is
-truncated to 128 characters with control characters replaced, and query text,
+plus route name, method and project/tenant ids — the logged route, method,
+`project_id` and `tenant_id` are truncated to 128 characters with control
+characters replaced, and query text,
 request body, headers such as `Authorization` and code snippets are never logged;
 tracebacks may contain server file paths, so logs must be treated as sensitive).
 SQLite lock/busy returns `503` with
