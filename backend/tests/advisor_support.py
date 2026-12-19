@@ -18,6 +18,7 @@ from mnemora.advisor import (
     VerdictEvidenceKind,
     VerdictEvidenceRef,
     VerdictRecord,
+    compute_output_hash,
 )
 from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.migrations import apply_migrations
@@ -194,6 +195,7 @@ def verdict_record(
     impact: Impact = Impact.LOW,
     created_at: datetime | None = None,
 ) -> VerdictRecord:
+    embedded = dictamen()
     data: dict[str, object] = {
         "id": verdict_id,
         "tenant_id": tenant_id,
@@ -202,13 +204,13 @@ def verdict_record(
         "impact": impact,
         "confidence": Confidence.MEDIUM,
         "intervention_level": InterventionLevel.OBSERVATION,
-        "dictamen": dictamen(),
+        "dictamen": embedded,
         "context_hash": CONTEXT_HASH,
         "pip_version": 1,
         "effective_config": {"advisor_mode": "assisted_decision"},
         "generator_id": "rule-based",
         "generator_version": "1",
-        "output_hash": OUTPUT_HASH,
+        "output_hash": compute_output_hash(embedded),
     }
     if status is not None:
         data["status"] = status
@@ -218,7 +220,7 @@ def verdict_record(
 
 
 def evidence_ref(
-    position: int = 0,
+    position: int | None = None,
     *,
     kind: VerdictEvidenceKind = VerdictEvidenceKind.MEMORY,
     ref_id: str = "memory-1",

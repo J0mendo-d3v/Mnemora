@@ -75,6 +75,90 @@ def test_audit_event_payload_rejects_secrets_and_content_keys() -> None:
         _event(payload={"nested": [{"Secret": "value"}]})
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"a": {"password": 1}},
+        {"a": [{"SeCrEt": "value"}]},
+        {"a": {"API_KEY": "value"}},
+        {"a": {"Private_Key": "value"}},
+        {"nested": [{"reasoning": "private"}, "allowed"]},
+        {"NESTED": [{"credentials": ["x"]}]},
+    ],
+)
+def test_audit_event_rejects_nested_and_case_variant_forbidden_keys(
+    payload: dict[str, object],
+) -> None:
+    with pytest.raises(ValidationError, match="secrets or content"):
+        _event(payload=payload)
+    with pytest.raises(AuditValidationError, match="secrets or content"):
+        AuditEvent.parse(
+            {
+                "id": "evt-1",
+                "tenant_id": TENANT,
+                "project_id": PROJECT,
+                "actor": "local-user",
+                "action": "advisor.evaluate",
+                "subject_type": "verdict",
+                "subject_id": "verdict-1",
+                "payload": payload,
+            }
+        )
+
+
+def test_audit_event_payload_is_deeply_immutable_and_snapshotted() -> None:
+    nested = {"a": 1}
+    items = [{"b": 2}]
+    source: dict[str, object] = {"nested": nested, "items": items}
+    event = _event(payload=source)
+
+    nested["a"] = 99
+    items.append({"c": 3})
+    items[0]["b"] = 99
+
+    assert event.payload["nested"] == {"a": 1}
+    assert event.payload["items"] == ({"b": 2},)
+    assert isinstance(event.payload["items"], tuple)
+    with pytest.raises(TypeError):
+        event.payload["x"] = 1  # type: ignore[index]
+    with pytest.raises(TypeError):
+        event.payload["nested"]["a"] = 2  # type: ignore[index]
+    with pytest.raises(AttributeError):
+        event.payload["items"].append({"d": 4})  # type: ignore[union-attr]
+
+
+def test_audit_append_revalidates_payload_keys_at_repository_boundary(tmp_path: Path) -> None:
+    connection = _connection(tmp_path)
+    try:
+        repository = SqliteAuditEventRepository(connection)
+        event = _event()
+        object.__setattr__(event, "payload", {"a": {"password": 1}})
+
+        with pytest.raises(AuditValidationError, match="secrets or content"):
+            repository.append(event)
+
+        assert repository.list_for_project(tenant_id=TENANT, project_id=PROJECT) == ()
+    finally:
+        connection.close()
+
+
+def test_audit_event_parse_translates_validation_errors_and_direct_construction_raises() -> None:
+    data: dict[str, object] = {
+        "id": "evt-1",
+        "tenant_id": TENANT,
+        "project_id": PROJECT,
+        "actor": "local-user",
+        "action": "advisor.evaluate",
+        "subject_type": "verdict",
+        "subject_id": "verdict-1",
+        "payload": {"a": {"password": 1}},
+    }
+    with pytest.raises(ValidationError, match="secrets or content"):
+        AuditEvent(**data)
+    with pytest.raises(AuditValidationError, match="secrets or content"):
+        AuditEvent.parse(data)
+
+
 def test_audit_event_append_and_list_round_trip_with_scope_and_pagination(tmp_path: Path) -> None:
     connection = _connection(tmp_path)
     try:

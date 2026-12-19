@@ -58,6 +58,13 @@ CREATE INDEX idx_advisor_verdicts_project
 CREATE INDEX idx_advisor_verdicts_status
     ON advisor_verdicts (tenant_id, project_id, status);
 
+CREATE TRIGGER advisor_verdicts_insert_proposed_only
+BEFORE INSERT ON advisor_verdicts
+WHEN NEW.status != 'PROPOSED'
+BEGIN
+    SELECT RAISE(ABORT, 'advisor_verdicts must be inserted with status PROPOSED');
+END;
+
 CREATE TABLE advisor_verdict_evidence (
     tenant_id TEXT NOT NULL DEFAULT 'default',
     project_id TEXT NOT NULL,

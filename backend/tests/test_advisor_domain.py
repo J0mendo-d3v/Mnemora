@@ -1,5 +1,8 @@
 """Domain tests for the advisor context and PIP extension (S6, S7, S9; D1, D5, D6)."""
 
+import hashlib
+import json
+
 import pytest
 from pydantic import ValidationError
 
@@ -21,6 +24,7 @@ from mnemora.advisor import (
     VerdictEvidenceRef,
     VerdictRecord,
     VerdictStatus,
+    compute_output_hash,
 )
 from mnemora.config.pip import AdvisorMode, ProjectProfile
 from mnemora.context_engine import (
@@ -80,6 +84,7 @@ def _dictamen(**overrides: object) -> Dictamen:
 
 
 def _verdict(**overrides: object) -> VerdictRecord:
+    embedded = _dictamen()
     data: dict[str, object] = {
         "tenant_id": "default",
         "project_id": "proj-1",
@@ -87,13 +92,13 @@ def _verdict(**overrides: object) -> VerdictRecord:
         "impact": Impact.LOW,
         "confidence": Confidence.MEDIUM,
         "intervention_level": InterventionLevel.OBSERVATION,
-        "dictamen": _dictamen(),
+        "dictamen": embedded,
         "context_hash": CONTEXT_HASH,
         "pip_version": 1,
         "effective_config": {"advisor_mode": "assisted_decision"},
         "generator_id": "rule-based",
         "generator_version": "1",
-        "output_hash": "b" * 64,
+        "output_hash": compute_output_hash(embedded),
     }
     data.update(overrides)
     return VerdictRecord(**data)
@@ -230,10 +235,69 @@ def test_verdict_record_defaults_to_proposed_with_uuid_and_hash() -> None:
     assert verdict.status is VerdictStatus.PROPOSED
     assert verdict.id and verdict.id != again.id
     assert verdict.created_at.tzinfo is not None
+    assert verdict.output_hash == compute_output_hash(verdict.dictamen)
     assert len(verdict.output_hash) == 64
 
     with pytest.raises(ValidationError):
         _verdict(output_hash="short")
+
+
+def test_compute_output_hash_is_canonical_json_sha256_of_dictamen() -> None:
+    dictamen = _dictamen()
+    canonical = json.dumps(
+        dictamen.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    expected = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    assert compute_output_hash(dictamen) == expected
+    left = _dictamen(effective_config={"b": 2, "a": 1})
+    right = _dictamen(effective_config={"a": 1, "b": 2})
+    assert compute_output_hash(left) == compute_output_hash(right)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("confidence", Confidence.HIGH),
+        ("intervention_level", InterventionLevel.ESCALATION),
+        ("context_hash", "c" * 64),
+        ("pip_version", 2),
+        ("effective_config", {"advisor_mode": "other"}),
+        ("generator_id", "other-generator"),
+        ("generator_version", "2"),
+    ],
+)
+def test_verdict_record_rejects_denormalized_field_disagreement(field: str, value: object) -> None:
+    with pytest.raises(ValidationError, match=field):
+        _verdict(**{field: value})
+
+
+def test_verdict_record_rejects_output_hash_mismatch() -> None:
+    with pytest.raises(ValidationError, match="output_hash"):
+        _verdict(output_hash="c" * 64)
+
+
+def test_parse_wrapper_translates_validation_errors_keeping_messages() -> None:
+    bad_request = {
+        "tenant_id": "default",
+        "project_id": "proj-1",
+        "question": "q",
+        "context_budget_bytes": MIN_CONTEXT_BUDGET_BYTES - 1,
+    }
+    with pytest.raises(ValidationError, match="context_budget_bytes"):
+        AdvisorRequest(**bad_request)
+    with pytest.raises(AdvisorValidationError, match="context_budget_bytes"):
+        AdvisorRequest.parse(bad_request)
+
+    bad_dictamen = _dictamen().model_dump()
+    bad_dictamen["context_hash"] = "short"
+    with pytest.raises(ValidationError, match="context_hash"):
+        Dictamen(**bad_dictamen)
+    with pytest.raises(AdvisorValidationError, match="context_hash"):
+        Dictamen.parse(bad_dictamen)
 
 
 def test_verdict_evidence_ref_and_decision_record_defaults() -> None:

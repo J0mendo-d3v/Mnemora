@@ -1,11 +1,20 @@
-"""Frozen advisor domain models (S6, S7, S9, S11; D5, D6)."""
+"""Frozen advisor domain models (S6, S7, S9, S11; D5, D6).
+
+Direct model construction raises ``pydantic.ValidationError``. Trust boundaries
+(repositories and services) call ``Model.parse(...)``, which translates a
+``pydantic.ValidationError`` into the typed ``AdvisorValidationError`` while
+keeping the original messages.
+"""
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import UTC, datetime
+from typing import Self
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from mnemora.advisor.enums import (
     AuthorityRequired,
@@ -36,6 +45,31 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def _format_validation_errors(exc: ValidationError) -> str:
+    parts: list[str] = []
+    for error in exc.errors():
+        location = ".".join(str(part) for part in error["loc"])
+        message = str(error["msg"])
+        parts.append(f"{location}: {message}" if location else message)
+    return "; ".join(parts)
+
+
+def advisor_validation_error(exc: ValidationError, *, model: str) -> AdvisorValidationError:
+    """Translate a pydantic validation failure into the typed domain error."""
+    return AdvisorValidationError(f"{model}: {_format_validation_errors(exc)}")
+
+
+class AdvisorModel(BaseModel):
+    """Base model whose ``parse`` factory raises the typed domain error."""
+
+    @classmethod
+    def parse(cls, data: object) -> Self:
+        try:
+            return cls.model_validate(data)
+        except ValidationError as exc:
+            raise advisor_validation_error(exc, model=cls.__name__) from exc
+
+
 def _validate_context_budget(value: int) -> int:
     if value < MIN_CONTEXT_BUDGET_BYTES or value > HARD_MAX_CONTEXT_BUDGET_BYTES:
         raise AdvisorValidationError(
@@ -45,7 +79,7 @@ def _validate_context_budget(value: int) -> int:
     return value
 
 
-class Alternative(BaseModel):
+class Alternative(AdvisorModel):
     """An alternative supplied by the caller for the Advisor to evaluate (S7)."""
 
     model_config = _FROZEN
@@ -55,7 +89,7 @@ class Alternative(BaseModel):
     description: str = ""
 
 
-class AdvisorRequest(BaseModel):
+class AdvisorRequest(AdvisorModel):
     """Validated Advisor evaluation request (S6, S7; D5)."""
 
     model_config = _FROZEN
@@ -73,7 +107,7 @@ class AdvisorRequest(BaseModel):
         return _validate_context_budget(value)
 
 
-class AlternativeEvaluation(BaseModel):
+class AlternativeEvaluation(AdvisorModel):
     """Deterministic evaluation of one alternative with risks and evidence refs."""
 
     model_config = _FROZEN
@@ -85,7 +119,7 @@ class AlternativeEvaluation(BaseModel):
     risks: tuple[str, ...] = ()
 
 
-class Dictamen(BaseModel):
+class Dictamen(AdvisorModel):
     """Structured dictamen with exactly the S7 fields plus traceability (S7, S9)."""
 
     model_config = _FROZEN
@@ -106,7 +140,22 @@ class Dictamen(BaseModel):
     generator_version: str = Field(min_length=1)
 
 
-class VerdictRecord(BaseModel):
+def dictamen_canonical_json(dictamen: Dictamen) -> str:
+    """Return the canonical JSON used for dictamen persistence and hashing."""
+    return json.dumps(
+        dictamen.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+
+
+def compute_output_hash(dictamen: Dictamen) -> str:
+    """Return sha256 over the canonical JSON of the dictamen (S9)."""
+    return hashlib.sha256(dictamen_canonical_json(dictamen).encode("utf-8")).hexdigest()
+
+
+class VerdictRecord(AdvisorModel):
     """Persisted verdict with status, traceability and output hash (D6)."""
 
     model_config = _FROZEN
@@ -128,9 +177,50 @@ class VerdictRecord(BaseModel):
     generator_version: str = Field(min_length=1)
     output_hash: str = Field(pattern=_SHA256_PATTERN)
 
+    @model_validator(mode="after")
+    def _validate_denormalized_fields(self) -> Self:
+        mismatches: list[str] = []
+        if self.confidence != self.dictamen.confidence:
+            mismatches.append("confidence does not match dictamen.confidence")
+        if self.intervention_level != self.dictamen.intervention_level:
+            mismatches.append("intervention_level does not match dictamen.intervention_level")
+        if self.context_hash != self.dictamen.context_hash:
+            mismatches.append("context_hash does not match dictamen.context_hash")
+        if self.pip_version != self.dictamen.pip_version:
+            mismatches.append("pip_version does not match dictamen.pip_version")
+        if self.effective_config != self.dictamen.effective_config:
+            mismatches.append("effective_config does not match dictamen.effective_config")
+        if self.generator_id != self.dictamen.generator_id:
+            mismatches.append("generator_id does not match dictamen.generator_id")
+        if self.generator_version != self.dictamen.generator_version:
+            mismatches.append("generator_version does not match dictamen.generator_version")
+        expected_hash = compute_output_hash(self.dictamen)
+        if self.output_hash != expected_hash:
+            mismatches.append("output_hash does not match sha256 of the canonical dictamen JSON")
+        if mismatches:
+            raise AdvisorValidationError("; ".join(mismatches))
+        return self
 
-class VerdictEvidenceRef(BaseModel):
-    """Historical evidence snapshot reference attached to a verdict (D6)."""
+
+class VerdictSupersession(AdvisorModel):
+    """Audit-ready result of superseding one proposed verdict with another."""
+
+    model_config = _FROZEN
+
+    tenant_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    superseded_verdict_id: str = Field(min_length=1)
+    superseding_verdict_id: str = Field(min_length=1)
+    previous_status: VerdictStatus
+    new_status: VerdictStatus
+
+
+class VerdictEvidenceRef(AdvisorModel):
+    """Historical evidence snapshot reference attached to a verdict (D6).
+
+    ``position`` is assigned deterministically by the evidence repository when
+    omitted (``None``); explicit positions are preserved and must be unique.
+    """
 
     model_config = _FROZEN
 
@@ -138,10 +228,10 @@ class VerdictEvidenceRef(BaseModel):
     ref_id: str = Field(min_length=1)
     memory_id: str | None = None
     stance: EvidenceStance = EvidenceStance.CONTEXT
-    position: int = Field(default=0, ge=0)
+    position: int | None = Field(default=None, ge=0)
 
 
-class DecisionRecord(BaseModel):
+class DecisionRecord(AdvisorModel):
     """Append-only human decision on a verdict (S9, D6)."""
 
     model_config = _FROZEN
@@ -157,6 +247,7 @@ class DecisionRecord(BaseModel):
 
 
 __all__ = [
+    "AdvisorModel",
     "AdvisorRequest",
     "Alternative",
     "AlternativeEvaluation",
@@ -164,4 +255,8 @@ __all__ = [
     "Dictamen",
     "VerdictEvidenceRef",
     "VerdictRecord",
+    "VerdictSupersession",
+    "advisor_validation_error",
+    "compute_output_hash",
+    "dictamen_canonical_json",
 ]

@@ -9,6 +9,7 @@ from mnemora.advisor.models import (
     Dictamen,
     VerdictEvidenceRef,
     VerdictRecord,
+    VerdictSupersession,
 )
 from mnemora.config.pip import ProjectProfile
 from mnemora.context_engine import ContextPackage
@@ -38,6 +39,19 @@ class AdvisorVerdictRepository(Protocol):
 
     def add(self, verdict: VerdictRecord) -> None: ...
 
+    def add_verdict_with_evidence(
+        self, verdict: VerdictRecord, refs: Sequence[VerdictEvidenceRef]
+    ) -> None: ...
+
+    def supersede(
+        self,
+        old_verdict_id: str,
+        new_verdict_id: str,
+        *,
+        tenant_id: str,
+        project_id: str,
+    ) -> VerdictSupersession: ...
+
     def get(self, verdict_id: str, *, tenant_id: str, project_id: str) -> VerdictRecord | None: ...
 
     def list_by_project(
@@ -46,7 +60,11 @@ class AdvisorVerdictRepository(Protocol):
 
 
 class AdvisorVerdictEvidenceRepository(Protocol):
-    """Persistence port for verdict evidence traceability rows (D6)."""
+    """Persistence port for verdict evidence traceability rows (D6).
+
+    ``add_many`` assigns positions deterministically from list order when a
+    reference omits ``position`` and validates explicit uniqueness.
+    """
 
     def add_many(
         self,

@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import ClassVar
 
 from mnemora.audit.errors import AuditValidationError
-from mnemora.audit.models import AuditEvent
+from mnemora.audit.models import AuditEvent, thaw_payload, validate_audit_payload
 from mnemora.infra.sqlite.repository import Repository
 
 
@@ -17,16 +17,18 @@ def _event_from_row(row: sqlite3.Row) -> AuditEvent:
     if not isinstance(raw_payload, dict):
         raise AuditValidationError("stored audit payload is not a JSON object")
     payload: dict[str, object] = {str(key): value for key, value in raw_payload.items()}
-    return AuditEvent(
-        id=str(row["id"]),
-        tenant_id=str(row["tenant_id"]),
-        project_id=str(row["project_id"]),
-        actor=str(row["actor"]),
-        action=str(row["action"]),
-        subject_type=str(row["subject_type"]),
-        subject_id=str(row["subject_id"]),
-        payload=payload,
-        created_at=datetime.fromisoformat(str(row["created_at"])),
+    return AuditEvent.parse(
+        {
+            "id": str(row["id"]),
+            "tenant_id": str(row["tenant_id"]),
+            "project_id": str(row["project_id"]),
+            "actor": str(row["actor"]),
+            "action": str(row["action"]),
+            "subject_type": str(row["subject_type"]),
+            "subject_id": str(row["subject_id"]),
+            "payload": payload,
+            "created_at": datetime.fromisoformat(str(row["created_at"])),
+        }
     )
 
 
@@ -36,9 +38,10 @@ class SqliteAuditEventRepository(Repository):
     tables: ClassVar[tuple[str, ...]] = ("audit_events",)
 
     def append(self, event: AuditEvent) -> None:
+        validate_audit_payload(event.payload)
         try:
             payload = json.dumps(
-                event.payload,
+                thaw_payload(event.payload),
                 sort_keys=True,
                 separators=(",", ":"),
                 ensure_ascii=False,

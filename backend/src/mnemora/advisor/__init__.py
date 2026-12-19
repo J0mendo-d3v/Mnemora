@@ -24,6 +24,8 @@ from mnemora.advisor.models import (
     Dictamen,
     VerdictEvidenceRef,
     VerdictRecord,
+    VerdictSupersession,
+    compute_output_hash,
 )
 from mnemora.advisor.ports import (
     AdvisorDecisionRepository,
@@ -58,4 +60,6 @@ __all__ = [
     "VerdictEvidenceRef",
     "VerdictRecord",
     "VerdictStatus",
+    "VerdictSupersession",
+    "compute_output_hash",
 ]

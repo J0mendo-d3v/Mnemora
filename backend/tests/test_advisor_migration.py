@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 import sqlite3
 from pathlib import Path
@@ -83,6 +84,7 @@ def test_advisor_migration_applies_from_empty_database(tmp_path: Path) -> None:
         assert trigger_names(connection) >= {
             "advisor_decisions_append_only_update",
             "advisor_decisions_append_only_delete",
+            "advisor_verdicts_insert_proposed_only",
             "audit_events_append_only_update",
             "audit_events_append_only_delete",
         }
@@ -171,6 +173,43 @@ def test_advisor_migration_applies_over_0009_base_and_preserves_data(tmp_path: P
         assert row is not None
         assert str(row["actor"]) != ""
         assert str(row["subject_type"]) != ""
+    finally:
+        connection.close()
+
+
+def test_advisor_migration_alters_audit_events_on_existing_0001_database_with_legacy_rows(
+    tmp_path: Path,
+) -> None:
+    base_dir = tmp_path / "base-0001"
+    base_dir.mkdir()
+    shutil.copyfile(MIGRATIONS_DIR / "0001_initial.sql", base_dir / "0001_initial.sql")
+
+    connection = _open(tmp_path / "db.sqlite")
+    try:
+        base_state = apply_migrations(connection, migrations_dir=base_dir)
+        assert base_state.applied_count == 1
+        connection.execute(
+            """
+            INSERT INTO audit_events (id, tenant_id, project_id, event_type, payload, created_at)
+            VALUES ('evt-legacy-0001', 'default', 'proj-1', 'startup', '{"k": 1}', ?)
+            """,
+            (NOW,),
+        )
+
+        state = apply_migrations(connection)
+
+        assert state.applied_count == 10
+        assert state.latest_version == 10
+        row = connection.execute(
+            "SELECT id, actor, action, subject_type, subject_id, payload "
+            "FROM audit_events WHERE id = 'evt-legacy-0001'"
+        ).fetchone()
+        assert row is not None
+        assert str(row["actor"]) != ""
+        assert str(row["action"]) == ""
+        assert str(row["subject_type"]) != ""
+        assert str(row["subject_id"]) != ""
+        assert str(row["payload"]) == '{"k": 1}'
     finally:
         connection.close()
 
@@ -429,6 +468,34 @@ def test_advisor_decisions_are_append_only_at_database_level(tmp_path: Path) -> 
             connection.execute("DELETE FROM advisor_decisions WHERE id = 'decision-1'")
         rows = connection.execute("SELECT id, reason FROM advisor_decisions").fetchall()
         assert [tuple(row) for row in rows] == [("decision-1", "accepted")]
+    finally:
+        connection.close()
+
+
+def test_advisor_verdict_insert_requires_proposed_status_at_database_level(tmp_path: Path) -> None:
+    connection = open_database(tmp_path / "db.sqlite")
+    try:
+        for status in ("ACCEPTED", "REJECTED", "SUPERSEDED"):
+            with pytest.raises(sqlite3.IntegrityError, match="PROPOSED"):
+                insert_verdict(connection, f"bad-{status}", status=status)
+        assert connection.execute("SELECT COUNT(*) FROM advisor_verdicts").fetchone()[0] == 0
+    finally:
+        connection.close()
+
+
+def test_advisor_migration_0010_checksum_is_pinned(tmp_path: Path) -> None:
+    expected = "d80d674243b9b8a245d42f9adec29ccb06157162e1fa5d266c114ddd0d3feb2a"
+    assert (
+        hashlib.sha256((MIGRATIONS_DIR / "0010_advisor.sql").read_bytes()).hexdigest() == expected
+    )
+
+    connection = open_database(tmp_path / "db.sqlite")
+    try:
+        row = connection.execute(
+            "SELECT checksum FROM schema_migrations WHERE version = 10"
+        ).fetchone()
+        assert row is not None
+        assert str(row[0]) == expected
     finally:
         connection.close()
 

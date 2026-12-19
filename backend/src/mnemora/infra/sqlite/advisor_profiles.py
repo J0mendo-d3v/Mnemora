@@ -6,6 +6,9 @@ import json
 from datetime import UTC, datetime
 from typing import ClassVar
 
+from pydantic import ValidationError
+
+from mnemora.advisor.models import advisor_validation_error
 from mnemora.config.pip import ProjectProfile
 from mnemora.infra.sqlite.repository import Repository
 
@@ -39,7 +42,10 @@ class SqliteAdvisorProfileRepository(Repository):
         payload["tenant_id"] = tenant_id
         payload["project_id"] = project_id
         payload["profile_version"] = int(row["profile_version"])
-        return ProjectProfile.model_validate(payload)
+        try:
+            return ProjectProfile.model_validate(payload)
+        except ValidationError as exc:
+            raise advisor_validation_error(exc, model="ProjectProfile") from exc
 
     def upsert(self, profile: ProjectProfile) -> ProjectProfile:
         with self.savepoint("advisor_profile_upsert"):

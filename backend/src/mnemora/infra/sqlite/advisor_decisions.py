@@ -15,15 +15,17 @@ _DECISION_COLUMNS = "id, tenant_id, project_id, verdict_id, decided_by, outcome,
 
 
 def _decision_from_row(row: sqlite3.Row) -> DecisionRecord:
-    return DecisionRecord(
-        id=str(row["id"]),
-        tenant_id=str(row["tenant_id"]),
-        project_id=str(row["project_id"]),
-        verdict_id=str(row["verdict_id"]),
-        decided_by=str(row["decided_by"]),
-        outcome=DecisionOutcome(str(row["outcome"])),
-        reason=str(row["reason"]),
-        created_at=datetime.fromisoformat(str(row["created_at"])),
+    return DecisionRecord.parse(
+        {
+            "id": str(row["id"]),
+            "tenant_id": str(row["tenant_id"]),
+            "project_id": str(row["project_id"]),
+            "verdict_id": str(row["verdict_id"]),
+            "decided_by": str(row["decided_by"]),
+            "outcome": DecisionOutcome(str(row["outcome"])),
+            "reason": str(row["reason"]),
+            "created_at": datetime.fromisoformat(str(row["created_at"])),
+        }
     )
 
 

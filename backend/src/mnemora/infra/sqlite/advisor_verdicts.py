@@ -16,11 +16,18 @@ from mnemora.advisor.enums import (
     VerdictEvidenceKind,
     VerdictStatus,
 )
-from mnemora.advisor.errors import AdvisorValidationError
+from mnemora.advisor.errors import (
+    AdvisorNotFoundError,
+    AdvisorValidationError,
+    InvalidVerdictTransitionError,
+)
 from mnemora.advisor.models import (
     Dictamen,
     VerdictEvidenceRef,
     VerdictRecord,
+    VerdictSupersession,
+    compute_output_hash,
+    dictamen_canonical_json,
 )
 from mnemora.infra.sqlite.repository import Repository
 
@@ -35,27 +42,29 @@ def _verdict_from_row(row: sqlite3.Row) -> VerdictRecord:
     raw_dictamen = json.loads(str(row["dictamen"]))
     assert isinstance(raw_dictamen, dict)
     dictamen_payload: dict[str, object] = {str(key): value for key, value in raw_dictamen.items()}
-    dictamen = Dictamen.model_validate(dictamen_payload)
+    dictamen = Dictamen.parse(dictamen_payload)
     raw_config = json.loads(str(row["effective_config"]))
     assert isinstance(raw_config, dict)
     config: dict[str, object] = {str(key): value for key, value in raw_config.items()}
-    return VerdictRecord(
-        id=str(row["id"]),
-        tenant_id=str(row["tenant_id"]),
-        project_id=str(row["project_id"]),
-        created_at=datetime.fromisoformat(str(row["created_at"])),
-        question=str(row["question"]),
-        impact=Impact(str(row["impact"])),
-        status=VerdictStatus(str(row["status"])),
-        confidence=Confidence(str(row["confidence"])),
-        intervention_level=InterventionLevel(str(row["intervention_level"])),
-        dictamen=dictamen,
-        context_hash=str(row["context_hash"]),
-        pip_version=int(row["pip_version"]),
-        effective_config=config,
-        generator_id=str(row["generator_id"]),
-        generator_version=str(row["generator_version"]),
-        output_hash=str(row["output_hash"]),
+    return VerdictRecord.parse(
+        {
+            "id": str(row["id"]),
+            "tenant_id": str(row["tenant_id"]),
+            "project_id": str(row["project_id"]),
+            "created_at": datetime.fromisoformat(str(row["created_at"])),
+            "question": str(row["question"]),
+            "impact": Impact(str(row["impact"])),
+            "status": VerdictStatus(str(row["status"])),
+            "confidence": Confidence(str(row["confidence"])),
+            "intervention_level": InterventionLevel(str(row["intervention_level"])),
+            "dictamen": dictamen,
+            "context_hash": str(row["context_hash"]),
+            "pip_version": int(row["pip_version"]),
+            "effective_config": config,
+            "generator_id": str(row["generator_id"]),
+            "generator_version": str(row["generator_version"]),
+            "output_hash": str(row["output_hash"]),
+        }
     )
 
 
@@ -65,6 +74,14 @@ class SqliteAdvisorVerdictRepository(Repository):
     tables: ClassVar[tuple[str, ...]] = ("advisor_verdicts",)
 
     def add(self, verdict: VerdictRecord) -> None:
+        if verdict.status is not VerdictStatus.PROPOSED:
+            raise InvalidVerdictTransitionError(
+                f"verdict must be added as PROPOSED, got {verdict.status.value}"
+            )
+        if verdict.output_hash != compute_output_hash(verdict.dictamen):
+            raise AdvisorValidationError(
+                "output_hash does not match sha256 of the canonical dictamen JSON"
+            )
         self.connection.execute(
             f"""
             INSERT INTO advisor_verdicts ({_VERDICT_COLUMNS})
@@ -80,12 +97,7 @@ class SqliteAdvisorVerdictRepository(Repository):
                 verdict.status.value,
                 verdict.confidence.value,
                 verdict.intervention_level.value,
-                json.dumps(
-                    verdict.dictamen.model_dump(mode="json"),
-                    sort_keys=True,
-                    separators=(",", ":"),
-                    ensure_ascii=False,
-                ),
+                dictamen_canonical_json(verdict.dictamen),
                 verdict.context_hash,
                 verdict.pip_version,
                 json.dumps(
@@ -99,6 +111,81 @@ class SqliteAdvisorVerdictRepository(Repository):
                 verdict.output_hash,
             ),
         )
+
+    def add_verdict_with_evidence(
+        self, verdict: VerdictRecord, refs: Sequence[VerdictEvidenceRef]
+    ) -> None:
+        """Persist a proposed verdict and its evidence rows atomically.
+
+        This is the documented way to persist a verdict with evidence so a
+        failure never leaves a verdict without its evidence (or vice versa).
+        """
+        with self.savepoint("advisor_verdict_add_with_evidence"):
+            self.add(verdict)
+            SqliteAdvisorVerdictEvidenceRepository(self.connection).add_many(
+                verdict.tenant_id, verdict.project_id, verdict.id, refs
+            )
+
+    def supersede(
+        self,
+        old_verdict_id: str,
+        new_verdict_id: str,
+        *,
+        tenant_id: str,
+        project_id: str,
+    ) -> VerdictSupersession:
+        """Transition a PROPOSED verdict to SUPERSEDED atomically (D6)."""
+        if old_verdict_id == new_verdict_id:
+            raise AdvisorValidationError("a verdict cannot supersede itself")
+        with self.savepoint("advisor_verdict_supersede"):
+            old_row = self.connection.execute(
+                """
+                SELECT status
+                FROM advisor_verdicts
+                WHERE id = ? AND tenant_id = ? AND project_id = ?
+                """,
+                (old_verdict_id, tenant_id, project_id),
+            ).fetchone()
+            if old_row is None:
+                raise AdvisorNotFoundError(
+                    f"verdict {old_verdict_id!r} not found for "
+                    f"tenant {tenant_id!r} project {project_id!r}"
+                )
+            new_row = self.connection.execute(
+                """
+                SELECT status
+                FROM advisor_verdicts
+                WHERE id = ? AND tenant_id = ? AND project_id = ?
+                """,
+                (new_verdict_id, tenant_id, project_id),
+            ).fetchone()
+            if new_row is None:
+                raise AdvisorNotFoundError(
+                    f"verdict {new_verdict_id!r} not found for "
+                    f"tenant {tenant_id!r} project {project_id!r}"
+                )
+            previous = VerdictStatus(str(old_row["status"]))
+            if previous is not VerdictStatus.PROPOSED:
+                raise InvalidVerdictTransitionError(
+                    f"cannot transition verdict from {previous.value} to "
+                    f"{VerdictStatus.SUPERSEDED.value}"
+                )
+            self.connection.execute(
+                """
+                UPDATE advisor_verdicts
+                SET status = ?
+                WHERE id = ? AND tenant_id = ? AND project_id = ?
+                """,
+                (VerdictStatus.SUPERSEDED.value, old_verdict_id, tenant_id, project_id),
+            )
+            return VerdictSupersession(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                superseded_verdict_id=old_verdict_id,
+                superseding_verdict_id=new_verdict_id,
+                previous_status=previous,
+                new_status=VerdictStatus.SUPERSEDED,
+            )
 
     def get(self, verdict_id: str, *, tenant_id: str, project_id: str) -> VerdictRecord | None:
         row = self.connection.execute(
@@ -145,8 +232,27 @@ class SqliteAdvisorVerdictEvidenceRepository(Repository):
     ) -> None:
         if not refs:
             return
+        existing_rows = self.connection.execute(
+            """
+            SELECT position
+            FROM advisor_verdict_evidence
+            WHERE tenant_id = ? AND project_id = ? AND verdict_id = ?
+            """,
+            (tenant_id, project_id, verdict_id),
+        ).fetchall()
+        occupied = {int(row["position"]) for row in existing_rows}
+        assigned: list[tuple[VerdictEvidenceRef, int]] = []
+        seen_positions: set[int] = set()
+        for index, ref in enumerate(refs):
+            position = index if ref.position is None else ref.position
+            if position in seen_positions or position in occupied:
+                raise AdvisorValidationError(
+                    f"duplicate evidence position {position} for verdict {verdict_id!r}"
+                )
+            seen_positions.add(position)
+            assigned.append((ref, position))
         with self.savepoint("advisor_evidence_add"):
-            for ref in refs:
+            for ref, position in assigned:
                 self.connection.execute(
                     """
                     INSERT INTO advisor_verdict_evidence (
@@ -161,7 +267,7 @@ class SqliteAdvisorVerdictEvidenceRepository(Repository):
                         ref.kind.value,
                         ref.ref_id,
                         ref.memory_id,
-                        ref.position,
+                        position,
                         ref.stance.value,
                     ),
                 )
@@ -179,12 +285,14 @@ class SqliteAdvisorVerdictEvidenceRepository(Repository):
             (tenant_id, project_id, verdict_id),
         ).fetchall()
         return tuple(
-            VerdictEvidenceRef(
-                kind=VerdictEvidenceKind(str(row["kind"])),
-                ref_id=str(row["ref_id"]),
-                memory_id=None if row["memory_id"] is None else str(row["memory_id"]),
-                stance=EvidenceStance(str(row["stance"])),
-                position=int(row["position"]),
+            VerdictEvidenceRef.parse(
+                {
+                    "kind": VerdictEvidenceKind(str(row["kind"])),
+                    "ref_id": str(row["ref_id"]),
+                    "memory_id": None if row["memory_id"] is None else str(row["memory_id"]),
+                    "stance": EvidenceStance(str(row["stance"])),
+                    "position": int(row["position"]),
+                }
             )
             for row in rows
         )

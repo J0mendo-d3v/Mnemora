@@ -184,7 +184,7 @@ def test_verdict_evidence_round_trip_batch_atomicity_and_scope(tmp_path: Path) -
 
         with pytest.raises(sqlite3.IntegrityError):
             evidence.add_many(TENANT, OTHER_PROJECT, "verdict-1", refs)
-        with pytest.raises(sqlite3.IntegrityError):
+        with pytest.raises(AdvisorValidationError, match="position"):
             evidence.add_many(
                 TENANT,
                 PROJECT,
@@ -192,6 +192,36 @@ def test_verdict_evidence_round_trip_batch_atomicity_and_scope(tmp_path: Path) -
                 (evidence_ref(2), evidence_ref(1)),
             )
         assert evidence.list_for_verdict("verdict-1", tenant_id=TENANT, project_id=PROJECT) == refs
+    finally:
+        connection.close()
+
+
+def test_evidence_add_many_rolls_back_partial_batch_on_database_failure(tmp_path: Path) -> None:
+    connection = _connection(tmp_path)
+    try:
+        verdicts = SqliteAdvisorVerdictRepository(connection)
+        evidence = SqliteAdvisorVerdictEvidenceRepository(connection)
+        verdicts.add(verdict_record("verdict-1"))
+        connection.execute(
+            """
+            CREATE TRIGGER test_abort_evidence_insert
+            BEFORE INSERT ON advisor_verdict_evidence
+            WHEN NEW.position = 1
+            BEGIN
+                SELECT RAISE(ABORT, 'evidence insert blocked for test');
+            END
+            """
+        )
+
+        with pytest.raises(sqlite3.IntegrityError, match="evidence insert blocked"):
+            evidence.add_many(
+                TENANT,
+                PROJECT,
+                "verdict-1",
+                (evidence_ref(ref_id="memory-1"), evidence_ref(ref_id="memory-2")),
+            )
+
+        assert evidence.list_for_verdict("verdict-1", tenant_id=TENANT, project_id=PROJECT) == ()
     finally:
         connection.close()
 
@@ -297,5 +327,179 @@ def test_decision_append_rolls_back_status_and_row_on_failure(tmp_path: Path) ->
         assert decisions.list_for_verdict("verdict-1", tenant_id=TENANT, project_id=PROJECT) == ()
         verdict = verdicts.get("verdict-1", tenant_id=TENANT, project_id=PROJECT)
         assert verdict is not None and verdict.status is VerdictStatus.PROPOSED
+    finally:
+        connection.close()
+
+
+def test_verdict_add_rejects_non_proposed_status_without_insert(tmp_path: Path) -> None:
+    connection = _connection(tmp_path)
+    try:
+        verdicts = SqliteAdvisorVerdictRepository(connection)
+        for status in (
+            VerdictStatus.ACCEPTED,
+            VerdictStatus.REJECTED,
+            VerdictStatus.SUPERSEDED,
+        ):
+            with pytest.raises(InvalidVerdictTransitionError, match="PROPOSED"):
+                verdicts.add(verdict_record(f"verdict-{status.value}", status=status))
+
+        assert verdicts.list_by_project(tenant_id=TENANT, project_id=PROJECT) == ()
+    finally:
+        connection.close()
+
+
+def test_verdict_supersede_transitions_proposed_and_returns_audit_payload(
+    tmp_path: Path,
+) -> None:
+    connection = _connection(tmp_path)
+    try:
+        verdicts = SqliteAdvisorVerdictRepository(connection)
+        old = verdict_record("verdict-old", created_at=utc_time(1))
+        new = verdict_record("verdict-new", created_at=utc_time(2))
+        verdicts.add(old)
+        verdicts.add(new)
+
+        result = verdicts.supersede(
+            "verdict-old", "verdict-new", tenant_id=TENANT, project_id=PROJECT
+        )
+
+        assert result.tenant_id == TENANT
+        assert result.project_id == PROJECT
+        assert result.superseded_verdict_id == "verdict-old"
+        assert result.superseding_verdict_id == "verdict-new"
+        assert result.previous_status is VerdictStatus.PROPOSED
+        assert result.new_status is VerdictStatus.SUPERSEDED
+        assert result.model_dump(mode="json")["new_status"] == "SUPERSEDED"
+
+        old_loaded = verdicts.get("verdict-old", tenant_id=TENANT, project_id=PROJECT)
+        new_loaded = verdicts.get("verdict-new", tenant_id=TENANT, project_id=PROJECT)
+        assert old_loaded is not None and old_loaded.status is VerdictStatus.SUPERSEDED
+        assert new_loaded is not None and new_loaded.status is VerdictStatus.PROPOSED
+
+        with pytest.raises(InvalidVerdictTransitionError, match="SUPERSEDED"):
+            verdicts.supersede("verdict-old", "verdict-new", tenant_id=TENANT, project_id=PROJECT)
+        with pytest.raises(AdvisorNotFoundError):
+            verdicts.supersede("missing", "verdict-new", tenant_id=TENANT, project_id=PROJECT)
+        with pytest.raises(AdvisorNotFoundError):
+            verdicts.supersede("verdict-new", "missing", tenant_id=TENANT, project_id=PROJECT)
+        with pytest.raises(AdvisorNotFoundError):
+            verdicts.supersede(
+                "verdict-new", "verdict-old", tenant_id=OTHER_TENANT, project_id=PROJECT
+            )
+        with pytest.raises(AdvisorValidationError):
+            verdicts.supersede("verdict-new", "verdict-new", tenant_id=TENANT, project_id=PROJECT)
+    finally:
+        connection.close()
+
+
+def test_evidence_add_many_assigns_default_positions_in_list_order(tmp_path: Path) -> None:
+    connection = _connection(tmp_path)
+    try:
+        verdicts = SqliteAdvisorVerdictRepository(connection)
+        evidence = SqliteAdvisorVerdictEvidenceRepository(connection)
+        verdicts.add(verdict_record("verdict-1"))
+        refs = (
+            evidence_ref(ref_id="memory-1", memory_id="memory-1"),
+            evidence_ref(
+                kind=VerdictEvidenceKind.CODE_SYMBOL,
+                ref_id="symbol-1",
+                memory_id=None,
+                stance=EvidenceStance.SUPPORTS,
+            ),
+            evidence_ref(
+                kind=VerdictEvidenceKind.EVENT,
+                ref_id="event-1",
+                memory_id=None,
+                stance=EvidenceStance.OPPOSES,
+            ),
+        )
+
+        evidence.add_many(TENANT, PROJECT, "verdict-1", refs)
+
+        listed = evidence.list_for_verdict("verdict-1", tenant_id=TENANT, project_id=PROJECT)
+        assert [ref.position for ref in listed] == [0, 1, 2]
+        assert [ref.ref_id for ref in listed] == ["memory-1", "symbol-1", "event-1"]
+    finally:
+        connection.close()
+
+
+def test_evidence_add_many_rejects_duplicate_positions_with_typed_error(
+    tmp_path: Path,
+) -> None:
+    connection = _connection(tmp_path)
+    try:
+        verdicts = SqliteAdvisorVerdictRepository(connection)
+        evidence = SqliteAdvisorVerdictEvidenceRepository(connection)
+        verdicts.add(verdict_record("verdict-1"))
+
+        with pytest.raises(AdvisorValidationError, match="position"):
+            evidence.add_many(
+                TENANT,
+                PROJECT,
+                "verdict-1",
+                (evidence_ref(1, ref_id="memory-1"), evidence_ref(1, ref_id="memory-2")),
+            )
+        with pytest.raises(AdvisorValidationError, match="position"):
+            evidence.add_many(
+                TENANT,
+                PROJECT,
+                "verdict-1",
+                (evidence_ref(ref_id="memory-1"), evidence_ref(0, ref_id="memory-2")),
+            )
+
+        assert evidence.list_for_verdict("verdict-1", tenant_id=TENANT, project_id=PROJECT) == ()
+    finally:
+        connection.close()
+
+
+def test_add_verdict_with_evidence_is_atomic_and_rolls_back_verdict(
+    tmp_path: Path,
+) -> None:
+    connection = _connection(tmp_path)
+    try:
+        verdicts = SqliteAdvisorVerdictRepository(connection)
+        evidence = SqliteAdvisorVerdictEvidenceRepository(connection)
+        verdict = verdict_record("verdict-ok")
+        verdicts.add_verdict_with_evidence(
+            verdict,
+            (evidence_ref(ref_id="memory-1"), evidence_ref(ref_id="memory-2")),
+        )
+
+        assert verdicts.get("verdict-ok", tenant_id=TENANT, project_id=PROJECT) == verdict
+        assert [
+            ref.position
+            for ref in evidence.list_for_verdict("verdict-ok", tenant_id=TENANT, project_id=PROJECT)
+        ] == [0, 1]
+
+        with pytest.raises(AdvisorValidationError, match="position"):
+            verdicts.add_verdict_with_evidence(
+                verdict_record("verdict-rolled-back"),
+                (evidence_ref(1, ref_id="memory-3"), evidence_ref(1, ref_id="memory-4")),
+            )
+
+        assert verdicts.get("verdict-rolled-back", tenant_id=TENANT, project_id=PROJECT) is None
+        assert (
+            evidence.list_for_verdict("verdict-rolled-back", tenant_id=TENANT, project_id=PROJECT)
+            == ()
+        )
+    finally:
+        connection.close()
+
+
+def test_add_verdict_with_evidence_handles_large_evidence_lists(tmp_path: Path) -> None:
+    connection = _connection(tmp_path)
+    try:
+        verdicts = SqliteAdvisorVerdictRepository(connection)
+        evidence = SqliteAdvisorVerdictEvidenceRepository(connection)
+        refs = tuple(
+            evidence_ref(ref_id=f"memory-{index}", memory_id=f"memory-{index}")
+            for index in range(300)
+        )
+
+        verdicts.add_verdict_with_evidence(verdict_record("verdict-large"), refs)
+
+        listed = evidence.list_for_verdict("verdict-large", tenant_id=TENANT, project_id=PROJECT)
+        assert len(listed) == 300
+        assert [ref.position for ref in listed] == list(range(300))
     finally:
         connection.close()
