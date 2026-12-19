@@ -132,9 +132,11 @@ Request body (unknown fields rejected with `422`):
 - `query`: 1 to 2000 characters.
 - `state_filter`: `ACTIVE` (default) or `UNCERTAIN`; `DEPRECATED`/`DELETED`
   return `422`.
-- `source_kinds`: list of source type filters.
+- `source_kinds`: up to 10 source type filters, each 1 to 64 characters
+  matching `[A-Za-z0-9._-]+`; other values return `422`.
 - `date_from`, `date_to`: optional inclusive memory `created_at` bounds.
-- `languages`: optional code languages.
+- `languages`: up to 10 entries from the supported language enum
+  (`python`, `typescript`, `tsx`, `javascript`, `jsx`); more entries return `422`.
 - `focus_symbols`, `focus_paths`: at most 20 entries each, at most 512
   characters per entry.
 - `channels`: `lexical`, `semantic`, `code` switches.

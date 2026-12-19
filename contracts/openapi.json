@@ -83,12 +83,24 @@
             "title": "Citations",
             "type": "array"
           },
+          "context_diagnostics_unavailable": {
+            "default": false,
+            "title": "Context Diagnostics Unavailable",
+            "type": "boolean"
+          },
           "context_hash": {
             "title": "Context Hash",
             "type": "string"
           },
           "diagnostics": {
-            "$ref": "#/components/schemas/EvaluateDiagnosticsModel"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluateDiagnosticsModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "dictamen": {
             "$ref": "#/components/schemas/DictamenModel"
@@ -125,8 +137,7 @@
           "citations",
           "pip_version",
           "generator_id",
-          "generator_version",
-          "diagnostics"
+          "generator_version"
         ],
         "title": "AdvisorEvaluateResponse",
         "type": "object"
@@ -2359,6 +2370,7 @@
             "items": {
               "$ref": "#/components/schemas/Language"
             },
+            "maxItems": 10,
             "title": "Languages",
             "type": "array"
           },
@@ -2375,8 +2387,12 @@
           },
           "source_kinds": {
             "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9._-]+$",
               "type": "string"
             },
+            "maxItems": 10,
             "title": "Source Kinds",
             "type": "array"
           },
@@ -3685,11 +3701,16 @@
                 "type": "null"
               }
             ]
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
           }
         },
         "required": [
           "project_id",
           "status",
+          "total",
           "limit",
           "offset",
           "results"
@@ -4069,6 +4090,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 10000,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"

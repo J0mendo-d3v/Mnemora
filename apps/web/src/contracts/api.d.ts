@@ -553,9 +553,14 @@ export interface components {
     AdvisorEvaluateResponse: {
       /** Citations */
       citations: components['schemas']['CitationModel'][];
+      /**
+       * Context Diagnostics Unavailable
+       * @default false
+       */
+      context_diagnostics_unavailable: boolean;
       /** Context Hash */
       context_hash: string;
-      diagnostics: components['schemas']['EvaluateDiagnosticsModel'];
+      diagnostics?: components['schemas']['EvaluateDiagnosticsModel'] | null;
       dictamen: components['schemas']['DictamenModel'];
       /** Generator Id */
       generator_id: string;
@@ -2092,6 +2097,8 @@ export interface components {
       /** Results */
       results: components['schemas']['VerdictResponseModel'][];
       status: components['schemas']['VerdictStatus'] | null;
+      /** Total */
+      total: number;
     };
     /**
      * VerdictResponseModel

@@ -297,11 +297,16 @@
           "type": "null"
         }
       ]
+    },
+    "total": {
+      "title": "Total",
+      "type": "integer"
     }
   },
   "required": [
     "project_id",
     "status",
+    "total",
     "limit",
     "offset",
     "results"

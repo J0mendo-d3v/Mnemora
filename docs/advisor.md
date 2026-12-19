@@ -150,17 +150,27 @@ the only production implementation is `RuleBasedDictamenGenerator`
 
 ## Endpoints
 
-| Method | Path                                         | Purpose                                                         |
-| ------ | -------------------------------------------- | --------------------------------------------------------------- |
-| `POST` | `/v1/advisor/evaluate`                       | Build context, generate and persist a `PROPOSED` verdict        |
-| `GET`  | `/v1/advisor/verdicts/{verdict_id}`          | Read one verdict (requires `project_id`)                        |
-| `GET`  | `/v1/advisor/verdicts`                       | List project verdicts with optional `status`, `limit`, `offset` |
-| `POST` | `/v1/advisor/verdicts/{verdict_id}/decision` | Record `ACCEPT` or `REJECT` on a `PROPOSED` verdict             |
-| `GET`  | `/v1/projects/{project_id}/profile`          | Effective project profile plus `stored`                         |
-| `PUT`  | `/v1/projects/{project_id}/profile`          | Validate and persist profile, incrementing version              |
-| `POST` | `/v1/context/build`                          | Provisional Context Engine package and diagnostics              |
+| Method | Path                                         | Purpose                                                                                   |
+| ------ | -------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `POST` | `/v1/advisor/evaluate`                       | Build context, generate and persist a `PROPOSED` verdict                                  |
+| `GET`  | `/v1/advisor/verdicts/{verdict_id}`          | Read one verdict (requires `project_id`)                                                  |
+| `GET`  | `/v1/advisor/verdicts`                       | List project verdicts with optional `status`, `limit`, `offset` (max `10000`) and `total` |
+| `POST` | `/v1/advisor/verdicts/{verdict_id}/decision` | Record `ACCEPT` or `REJECT` on a `PROPOSED` verdict                                       |
+| `GET`  | `/v1/projects/{project_id}/profile`          | Effective project profile plus `stored`                                                   |
+| `PUT`  | `/v1/projects/{project_id}/profile`          | Validate and persist profile, incrementing version                                        |
+| `POST` | `/v1/context/build`                          | Provisional Context Engine package and diagnostics                                        |
 
 Evaluate request limits: `question` 1 to 4000 characters, 0 to 10 alternatives
 (each id and title at most 200 characters, description at most 2000),
 `context_budget_bytes` between 2048 and 131072. Decision requests accept
 `outcome` `ACCEPT` or `REJECT` and `reason` up to 1000 characters.
+
+The evaluate response derives `citations` from the persisted verdict evidence
+rows. Build diagnostics are optional enrichment: when the captured build result
+is unavailable, `diagnostics` is `null` and `context_diagnostics_unavailable`
+is `true` instead of failing after the verdict was persisted.
+
+Verdict listing is filtered by status in SQL, ordered by `created_at DESC, id
+DESC`, reports the filtered `total`, and rejects `offset` above `10000` with
+`422`. Verdict lookup, listing and decisions are always scoped by the server
+tenant and the required `project_id`.

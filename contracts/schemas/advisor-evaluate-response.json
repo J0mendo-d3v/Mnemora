@@ -290,12 +290,25 @@
       "title": "Citations",
       "type": "array"
     },
+    "context_diagnostics_unavailable": {
+      "default": false,
+      "title": "Context Diagnostics Unavailable",
+      "type": "boolean"
+    },
     "context_hash": {
       "title": "Context Hash",
       "type": "string"
     },
     "diagnostics": {
-      "$ref": "#/$defs/EvaluateDiagnosticsModel"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EvaluateDiagnosticsModel"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "dictamen": {
       "$ref": "#/$defs/DictamenModel"
@@ -332,8 +345,7 @@
     "citations",
     "pip_version",
     "generator_id",
-    "generator_version",
-    "diagnostics"
+    "generator_version"
   ],
   "title": "AdvisorEvaluateResponse",
   "type": "object"

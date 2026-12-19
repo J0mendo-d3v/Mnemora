@@ -111,6 +111,7 @@
       "items": {
         "$ref": "#/$defs/Language"
       },
+      "maxItems": 10,
       "title": "Languages",
       "type": "array"
     },
@@ -127,8 +128,12 @@
     },
     "source_kinds": {
       "items": {
+        "maxLength": 64,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9._-]+$",
         "type": "string"
       },
+      "maxItems": 10,
       "title": "Source Kinds",
       "type": "array"
     },
