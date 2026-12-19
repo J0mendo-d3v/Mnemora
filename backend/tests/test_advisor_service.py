@@ -36,6 +36,7 @@ from mnemora.advisor import (
     EvidenceStance,
     Impact,
     InvalidVerdictTransitionError,
+    ProfileChangedError,
     VerdictEvidenceKind,
     VerdictStatus,
     compute_output_hash,
@@ -44,9 +45,15 @@ from mnemora.advisor.generator import RuleBasedDictamenGenerator
 from mnemora.advisor.service import REASON_MAX_LENGTH, AdvisorService
 from mnemora.audit.models import thaw_payload
 from mnemora.config.pip import AdvisorMode, ProjectProfile
-from mnemora.context_engine import ChannelSelection, ContextItemKind, ContextPackage
+from mnemora.context_engine import (
+    ChannelSelection,
+    ContextItemKind,
+    ContextPackage,
+    ContextRequest,
+)
 from mnemora.infra.sqlite.advisor_uow import SqliteAdvisorUnitOfWork
 from mnemora.infra.sqlite.advisor_verdicts import SqliteAdvisorVerdictEvidenceRepository
+from mnemora.infra.sqlite.connection import connect
 from mnemora.memory.enums import MemoryState
 
 WAL_TITLE = "Adopt SQLite WAL journaling"
@@ -424,15 +431,25 @@ class _WrappedUnitOfWork:
         self._profiles = profiles
         self._audit = audit
 
+    def _wrap(self, repos: object) -> object:
+        return SimpleNamespace(
+            verdicts=repos.verdicts,  # type: ignore[attr-defined]
+            decisions=repos.decisions,  # type: ignore[attr-defined]
+            audit=self._audit if self._audit is not None else repos.audit,  # type: ignore[attr-defined]
+            profiles=(
+                self._profiles if self._profiles is not None else repos.profiles  # type: ignore[attr-defined]
+            ),
+        )
+
+    @contextmanager
+    def read(self) -> Iterator[object]:
+        with SqliteAdvisorUnitOfWork(self._connection).read() as repos:
+            yield self._wrap(repos)
+
     @contextmanager
     def transaction(self) -> Iterator[object]:
         with SqliteAdvisorUnitOfWork(self._connection).transaction() as repos:
-            yield SimpleNamespace(
-                verdicts=repos.verdicts,
-                decisions=repos.decisions,
-                audit=self._audit if self._audit is not None else repos.audit,
-                profiles=self._profiles if self._profiles is not None else repos.profiles,
-            )
+            yield self._wrap(repos)
 
 
 def test_evaluate_applies_stored_profile_channels_state_and_budget_cap(tmp_path: Path) -> None:
@@ -532,3 +549,242 @@ def test_evaluate_rejects_invalid_request_with_typed_error(tmp_path: Path) -> No
     assert builder.requests == []
     assert _count(connection, "advisor_verdicts") == 0
     assert _count(connection, "audit_events") == 0
+
+
+class _ProbeContextBuilder:
+    """Runs a callback during context build to probe the write lock."""
+
+    def __init__(self, package: ContextPackage, probe: object) -> None:
+        self._package = package
+        self._probe = probe
+        self.requests: list[ContextRequest] = []
+
+    def build(self, request: ContextRequest) -> ContextPackage:
+        self.requests.append(request)
+        assert callable(self._probe)
+        self._probe()
+        return self._package
+
+
+def _probe_connection(tmp_path: Path) -> sqlite3.Connection:
+    return connect(tmp_path / "advisor.db", busy_timeout_ms=100)
+
+
+def test_evaluate_does_not_hold_write_lock_during_context_build(tmp_path: Path) -> None:
+    connection = _db(tmp_path)
+
+    def write_during_build() -> None:
+        other = _probe_connection(tmp_path)
+        try:
+            insert_verdict(other, "verdict-probe")
+        finally:
+            other.close()
+
+    service = AdvisorService(
+        unit_of_work=SqliteAdvisorUnitOfWork(connection),
+        context_builder=_ProbeContextBuilder(_package(), write_during_build),
+        generator=RuleBasedDictamenGenerator(),
+    )
+
+    result = service.evaluate(request_for(alternatives=(alternative("a1", WAL_TITLE),)))
+
+    assert result.verdict.status is VerdictStatus.PROPOSED
+    probe = connection.execute(
+        "SELECT id FROM advisor_verdicts WHERE id = ?", ("verdict-probe",)
+    ).fetchone()
+    assert probe is not None
+
+
+def test_evaluate_raises_profile_changed_when_profile_moves_during_build(
+    tmp_path: Path,
+) -> None:
+    connection = _db(tmp_path)
+    with SqliteAdvisorUnitOfWork(connection).transaction() as repos:
+        repos.profiles.upsert(profile(context_budget_bytes=4096))
+
+    def update_during_build() -> None:
+        other = _probe_connection(tmp_path)
+        try:
+            with SqliteAdvisorUnitOfWork(other).transaction() as repos:
+                repos.profiles.upsert(profile(context_budget_bytes=8192))
+        finally:
+            other.close()
+
+    service = AdvisorService(
+        unit_of_work=SqliteAdvisorUnitOfWork(connection),
+        context_builder=_ProbeContextBuilder(_package(), update_during_build),
+        generator=RuleBasedDictamenGenerator(),
+    )
+
+    with pytest.raises(ProfileChangedError):
+        service.evaluate(request_for(alternatives=(alternative("a1", WAL_TITLE),)))
+
+    assert _count(connection, "advisor_verdicts") == 0
+    assert _count(connection, "advisor_verdict_evidence") == 0
+    assert _count(connection, "audit_events") == 0
+
+
+def test_record_decision_rolls_back_when_audit_append_fails(tmp_path: Path) -> None:
+    connection = _db(tmp_path)
+    service, _ = _service(connection)
+    verdict = service.evaluate(request_for(alternatives=(alternative("a1", WAL_TITLE),))).verdict
+    failing = AdvisorService(
+        unit_of_work=_WrappedUnitOfWork(connection, audit=_ExplodingAudit()),
+        context_builder=ScriptedContextBuilder(_package()),
+        generator=RuleBasedDictamenGenerator(),
+    )
+
+    with pytest.raises(RuntimeError, match="audit write failed"):
+        failing.record_decision(
+            verdict.id,
+            DecisionOutcome.ACCEPT,
+            "evidence is sufficient",
+            "local-user",
+            tenant_id=TENANT,
+            project_id=PROJECT,
+        )
+
+    assert _count(connection, "advisor_decisions") == 0
+    assert _count(connection, "audit_events") == 1
+    with SqliteAdvisorUnitOfWork(connection).transaction() as repos:
+        stored = repos.verdicts.get(verdict.id, tenant_id=TENANT, project_id=PROJECT)
+    assert stored is not None
+    assert stored.status is VerdictStatus.PROPOSED
+
+
+def _stored_evidence(
+    connection: sqlite3.Connection, verdict_id: str
+) -> tuple[tuple[VerdictEvidenceKind, str, EvidenceStance], ...]:
+    stored = SqliteAdvisorVerdictEvidenceRepository(connection).list_for_verdict(
+        verdict_id, tenant_id=TENANT, project_id=PROJECT
+    )
+    return tuple((ref.kind, ref.ref_id, ref.stance) for ref in stored)
+
+
+def test_evaluate_dedupes_same_memory_across_sections_opposes_wins(tmp_path: Path) -> None:
+    connection = _db(tmp_path)
+    package = context_package(
+        {
+            ContextItemKind.MEMORY: (
+                context_item(ContextItemKind.MEMORY, "use sqlite wal journaling", 1.0),
+            ),
+            ContextItemKind.EVIDENCE: (
+                context_item(
+                    ContextItemKind.EVIDENCE,
+                    "avoid sqlite wal journaling under contention",
+                    0.8,
+                ),
+            ),
+        },
+        citations=(
+            cite("c1", ContextItemKind.MEMORY, "memory-1"),
+            cite("c2", ContextItemKind.EVIDENCE, "memory-1"),
+        ),
+    )
+    service, _ = _service(connection, package)
+
+    result = service.evaluate(request_for(alternatives=(alternative("a1", WAL_TITLE),)))
+
+    assert len(result.evidence_refs) == 1
+    ref = result.evidence_refs[0]
+    assert (ref.kind, ref.ref_id, ref.memory_id, ref.stance) == (
+        VerdictEvidenceKind.MEMORY,
+        "memory-1",
+        "memory-1",
+        EvidenceStance.OPPOSES,
+    )
+    assert _stored_evidence(connection, result.verdict.id) == (
+        (VerdictEvidenceKind.MEMORY, "memory-1", EvidenceStance.OPPOSES),
+    )
+
+
+def test_evaluate_dedupes_repeated_code_symbol_evidence(tmp_path: Path) -> None:
+    connection = _db(tmp_path)
+    package = context_package(
+        {
+            ContextItemKind.CODE_SYMBOL: (
+                context_item(
+                    ContextItemKind.CODE_SYMBOL,
+                    "sqlite wal journaling helper",
+                    1.0,
+                    memory_id=None,
+                    version_id=None,
+                    source_ids=(),
+                    evidence_ids=(),
+                    code_symbol_id="symbol-1",
+                    path="src/app.py",
+                ),
+                context_item(
+                    ContextItemKind.CODE_SYMBOL,
+                    "sqlite wal journaling helper caller",
+                    0.7,
+                    memory_id=None,
+                    version_id=None,
+                    source_ids=(),
+                    evidence_ids=(),
+                    code_symbol_id="symbol-1",
+                    path="src/app.py",
+                ),
+            ),
+        },
+        citations=(cite("sym-1", ContextItemKind.CODE_SYMBOL, "symbol-1", "symbol-1"),),
+    )
+    service, _ = _service(connection, package)
+
+    result = service.evaluate(request_for(alternatives=(alternative("a1", WAL_TITLE),)))
+
+    assert [(ref.kind, ref.ref_id) for ref in result.evidence_refs] == [
+        (VerdictEvidenceKind.CODE_SYMBOL, "symbol-1")
+    ]
+    assert _stored_evidence(connection, result.verdict.id) == (
+        (VerdictEvidenceKind.CODE_SYMBOL, "symbol-1", EvidenceStance.SUPPORTS),
+    )
+
+
+def test_evaluate_dedupes_fallback_citation_identity_across_sections(tmp_path: Path) -> None:
+    connection = _db(tmp_path)
+    package = context_package(
+        {
+            ContextItemKind.MEMORY: (
+                context_item(
+                    ContextItemKind.MEMORY,
+                    "use sqlite wal journaling",
+                    1.0,
+                    memory_id=None,
+                    version_id="version-1",
+                    source_ids=(),
+                    evidence_ids=(),
+                ),
+            ),
+            ContextItemKind.EVIDENCE: (
+                context_item(
+                    ContextItemKind.EVIDENCE,
+                    "avoid sqlite wal journaling under contention",
+                    0.8,
+                    memory_id=None,
+                    version_id="version-2",
+                    source_ids=(),
+                    evidence_ids=(),
+                ),
+            ),
+        },
+        citations=(
+            cite("fallback-citation", ContextItemKind.MEMORY, "memory-label"),
+            cite("fallback-citation", ContextItemKind.EVIDENCE, "evidence-label"),
+        ),
+    )
+    service, _ = _service(connection, package)
+
+    result = service.evaluate(request_for(alternatives=(alternative("a1", WAL_TITLE),)))
+
+    assert len(result.evidence_refs) == 1
+    ref = result.evidence_refs[0]
+    assert (ref.kind, ref.ref_id, ref.memory_id, ref.stance) == (
+        VerdictEvidenceKind.MEMORY,
+        "fallback-citation",
+        None,
+        EvidenceStance.OPPOSES,
+    )
+    assert _stored_evidence(connection, result.verdict.id) == (
+        (VerdictEvidenceKind.MEMORY, "fallback-citation", EvidenceStance.OPPOSES),
+    )

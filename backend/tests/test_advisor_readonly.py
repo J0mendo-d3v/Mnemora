@@ -163,6 +163,11 @@ class _SpyUnitOfWork:
         self._calls = calls
 
     @contextmanager
+    def read(self) -> Iterator[object]:
+        with self._inner.read() as repos:
+            yield _SpyRepositories(repos, self._calls)
+
+    @contextmanager
     def transaction(self) -> Iterator[object]:
         with self._inner.transaction() as repos:
             yield _SpyRepositories(repos, self._calls)
@@ -217,6 +222,7 @@ def test_service_touches_only_advisor_and_audit_repositories(tmp_path: Path) -> 
     )
 
     assert calls == [
+        ("profiles", "get"),
         ("profiles", "get"),
         ("verdicts", "add_verdict_with_evidence"),
         ("audit", "append"),
