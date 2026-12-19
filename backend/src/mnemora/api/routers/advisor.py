@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
-from mnemora.advisor.enums import VerdictStatus
+from mnemora.advisor.enums import VerdictEvidenceKind, VerdictStatus
 from mnemora.advisor.errors import (
     AdvisorNotFoundError,
     AdvisorValidationError,
     InvalidVerdictTransitionError,
     ProfileChangedError,
 )
-from mnemora.advisor.models import AdvisorRequest, Alternative, DecisionRecord, VerdictRecord
+from mnemora.advisor.models import (
+    AdvisorRequest,
+    Alternative,
+    DecisionRecord,
+    VerdictEvidenceRef,
+    VerdictRecord,
+)
+from mnemora.advisor.ports import MAX_VERDICT_LIST_OFFSET
 from mnemora.api.advisor_schemas import (
     AdvisorEvaluateRequest,
     AdvisorEvaluateResponse,
@@ -30,9 +38,9 @@ from mnemora.api.auth import AUTH_ERROR_RESPONSES, get_effective_tenant, require
 from mnemora.api.dependencies import AdvisorServices, get_advisor_services
 from mnemora.api.errors import SanitizedErrorAPIRoute
 from mnemora.api.schemas import ErrorResponse
+from mnemora.context_engine.enums import ContextItemKind
 
 DECISION_ACTOR = "api-user"
-VERDICT_LIST_PAGE_SIZE = 100
 
 
 def _storage_unavailable_response() -> dict[str, Any]:
@@ -99,33 +107,55 @@ def evaluate_advisor_question(
     except ProfileChangedError as exc:
         raise HTTPException(status_code=409, detail="profile changed, retry") from exc
     verdict = result.verdict
-    build = services.context_builder.require_last_result()
-    package = build.package
-    diagnostics = build.diagnostics
+    build = services.context_builder.optional_last_result()
+    diagnostics = None
+    if build is not None:
+        package = build.package
+        build_diagnostics = build.diagnostics
+        diagnostics = EvaluateDiagnosticsModel(
+            channels_unavailable=[
+                UnavailableChannelModel(channel=channel.channel, reason=channel.reason)
+                for channel in build_diagnostics.channels
+                if not channel.used
+            ],
+            scope_violations_dropped=build_diagnostics.scope_violations_dropped,
+            truncated=package.budget.truncated,
+            truncated_sections=list(package.budget.truncated_sections),
+            dropped_items=package.budget.dropped_items,
+        )
     return AdvisorEvaluateResponse(
         verdict_id=verdict.id,
         status=verdict.status,
         dictamen=DictamenModel.model_validate(verdict.dictamen.model_dump()),
         intervention_level=verdict.intervention_level,
         context_hash=verdict.context_hash,
-        citations=[
-            CitationModel.model_validate(citation.model_dump()) for citation in package.citations
-        ],
+        citations=_citations_from_evidence(result.evidence_refs),
         pip_version=verdict.pip_version,
         generator_id=verdict.generator_id,
         generator_version=verdict.generator_version,
-        diagnostics=EvaluateDiagnosticsModel(
-            channels_unavailable=[
-                UnavailableChannelModel(channel=channel.channel, reason=channel.reason)
-                for channel in diagnostics.channels
-                if not channel.used
-            ],
-            scope_violations_dropped=diagnostics.scope_violations_dropped,
-            truncated=package.budget.truncated,
-            truncated_sections=list(package.budget.truncated_sections),
-            dropped_items=package.budget.dropped_items,
-        ),
+        context_diagnostics_unavailable=build is None,
+        diagnostics=diagnostics,
     )
+
+
+def _citation_kind(kind: VerdictEvidenceKind) -> ContextItemKind:
+    if kind is VerdictEvidenceKind.CODE_SYMBOL:
+        return ContextItemKind.CODE_SYMBOL
+    if kind is VerdictEvidenceKind.EVENT:
+        return ContextItemKind.EVIDENCE
+    return ContextItemKind.MEMORY
+
+
+def _citations_from_evidence(refs: Sequence[VerdictEvidenceRef]) -> list[CitationModel]:
+    return [
+        CitationModel(
+            citation_id=ref.ref_id,
+            kind=_citation_kind(ref.kind),
+            label=ref.ref_id,
+            locator=ref.memory_id,
+        )
+        for ref in refs
+    ]
 
 
 def _verdict_model(verdict: VerdictRecord) -> VerdictResponseModel:
@@ -144,40 +174,21 @@ def _list_verdicts(
     status: VerdictStatus | None,
     limit: int,
     offset: int,
-) -> tuple[VerdictRecord, ...]:
+) -> tuple[tuple[VerdictRecord, ...], int]:
     with services.unit_of_work.read() as repos:
-        if status is None:
-            return repos.verdicts.list_by_project(
-                tenant_id=tenant_id,
-                project_id=project_id,
-                limit=limit,
-                offset=offset,
-            )
-        collected: list[VerdictRecord] = []
-        skipped = 0
-        cursor = 0
-        while len(collected) < limit:
-            page = repos.verdicts.list_by_project(
-                tenant_id=tenant_id,
-                project_id=project_id,
-                limit=VERDICT_LIST_PAGE_SIZE,
-                offset=cursor,
-            )
-            if not page:
-                break
-            for record in page:
-                if record.status is not status:
-                    continue
-                if skipped < offset:
-                    skipped += 1
-                    continue
-                collected.append(record)
-                if len(collected) == limit:
-                    break
-            if len(page) < VERDICT_LIST_PAGE_SIZE:
-                break
-            cursor += len(page)
-        return tuple(collected)
+        records = repos.verdicts.list_for_project(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            status=status,
+            limit=limit,
+            offset=offset,
+        )
+        total = repos.verdicts.count_for_project(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            status=status,
+        )
+    return records, total
 
 
 @router.get(
@@ -191,11 +202,11 @@ def list_advisor_verdicts(
     project_id: ProjectQuery,
     status: VerdictStatus | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=MAX_VERDICT_LIST_OFFSET)] = 0,
 ) -> VerdictListResponse:
     """List persisted verdicts of one project with optional status filter."""
     try:
-        records = _list_verdicts(
+        records, total = _list_verdicts(
             services,
             tenant_id=tenant_id,
             project_id=project_id,
@@ -208,6 +219,7 @@ def list_advisor_verdicts(
     return VerdictListResponse(
         project_id=project_id,
         status=status,
+        total=total,
         limit=limit,
         offset=offset,
         results=[_verdict_model(record) for record in records],

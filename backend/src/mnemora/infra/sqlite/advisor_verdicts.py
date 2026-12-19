@@ -29,6 +29,7 @@ from mnemora.advisor.models import (
     compute_output_hash,
     dictamen_canonical_json,
 )
+from mnemora.advisor.ports import MAX_VERDICT_LIST_OFFSET
 from mnemora.infra.sqlite.repository import Repository
 
 _VERDICT_COLUMNS = (
@@ -198,24 +199,73 @@ class SqliteAdvisorVerdictRepository(Repository):
         ).fetchone()
         return None if row is None else _verdict_from_row(row)
 
-    def list_by_project(
-        self, *, tenant_id: str, project_id: str, limit: int = 20, offset: int = 0
+    @staticmethod
+    def _scope_clauses(
+        tenant_id: str, project_id: str, status: VerdictStatus | None
+    ) -> tuple[list[str], list[object]]:
+        clauses = ["tenant_id = ?", "project_id = ?"]
+        params: list[object] = [tenant_id, project_id]
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status.value)
+        return clauses, params
+
+    def list_for_project(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        status: VerdictStatus | None = None,
+        limit: int = 20,
+        offset: int = 0,
     ) -> tuple[VerdictRecord, ...]:
         if limit < 1:
             raise AdvisorValidationError("limit must be >= 1")
         if offset < 0:
             raise AdvisorValidationError("offset must be >= 0")
+        if offset > MAX_VERDICT_LIST_OFFSET:
+            raise AdvisorValidationError(f"offset must be at most {MAX_VERDICT_LIST_OFFSET}")
+        clauses, params = self._scope_clauses(tenant_id, project_id, status)
+        params.extend((limit, offset))
         rows = self.connection.execute(
             f"""
             SELECT {_VERDICT_COLUMNS}
             FROM advisor_verdicts
-            WHERE tenant_id = ? AND project_id = ?
+            WHERE {" AND ".join(clauses)}
             ORDER BY created_at DESC, id DESC
             LIMIT ? OFFSET ?
             """,
-            (tenant_id, project_id, limit, offset),
+            params,
         ).fetchall()
         return tuple(_verdict_from_row(row) for row in rows)
+
+    def count_for_project(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        status: VerdictStatus | None = None,
+    ) -> int:
+        clauses, params = self._scope_clauses(tenant_id, project_id, status)
+        row = self.connection.execute(
+            f"""
+            SELECT COUNT(*) AS total
+            FROM advisor_verdicts
+            WHERE {" AND ".join(clauses)}
+            """,
+            params,
+        ).fetchone()
+        return 0 if row is None else int(row["total"])
+
+    def list_by_project(
+        self, *, tenant_id: str, project_id: str, limit: int = 20, offset: int = 0
+    ) -> tuple[VerdictRecord, ...]:
+        return self.list_for_project(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            limit=limit,
+            offset=offset,
+        )
 
 
 class SqliteAdvisorVerdictEvidenceRepository(Repository):

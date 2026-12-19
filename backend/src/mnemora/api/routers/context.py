@@ -14,10 +14,13 @@ from mnemora.api.advisor_schemas import (
 )
 from mnemora.api.auth import AUTH_ERROR_RESPONSES, get_effective_tenant, require_api_token
 from mnemora.api.dependencies import ContextServices, get_context_services
-from mnemora.api.errors import SanitizedErrorAPIRoute
+from mnemora.api.errors import BUSY_STORAGE_DETAIL, SanitizedErrorAPIRoute
 from mnemora.api.schemas import ErrorResponse
-from mnemora.context_engine.errors import ContextValidationError
+from mnemora.context_engine.errors import ContextBuildError, ContextValidationError
 from mnemora.context_engine.validation import validate_context_request
+from mnemora.memory.errors import MemoryStorageUnavailableError
+
+UNAVAILABLE_STORAGE_REASON = "unavailable:MemoryStorageUnavailableError"
 
 
 def _storage_unavailable_response() -> dict[str, Any]:
@@ -91,6 +94,12 @@ def build_context(
         result = services.engine.build_detailed(request)
     except ContextValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ContextBuildError as exc:
+        if "MemoryStorageUnavailableError" in str(exc):
+            raise MemoryStorageUnavailableError(BUSY_STORAGE_DETAIL) from exc
+        raise
+    if any(channel.reason == UNAVAILABLE_STORAGE_REASON for channel in result.diagnostics.channels):
+        raise MemoryStorageUnavailableError(BUSY_STORAGE_DETAIL)
     return ContextBuildResponse(
         package=ContextPackageModel.model_validate(result.package.model_dump()),
         diagnostics=BuildDiagnosticsModel.model_validate(result.diagnostics.model_dump()),

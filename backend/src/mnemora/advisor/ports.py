@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from typing import Protocol
 
+from mnemora.advisor.enums import VerdictStatus
 from mnemora.advisor.models import (
     AdvisorRequest,
     DecisionRecord,
@@ -15,6 +16,8 @@ from mnemora.advisor.models import (
 from mnemora.audit.ports import AuditEventRepository
 from mnemora.config.pip import ProjectProfile
 from mnemora.context_engine import ContextPackage
+
+MAX_VERDICT_LIST_OFFSET = 10_000
 
 
 class DictamenGenerator(Protocol):
@@ -55,6 +58,24 @@ class AdvisorVerdictRepository(Protocol):
     ) -> VerdictSupersession: ...
 
     def get(self, verdict_id: str, *, tenant_id: str, project_id: str) -> VerdictRecord | None: ...
+
+    def list_for_project(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        status: VerdictStatus | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[VerdictRecord, ...]: ...
+
+    def count_for_project(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        status: VerdictStatus | None = None,
+    ) -> int: ...
 
     def list_by_project(
         self, *, tenant_id: str, project_id: str, limit: int = 20, offset: int = 0

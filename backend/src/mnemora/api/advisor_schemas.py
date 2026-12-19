@@ -41,6 +41,9 @@ MAX_ALTERNATIVE_TITLE_CHARS = 200
 MAX_ALTERNATIVE_DESCRIPTION_CHARS = 2000
 MAX_REASON_CHARS = 1000
 MAX_CONTEXT_QUERY_CHARS = 2000
+MAX_FILTER_ITEMS = 10
+MAX_FILTER_ITEM_CHARS = 64
+SOURCE_KIND_PATTERN = r"^[A-Za-z0-9._-]+$"
 
 
 class ApiRequest(BaseModel):
@@ -146,7 +149,8 @@ class AdvisorEvaluateResponse(ApiResponse):
     pip_version: int
     generator_id: str
     generator_version: str
-    diagnostics: EvaluateDiagnosticsModel
+    context_diagnostics_unavailable: bool = False
+    diagnostics: EvaluateDiagnosticsModel | None = None
 
 
 class VerdictResponseModel(ApiResponse):
@@ -175,6 +179,7 @@ class VerdictListResponse(ApiResponse):
 
     project_id: str
     status: VerdictStatus | None
+    total: int
     limit: int
     offset: int
     results: list[VerdictResponseModel]
@@ -228,6 +233,14 @@ class ProfileResponse(ApiResponse):
 
 FocusSymbol = Annotated[str, StringConstraints(min_length=1, max_length=MAX_FOCUS_SYMBOL_CHARS)]
 FocusPath = Annotated[str, StringConstraints(min_length=1, max_length=MAX_FOCUS_PATH_CHARS)]
+SourceKindFilter = Annotated[
+    str,
+    StringConstraints(
+        min_length=1,
+        max_length=MAX_FILTER_ITEM_CHARS,
+        pattern=SOURCE_KIND_PATTERN,
+    ),
+]
 
 
 class ContextBuildRequest(ApiRequest):
@@ -238,10 +251,10 @@ class ContextBuildRequest(ApiRequest):
     focus_symbols: list[FocusSymbol] = Field(default_factory=list, max_length=MAX_FOCUS_SYMBOLS)
     focus_paths: list[FocusPath] = Field(default_factory=list, max_length=MAX_FOCUS_PATHS)
     state_filter: MemoryState = MemoryState.ACTIVE
-    source_kinds: list[str] = Field(default_factory=list)
+    source_kinds: list[SourceKindFilter] = Field(default_factory=list, max_length=MAX_FILTER_ITEMS)
     date_from: datetime | None = None
     date_to: datetime | None = None
-    languages: list[Language] = Field(default_factory=list)
+    languages: list[Language] = Field(default_factory=list, max_length=MAX_FILTER_ITEMS)
     channels: ChannelSelection = Field(default_factory=ChannelSelection)
     budget_bytes: int = Field(
         default=DEFAULT_CONTEXT_BUDGET_BYTES,

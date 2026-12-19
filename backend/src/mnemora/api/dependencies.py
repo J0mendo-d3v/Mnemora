@@ -173,6 +173,13 @@ class CapturingContextBuilder:
             raise RuntimeError("context build result unavailable")
         return self.last_result
 
+    def optional_last_result(self) -> ContextBuildResult | None:
+        """Return the captured build result, or None when unavailable."""
+        try:
+            return self.require_last_result()
+        except Exception:
+            return None
+
 
 @dataclass(frozen=True)
 class AdvisorServices:
