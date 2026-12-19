@@ -24,7 +24,7 @@ def _declared_content_length(scope: Scope) -> int | None:
     return None
 
 
-def _replay_receive(chunks: list[bytes], *, disconnected: bool) -> Receive:
+def _replay_receive(chunks: list[bytes]) -> Receive:
     index = 0
     finished = False
 
@@ -38,8 +38,6 @@ def _replay_receive(chunks: list[bytes], *, disconnected: bool) -> Receive:
                 "body": chunk,
                 "more_body": index < len(chunks),
             }
-        if disconnected:
-            return {"type": "http.disconnect"}
         if not finished:
             finished = True
             return {"type": "http.request", "body": b"", "more_body": False}
@@ -79,13 +77,11 @@ class BodyLimitMiddleware:
             return
         chunks: list[bytes] = []
         total = 0
-        disconnected = False
         while True:
             message = await receive()
             message_type = message.get("type")
             if message_type == "http.disconnect":
-                disconnected = True
-                break
+                return
             if message_type != "http.request":
                 continue
             chunk = bytes(message.get("body", b""))
@@ -96,4 +92,4 @@ class BodyLimitMiddleware:
             chunks.append(chunk)
             if not message.get("more_body", False):
                 break
-        await self.app(scope, _replay_receive(chunks, disconnected=disconnected), send)
+        await self.app(scope, _replay_receive(chunks), send)

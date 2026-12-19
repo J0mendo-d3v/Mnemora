@@ -6,6 +6,7 @@ import re
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from pydantic import ValidationError
 
 from mnemora.api.auth import AUTH_ERROR_RESPONSES, get_effective_tenant, require_api_token
 from mnemora.api.capture_schemas import (
@@ -31,31 +32,13 @@ from mnemora.capture.ports import MAX_SESSION_LIST_LIMIT, MAX_SESSION_LIST_OFFSE
 from mnemora.capture.service import DEFAULT_SESSION_LIST_LIMIT
 
 _FIELD_PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[0-9]+)?(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
-_KNOWN_CAPTURE_FIELDS = frozenset(
-    {
-        "actor",
-        "batch",
-        "counts",
-        "duration_ms",
-        "event",
-        "event_type",
-        "events",
-        "evidence_ref",
-        "harness",
-        "limit",
-        "occurred_at",
-        "offset",
-        "outcome",
-        "path_ref",
-        "path_refs",
-        "project_id",
-        "seq",
-        "session_id",
-        "source",
-        "tenant_id",
-        "tool_name",
-    }
+_MAX_ERROR_DETAIL_ENTRIES = 10
+_MODEL_FIELDS = frozenset(
+    field
+    for model in (CaptureEventRequest, CaptureEventsRequest, CaptureEvent, CaptureBatch)
+    for field in model.model_fields
 )
+_KNOWN_CAPTURE_FIELDS = _MODEL_FIELDS | frozenset({"batch", "event", "limit", "offset"})
 
 
 def _storage_unavailable_response() -> dict[str, Any]:
@@ -93,29 +76,61 @@ EffectiveTenant = Annotated[str, Depends(get_effective_tenant)]
 ProjectQuery = Annotated[str, Query(min_length=1)]
 
 
-def _capture_error_detail(exc: CaptureValidationError, *, prefix: str | None = None) -> str:
-    """Return sanitized field names only for a capture domain error."""
+def _field_from_location(location: tuple[object, ...]) -> str | None:
+    parts: list[str] = []
+    for raw in location:
+        part = str(raw)
+        if part.isdigit() and parts:
+            parts.append(part)
+            continue
+        if part not in _KNOWN_CAPTURE_FIELDS:
+            return None
+        parts.append(part)
+    return ".".join(parts) if parts else None
+
+
+def _validation_error_entries(exc: CaptureValidationError) -> list[str]:
+    cause = exc.__cause__
+    if not isinstance(cause, ValidationError):
+        return []
+    entries: list[str] = []
+    for error in cause.errors():
+        code = str(error.get("type", "value_error"))
+        location = tuple(error.get("loc", ()))
+        field = _field_from_location(location) or "input"
+        entries.append(f"{field}: {code}")
+    return entries
+
+
+def _message_error_entries(exc: CaptureValidationError) -> list[str]:
     text = str(exc)
     for model_prefix in ("CaptureBatch: ", "CaptureEvent: "):
         if text.startswith(model_prefix):
             text = text[len(model_prefix) :]
     text = text.replace("Value error, ", "")
-    fields: list[str] = []
+    entries: list[str] = []
     for part in text.split(";"):
         cleaned = part.strip()
         if not cleaned:
             continue
         candidates = _FIELD_PATH.findall(cleaned.split(":", 1)[0]) or _FIELD_PATH.findall(cleaned)
-        for token in candidates:
-            if token.rsplit(".", 1)[-1] in _KNOWN_CAPTURE_FIELDS:
-                if token not in fields:
-                    fields.append(token)
-                break
-    if not fields:
-        fields = ["input"]
+        field = next(
+            (token for token in candidates if token.rsplit(".", 1)[-1] in _KNOWN_CAPTURE_FIELDS),
+            "input",
+        )
+        entries.append(f"{field}: value_error")
+    return entries
+
+
+def _capture_error_detail(exc: CaptureValidationError, *, prefix: str | None = None) -> str:
+    """Return sanitized field names and constraint codes for a domain error."""
+    entries = _validation_error_entries(exc) or _message_error_entries(exc)
+    if not entries:
+        entries = ["input: value_error"]
+    bounded = entries[:_MAX_ERROR_DETAIL_ENTRIES]
     if prefix is not None:
-        return "; ".join(f"{prefix}.{field}: invalid value" for field in fields)
-    return "; ".join(f"{field}: invalid value" for field in fields)
+        return "; ".join(f"{prefix}.{entry}" for entry in bounded)
+    return "; ".join(bounded)
 
 
 def _event_payload(

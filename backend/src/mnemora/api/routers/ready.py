@@ -49,10 +49,11 @@ def _log_not_ready(request: Request, *, reason: NotReadyReason, error_class: str
     clock = request.app.state.ready_clock
     logged_at = request.app.state.ready_log_times
     now = clock()
-    previous = logged_at.get(reason)
+    key = (reason, error_class)
+    previous = logged_at.get(key)
     if previous is not None and now - previous < READY_LOG_INTERVAL_SECONDS:
         return
-    logged_at[reason] = now
+    logged_at[key] = now
     logger.warning("ready.not_ready", reason=reason, error_class=error_class)
 
 
@@ -69,6 +70,17 @@ def _not_ready(
         content=body.model_dump(),
         headers={"Retry-After": RETRY_AFTER_SECONDS},
     )
+
+
+def _migration_read_reason(exc: Exception) -> NotReadyReason:
+    if isinstance(exc, (SchemaMigrationsMissingError, MigrationVersionMismatchError)):
+        return "migrations"
+    if isinstance(exc, (ValueError, TypeError)):
+        return "migrations"
+    message = str(exc).lower()
+    if message.startswith(("no such column", "no such table")):
+        return "migrations"
+    return "database"
 
 
 def _verify_migrations(applied_count: int, latest_version: int | None) -> int:
@@ -125,7 +137,11 @@ def read_ready(request: Request) -> ReadyResponse | JSONResponse:
         try:
             state = read_migration_state(connection)
         except Exception as exc:
-            return _not_ready(request, reason="migrations", error_class=type(exc).__name__)
+            return _not_ready(
+                request,
+                reason=_migration_read_reason(exc),
+                error_class=type(exc).__name__,
+            )
     finally:
         connection.close()
     try:
