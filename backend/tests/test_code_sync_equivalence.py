@@ -792,6 +792,154 @@ def test_synthetic_reexport_base_and_cycle_chains_match_full_index(tmp_path: Pat
     assert incremental["edges"]
 
 
+def _write_python_star_import_project(root: Path) -> None:
+    # Python star-import re-export shapes: package barrel, __all__-restricted
+    # star, nested star chain and a star-import cycle. The Python resolver
+    # deliberately ignores `from M import *` bindings, so the scoped sync
+    # closure does not follow them either; both modes must agree with every
+    # star-imported name left unresolved.
+    _write(root / "pkg" / "__init__.py", "from .a import *\n")
+    _write(root / "pkg" / "a.py", "def shared_name() -> int:\n    return 1\n")
+    _write(
+        root / "pkg" / "consumer.py",
+        "from pkg import shared_name\n\ndef use_barrel() -> int:\n    return shared_name()\n",
+    )
+    _write(
+        root / "allpkg" / "__init__.py",
+        "__all__ = ['restricted_name']\nfrom .b import *\n",
+    )
+    _write(
+        root / "allpkg" / "b.py",
+        "def restricted_name() -> int:\n    return 2\n\ndef hidden_name() -> int:\n    return 3\n",
+    )
+    _write(
+        root / "allpkg" / "consumer.py",
+        "from allpkg import restricted_name\n\n"
+        "def use_restricted() -> int:\n    return restricted_name()\n",
+    )
+    _write(root / "nested" / "__init__.py", "from .inner import *\n")
+    _write(root / "nested" / "inner" / "__init__.py", "from .leaf import *\n")
+    _write(
+        root / "nested" / "inner" / "leaf.py",
+        "def nested_name() -> int:\n    return 4\n",
+    )
+    _write(
+        root / "nested" / "consumer.py",
+        "from nested import nested_name\n\ndef use_nested() -> int:\n    return nested_name()\n",
+    )
+    _write(root / "cycle" / "__init__.py", "from .left import *\n")
+    _write(
+        root / "cycle" / "left.py",
+        "from .right import *\n\ndef left_name() -> int:\n    return 5\n",
+    )
+    _write(
+        root / "cycle" / "right.py",
+        "from .left import *\n\ndef right_name() -> int:\n    return 6\n",
+    )
+    _write(
+        root / "cycle" / "consumer.py",
+        "from cycle import right_name\n\ndef use_cycle() -> int:\n    return right_name()\n",
+    )
+    # Padding keeps a one-file sync below the 25% closure size bound, so the
+    # scoped closure path is exercised instead of the full-index fallback.
+    for index in range(40):
+        _write(
+            root / "padding" / f"pad_{index}.py",
+            f"def pad_{index}() -> int:\n    return {index}\n",
+        )
+
+
+def test_python_star_import_closure_shapes_match_full_index_and_stay_unresolved(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "star-imports"
+    _write_python_star_import_project(root)
+    languages = (Language.PYTHON,)
+    registered = register_project(root, project_id="star-imports", languages=languages)
+    connection = open_database(tmp_path / "incremental.db")
+    try:
+        indexer, _ = build_services(connection, clock=FixedClock())
+        assert indexer.index(registered).status == "SUCCEEDED"
+
+        _write(
+            root / "pkg" / "a.py",
+            "def shared_name() -> int:\n    return 11\n\ndef added_name() -> int:\n    return 12\n",
+        )
+        assert indexer.sync(registered).status == "SUCCEEDED"
+        _write(
+            root / "allpkg" / "b.py",
+            "def restricted_name() -> int:\n    return 22\n\n"
+            "def hidden_name() -> int:\n    return 23\n",
+        )
+        assert indexer.sync(registered).status == "SUCCEEDED"
+        _write(
+            root / "nested" / "inner" / "leaf.py",
+            "def nested_name() -> int:\n    return 44\n",
+        )
+        assert indexer.sync(registered).status == "SUCCEEDED"
+        _write(
+            root / "cycle" / "right.py",
+            "from .left import *\n\ndef right_name() -> int:\n    return 66\n",
+        )
+        assert indexer.sync(registered).status == "SUCCEEDED"
+
+        incremental = _snapshot(connection, registered.tenant_id, registered.project_id)
+        unresolved_names = {
+            str(row[0])
+            for row in connection.execute(
+                """
+                SELECT u.name
+                FROM code_unresolved_refs u
+                WHERE u.tenant_id = ? AND u.project_id = ?
+                  AND u.kind = 'CALLS' AND u.reason = 'no_definition'
+                """,
+                (registered.tenant_id, registered.project_id),
+            ).fetchall()
+        }
+        assert {
+            "shared_name",
+            "restricted_name",
+            "nested_name",
+            "right_name",
+        } <= unresolved_names
+        star_call_edges = connection.execute(
+            """
+            SELECT source.qualified_name, target.qualified_name
+            FROM code_edges e
+            JOIN code_symbols source
+              ON source.id = e.source_symbol_id
+             AND source.tenant_id = e.tenant_id
+             AND source.project_id = e.project_id
+            JOIN code_symbols target
+              ON target.id = e.target_symbol_id
+             AND target.tenant_id = e.tenant_id
+             AND target.project_id = e.project_id
+            WHERE e.tenant_id = ? AND e.project_id = ?
+              AND e.edge_kind = 'CALLS'
+            """,
+            (registered.tenant_id, registered.project_id),
+        ).fetchall()
+        assert not any(
+            target.endswith((".shared_name", ".restricted_name", ".nested_name", ".right_name"))
+            for _source, target in star_call_edges
+        )
+    finally:
+        connection.close()
+
+    fresh_connection = open_database(tmp_path / "fresh.db")
+    try:
+        fresh_registered = register_project(root, project_id="star-imports", languages=languages)
+        fresh_indexer, _ = build_services(fresh_connection, clock=FixedClock())
+        assert fresh_indexer.index(fresh_registered).status == "SUCCEEDED"
+        fresh = _snapshot(fresh_connection, fresh_registered.tenant_id, fresh_registered.project_id)
+    finally:
+        fresh_connection.close()
+
+    for name in incremental:
+        assert incremental[name] == fresh[name], name
+    assert incremental["unresolved"]
+
+
 class _RepoEditor:
     def __init__(self, root: Path, rng: random.Random) -> None:
         self.root = root

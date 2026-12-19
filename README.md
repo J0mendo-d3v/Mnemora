@@ -180,7 +180,8 @@ All endpoints live under `/v1/projects/{project_id}/code` and accept an optional
   when changed, `[REDACTED]` for secret-like content), impact with assumptions,
   unresolved refs, freshness, evidence/provenance and context limits reporting
   `response_bytes`, per-category truncation flags, `truncated_response_budget`,
-  `truncated_summary`, `query_truncated`, `unresolved_limit`/`unresolved_total`/
+  `truncated_summary`, `query_truncated`, `unresolved_limit`/
+  `unresolved_effective_limit`/`unresolved_budget_shrunk`/`unresolved_total`/
   `unresolved_truncated` and `dropped_blocks`. Requests cap `query` at 2,000
   characters (echoed truncated to 200 with `query_truncated`), `focus_symbols` at
   20 entries × 500 chars and `focus_paths` at 20 entries × 512 chars (`422`

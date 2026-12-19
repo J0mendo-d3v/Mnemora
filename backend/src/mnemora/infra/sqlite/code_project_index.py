@@ -29,6 +29,12 @@ cross-file facts:
   those same name-preserving re-export edges.
 * Alias chains are the `as` bindings along those edges: the requested local
   name is translated to the imported name at each re-export/base hop.
+* Python star imports (`from M import *`, with or without `__all__`) are not
+  resolved by the Python resolver at all: `from pkg import name` consumed through
+  a star re-export stays `UNRESOLVED` in a full index, so the scoped closure
+  intentionally does not follow star bindings either and both modes agree
+  (pinned by `backend/tests/test_code_sync_equivalence.py`). TypeScript
+  `export * from` chains are resolved and are followed as re-export edges above.
 
 Plain imports of an imported module are NOT needed transitively: they do not
 change any symbol, export or base lookup F performs, so the closure never grows

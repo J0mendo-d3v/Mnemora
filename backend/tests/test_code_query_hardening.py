@@ -312,6 +312,7 @@ def test_unresolved_refs_capped_with_total_and_422_above_hard_max(
     limits = explored_body["context_limits"]
     assert limits["unresolved_limit"] == 500
     assert limits["unresolved_effective_limit"] == 500
+    assert limits["unresolved_budget_shrunk"] is False
     assert limits["unresolved_total"] >= 520
     assert limits["unresolved_truncated"] is True
 

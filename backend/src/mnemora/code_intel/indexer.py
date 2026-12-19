@@ -251,6 +251,8 @@ def _python_closure_bindings(extraction: ExtractionResult) -> tuple[_PythonClosu
         extra = reference.extra
         imported = extra.get("imported")
         if imported == "*":
+            # The Python resolver ignores star-import bindings, so the full and
+            # scoped paths both leave names reached through them unresolved.
             continue
         try:
             level = max(int(extra.get("level", "0") or 0), 0)
@@ -548,10 +550,13 @@ class _SyncClosureBuilder:
     Transitive expansion follows only Python re-export bindings requested by a
     consumer (name-preserving alias chains), TypeScript `export * from` /
     `export { x } from` chains, and base-class `EXTENDS` chains (whose imports
-    of their own bases are followed). Plain imports of a dependency module are
-    never followed. Cycles stop at the attempted/requested sets, and exceeding
-    `_SYNC_CLOSURE_MAX_DEPTH` or the 25% size threshold raises `_ClosureFallback`
-    so the caller can build the full project index instead.
+    of their own bases are followed). Python `from M import *` bindings are
+    skipped because the Python resolver does not resolve names through star
+    imports; both modes leave those names unresolved. Plain imports of a
+    dependency module are never followed. Cycles stop at the attempted/requested
+    sets, and exceeding `_SYNC_CLOSURE_MAX_DEPTH` or the 25% size threshold
+    raises `_ClosureFallback` so the caller can build the full project index
+    instead.
     """
 
     def __init__(
@@ -1450,9 +1455,11 @@ class CodeIndexerService:
         Depth-1 direct import targets are included with their symbols/exports;
         transitive expansion follows only re-export chains, base-class chains
         and alias chains (see `_SyncClosureBuilder` and the closure contract in
-        `code_project_index.py`). Cycles are safe, and hitting the documented
-        depth/size bound returns all discovered files with `scoped_paths=None`
-        so `_resolve_and_store` builds the full project index instead.
+        `code_project_index.py`). Python star-import bindings are not followed
+        because the Python resolver ignores them in both modes. Cycles are safe,
+        and hitting the documented depth/size bound returns all discovered files
+        with `scoped_paths=None` so `_resolve_and_store` builds the full project
+        index instead.
         """
         return _SyncClosureBuilder(self, project, discovered, skipped_paths, context).run()
 

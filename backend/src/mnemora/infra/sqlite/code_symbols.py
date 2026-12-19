@@ -1,6 +1,7 @@
 """SQLite repository for symbols, derived replacement and FTS sync (S8, S9, D4, D6)."""
 
 import sqlite3
+from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import ClassVar
@@ -48,6 +49,8 @@ _SYMBOL_COLUMNS = (
     "signature, docstring, start_line, start_column, end_line, end_column, "
     "exported, parent_symbol_id"
 )
+_FTS_SHADOW_REPAIR_CACHE_LIMIT = 64
+_FTS_SHADOW_REPAIR_FAILED: OrderedDict[int, tuple[object, bool]] = OrderedDict()
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,14 +259,30 @@ def _fts_objects(connection: sqlite3.Connection) -> tuple[set[str], set[str]]:
     )
 
 
-def _repopulate_all_fts(connection: sqlite3.Connection) -> int:
+def _repopulate_fts_rows(
+    connection: sqlite3.Connection,
+    *,
+    tenant_id: str | None = None,
+    project_id: str | None = None,
+) -> int:
+    """Insert FTS rows from `code_symbols` for one explicit tenant/project scope."""
+    if (tenant_id is None) != (project_id is None):
+        raise ValueError("tenant_id and project_id must be provided together")
+    if tenant_id is not None and project_id is not None:
+        clause = "WHERE tenant_id = ? AND project_id = ?"
+        parameters: tuple[object, ...] = (tenant_id, project_id)
+    else:
+        clause = ""
+        parameters = ()
     rows = connection.execute(
-        """
+        f"""
         SELECT rowid, id, tenant_id, project_id, name, qualified_name,
                signature, docstring, file_path
         FROM code_symbols
+        {clause}
         ORDER BY rowid
-        """
+        """,
+        parameters,
     ).fetchall()
     inserted = 0
     for row in rows:
@@ -291,19 +310,54 @@ def _repopulate_all_fts(connection: sqlite3.Connection) -> int:
     return inserted
 
 
-def _recreate_fts_storage(connection: sqlite3.Connection) -> int:
+def _repopulate_all_fts(connection: sqlite3.Connection) -> int:
+    """Repopulate every tenant/project after global FTS storage is rebuilt."""
+    return _repopulate_fts_rows(connection)
+
+
+def _recreate_fts_storage(
+    connection: sqlite3.Connection,
+    *,
+    tenant_id: str | None = None,
+    project_id: str | None = None,
+) -> int:
+    """Recreate global FTS storage, repopulating the selected scope.
+
+    With no scope every tenant/project is repopulated (used when a per-file
+    replace repairs missing global storage so other projects keep their search
+    rows). With an explicit tenant/project only that scope is repopulated.
+    """
     connection.execute("DROP TABLE IF EXISTS code_symbol_fts")
     connection.execute(_FTS_CREATE_SQL)
     connection.execute(
         f"CREATE INDEX IF NOT EXISTS {_FTS_SHADOW_INDEX} ON code_symbol_fts_content (c0)"
     )
-    return _repopulate_all_fts(connection)
+    if tenant_id is None and project_id is None:
+        return _repopulate_all_fts(connection)
+    return _repopulate_fts_rows(connection, tenant_id=tenant_id, project_id=project_id)
 
 
 def _ensure_fts_shadow_index(connection: sqlite3.Connection) -> None:
     connection.execute(
         f"CREATE INDEX IF NOT EXISTS {_FTS_SHADOW_INDEX} ON code_symbol_fts_content (c0)"
     )
+
+
+def _shadow_repair_failed(connection: object) -> bool:
+    key = id(connection)
+    entry = _FTS_SHADOW_REPAIR_FAILED.get(key)
+    if entry is None or entry[0] is not connection:
+        return False
+    _FTS_SHADOW_REPAIR_FAILED.move_to_end(key)
+    return entry[1]
+
+
+def _mark_shadow_repair_failed(connection: object) -> None:
+    key = id(connection)
+    _FTS_SHADOW_REPAIR_FAILED[key] = (connection, True)
+    _FTS_SHADOW_REPAIR_FAILED.move_to_end(key)
+    while len(_FTS_SHADOW_REPAIR_FAILED) > _FTS_SHADOW_REPAIR_CACHE_LIMIT:
+        _FTS_SHADOW_REPAIR_FAILED.popitem(last=False)
 
 
 class SqliteCodeSymbolRepository(Repository):
@@ -369,7 +423,7 @@ class SqliteCodeSymbolRepository(Repository):
                 for identifier, (_, qualified_name) in existing.items()
                 if identifier not in new_ids
             }
-            tables, _indexes = _fts_objects(self.connection)
+            tables, indexes = _fts_objects(self.connection)
             if "code_symbol_fts" not in tables or "code_symbol_fts_content" not in tables:
                 reason = (
                     "shadow_table_missing" if "code_symbol_fts" in tables else "fts_table_missing"
@@ -383,6 +437,33 @@ class SqliteCodeSymbolRepository(Repository):
                     reason=reason,
                     lookup="code_symbols_rebuild",
                 )
+                _, indexes = _fts_objects(self.connection)
+            shadow_index_available = _FTS_SHADOW_INDEX in indexes
+            if not shadow_index_available and not _shadow_repair_failed(self.connection):
+                try:
+                    with self.savepoint("code_fts_shadow_repair"):
+                        _ensure_fts_shadow_index(self.connection)
+                except sqlite3.Error as exc:
+                    _mark_shadow_repair_failed(self.connection)
+                    logger.warning(
+                        "code_fts_shadow_lookup_fallback",
+                        tenant_id=tenant_id,
+                        project_id=project_id,
+                        relative_path=relative_path,
+                        reason="shadow_index_missing",
+                        lookup="public_table",
+                        error_type=type(exc).__name__,
+                    )
+                else:
+                    shadow_index_available = True
+                    logger.warning(
+                        "code_fts_shadow_index_recreated",
+                        tenant_id=tenant_id,
+                        project_id=project_id,
+                        relative_path=relative_path,
+                        reason="shadow_index_missing",
+                        lookup="shadow_content_index",
+                    )
             # FTS rows mirror the code_symbols integer rowid; drop this file's
             # old rows only when the id also matches (updated symbols are
             # reinserted below).
@@ -488,9 +569,7 @@ class SqliteCodeSymbolRepository(Repository):
             live_ids = [plan.ids_by_key[symbol.local_key] for symbol in plan.ordered]
             stale_rowids: set[int] = set()
             chunk_size = 400
-            _tables, indexes = _fts_objects(self.connection)
-            shadow_index_available = _FTS_SHADOW_INDEX in indexes
-            fallback_logged = False
+            fallback_logged = not shadow_index_available
             for offset in range(0, len(live_ids), chunk_size):
                 chunk = live_ids[offset : offset + chunk_size]
                 placeholders = ", ".join("?" for _ in chunk)
@@ -618,7 +697,13 @@ class SqliteCodeSymbolRepository(Repository):
         return tuple(_symbol_from_row(row) for row in rows)
 
     def rebuild_symbol_fts(self, tenant_id: str, project_id: str) -> SymbolFtsRebuildCounts:
-        """Rebuild one project's FTS rows from `code_symbols` atomically."""
+        """Rebuild one project's FTS rows from `code_symbols` atomically.
+
+        Missing FTS storage is recreated in the same savepoint and repopulated
+        only for the requested tenant/project; other projects' `code_symbols`
+        rows are untouched and keep no implicit FTS rows (each project must
+        call its own rebuild once the shared FTS table exists).
+        """
         with self.savepoint():
             rows = self.connection.execute(
                 """
@@ -632,21 +717,17 @@ class SqliteCodeSymbolRepository(Repository):
             ).fetchall()
             tables, _indexes = _fts_objects(self.connection)
             if "code_symbol_fts" not in tables or "code_symbol_fts_content" not in tables:
-                _recreate_fts_storage(self.connection)
+                fts_rows = _recreate_fts_storage(
+                    self.connection,
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                )
                 logger.info(
                     "code_fts_storage_repaired",
                     tenant_id=tenant_id,
                     project_id=project_id,
                 )
-                fts_redacted = 0
-                for row in rows:
-                    name = str(row["name"])
-                    qualified_name = str(row["qualified_name"])
-                    signature = None if row["signature"] is None else str(row["signature"])
-                    docstring = None if row["docstring"] is None else str(row["docstring"])
-                    if _fts_redacted_values(name, qualified_name, signature, docstring):
-                        fts_redacted += 1
-                fts_rows = len(rows) - fts_redacted
+                fts_redacted = len(rows) - fts_rows
             else:
                 self.connection.execute(
                     """

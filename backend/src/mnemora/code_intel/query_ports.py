@@ -422,6 +422,7 @@ class CodeExploreContextLimits:
     query_truncated: bool
     unresolved_limit: int
     unresolved_effective_limit: int
+    unresolved_budget_shrunk: bool
     unresolved_total: int
     unresolved_truncated: bool
     dropped_blocks: tuple[str, ...]

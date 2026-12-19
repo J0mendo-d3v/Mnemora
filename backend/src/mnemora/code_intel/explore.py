@@ -410,6 +410,7 @@ def _apply_response_budget(
         "unresolved": list(response.unresolved_refs),
         "evidence": list(response.evidence),
     }
+    initial_unresolved_count = len(content["unresolved"])
     limits_template = response.context_limits
     impact_template = response.impact
     fresh_current = response.freshness
@@ -488,7 +489,10 @@ def _apply_response_budget(
         snippets: list[CodeSnippet] = values["snippets"]
         returned_chars = sum(len(snippet.text) for snippet in snippets)
         unresolved_returned = len(values["unresolved"])
-        unresolved_effective_limit = min(limits_template.unresolved_limit, unresolved_returned)
+        unresolved_budget_shrunk = unresolved_returned < initial_unresolved_count
+        unresolved_effective_limit = (
+            unresolved_returned if unresolved_budget_shrunk else limits_template.unresolved_limit
+        )
         unresolved_truncated = (
             limits_template.unresolved_total > unresolved_effective_limit
             or flags["truncated_unresolved_refs"]
@@ -511,6 +515,7 @@ def _apply_response_budget(
             truncated=truncated,
             query_truncated=query_truncated,
             unresolved_effective_limit=unresolved_effective_limit,
+            unresolved_budget_shrunk=unresolved_budget_shrunk,
             unresolved_truncated=unresolved_truncated,
             dropped_blocks=dropped_blocks,
             **flags,
@@ -953,7 +958,8 @@ class CodeExploreService:
             truncated_summary=False,
             query_truncated=query_truncated,
             unresolved_limit=query.unresolved_limit,
-            unresolved_effective_limit=min(query.unresolved_limit, len(unresolved)),
+            unresolved_effective_limit=query.unresolved_limit,
+            unresolved_budget_shrunk=False,
             unresolved_total=unresolved_outcome.total,
             unresolved_truncated=unresolved_outcome.truncated,
             dropped_blocks=(),

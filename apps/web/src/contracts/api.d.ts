@@ -533,6 +533,8 @@ export interface components {
       truncated_summary: boolean;
       /** Truncated Unresolved Refs */
       truncated_unresolved_refs: boolean;
+      /** Unresolved Budget Shrunk */
+      unresolved_budget_shrunk: boolean;
       /** Unresolved Effective Limit */
       unresolved_effective_limit: number;
       /** Unresolved Limit */

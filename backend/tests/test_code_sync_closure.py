@@ -17,6 +17,13 @@ A resolution of a project file F only needs these cross-file facts from
 * alias chains are the binding aliases (`as`) along those import/export edges:
   the requested name is translated to the imported name at each hop.
 
+Python star-import bindings (`from M import *`, with or without `__all__`) are
+not resolved by the Python resolver at all, so the closure intentionally does
+not follow them and both incremental sync and a fresh full index leave names
+reached through star re-exports unresolved (see
+`test_code_sync_equivalence.py`). TypeScript `export * from` chains are
+resolved and followed as re-export edges.
+
 Plain imports of an imported module (an import in a dependency file that is not
 a re-export requested by a consumer and not a base class) are NOT needed
 transitively and must not grow the closure. The closure is bounded by

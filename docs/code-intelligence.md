@@ -165,7 +165,11 @@ Indexing is read-only and never executes repository code.
   re-export chains (`from M import X` bindings consulted when M lacks X, package
   `__init__.py` and barrel re-exports, TypeScript `export * from`/`export {x}
 from`, alias chains) and base-class `EXTENDS` chains (for inherited member
-  lookup). Plain imports of an imported module are not followed transitively.
+  lookup). Python star imports (`from M import *`, with or without `__all__`)
+  are not resolved by the Python resolver, so the closure does not follow them
+  and both full and scoped resolution leave names reached through them
+  unresolved (pinned by the sync-equivalence tests). Plain imports of an
+  imported module are not followed transitively.
   The closed set includes Python absolute/relative imports, root and `src/`
   layouts, aliases and submodules; TypeScript relative imports/exports, `.js`->
   `.ts` mapping, directory indexes, default/namespace/aliased imports and cyclic
@@ -222,10 +226,15 @@ impact and explore response reports `unresolved_limit`, `unresolved_total` and
 `unresolved_truncated` (in `context_limits` for explore), where the total is the
 full match count before the limit. Explore honors the requested
 `unresolved_limit` end to end (default `100`, hard max `500`) without a second
-fixed slice; its `context_limits` also reports `unresolved_effective_limit`, the
-limit actually applied after the guaranteed `max_bytes` budget shrinks the list,
-and budget shrinking is reported through `truncated_response_budget` and
-`truncated_unresolved_refs`. Candidates are stored normalized in
+fixed slice. Its `context_limits` reports `unresolved_effective_limit` as the
+number of unresolved refs the response was allowed to carry: the requested
+limit, lowered only when the guaranteed `max_bytes` response budget removes
+items the limit would have allowed. `unresolved_budget_shrunk` is true only in
+that budget-shrink case; having fewer matching rows than the requested limit
+leaves it false and does not lower `unresolved_effective_limit` (for example,
+`unresolved_limit=500` with 120 matches reports effective limit 500 and
+`unresolved_truncated=false`). Budget shrinking is also reported through
+`truncated_response_budget` and `truncated_unresolved_refs`. Candidates are stored normalized in
 `code_unresolved_candidates` (`tenant_id`, `project_id`, `unresolved_ref_id` FK
 `ON DELETE CASCADE`, nullable `candidate_symbol_id`, `candidate_qualified_name`)
 with indexes on `(tenant_id, project_id, candidate_symbol_id)` and qualified
@@ -266,7 +275,8 @@ evidence); (2) summary text and impact assumptions/roots; (3) snippet text;
 `relations`, `relevant_symbols`. `freshness`, `context_limits`, `summary` and
 `evidence` core fields are never omitted. `context_limits` reports the final
 `response_bytes`, every per-category truncation flag, `truncated_response_budget`,
-`truncated_summary`, `query_truncated`, `unresolved_limit`/`unresolved_total`/
+`truncated_summary`, `query_truncated`, `unresolved_limit`/
+`unresolved_effective_limit`/`unresolved_budget_shrunk`/`unresolved_total`/
 `unresolved_truncated` and `dropped_blocks` (wholesale dropped optional blocks).
 Property-style tests cover budgets from 4096 bytes to 256 KiB on both corpora and
 a dense synthetic project. Graph query endpoints still use the D10 traversal
@@ -331,6 +341,17 @@ curl -X POST "http://127.0.0.1:8000/v1/projects/demo/code/explore" \
 
 ## Behavior notes
 
+- FTS5 search storage is shared across tenants/projects. When `code_symbol_fts`
+  or its content shadow table is missing, a per-file replace recreates the
+  storage and repopulates every tenant/project so no other project loses its
+  search rows; a missing shadow index (`idx_code_symbol_fts_content_symbol_id`)
+  is recreated once in the same transaction and logged once, falling back to the
+  public-table lookup with one warning per connection only if recreation fails.
+  An explicit `rebuild_symbol_fts(tenant_id, project_id)` that finds FTS storage
+  missing recreates it and repopulates only the requested tenant/project with
+  that project's rowids and counts; other tenants/projects keep their
+  `code_symbols` rows untouched and must run their own rebuild to restore their
+  FTS rows.
 - `code.explore` requires `max_bytes` between `4096` and `262144`; values below
   `4096` or above the hard max return `422`. The API validation detail for a
   too-small budget is exactly

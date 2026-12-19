@@ -151,7 +151,7 @@ RSS covers only the sync. Both commands ran in the foreground with a hard
 `timeout 900`:
 
 ```bash
-cd /home/j0mendo-d3v/Documentos/Pr0-D3v/Mnemora
+cd "$REPO_ROOT"
 timeout 900 backend/.venv/bin/python \
   backend/benchmarks/run_code_intel_sync_scale_benchmark.py --phase index --files 5000
 timeout 900 backend/.venv/bin/python \
@@ -347,7 +347,7 @@ files.
 Commands (each foreground with `timeout 900`):
 
 ```bash
-cd /home/j0mendo-d3v/Documentos/Pr0-D3v/Mnemora
+cd "$REPO_ROOT"
 timeout 900 backend/.venv/bin/python \
   backend/benchmarks/run_code_intel_sync_scale_benchmark.py --phase sync --files 1000
 timeout 900 backend/.venv/bin/python \

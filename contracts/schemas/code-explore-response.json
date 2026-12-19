@@ -303,6 +303,10 @@
           "title": "Truncated Unresolved Refs",
           "type": "boolean"
         },
+        "unresolved_budget_shrunk": {
+          "title": "Unresolved Budget Shrunk",
+          "type": "boolean"
+        },
         "unresolved_effective_limit": {
           "title": "Unresolved Effective Limit",
           "type": "integer"
@@ -353,6 +357,7 @@
         "query_truncated",
         "unresolved_limit",
         "unresolved_effective_limit",
+        "unresolved_budget_shrunk",
         "unresolved_total",
         "unresolved_truncated",
         "dropped_blocks"

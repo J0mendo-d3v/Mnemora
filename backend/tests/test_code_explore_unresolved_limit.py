@@ -61,6 +61,7 @@ def test_explore_honors_requested_limit_with_truncated_total(
     assert len(body["unresolved_refs"]) == 300
     assert limits["unresolved_limit"] == 300
     assert limits["unresolved_effective_limit"] == 300
+    assert limits["unresolved_budget_shrunk"] is False
     assert limits["unresolved_total"] == 450
     assert limits["unresolved_truncated"] is True
     assert limits["truncated"] is True
@@ -82,7 +83,8 @@ def test_explore_limit_above_available_total_is_not_truncated(
     limits = body["context_limits"]
     assert len(body["unresolved_refs"]) == 120
     assert limits["unresolved_limit"] == 500
-    assert limits["unresolved_effective_limit"] == 120
+    assert limits["unresolved_effective_limit"] == 500
+    assert limits["unresolved_budget_shrunk"] is False
     assert limits["unresolved_total"] == 120
     assert limits["unresolved_truncated"] is False
     assert limits["truncated_unresolved_refs"] is False
@@ -106,6 +108,7 @@ def test_explore_response_budget_shrinks_unresolved_and_reports_effective_limit(
     assert limits["response_bytes"] <= 8192
     assert limits["unresolved_limit"] == 500
     assert limits["unresolved_effective_limit"] == returned
+    assert limits["unresolved_budget_shrunk"] is True
     assert limits["unresolved_total"] == 450
     assert limits["unresolved_truncated"] is True
     assert limits["truncated_unresolved_refs"] is True
@@ -127,5 +130,6 @@ def test_explore_default_unresolved_limit_is_100(
     assert len(body["unresolved_refs"]) == 100
     assert limits["unresolved_limit"] == 100
     assert limits["unresolved_effective_limit"] == 100
+    assert limits["unresolved_budget_shrunk"] is False
     assert limits["unresolved_total"] == 150
     assert limits["unresolved_truncated"] is True
