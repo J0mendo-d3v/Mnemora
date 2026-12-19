@@ -109,9 +109,13 @@ Each event is limited to 4 KiB serialized, up to 20 `path_refs`, up to 10
 `counts` keys and `duration_ms` at most 86,400,000. The serialized request body
 is limited to 256 KiB by a streaming ASGI middleware that runs before routing
 and authentication: a declared `Content-Length` over the limit returns `413`
-without reading the body, malformed `Content-Length` falls back to counting
-bytes, and chunked or absent/lying `Content-Length` bodies are counted as they
-stream and aborted once the running total exceeds the limit. If the client
+without reading the body, and chunked or body-length-mismatched payloads are
+counted as they stream and aborted once the running total exceeds the limit.
+Falling back to counting bytes for a malformed `Content-Length` is the direct
+ASGI-middleware behavior; behind uvicorn, a malformed or lying `Content-Length`
+(or an HTTP/1.0 request without a length) is rejected at the HTTP framing layer
+with `400` or a closed connection before the middleware runs. In every case
+nothing from such a request is ingested. If the client
 disconnects before the body completes, the partial body is discarded and the
 downstream app is not called with a truncated request.
 
