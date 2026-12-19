@@ -27,6 +27,29 @@ only code-intelligence mechanisms, and vector similarity never produces edges.
   per-request `CodeServices` wiring in `dependencies.py`. Endpoints validate and
   delegate to the pure services; they contain no indexing or graph logic.
 
+## Migrations (S8, D6)
+
+Numbered SQL files in `backend/src/mnemora/infra/sqlite/migrations/` are applied in
+order, and each applied row records its version, name and SHA-256 checksum in
+`schema_migrations`. Startup verifies every applied checksum against the packaged
+file and raises `MigrationError` on drift.
+
+Migration `0009_code_graph.sql` was amended in place before its first release
+(`code_index_runs` status and count/duration parity, `code_files.resolution_pending`,
+`code_index_runs.unsupported_constructs`, normalized `code_unresolved_candidates`,
+scoped foreign-key child indexes, the extended `code_symbols` file index and the
+FTS5 content shadow `symbol_id` index); from the first release on, schema changes
+require a new numbered migration. A local development database created from an
+earlier unreleased draft of 0009 keeps the old checksum recorded in
+`schema_migrations`, so startup fails loudly with checksum drift instead of hitting
+missing tables or columns.
+
+The checksum-drift error names the drifted migration and explains that the recorded
+checksum differs from the packaged file. Recovery is to restore the build or commit
+that created the database; only for a disposable development database, back up the
+database file first (`cp`) and recreate it. The SQLite file also contains memory,
+embedding and audit data and must never be removed without a backup.
+
 ## Nodes, edges and confidence (S5–S7, D3)
 
 Implemented node kinds produced by extractors: `module`, `class`, `interface`

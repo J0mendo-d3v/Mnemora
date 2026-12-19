@@ -166,8 +166,12 @@ def apply_migrations(
         if migration.checksum != checksum:
             raise MigrationError(
                 f"checksum drift for migration {version:04d}_{migration.name}: "
-                f"applied {checksum} != current {migration.checksum}; delete and recreate "
-                "the local development database or restore the matching build"
+                f"applied {checksum} != current {migration.checksum}; the recorded checksum "
+                "differs from the packaged file.\n"
+                "restore the build or commit that created the database, or, for a "
+                "disposable development database only, back up the database file first "
+                "(`cp`) and recreate it. The database file also contains memory, embedding "
+                "and audit data and must never be removed without a backup first."
             )
 
     pending = [migration for migration in migrations if migration.version not in applied]

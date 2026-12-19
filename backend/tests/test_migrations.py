@@ -102,8 +102,18 @@ def test_apply_migrations_fails_loudly_on_checksum_drift(tmp_path: Path) -> None
         _write_migration(directory, "0002_project_index.sql", INDEX_SQL)
         migration.write_text(INITIAL_SQL + "\n-- tampered\n", encoding="utf-8")
 
-        with pytest.raises(MigrationError, match="checksum"):
+        with pytest.raises(MigrationError) as excinfo:
             apply_migrations(connection, migrations_dir=directory)
+
+        message = str(excinfo.value)
+        assert message.startswith("checksum drift for migration 0001_initial: applied ")
+        assert "recorded checksum differs from the packaged file" in message
+        assert "restore" in message
+        assert "back up" in message
+        assert "memory" in message
+        assert "embedding" in message
+        assert "audit" in message
+        assert "delete" not in message.lower()
 
         # Drift aborts the run: no pending migration is recorded and identity is kept.
         assert [(row[0], row[1]) for row in _applied_rows(connection)] == [(1, "initial")]

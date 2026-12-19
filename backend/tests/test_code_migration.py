@@ -1,5 +1,6 @@
 """Tests for migration 0009_code_graph.sql (S8, S12; D4, D6)."""
 
+import hashlib
 import shutil
 import sqlite3
 from pathlib import Path
@@ -45,6 +46,8 @@ BASE_MIGRATIONS = tuple(
         path.name for path in MIGRATIONS_DIR.glob("000*.sql") if not path.name.startswith("0009")
     )
 )
+
+EXPECTED_0009_SHA256 = "4220b77f61f705b6f490cd3dcecbb6813246f28c8a384f9050e3aa63e882910b"
 
 EXPECTED_INDEXES = {
     "idx_code_files_project",
@@ -601,6 +604,11 @@ def test_code_graph_rejects_cross_project_and_cross_tenant_symbol_links(tmp_path
         connection.close()
 
 
+def test_packaged_0009_migration_checksum_matches_released_bytes() -> None:
+    checksum = hashlib.sha256((MIGRATIONS_DIR / "0009_code_graph.sql").read_bytes()).hexdigest()
+    assert checksum == EXPECTED_0009_SHA256
+
+
 def test_app_startup_rejects_amended_0009_checksum_with_actionable_error(
     tmp_path: Path,
 ) -> None:
@@ -621,7 +629,11 @@ def test_app_startup_rejects_amended_0009_checksum_with_actionable_error(
         create_app(settings)
 
     message = str(excinfo.value)
-    assert "0009_code_graph" in message
-    assert "checksum drift" in message
-    assert "delete and recreate the local development database" in message
-    assert "restore the matching build" in message
+    assert message.startswith("checksum drift for migration 0009_code_graph: applied ")
+    assert "recorded checksum differs from the packaged file" in message
+    assert "restore" in message
+    assert "back up" in message
+    assert "memory" in message
+    assert "embedding" in message
+    assert "audit" in message
+    assert "delete" not in message.lower()
