@@ -75,6 +75,13 @@ Confidence values:
   are returned separately from relations and never traversed as edges. Each edge
   keeps its syntactic evidence source, reference span and resolution strategy.
 
+## Spans and columns
+
+Spans use 1-based lines and 1-based Unicode code-point columns (not UTF-8 byte
+offsets), with an exclusive end line/column; a tab counts as one character.
+A UTF-8 BOM at the start of line 1 is not counted (the first character after it
+is column 1), and CRLF line endings do not affect columns.
+
 ## Authorized root and exclusions (S12, D5)
 
 `PUT /v1/projects/{project_id}/code` canonicalizes the supplied root (`realpath`)

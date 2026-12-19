@@ -1,0 +1,60 @@
+{
+  "$defs": {
+    "DecisionOutcome": {
+      "description": "Human decision outcomes on a proposed verdict (D6).",
+      "enum": [
+        "ACCEPT",
+        "REJECT"
+      ],
+      "title": "DecisionOutcome",
+      "type": "string"
+    }
+  },
+  "description": "Append-only decision record returned by the decision endpoint.",
+  "properties": {
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "decided_by": {
+      "title": "Decided By",
+      "type": "string"
+    },
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "outcome": {
+      "$ref": "#/$defs/DecisionOutcome"
+    },
+    "project_id": {
+      "title": "Project Id",
+      "type": "string"
+    },
+    "reason": {
+      "title": "Reason",
+      "type": "string"
+    },
+    "tenant_id": {
+      "title": "Tenant Id",
+      "type": "string"
+    },
+    "verdict_id": {
+      "title": "Verdict Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "tenant_id",
+    "project_id",
+    "verdict_id",
+    "decided_by",
+    "outcome",
+    "reason",
+    "created_at"
+  ],
+  "title": "DecisionResponse",
+  "type": "object"
+}

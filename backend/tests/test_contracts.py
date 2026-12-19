@@ -101,3 +101,51 @@ def test_openapi_export_does_not_use_default_settings(monkeypatch: pytest.Monkey
     document: dict[str, Any] = build_openapi_document()
 
     assert "/health" in document["paths"]
+
+
+def test_generated_openapi_includes_advisor_profile_and_context_endpoints() -> None:
+    document: dict[str, Any] = build_openapi_document()
+
+    paths = document["paths"]
+    assert "post" in paths["/v1/advisor/evaluate"]
+    assert "get" in paths["/v1/advisor/verdicts"]
+    assert "get" in paths["/v1/advisor/verdicts/{verdict_id}"]
+    assert "post" in paths["/v1/advisor/verdicts/{verdict_id}/decision"]
+    assert "get" in paths["/v1/projects/{project_id}/profile"]
+    assert "put" in paths["/v1/projects/{project_id}/profile"]
+    assert "post" in paths["/v1/context/build"]
+
+    schemas = document["components"]["schemas"]
+    for name in (
+        "AdvisorEvaluateRequest",
+        "AdvisorEvaluateResponse",
+        "VerdictResponseModel",
+        "VerdictListResponse",
+        "DecisionRequest",
+        "DecisionResponse",
+        "ProfileUpdateRequest",
+        "ProfileResponse",
+        "ContextBuildRequest",
+        "ContextBuildResponse",
+    ):
+        assert name in schemas
+
+    description = (paths["/v1/context/build"]["post"].get("description") or "").lower()
+    assert "provisional" in description
+
+
+def test_new_phase4_contract_models_are_exported() -> None:
+    for name in (
+        "advisor-evaluate-request.json",
+        "advisor-evaluate-response.json",
+        "advisor-verdict-response.json",
+        "advisor-verdict-list-response.json",
+        "advisor-decision-request.json",
+        "advisor-decision-response.json",
+        "project-profile-update-request.json",
+        "project-profile-response.json",
+        "context-build-request.json",
+        "context-build-response.json",
+    ):
+        assert name in SCHEMA_MODELS
+        assert (CONTRACTS_DIR / "schemas" / name).is_file()

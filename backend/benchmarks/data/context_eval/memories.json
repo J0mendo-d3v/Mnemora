@@ -1,0 +1,1202 @@
+[
+  {
+    "key": "alfa-core-es-01",
+    "text": "Un corte de energía no borra las operaciones confirmadas: el diario WAL las conserva escritas en disco antes de responder.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "incident",
+    "created": "2026-01-02T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-es-02",
+    "text": "El diario WAL ejecuta checkpoint periódico para que el archivo no crezca y las escrituras sigan durables.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "document",
+    "created": "2026-01-03T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-es-03",
+    "text": "El paquete de contexto adjunta procedencia y citas para que cada dato conserve su origen recuperable.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "session",
+    "created": "2026-01-04T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-es-04",
+    "text": "El presupuesto de contexto se mide en bytes UTF-8 y aplica un recorte determinista por prioridad.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "ticket",
+    "created": "2026-01-05T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-en-01",
+    "text": "Rate limited responses return HTTP 429 with Retry-After seconds for the client.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "document",
+    "created": "2026-01-06T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-en-02",
+    "text": "The request handler attaches x-request-id to the log line when a retry is scheduled after HTTP 429.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "git_commit",
+    "created": "2026-01-07T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-en-03",
+    "text": "Stored embeddings are compared by cosine distance so nearby meanings surface even with different wording.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "session",
+    "created": "2026-01-08T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-en-04",
+    "text": "The embedding cache hashes normalize_text together with the profile revision before storing a vector.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "document",
+    "created": "2026-01-09T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-code-01",
+    "text": "context_hash is a sha256 digest over sorted canonical JSON of the packaged context.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "git_commit",
+    "created": "2026-01-10T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-code-02",
+    "text": "ContextBudgetManager trims items to UTF-8 bytes and records recoverable pointers for dropped rows.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "git_commit",
+    "created": "2026-01-11T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-code-03",
+    "text": "SQLite FTS5 ranks rows by bm25 and requires every sanitized word in the query to occur.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "document",
+    "created": "2026-01-12T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-code-04",
+    "text": "reciprocal_rank_fusion combines channel ranks with k plus rank in the denominator.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "ticket",
+    "created": "2026-01-13T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-unc-01",
+    "text": "Tal vez el diario WAL reduzca la latencia del checkpoint periódico en discos lentos.",
+    "lang": "es",
+    "state": "UNCERTAIN",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "session",
+    "created": "2026-01-14T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-unc-02",
+    "text": "The embedding cache may hash normalize_text without the profile revision.",
+    "lang": "en",
+    "state": "UNCERTAIN",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "session",
+    "created": "2026-01-15T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-dep-01",
+    "text": "El presupuesto de contexto anterior usaba bytes UTF-8 sin recorte determinista por prioridad.",
+    "lang": "es",
+    "state": "DEPRECATED",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "document",
+    "created": "2026-01-16T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-dep-02",
+    "text": "Rate limited responses used to return HTTP 429 without Retry-After seconds.",
+    "lang": "en",
+    "state": "DEPRECATED",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "incident",
+    "created": "2026-01-17T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-del-01",
+    "text": "El paquete de contexto adjuntaba procedencia y citas sin origen recuperable.",
+    "lang": "es",
+    "state": "DELETED",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "ticket",
+    "created": "2026-01-18T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-del-02",
+    "text": "context_hash was previously a md5 digest over insertion order JSON.",
+    "lang": "code",
+    "state": "DELETED",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "git_commit",
+    "created": "2026-01-19T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-cand-01",
+    "text": "Stored embeddings are compared by cosine distance for nearby meanings.",
+    "lang": "en",
+    "state": "CANDIDATE",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "session",
+    "created": "2026-01-20T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-core-cand-02",
+    "text": "FTS5 ranks rows by bm25 and requires every sanitized word in the query.",
+    "lang": "code",
+    "state": "CANDIDATE",
+    "project": "proj-core",
+    "tenant": "tenant-alfa",
+    "source_kind": "session",
+    "created": "2026-01-21T09:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-es-01",
+    "text": "La bandeja de salida guarda cada evento en disco antes de confirmar la respuesta al usuario.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "incident",
+    "created": "2026-01-02T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-es-02",
+    "text": "El reintento exponencial de la cola aplica espera máxima de treinta segundos por evento.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "document",
+    "created": "2026-01-03T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-es-03",
+    "text": "Cada dictamen estructurado devuelve evidencia y fuentes enlazadas a la memoria consultada.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "session",
+    "created": "2026-01-04T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-es-04",
+    "text": "El contrato de respuesta exige campos version y estado en cada dictamen estructurado.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "ticket",
+    "created": "2026-01-05T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-en-01",
+    "text": "Malformed JSON bodies fail validation with 400 and an error code.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "document",
+    "created": "2026-01-06T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-en-02",
+    "text": "Rejected payloads return 422 with a compact invalid field list and stable code.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "git_commit",
+    "created": "2026-01-07T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-en-03",
+    "text": "Each channel filters by tenant and project inside SQL before returning candidate rows.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "session",
+    "created": "2026-01-08T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-en-04",
+    "text": "build_context_engine wires lexical semantic and code channels over SQLite reads.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "document",
+    "created": "2026-01-09T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-code-01",
+    "text": "build_context_engine composes SqliteLexicalMemoryChannel with an optional semantic adapter.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "git_commit",
+    "created": "2026-01-10T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-code-02",
+    "text": "reciprocal_rank_fusion uses k plus rank in the denominator and deterministic tie breaks.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "git_commit",
+    "created": "2026-01-11T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-code-03",
+    "text": "SqliteMemoryProvenanceReader reads sources evidence and latest event rows.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "document",
+    "created": "2026-01-12T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-code-04",
+    "text": "SectionOrder orders memory evidence code decision and uncertain fact kinds.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "ticket",
+    "created": "2026-01-13T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-unc-01",
+    "text": "Puede que la bandeja de salida confirme la respuesta antes de guardar el evento en disco.",
+    "lang": "es",
+    "state": "UNCERTAIN",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "session",
+    "created": "2026-01-14T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-unc-02",
+    "text": "Rejected payloads might return 422 without the compact invalid field list.",
+    "lang": "en",
+    "state": "UNCERTAIN",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "session",
+    "created": "2026-01-15T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-dep-01",
+    "text": "El contrato de respuesta anterior exigía campos versión y estado sin dictamen estructurado.",
+    "lang": "es",
+    "state": "DEPRECATED",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "document",
+    "created": "2026-01-16T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-dep-02",
+    "text": "Malformed JSON bodies used to fail validation with 500 error code.",
+    "lang": "en",
+    "state": "DEPRECATED",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "incident",
+    "created": "2026-01-17T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-del-01",
+    "text": "Cada dictamen estructurado devolvía evidencia y fuentes sin enlace a la memoria.",
+    "lang": "es",
+    "state": "DELETED",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "ticket",
+    "created": "2026-01-18T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-del-02",
+    "text": "build_context_engine created channels without an optional semantic adapter.",
+    "lang": "code",
+    "state": "DELETED",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "git_commit",
+    "created": "2026-01-19T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-cand-01",
+    "text": "Each channel filters by tenant and project after packaging candidate rows.",
+    "lang": "en",
+    "state": "CANDIDATE",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "session",
+    "created": "2026-01-20T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-api-cand-02",
+    "text": "reciprocal_rank_fusion used a fixed weight of one for every channel.",
+    "lang": "code",
+    "state": "CANDIDATE",
+    "project": "proj-api",
+    "tenant": "tenant-alfa",
+    "source_kind": "session",
+    "created": "2026-01-21T10:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-es-01",
+    "text": "La sesión conserva el borrador en almacenamiento local aunque el navegador se cierre de forma inesperada.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "session",
+    "created": "2026-01-02T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-es-02",
+    "text": "El almacenamiento local sincroniza el borrador con la pestaña activa cada cinco segundos.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "git_commit",
+    "created": "2026-01-03T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-es-03",
+    "text": "Los mensajes de error del formulario se anuncian a lectores de pantalla con una región viva.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "document",
+    "created": "2026-01-04T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-es-04",
+    "text": "El formulario valida correo electrónico y muestra un aviso accesible junto al campo.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "ticket",
+    "created": "2026-01-05T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-en-01",
+    "text": "Images lazily decode off screen so first paint stays quick on slow networks.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "document",
+    "created": "2026-01-06T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-en-02",
+    "text": "The viewport meta tag keeps responsive_layout widths on small screens.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "git_commit",
+    "created": "2026-01-07T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-en-03",
+    "text": "Keyboard focus outlines remain visible on every interactive control for accessibility.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "session",
+    "created": "2026-01-08T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-en-04",
+    "text": "Global stylesheet values live in theme.css and feed color and spacing variables.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "document",
+    "created": "2026-01-09T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-code-01",
+    "text": "parse_route_params extracts dynamic segments before the page handler runs.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "git_commit",
+    "created": "2026-01-10T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-code-02",
+    "text": "Hydration mismatch warnings compare server HTML against the client render tree.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "ticket",
+    "created": "2026-01-11T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-code-03",
+    "text": "useDebouncedValue delays state updates by 250ms during rapid typing.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "git_commit",
+    "created": "2026-01-12T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-code-04",
+    "text": "useMemo caches derived rows when the dependency list stays equal.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "document",
+    "created": "2026-01-13T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-unc-01",
+    "text": "Tal vez el formulario valide correo sin mostrar aviso accesible junto al campo.",
+    "lang": "es",
+    "state": "UNCERTAIN",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "session",
+    "created": "2026-01-14T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-unc-02",
+    "text": "The viewport responsive_layout meta tag may ignore tablet breakpoints.",
+    "lang": "en",
+    "state": "UNCERTAIN",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "session",
+    "created": "2026-01-15T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-dep-01",
+    "text": "El componente de tabla virtualizaba filas largas sin mantener fluido el desplazamiento.",
+    "lang": "es",
+    "state": "DEPRECATED",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "document",
+    "created": "2026-01-16T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-dep-02",
+    "text": "Images loaded eagerly on every visit before lazily decode off screen.",
+    "lang": "en",
+    "state": "DEPRECATED",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "incident",
+    "created": "2026-01-17T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-del-01",
+    "text": "Los mensajes de error del formulario no se anunciaban con una región viva.",
+    "lang": "es",
+    "state": "DELETED",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "ticket",
+    "created": "2026-01-18T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-del-02",
+    "text": "parse_route_params previously read query text instead of dynamic segments.",
+    "lang": "code",
+    "state": "DELETED",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "git_commit",
+    "created": "2026-01-19T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-cand-01",
+    "text": "Keyboard focus outlines remain visible on interactive controls.",
+    "lang": "en",
+    "state": "CANDIDATE",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "session",
+    "created": "2026-01-20T11:00:00+00:00"
+  },
+  {
+    "key": "alfa-web-cand-02",
+    "text": "useDebouncedValue delays state updates with a fixed timer.",
+    "lang": "code",
+    "state": "CANDIDATE",
+    "project": "proj-web",
+    "tenant": "tenant-alfa",
+    "source_kind": "session",
+    "created": "2026-01-21T11:00:00+00:00"
+  },
+  {
+    "key": "beta-core-es-01",
+    "text": "Tras un fallo eléctrico, el registro previo en disco mantiene íntegras las filas ya aceptadas por la base.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "incident",
+    "created": "2026-02-02T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-es-02",
+    "text": "La compactación de la base combina páginas libres y reduce el archivo principal.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "document",
+    "created": "2026-02-03T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-es-03",
+    "text": "El paquete de contexto guarda cada elemento con su procedencia y citas para auditoría.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "session",
+    "created": "2026-02-04T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-es-04",
+    "text": "El límite de respuesta admite hasta 64 KiB y marca la sección truncada.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "ticket",
+    "created": "2026-02-05T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-en-01",
+    "text": "The audit writer records actor action and timestamp for every verdict decision.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "document",
+    "created": "2026-02-06T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-en-02",
+    "text": "The verdict row stores a dictamen_sha256 output hash and a stable generator id.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "git_commit",
+    "created": "2026-02-07T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-en-03",
+    "text": "Nearest vectors are compared through cosine similarity after both sides are unit scaled.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "session",
+    "created": "2026-02-08T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-en-04",
+    "text": "The embedding profile pins provider model revision and dimensions for every vector.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "document",
+    "created": "2026-02-09T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-code-01",
+    "text": "context_hash changes whenever the budget report or recoverable pointers change.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "git_commit",
+    "created": "2026-02-10T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-code-02",
+    "text": "mean_metrics averages recall mrr and ndcg across every judged query.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "ticket",
+    "created": "2026-02-11T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-code-03",
+    "text": "The lexical channel pushes date range and state predicates into one SQL statement.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "document",
+    "created": "2026-02-12T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-code-04",
+    "text": "SQLite FTS5 tokenizes unicode text with remove_diacritics enabled.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "document",
+    "created": "2026-02-13T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-unc-01",
+    "text": "Quizá la compactación de páginas libres reduzca el archivo principal demasiado pronto.",
+    "lang": "es",
+    "state": "UNCERTAIN",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "session",
+    "created": "2026-02-14T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-unc-02",
+    "text": "The dictamen_sha256 output hash might ignore the stable generator id.",
+    "lang": "en",
+    "state": "UNCERTAIN",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "session",
+    "created": "2026-02-15T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-dep-01",
+    "text": "El límite de respuesta anterior permitía 32 KiB y no marcaba sección truncada.",
+    "lang": "es",
+    "state": "DEPRECATED",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "document",
+    "created": "2026-02-16T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-dep-02",
+    "text": "The verdict row used to store only the actor and timestamp without output hash.",
+    "lang": "en",
+    "state": "DEPRECATED",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "incident",
+    "created": "2026-02-17T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-del-01",
+    "text": "El paquete de contexto no guardaba procedencia ni citas para auditoría.",
+    "lang": "es",
+    "state": "DELETED",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "ticket",
+    "created": "2026-02-18T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-del-02",
+    "text": "context_hash previously ignored recoverable pointers and budget report changes.",
+    "lang": "code",
+    "state": "DELETED",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "git_commit",
+    "created": "2026-02-19T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-cand-01",
+    "text": "Nearest vectors are compared through cosine similarity on unit scaled sides.",
+    "lang": "en",
+    "state": "CANDIDATE",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "session",
+    "created": "2026-02-20T09:00:00+00:00"
+  },
+  {
+    "key": "beta-core-cand-02",
+    "text": "mean_metrics summed recall mrr and ndcg without dividing by query count.",
+    "lang": "code",
+    "state": "CANDIDATE",
+    "project": "proj-core",
+    "tenant": "tenant-beta",
+    "source_kind": "session",
+    "created": "2026-02-21T09:00:00+00:00"
+  },
+  {
+    "key": "beta-api-es-01",
+    "text": "El identificador de petición evita que un reintento del cliente duplique la misma operación escrita.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "incident",
+    "created": "2026-02-02T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-es-02",
+    "text": "La bitácora registra el identificador de petición y el estado de cada operación escrita.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "document",
+    "created": "2026-02-03T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-es-03",
+    "text": "El servidor convierte errores internos en respuestas 503 con un cuerpo JSON estable.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "session",
+    "created": "2026-02-04T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-es-04",
+    "text": "El esquema valida versión del perfil y rechaza modo autónomo con 422.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "ticket",
+    "created": "2026-02-05T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-en-01",
+    "text": "Every evaluation appends an audit_event row with the effective config version.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "document",
+    "created": "2026-02-06T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-en-02",
+    "text": "The audit_event row stores actor action verdict id and config digest.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "git_commit",
+    "created": "2026-02-07T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-en-03",
+    "text": "The request service caches embeddings under the active profile before comparing stored vectors.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "session",
+    "created": "2026-02-08T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-en-04",
+    "text": "Repeated identical requests return the stored result identified by idempotency_hash.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "document",
+    "created": "2026-02-09T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-code-01",
+    "text": "build_context_engine accepts optional embedding_provider and vector_store adapters.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "git_commit",
+    "created": "2026-02-10T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-code-02",
+    "text": "reciprocal_rank_fusion sorts ties by channel count then item identity ascending.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "git_commit",
+    "created": "2026-02-11T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-code-03",
+    "text": "Out of scope candidates are dropped and counted instead of entering packaged sections.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "document",
+    "created": "2026-02-12T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-code-04",
+    "text": "ContextBudgetManager shrinks text on UTF-8 boundaries and adds an ellipsis.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "ticket",
+    "created": "2026-02-13T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-unc-01",
+    "text": "Puede que el servidor convierta errores internos en 503 sin cuerpo JSON estable.",
+    "lang": "es",
+    "state": "UNCERTAIN",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "session",
+    "created": "2026-02-14T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-unc-02",
+    "text": "The audit_event row might store actor and verdict id without config digest.",
+    "lang": "en",
+    "state": "UNCERTAIN",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "session",
+    "created": "2026-02-15T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-dep-01",
+    "text": "El esquema anterior aceptaba modo autónomo y no rechazaba con 422.",
+    "lang": "es",
+    "state": "DEPRECATED",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "document",
+    "created": "2026-02-16T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-dep-02",
+    "text": "Repeated identical requests used to create another memory without idempotency_hash.",
+    "lang": "en",
+    "state": "DEPRECATED",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "incident",
+    "created": "2026-02-17T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-del-01",
+    "text": "El identificador de petición no evitaba duplicar la misma operación escrita.",
+    "lang": "es",
+    "state": "DELETED",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "ticket",
+    "created": "2026-02-18T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-del-02",
+    "text": "build_context_engine omitted optional embedding_provider and vector_store adapters.",
+    "lang": "code",
+    "state": "DELETED",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "git_commit",
+    "created": "2026-02-19T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-cand-01",
+    "text": "The request service caches embeddings under the active profile without stored vectors.",
+    "lang": "en",
+    "state": "CANDIDATE",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "session",
+    "created": "2026-02-20T10:00:00+00:00"
+  },
+  {
+    "key": "beta-api-cand-02",
+    "text": "Out of scope candidates entered packaged sections without being counted.",
+    "lang": "code",
+    "state": "CANDIDATE",
+    "project": "proj-api",
+    "tenant": "tenant-beta",
+    "source_kind": "session",
+    "created": "2026-02-21T10:00:00+00:00"
+  },
+  {
+    "key": "beta-web-es-01",
+    "text": "El menú lateral recuerda su estado plegado entre visitas mediante almacenamiento del navegador.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "session",
+    "created": "2026-02-02T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-es-02",
+    "text": "El menú lateral guarda su estado plegado en almacenamiento del navegador con una marca versionada.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "git_commit",
+    "created": "2026-02-03T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-es-03",
+    "text": "Los mensajes de error del formulario se anuncian a lectores de pantalla con una región viva.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "document",
+    "created": "2026-02-04T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-es-04",
+    "text": "El carrusel pausa la animación automática cuando el usuario prefiere movimiento reducido.",
+    "lang": "es",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "ticket",
+    "created": "2026-02-05T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-en-01",
+    "text": "The service worker pre_caches shell assets during install.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "document",
+    "created": "2026-02-06T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-en-02",
+    "text": "The service worker serves cached shell assets when the network drops offline.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "git_commit",
+    "created": "2026-02-07T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-en-03",
+    "text": "Font files subset to Latin glyphs so pages decode faster on mobile connections.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "session",
+    "created": "2026-02-08T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-en-04",
+    "text": "The color_contrast check rejects ratios below 4.5 for body text.",
+    "lang": "en",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "document",
+    "created": "2026-02-09T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-code-01",
+    "text": "parse_route_params matches numeric ids with a named dynamic segment.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "git_commit",
+    "created": "2026-02-10T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-code-02",
+    "text": "useQueryString parses repeated filter values before the page handler runs.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "document",
+    "created": "2026-02-11T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-code-03",
+    "text": "ServiceWorker registration fails closed when the scope path is outside the origin.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "ticket",
+    "created": "2026-02-12T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-code-04",
+    "text": "ServiceWorker caches shell assets inside the scope path after activation.",
+    "lang": "code",
+    "state": "ACTIVE",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "git_commit",
+    "created": "2026-02-13T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-unc-01",
+    "text": "Tal vez el carrusel pausa la animación automática también con teclado.",
+    "lang": "es",
+    "state": "UNCERTAIN",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "session",
+    "created": "2026-02-14T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-unc-02",
+    "text": "The service worker pre_caches shell assets only on wide screens.",
+    "lang": "en",
+    "state": "UNCERTAIN",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "session",
+    "created": "2026-02-15T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-dep-01",
+    "text": "El menú lateral recordaba su estado plegado sin almacenamiento del navegador.",
+    "lang": "es",
+    "state": "DEPRECATED",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "document",
+    "created": "2026-02-16T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-dep-02",
+    "text": "The color_contrast check rejected ratios below 4.5 for headings only.",
+    "lang": "en",
+    "state": "DEPRECATED",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "incident",
+    "created": "2026-02-17T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-del-01",
+    "text": "Los mensajes de error del formulario no se anunciaban con una región viva.",
+    "lang": "es",
+    "state": "DELETED",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "ticket",
+    "created": "2026-02-18T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-del-02",
+    "text": "parse_route_params matched numeric ids without any dynamic segment.",
+    "lang": "code",
+    "state": "DELETED",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "git_commit",
+    "created": "2026-02-19T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-cand-01",
+    "text": "Font files subset to Latin glyphs for mobile connections.",
+    "lang": "en",
+    "state": "CANDIDATE",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "session",
+    "created": "2026-02-20T11:00:00+00:00"
+  },
+  {
+    "key": "beta-web-cand-02",
+    "text": "useQueryString parsed repeated filter values after the page handler runs.",
+    "lang": "code",
+    "state": "CANDIDATE",
+    "project": "proj-web",
+    "tenant": "tenant-beta",
+    "source_kind": "session",
+    "created": "2026-02-21T11:00:00+00:00"
+  }
+]

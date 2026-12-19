@@ -1,0 +1,316 @@
+{
+  "$defs": {
+    "AlternativeEvaluationModel": {
+      "description": "Evaluation of one alternative inside the dictamen.",
+      "properties": {
+        "alternative_id": {
+          "title": "Alternative Id",
+          "type": "string"
+        },
+        "opposing_evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Opposing Evidence Refs",
+          "type": "array"
+        },
+        "risks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Risks",
+          "type": "array"
+        },
+        "score": {
+          "title": "Score",
+          "type": "number"
+        },
+        "supporting_evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Supporting Evidence Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "alternative_id",
+        "supporting_evidence_refs",
+        "opposing_evidence_refs",
+        "score",
+        "risks"
+      ],
+      "title": "AlternativeEvaluationModel",
+      "type": "object"
+    },
+    "AuthorityRequired": {
+      "description": "Who must decide; always USER in assisted mode (S7, D5).",
+      "enum": [
+        "USER"
+      ],
+      "title": "AuthorityRequired",
+      "type": "string"
+    },
+    "Confidence": {
+      "description": "Advisor confidence levels; VERIFIED is impossible for the Advisor (D5).",
+      "enum": [
+        "LOW",
+        "MEDIUM",
+        "HIGH"
+      ],
+      "title": "Confidence",
+      "type": "string"
+    },
+    "DictamenModel": {
+      "description": "Full structured dictamen with every S7 field.",
+      "properties": {
+        "alternatives_considered": {
+          "items": {
+            "$ref": "#/$defs/AlternativeEvaluationModel"
+          },
+          "title": "Alternatives Considered",
+          "type": "array"
+        },
+        "authority_required": {
+          "$ref": "#/$defs/AuthorityRequired"
+        },
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "context_and_constraints": {
+          "title": "Context And Constraints",
+          "type": "string"
+        },
+        "context_hash": {
+          "title": "Context Hash",
+          "type": "string"
+        },
+        "effective_config": {
+          "additionalProperties": true,
+          "title": "Effective Config",
+          "type": "object"
+        },
+        "evaluation_and_risks": {
+          "title": "Evaluation And Risks",
+          "type": "string"
+        },
+        "evidence_and_sources": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence And Sources",
+          "type": "array"
+        },
+        "generator_id": {
+          "title": "Generator Id",
+          "type": "string"
+        },
+        "generator_version": {
+          "title": "Generator Version",
+          "type": "string"
+        },
+        "intervention_level": {
+          "$ref": "#/$defs/InterventionLevel"
+        },
+        "pip_version": {
+          "title": "Pip Version",
+          "type": "integer"
+        },
+        "question": {
+          "title": "Question",
+          "type": "string"
+        },
+        "recommendation": {
+          "title": "Recommendation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "context_and_constraints",
+        "alternatives_considered",
+        "evidence_and_sources",
+        "evaluation_and_risks",
+        "recommendation",
+        "confidence",
+        "authority_required",
+        "intervention_level",
+        "pip_version",
+        "effective_config",
+        "context_hash",
+        "generator_id",
+        "generator_version"
+      ],
+      "title": "DictamenModel",
+      "type": "object"
+    },
+    "Impact": {
+      "description": "Decision impact classes; high-impact classes force escalation (S7, D5).",
+      "enum": [
+        "LOW",
+        "MEDIUM",
+        "HIGH",
+        "IRREVERSIBLE",
+        "LEGAL",
+        "PRIVACY",
+        "SECURITY"
+      ],
+      "title": "Impact",
+      "type": "string"
+    },
+    "InterventionLevel": {
+      "description": "Intervention levels named by S7; BLOCK is only ever recommended (D5).",
+      "enum": [
+        "OBSERVATION",
+        "OBJECTION",
+        "BLOCK",
+        "ESCALATION"
+      ],
+      "title": "InterventionLevel",
+      "type": "string"
+    },
+    "VerdictResponseModel": {
+      "description": "Persisted verdict representation for lookup and listing.",
+      "properties": {
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "context_hash": {
+          "title": "Context Hash",
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "dictamen": {
+          "$ref": "#/$defs/DictamenModel"
+        },
+        "effective_config": {
+          "additionalProperties": true,
+          "title": "Effective Config",
+          "type": "object"
+        },
+        "generator_id": {
+          "title": "Generator Id",
+          "type": "string"
+        },
+        "generator_version": {
+          "title": "Generator Version",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "impact": {
+          "$ref": "#/$defs/Impact"
+        },
+        "intervention_level": {
+          "$ref": "#/$defs/InterventionLevel"
+        },
+        "output_hash": {
+          "title": "Output Hash",
+          "type": "string"
+        },
+        "pip_version": {
+          "title": "Pip Version",
+          "type": "integer"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "question": {
+          "title": "Question",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/VerdictStatus"
+        },
+        "tenant_id": {
+          "title": "Tenant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "tenant_id",
+        "project_id",
+        "created_at",
+        "question",
+        "impact",
+        "status",
+        "confidence",
+        "intervention_level",
+        "dictamen",
+        "context_hash",
+        "pip_version",
+        "effective_config",
+        "generator_id",
+        "generator_version",
+        "output_hash"
+      ],
+      "title": "VerdictResponseModel",
+      "type": "object"
+    },
+    "VerdictStatus": {
+      "description": "Verdict lifecycle states (D6).",
+      "enum": [
+        "PROPOSED",
+        "ACCEPTED",
+        "REJECTED",
+        "SUPERSEDED"
+      ],
+      "title": "VerdictStatus",
+      "type": "string"
+    }
+  },
+  "description": "Paginated verdict listing for one project.",
+  "properties": {
+    "limit": {
+      "title": "Limit",
+      "type": "integer"
+    },
+    "offset": {
+      "title": "Offset",
+      "type": "integer"
+    },
+    "project_id": {
+      "title": "Project Id",
+      "type": "string"
+    },
+    "results": {
+      "items": {
+        "$ref": "#/$defs/VerdictResponseModel"
+      },
+      "title": "Results",
+      "type": "array"
+    },
+    "status": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VerdictStatus"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "total": {
+      "title": "Total",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "project_id",
+    "status",
+    "total",
+    "limit",
+    "offset",
+    "results"
+  ],
+  "title": "VerdictListResponse",
+  "type": "object"
+}

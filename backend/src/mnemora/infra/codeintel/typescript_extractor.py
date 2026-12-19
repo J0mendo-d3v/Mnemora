@@ -22,6 +22,7 @@ from mnemora.code_intel import (
     SymbolKind,
     language_for_path,
 )
+from mnemora.code_intel.extraction import code_point_column
 from mnemora.infra.codeintel.grammars import parse
 from mnemora.infra.codeintel.typescript_support import (
     encode_bindings,
@@ -135,8 +136,7 @@ class _ExtractionBuilder:
     def _column(self, row: int, byte_column: int) -> int:
         if row < 0 or row >= len(self._lines):
             return 1
-        prefix = self._lines[row][:byte_column]
-        return len(prefix.decode("utf-8", errors="ignore")) + 1
+        return code_point_column(self._lines[row], byte_column, first_line=row == 0)
 
     def _span(self, node: Node) -> SourceSpan:
         start_row, start_col = node.start_point

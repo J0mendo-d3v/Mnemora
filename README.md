@@ -237,6 +237,50 @@ skipped and counted as `invalid_name`.
 See the measured D12 benchmark numbers in
 [`docs/benchmarks/code-intel-phase3.md`](docs/benchmarks/code-intel-phase3.md).
 
+### Advisor, Profiles and Context Engine API (Phase 4)
+
+Phase 4 adds the assisted Advisor, per-project profiles and the minimal Context
+Engine. The Advisor is deterministic and evidence-based: it never calls an LLM,
+never opens a network connection, never modifies memory or repositories, and
+always keeps `authority_required = USER`. Autonomous mode and external models
+are rejected in this phase. See [`docs/advisor.md`](docs/advisor.md) for the
+dictamen fields, confidence/intervention/recommendation rules, persistence,
+audit and threat model, and [`docs/context-engine.md`](docs/context-engine.md)
+for channels, filters, RRF calibration, byte budget, provenance and
+`context_hash`.
+
+All new routes use the same access model as the rest of `/v1`: optional bearer
+token (required when `MNEMORA_API_TOKEN` is configured), server-authoritative
+tenant (foreign `tenant_id` returns `403`), `{"detail": ...}` errors, `422` for
+invalid input, `409` for conflicts, `404` for out-of-scope verdicts, generic
+`500` boundary and `503` with `Retry-After: 1` when SQLite is busy.
+
+| Method | Path                                         | Purpose                                                   |
+| ------ | -------------------------------------------- | --------------------------------------------------------- |
+| `POST` | `/v1/advisor/evaluate`                       | Evaluate a question and persist a `PROPOSED` verdict      |
+| `GET`  | `/v1/advisor/verdicts/{verdict_id}`          | Read one verdict (`project_id` query required)            |
+| `GET`  | `/v1/advisor/verdicts`                       | List project verdicts (`status`, `limit` 1-100, `offset`) |
+| `POST` | `/v1/advisor/verdicts/{verdict_id}/decision` | Record `ACCEPT` or `REJECT` (server actor `api-user`)     |
+| `GET`  | `/v1/projects/{project_id}/profile`          | Effective profile plus `stored` flag                      |
+| `PUT`  | `/v1/projects/{project_id}/profile`          | Update profile; increments version and audits             |
+| `POST` | `/v1/context/build`                          | Provisional context package plus diagnostics              |
+
+`POST /v1/advisor/evaluate` accepts `project_id`, `question` (1-4000
+characters), up to 10 `alternatives` (id/title up to 200, description up to
+2000 characters), `impact` (`LOW` default, escalating classes force
+`ESCALATION`) and `context_budget_bytes` (2048-131072). Its response includes the
+verdict id, status `PROPOSED`, the full dictamen, intervention level,
+`context_hash`, citations, PIP version, generator id/version and a diagnostics
+summary. Decisions record `outcome` (`ACCEPT` or `REJECT`) and `reason` up to
+1000 characters; a second decision returns `409`. Profile guards reject
+`autonomous_decision` and `external_models_allowed = true` with `422`. The
+provisional context endpoint applies state, source, date, language, focus and
+channel filters before retrieval, respects the UTF-8 byte budget with
+truncation flags and recoverable pointers, and never returns another tenant or
+project. Audit events store identifiers and digests only, never question text,
+memory content or decision reason text. Evaluation, decisions and context build
+leave every `memory_*`, `embedding_*` and `code_*` table unchanged.
+
 ### Contracts
 
 Regenerate the OpenAPI document, JSON Schemas (including the memory API request,
