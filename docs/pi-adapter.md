@@ -19,7 +19,11 @@ is intentionally deferred to T5. Until then the package only carries the
 - `src/contracts.ts`: typed request/response contracts and small runtime
   response validators.
 - `src/client.ts`: `MnemoraClient` over injected `fetch`/clock/timer with bearer
-  auth, request timeout, response size cap and `Result` error mapping.
+  auth, request timeout, response size cap and `Result` error mapping. Read
+  endpoints cover memory search/get/ingest, code explore/search/callers/callees/
+  impact, context build, advisor evaluate/verdicts/decision, capture sessions/
+  snapshot and readiness. Code project registration (`PUT .../code`) is never
+  exposed.
 - `src/breaker.ts`, `src/backoff.ts`, `src/queue.ts`: circuit breaker,
   deterministic bounded backoff and bounded drop-oldest FIFO queue. The breaker
   owns the half-open probe: one probe at a time, released or auto-expired after
@@ -35,10 +39,15 @@ is intentionally deferred to T5. Until then the package only carries the
   `ctx.sessionManager.getSessionId()` and the event payloads for the six hooks
   used by lifecycle capture. It mirrors docs/extensions.md sections
   "ExtensionAPI Methods", "ExtensionContext", "Custom UI > Dialogs",
-  "Widgets, Status, and Footer", "Session Events" and
-  "tool_execution_start / tool_execution_update / tool_execution_end", plus the
-  examples `status-line.ts`, `notify.ts`, `permission-gate.ts`,
-  `protected-paths.ts` and `todo.ts`. Later units extend it additively.
+  "Widgets, Status, and Footer", "Session Events",
+  "tool_execution_start / tool_execution_update / tool_execution_end",
+  "pi.registerTool(definition)", "Custom Tools > Tool Definition" and
+  "pi.registerCommand(name, options)" (`promptSnippet`, `promptGuidelines`,
+  `execute(toolCallId, params, signal, onUpdate, ctx)` and
+  `getArgumentCompletions(prefix)`), plus the examples `status-line.ts`,
+  `notify.ts`, `permission-gate.ts`, `protected-paths.ts`, `hello.ts`,
+  `dynamic-tools.ts` and `todo.ts`. Optional renderers (`renderCall`/
+  `renderResult`) are host TUI specific and deliberately not modelled.
 - `src/ids.ts`: fixed capture identity (source prefix `pi-adapter`,
   `harness: pi`, `actor: developer`), the per-instance run nonce
   (`adapterSource` = `pi-adapter.<nonce>` plus `e<epoch>` after a counter
@@ -51,8 +60,23 @@ is intentionally deferred to T5. Until then the package only carries the
   the capture event field set.
 - `src/lifecycle.ts`: `installLifecycleCapture(host, deps)` registers the
   observer-only hook handlers, footer status transitions derived from the
-  sink health snapshot and readiness probe, duplicate and bounded table
-  handling and the shutdown flush.
+  sink health snapshot, readiness probe and pending verdict count, duplicate
+  and bounded table handling and the shutdown flush. It exposes the per-run
+  adapter source (`source()`).
+- `src/format.ts`: output truncation (`truncateText`, 16 KiB UTF-8 on a
+  character boundary plus the `[truncated: N bytes omitted; narrow the request]`
+  pointer line), `clipText`, concise failure text, verdict and snapshot
+  formatters.
+- `src/pending.ts`: `PendingTracker`, the single owner of the pending Advisor
+  verdict count (`advisorListVerdicts('PROPOSED', 100)`), its 10 s throttle
+  window, a bounded verdict summary cache (ids, impact, intervention, 200-char
+  recommendation) and `footerStatusText`.
+- `src/tools.ts` + `src/tools/`: `registerTools(host, deps)` registering the four
+  grouped tools, plain JSON Schema parameter objects, input validation and
+  action handlers (`memory`, `code`, `advisor`, `context`). Every action goes
+  through the existing `MnemoraClient` `Result` API and never throws.
+- `src/commands.ts`: `registerCommands(host, deps)` registering the four human
+  commands.
 
 ## Lifecycle capture
 
@@ -128,12 +152,23 @@ harness: "pi", actor: "developer" }`; `seq` increases from 0 per session id
 
 Footer status and notifications:
 
-- `ctx.ui.setStatus("mnemora", "mnemora: ok | degraded | off")`; the same value
-  is never set twice in a row.
+- `ctx.ui.setStatus("mnemora", "mnemora: ok | pending N | degraded | off")`; the
+  same value is never set twice in a row. `pending N` replaces `ok` when the
+  pending PROPOSED verdict count is greater than zero; `N` is the count from
+  `advisorListVerdicts('PROPOSED', 100)` and becomes `99+` when the list is
+  capped. `degraded` and `off` never show a pending count.
 - Status is derived, never guessed once: after every enqueue and every flush
   outcome the adapter reads the cheap, network-free sink health snapshot
   (`CaptureSink.snapshot()`; `Flusher.snapshot().status`), combined with the
   last readiness probe result (`degraded` when either reports unhealthy).
+- The pending count is refreshed non-blockingly at `session_start`, after a
+  successful `mnemora_advisor evaluate` and after `/mnemora:decide`, never more
+  often than once per 10 s, and never blocks a hook, tool or command handler.
+  Refresh failures keep the last known count and are swallowed.
+- At `session_start` the adapter sends a single `ui.notify` when pending
+  verdicts exist: `N pending verdict(s): /mnemora:pending`. A successful
+  `mnemora_advisor evaluate` notifies
+  `advisor verdict created: <id> (<impact>, <intervention>)`.
 - While `degraded` the adapter re-probes `client.ready()` every 30 s (injected
   timer, `reprobeIntervalMs`, default `30000`). The timer exists only while
   degraded and is cleared on recovery, on the next `session_start` and at
@@ -150,6 +185,147 @@ Documented API gaps:
   otherwise `isError: true` maps to `TOOL_FAILED`/`ERROR`.
 - The docs do not list `path` arguments for `grep`, `find` or `ls`; only the
   documented `read`/`write`/`edit` path argument contributes `path_refs`.
+
+## Tools
+
+`registerTools(host, deps)` registers exactly four grouped tools (S8, D5). Each
+tool takes an `action` and a small set of parameters validated both by its JSON
+Schema `parameters` object (`type: object`, `additionalProperties: false`) and
+by the adapter at execution time. Invalid input returns a tool error result
+(`isError: true`) with a clear text message, never an exception. Tools never
+write project files and never call the Advisor decision endpoint.
+
+| Tool              | Action               | Inputs and limits                                                                                                                                     | Client call                                        |
+| ----------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `mnemora_memory`  | `search`             | `query` <= 500 chars, `limit` 1..20 (default 5)                                                                                                       | `memorySearch(query, limit)`                       |
+|                   | `get`                | `id` <= 128 chars matching `[A-Za-z0-9][A-Za-z0-9._:-]*`                                                                                              | `memoryGet(id)`                                    |
+|                   | `submit_observation` | `content` <= 2,000 chars, `evidence_ref` required <= 256 chars, `confidence` LOW/MEDIUM/HIGH (default MEDIUM), `memory_type` (default PROJECT_MEMORY) | `memoryIngest(observation)`                        |
+| `mnemora_code`    | `explore`            | `query` <= 500 chars, `paths` <= 20 relative paths, `limit` 1..20 (default 5 -> `max_snippets`)                                                       | `codeExplore({query, focus_paths?, max_snippets})` |
+|                   | `search`             | `query` <= 500 chars, at most one relative path (`path_prefix`), `limit` 1..20                                                                        | `codeSearch(q, limit, pathPrefix)`                 |
+|                   | `callers`            | `symbol` <= 512 chars, `limit` 1..20 (`max_nodes`)                                                                                                    | `codeCallers(symbol, maxNodes)`                    |
+|                   | `callees`            | `symbol` <= 512 chars, `limit` 1..20 (`max_nodes`)                                                                                                    | `codeCallees(symbol, maxNodes)`                    |
+|                   | `impact`             | `symbol` <= 512 chars, `limit` 1..20 (`max_nodes`)                                                                                                    | `codeImpact(symbol, maxNodes)`                     |
+| `mnemora_advisor` | `evaluate`           | `question` <= 4,000 chars, `alternatives` <= 10 (title <= 200, description <= 2,000), `impact` enum (default LOW)                                     | `advisorEvaluate(...)`                             |
+|                   | `verdicts`           | `status` PROPOSED/ACCEPTED/REJECTED/SUPERSEDED (default PROPOSED), `limit` 1..20                                                                      | `advisorListVerdicts(status, limit)`               |
+| `mnemora_context` | `build`              | `query` <= 500 chars, `paths` <= 20 relative paths                                                                                                    | `contextBuild({project_id, query, focus_paths?})`  |
+|                   | `snapshot`           | none (current session id)                                                                                                                             | `getSnapshot(sessionId)`                           |
+
+Rules shared by all tools:
+
+- `paths` entries must be relative and are validated with `sanitizePath`
+  (absolute paths, `..` segments and control characters are rejected).
+- Enumerations, limits and lengths are validated; unknown fields are rejected.
+- Every result text is truncated to 16 KiB UTF-8 on a character boundary and
+  ends with `[truncated: N bytes omitted; narrow the request]` when anything was
+  omitted. `details` carries only small summaries (action, ids, counts), never
+  full payloads or memory content.
+- In `off` mode or when configuration disables sending, every tool action
+  returns a concise disabled error (`failed: disabled (<reason>)`) without
+  calling the client. Backend failures return `failed: <kind>` with no server
+  detail, URL or token; a `404` from a code endpoint adds the actionable hint
+  `register the project root in the backend first`.
+- Client methods that throw or reject are caught: the result is an error text
+  (`failed: unexpected`) and the adapter never throws into Pi.
+
+### Memory candidate intake (`submit_observation`)
+
+The action builds the full backend observation from a small input:
+`project_id` from config, `actor: "agent"`, `harness: "pi"`, `session_id` from
+`ctx.sessionManager.getSessionId()` (with the lifecycle fallback id source),
+`timestamp` from the injected clock as UTC, `event_type: "LEARNING_CANDIDATE"`,
+`confidence` (default `MEDIUM`), `memory_type` (default `PROJECT_MEMORY`) and
+`evidence_refs: [evidence_ref]`. The `idempotency_key` is the first 32 hex chars
+of the SHA-256 of `session_id + "\n" + normalized content + "\n" + evidence_ref`
+(NFKC, collapsed whitespace, trimmed).
+
+Secret-looking content or evidence refs (same patterns as `looksLikeSecret`)
+are refused locally with `invalid input: ... looks like a secret and cannot be
+ingested` and zero network calls. On success the result reports the memory id,
+its state (`CANDIDATE`) and whether it was a duplicate; a newly saved candidate
+sends one `ui.notify`: `memory candidate saved: <id>` (never the content).
+Duplicates do not notify.
+
+## Commands
+
+`registerCommands(host, deps)` registers four human commands (D5, D6). All
+output goes through `ctx.ui.notify` and is bounded by the same 16 KiB
+`truncateText` helper.
+
+| Command                      | Behavior                                                                                                                                                                                                                  |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/mnemora:status`            | Mode, backend reachability via `client.ready()`, queue counters (`queued`, `inflight`, `dropped`), last error kind, current session id, adapter source string and `describeConfig` summary (`token: set                   | unset`; the token value is never printed, and URLs never carry credentials). In disabled mode no readiness call is made.                                                                                                                                                                                                                                                                                                          |
+| `/mnemora:pending`           | Lists up to 10 `PROPOSED` verdicts (`advisorListVerdicts('PROPOSED', 10)`): id, impact, intervention level, created time and recommendation clipped to 200 characters. Prints `no pending verdicts` when empty.           |
+| `/mnemora:decide <id> accept | reject [reason...]`                                                                                                                                                                                                       | Validates the verdict id, outcome and reason (<= 1,000 chars) before anything else. Requires `ctx.hasUI` and a positive `ctx.ui.confirm` whose message shows the verdict id, outcome and the cached recommendation summary (or `(not loaded)`). Without UI or on denial nothing is sent. Records the decision once (`advisorDecide`), reports `already decided` on `409`, and triggers a non-blocking pending refresh afterwards. |
+| `/mnemora:snapshot`          | Fetches the session snapshot for the current session id (`getSnapshot`) and prints a compact summary: event counts, tool counts, tool failures, up to 10 modified files with the total, compactions and pending verdicts. |
+
+### Decision authority is human-only
+
+The Advisor decision endpoint is never exposed as an agent tool: the
+`mnemora_advisor` tool only has `evaluate` and `verdicts`. Accepting or
+rejecting a verdict requires the human command `/mnemora:decide`, interactive
+`ctx.hasUI` and a positive `ctx.ui.confirm`; the adapter cannot approve its own
+verdicts, and no ODD confirmation or workflow is changed (S2, S9, D5).
+
+### UX messages
+
+| Situation                               | Message                                                                     |
+| --------------------------------------- | --------------------------------------------------------------------------- |
+| Footer healthy, no pending verdicts     | `mnemora: ok`                                                               |
+| Footer healthy, pending verdicts        | `mnemora: pending N` (`N` = `99+` when capped)                              |
+| Footer degraded / disabled              | `mnemora: degraded` / `mnemora: off` (unchanged)                            |
+| Pending verdicts found at session start | `N pending verdict(s): /mnemora:pending` (once per session start)           |
+| Advisor evaluate created a verdict      | `advisor verdict created: <id> (<impact>, <intervention>)`                  |
+| Memory candidate saved                  | `memory candidate saved: <id>` (once per newly saved candidate, no content) |
+| Transition to/from `degraded`           | `Mnemora backend unavailable` / `Mnemora backend recovered` (once each)     |
+| Decision on an already decided verdict  | `already decided` (with the verdict id)                                     |
+
+### Examples
+
+Tool calls (model-facing arguments):
+
+```json
+{ "action": "search", "query": "deployment constraints", "limit": 5 }
+```
+
+```json
+{
+  "action": "submit_observation",
+  "content": "The staging database is read-only during releases",
+  "evidence_ref": "docs/operations.md:12",
+  "confidence": "HIGH"
+}
+```
+
+```json
+{ "action": "callers", "symbol": "app.handler", "limit": 10 }
+```
+
+```json
+{
+  "action": "evaluate",
+  "question": "Should we delete the legacy events table?",
+  "alternatives": [
+    { "title": "Drop the table", "description": "Irreversible removal" },
+    { "title": "Archive then drop" }
+  ],
+  "impact": "IRREVERSIBLE"
+}
+```
+
+Human commands:
+
+```text
+/mnemora:status
+/mnemora:pending
+/mnemora:decide 4f1c2f9a-6c1e-4f3b-9d2a-0f7f8f1a2b3c accept reviewed with the team
+/mnemora:snapshot
+```
+
+A code tool on an unregistered project reports:
+
+```text
+mnemora_code explore failed: not_found — register the project root in the backend first (or the symbol was not found)
+```
 
 ## Configuration
 
