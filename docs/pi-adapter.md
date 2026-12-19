@@ -39,17 +39,20 @@ is intentionally deferred to T5. Until then the package only carries the
   "tool_execution_start / tool_execution_update / tool_execution_end", plus the
   examples `status-line.ts`, `notify.ts`, `permission-gate.ts`,
   `protected-paths.ts` and `todo.ts`. Later units extend it additively.
-- `src/ids.ts`: fixed capture identity (`source: pi-adapter`, `harness: pi`,
-  `actor: developer`), fallback session id source (`pi-` prefix) and the
-  per-session sequence counter starting at 0.
+- `src/ids.ts`: fixed capture identity (source prefix `pi-adapter`,
+  `harness: pi`, `actor: developer`), the per-instance run nonce
+  (`adapterSource` = `pi-adapter.<nonce>` plus `e<epoch>` after a counter
+  eviction), the fallback session id source (`pi-` prefix) and the per-session
+  sequence counter starting at 0.
 - `src/events.ts`: pure capture event builders and validator. Applies
   `redactText`/`sanitizePath` and the docs/capture.md limits (4 KiB serialized,
   20 path refs, 10 counts keys, `duration_ms` capped at 86,400,000), drops
   events that fail validation instead of throwing, and rejects any key outside
   the capture event field set.
 - `src/lifecycle.ts`: `installLifecycleCapture(host, deps)` registers the
-  observer-only hook handlers, footer status transitions, duplicate and bounded
-  table handling and the shutdown flush.
+  observer-only hook handlers, footer status transitions derived from the
+  sink health snapshot and readiness probe, duplicate and bounded table
+  handling and the shutdown flush.
 
 ## Lifecycle capture
 
@@ -57,7 +60,7 @@ Hooks used (all observer-only, notification handlers):
 
 | Pi hook                  | Adapter behavior                                                                                                                                                                    |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session_start`          | Emits `SESSION_STARTED`, sets footer `mnemora: ok`, launches a non-blocking `client.ready()` probe (result flips status to `ok`/`degraded`)                                         |
+| `session_start`          | Emits `SESSION_STARTED`, sets footer `mnemora: ok` when no status exists yet, launches a non-blocking `client.ready()` probe (result flips status to `ok`/`degraded`)               |
 | `tool_execution_start`   | Records start time and the sanitized project-relative path arg (`read`, `write`, `edit`) in a bounded 10k table keyed by `toolCallId`                                               |
 | `tool_execution_end`     | Single writer for tool events: `TOOL_EXECUTED` (`isError !== true`) or `TOOL_FAILED` (`isError === true`), plus `FILE_CHANGED` after a successful `write`/`edit` (observation only) |
 | `session_before_compact` | Arms compaction de-duplication; emits nothing                                                                                                                                       |
@@ -84,12 +87,30 @@ Event mapping:
 
 Event guarantees:
 
-- Identity is `{ session_id, source: "pi-adapter", seq, harness: "pi", actor:
-"developer" }`; `seq` increases from 0 per session and `(session_id, source,
-seq)` is deterministic across restarts within the same session.
+- Identity is `{ session_id, source: "pi-adapter.<nonce>[e<epoch>]", seq,
+harness: "pi", actor: "developer" }`; `seq` increases from 0 per session id
+  and `(session_id, source, seq)` is the backend idempotency key, so it must
+  never repeat (a duplicate key means "already stored" and the new event would
+  be silently lost).
+- `source` starts as `pi-adapter.<nonce>` where `<nonce>` is 8 lowercase hex
+  chars generated once per adapter instance from the injected `IdSource` at
+  install time. A new process or a Pi reload (which creates a new adapter
+  instance) therefore gets a fresh source and cannot collide with stored keys
+  even when a session restarts at seq 0, and the nonce can never match a
+  credential redaction pattern. The value stays inside the backend
+  `^[A-Za-z0-9._:-]{1,32}$` source pattern.
+- Sequence counters are kept per session id in a bounded table of 64 sessions
+  (least recently used is evicted) that **survives `session_shutdown`**: a
+  reload, resume or fork of the same host session id continues its sequence
+  and never restarts at 0. Each eviction increments a per-instance `epoch`
+  appended to the source (`pi-adapter.<nonce>e<epoch>`), so a session whose
+  counter was evicted restarts at seq 0 under a source that has never been
+  used before and the idempotency key stays unique.
 - `session_id` comes from `ctx.sessionManager.getSessionId()`; when it is
-  missing, empty, too long or secret-looking the adapter falls back to one
-  stable generated id per process prefixed `pi-`.
+  missing, empty, too long or secret-looking the adapter generates a fresh
+  fallback id from the injected `IdSource` on **every** `session_start` (never
+  memoized across starts), and that generated id gets its own sequence
+  counter.
 - No tool output, tool arguments other than the sanitized path, prompts or
   messages ever enter an event: the builder copies only the capture contract
   fields and the validator rejects unknown keys. `tool_execution_end.result` is
@@ -109,6 +130,14 @@ Footer status and notifications:
 
 - `ctx.ui.setStatus("mnemora", "mnemora: ok | degraded | off")`; the same value
   is never set twice in a row.
+- Status is derived, never guessed once: after every enqueue and every flush
+  outcome the adapter reads the cheap, network-free sink health snapshot
+  (`CaptureSink.snapshot()`; `Flusher.snapshot().status`), combined with the
+  last readiness probe result (`degraded` when either reports unhealthy).
+- While `degraded` the adapter re-probes `client.ready()` every 30 s (injected
+  timer, `reprobeIntervalMs`, default `30000`). The timer exists only while
+  degraded and is cleared on recovery, on the next `session_start` and at
+  `session_shutdown`, so no timer leaks.
 - `ctx.ui.notify` fires once per `ok -> degraded` transition (warning) and once
   per `degraded -> ok` transition (info); a repeated state never notifies.
 

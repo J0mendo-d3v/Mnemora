@@ -46,6 +46,15 @@ UUID (36 characters with dashes), ULID-like 26-character ids, KSUID-like
 27-character ids, and a 40-character hexadecimal run that does not match a
 credential pattern are accepted.
 
+`source` matches `^[A-Za-z0-9._:-]{1,32}$`. The Pi adapter names its source
+`pi-adapter.<run-nonce>` with an optional `e<epoch>` suffix
+(`pi-adapter.<run-nonce>e<epoch>`), where the nonce is 8 lowercase hex
+characters generated once per adapter instance and the epoch increments when
+that instance evicts a session sequence counter. The source never needs a
+special backend rule: it is the caller's way of keeping the
+`(session_id, source, seq)` idempotency key unique across adapter restarts and
+counter evictions.
+
 ## Idempotency and watermarks
 
 A batch append is idempotent by `(tenant_id, project_id, session_id, source,

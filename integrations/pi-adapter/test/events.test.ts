@@ -16,6 +16,7 @@ import {
 
 const stamp: EventStamp = {
   sessionId: 'sess-1',
+  source: 'pi-adapter.0a1b2c3d',
   seq: 0,
   occurredAt: formatUtcTimestamp(Date.UTC(2026, 1, 3, 12, 0, 5)),
 };
@@ -25,11 +26,11 @@ function serialized(event: CaptureEvent): string {
 }
 
 describe('event construction', () => {
-  it('builds SESSION_STARTED with the fixed adapter identity', () => {
+  it('builds SESSION_STARTED with the stamped adapter source', () => {
     const event = buildSessionStarted(stamp);
     expect(event).toEqual({
       session_id: 'sess-1',
-      source: 'pi-adapter',
+      source: 'pi-adapter.0a1b2c3d',
       seq: 0,
       event_type: 'SESSION_STARTED',
       occurred_at: '2026-02-03T12:00:05.000Z',
@@ -55,6 +56,24 @@ describe('event construction', () => {
       'harness',
       'actor',
     ]);
+  });
+
+  it('accepts only adapter run sources with an optional epoch and rejects other sources', () => {
+    const started = buildSessionStarted(stamp);
+    expect(started).not.toBeNull();
+    const epoch = buildSessionStarted({ ...stamp, source: 'pi-adapter.0a1b2c3de1' });
+    expect(epoch?.source).toBe('pi-adapter.0a1b2c3de1');
+    expect(epoch === null ? false : validateCaptureEvent(epoch)).toBe(true);
+    for (const source of [
+      'pi-adapter',
+      'pi',
+      'pi-adapter.ABCDEF12',
+      'pi-adapter.0a1b2c3',
+      'pi-adapter.0a1b2c3d1e2f3e4',
+      `pi-adapter.0a1b2c3d${'9'.repeat(13)}`,
+    ]) {
+      expect(buildSessionStarted({ ...stamp, source })).toBeNull();
+    }
   });
 
   it('rejects malformed stamps and secret-looking identifiers', () => {
@@ -139,6 +158,39 @@ describe('tool and file events', () => {
       counts: {},
     });
     expect(huge).toBeNull();
+  });
+
+  it('enforces the 4096-byte serialized event cap at the exact boundary', () => {
+    let lastAccepted = 0;
+    for (let length = 1; length < 5000; length += 1) {
+      const event = buildToolEvent('TOOL_EXECUTED', {
+        stamp,
+        toolName: 'a'.repeat(length),
+        outcome: 'OK',
+        durationMs: 1,
+        pathRefs: [],
+      });
+      if (event === null) break;
+      lastAccepted = length;
+    }
+    const atCap = buildToolEvent('TOOL_EXECUTED', {
+      stamp,
+      toolName: 'a'.repeat(lastAccepted),
+      outcome: 'OK',
+      durationMs: 1,
+      pathRefs: [],
+    });
+    expect(atCap).not.toBeNull();
+    expect(new TextEncoder().encode(serialized(atCap as CaptureEvent)).length).toBe(4096);
+    expect(
+      buildToolEvent('TOOL_EXECUTED', {
+        stamp,
+        toolName: 'a'.repeat(lastAccepted + 1),
+        outcome: 'OK',
+        durationMs: 1,
+        pathRefs: [],
+      }),
+    ).toBeNull();
   });
 
   it('builds FILE_CHANGED for one relative path and rejects empty or unsafe input', () => {

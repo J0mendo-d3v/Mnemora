@@ -105,15 +105,17 @@ describe('lifecycle session start', () => {
     expect(ctx.ui.notifications).toHaveLength(2);
   });
 
-  it('falls back to a stable generated session id when the session manager is unavailable', async () => {
+  it('requests a fresh fallback session id on every start when the session manager is unavailable', async () => {
     const { host, time, sink, ids, ctx } = setup();
     ctx.sessionId = null;
     await host.emit('session_start', { reason: 'startup' }, ctx);
     await host.emit('session_start', { reason: 'reload' }, ctx);
     await time.flush();
-    expect(sink.events.map((event) => event.session_id)).toEqual(['pi-fallback', 'pi-fallback']);
-    expect(sink.events.map((event) => event.seq)).toEqual([0, 1]);
-    expect(ids.calls).toBe(1);
+    expect(ids.calls).toBe(2);
+    // The counting stub returns the same id twice, so the second start resumes
+    // that id's sequence instead of restarting at 0.
+    expect(sink.seqs()).toEqual([0, 1]);
+    expect(sink.events.every((event) => event.source === 'pi-adapter.0a1b2c3d')).toBe(true);
   });
 });
 
@@ -164,7 +166,7 @@ describe('lifecycle shutdown', () => {
     expect(host.handlerErrors).toEqual([]);
   });
 
-  it('restarts seq at 0 for a new session id and keeps it deterministic across installs', async () => {
+  it('restarts seq at 0 for a new session id and is reproducible with a deterministic id source', async () => {
     const first = setup();
     await first.host.emit('session_start', { reason: 'startup' }, first.ctx);
     await first.host.emit(

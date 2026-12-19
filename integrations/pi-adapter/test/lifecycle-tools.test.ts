@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { setupLifecycle } from './support/lifecycle-fixtures';
+import type { CaptureEvent } from '../src/contracts';
+import { installLifecycleCapture } from '../src/lifecycle';
+import { FakeTime } from './fake-time';
+import { FakeContext, FakeHost } from './support/fake-host';
+import {
+  CountingIdSource,
+  FakeProbe,
+  observerConfig,
+  setupLifecycle,
+} from './support/lifecycle-fixtures';
 
 describe('lifecycle tool events', () => {
   it('maps tool_execution_end to TOOL_EXECUTED with duration from the matching start', async () => {
@@ -112,6 +121,44 @@ describe('lifecycle tool events', () => {
       ['TOOL_EXECUTED', ['src/f.ts'], undefined],
       ['FILE_CHANGED', ['src/f.ts'], { files: 1 }],
     ]);
+  });
+
+  it('emits FILE_CHANGED only when the TOOL_EXECUTED event was actually recorded', async () => {
+    const host = new FakeHost();
+    const time = new FakeTime();
+    const ctx = new FakeContext({ cwd: '/work/proj' });
+    const recorded: string[] = [];
+    const sink = {
+      enqueue(event: CaptureEvent): boolean {
+        if (event.event_type === 'TOOL_EXECUTED') return false;
+        recorded.push(event.event_type);
+        return true;
+      },
+      flush(): Promise<unknown> {
+        return Promise.resolve({ status: 'ok' });
+      },
+    };
+    const lifecycle = installLifecycleCapture(host, {
+      config: observerConfig(),
+      sink,
+      client: new FakeProbe(),
+      clock: time,
+      timer: time,
+      idSource: new CountingIdSource(),
+    });
+    await host.emit('session_start', { reason: 'startup' }, ctx);
+    await host.emit(
+      'tool_execution_start',
+      { toolCallId: 'w1', toolName: 'write', args: { path: 'src/f.ts' } },
+      ctx,
+    );
+    await host.emit(
+      'tool_execution_end',
+      { toolCallId: 'w1', toolName: 'write', isError: false },
+      ctx,
+    );
+    expect(recorded).toEqual(['SESSION_STARTED']);
+    expect(lifecycle.stats().dropped).toBe(1);
   });
 
   it('never puts tool output, arguments or prompts into queued events', async () => {

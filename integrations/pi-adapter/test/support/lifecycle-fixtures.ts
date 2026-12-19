@@ -7,7 +7,9 @@ import {
   type CaptureSink,
   type LifecycleCapture,
   type ReadyProbe,
+  type StatusState,
 } from '../../src/lifecycle';
+import type { Timer } from '../../src/time';
 import { FakeTime } from '../fake-time';
 import { FakeContext, FakeHost, type FakeContextOptions } from './fake-host';
 
@@ -33,12 +35,17 @@ export class RecordingSink implements CaptureSink {
   throwOnEnqueue = false;
   throwOnFlush = false;
   hangOnFlush = false;
+  healthStatus: StatusState = 'ok';
   private readonly flushResolvers: (() => void)[] = [];
 
   enqueue(event: CaptureEvent): boolean {
     if (this.throwOnEnqueue) throw new Error('enqueue failed');
     this.events.push(event);
     return true;
+  }
+
+  snapshot(): { readonly status: StatusState } {
+    return { status: this.healthStatus };
   }
 
   flush(deadlineMs: number): Promise<unknown> {
@@ -91,11 +98,40 @@ export class FakeProbe implements ReadyProbe {
 
 export class CountingIdSource implements IdSource {
   calls = 0;
-  constructor(private readonly id: string = 'pi-fallback') {}
+  nonceCalls = 0;
+  constructor(
+    private readonly id: string = 'pi-fallback',
+    private readonly nonce: string = '0a1b2c3d',
+  ) {}
 
   nextSessionId(): string {
     this.calls += 1;
     return this.id;
+  }
+
+  nextRunNonce(): string {
+    this.nonceCalls += 1;
+    return this.nonce;
+  }
+}
+
+// Deterministic id source that yields a distinct fallback session id per call.
+export class SequenceIdSource implements IdSource {
+  calls = 0;
+  nonceCalls = 0;
+  constructor(
+    private readonly prefix: string = 'pi-gen',
+    private readonly nonce: string = '0a1b2c3d',
+  ) {}
+
+  nextSessionId(): string {
+    this.calls += 1;
+    return `${this.prefix}-${this.calls}`;
+  }
+
+  nextRunNonce(): string {
+    this.nonceCalls += 1;
+    return this.nonce;
   }
 }
 
@@ -103,6 +139,7 @@ export interface HarnessOptions {
   readonly env?: Record<string, string | undefined>;
   readonly probeMode?: ProbeMode;
   readonly context?: FakeContextOptions;
+  readonly timer?: Timer;
 }
 
 export interface LifecycleHarness {
@@ -129,7 +166,7 @@ export function setupLifecycle(options: HarnessOptions = {}): LifecycleHarness {
     sink,
     client: probe,
     clock: time,
-    timer: time,
+    timer: options.timer ?? time,
     idSource: ids,
   });
   const ctx = new FakeContext(options.context);
