@@ -1,6 +1,5 @@
 import { MAX_SESSION_ID_LENGTH } from '../events';
 import type { PiContext } from '../host';
-import type { IdSource } from '../ids';
 import { looksLikeSecret } from '../redact';
 
 export function readSessionId(ctx: PiContext): string | null {
@@ -15,13 +14,13 @@ export function readSessionId(ctx: PiContext): string | null {
       return raw;
     }
   } catch {
-    // Session manager unavailable: fall back to a generated id.
+    // Session manager unavailable: no active session id.
   }
   return null;
 }
 
-export function resolveToolSessionId(ctx: PiContext, idSource: IdSource): string {
-  const existing = readSessionId(ctx);
-  if (existing !== null) return existing;
-  return idSource.nextSessionId();
+// Tool actions that address a session never invent one: without a usable host
+// session id the caller must report the missing session instead of guessing.
+export function resolveToolSessionId(ctx: PiContext): string | null {
+  return readSessionId(ctx);
 }

@@ -25,18 +25,19 @@ export async function runCodeAction(
   action: string,
   params: Params,
   deps: ResolvedToolDeps,
+  signal: AbortSignal | undefined,
 ): Promise<ToolResult> {
   switch (action) {
     case 'explore':
-      return explore(params, deps);
+      return explore(params, deps, signal);
     case 'search':
-      return search(params, deps);
+      return search(params, deps, signal);
     case 'callers':
-      return graph('callers', params, deps);
+      return graph('callers', params, deps, signal);
     case 'callees':
-      return graph('callees', params, deps);
+      return graph('callees', params, deps, signal);
     default:
-      return impact(params, deps);
+      return impact(params, deps, signal);
   }
 }
 
@@ -65,7 +66,11 @@ function graphNodeLine(node: CodeGraphNode): string {
   return `- ${symbol.qualified_name} [${symbol.kind}] ${symbol.file_path}:${symbol.start_line} depth=${node.depth}`;
 }
 
-async function explore(params: Params, deps: ResolvedToolDeps): Promise<ToolResult> {
+async function explore(
+  params: Params,
+  deps: ResolvedToolDeps,
+  signal: AbortSignal | undefined,
+): Promise<ToolResult> {
   const prefix = 'mnemora_code explore';
   rejectUnknown(params, ['action', 'query', 'paths', 'limit']);
   const query = readQuery(params);
@@ -76,7 +81,7 @@ async function explore(params: Params, deps: ResolvedToolDeps): Promise<ToolResu
     paths.length > 0
       ? { query, focus_paths: paths, max_snippets: limit }
       : { query, max_snippets: limit };
-  const result = await deps.client.codeExplore(request);
+  const result = await deps.client.codeExplore(request, { signal });
   if (!result.ok) {
     return clientErrorResult(
       prefix,
@@ -101,7 +106,11 @@ async function explore(params: Params, deps: ResolvedToolDeps): Promise<ToolResu
   });
 }
 
-async function search(params: Params, deps: ResolvedToolDeps): Promise<ToolResult> {
+async function search(
+  params: Params,
+  deps: ResolvedToolDeps,
+  signal: AbortSignal | undefined,
+): Promise<ToolResult> {
   const prefix = 'mnemora_code search';
   rejectUnknown(params, ['action', 'query', 'paths', 'limit']);
   const query = readQuery(params);
@@ -111,7 +120,7 @@ async function search(params: Params, deps: ResolvedToolDeps): Promise<ToolResul
   }
   const limit = readLimit(params);
   if (!isEnabled(deps.config)) return disabledResult(prefix, deps.config);
-  const result = await deps.client.codeSearch(query, limit, paths[0]);
+  const result = await deps.client.codeSearch(query, limit, paths[0], { signal });
   if (!result.ok) {
     return clientErrorResult(
       prefix,
@@ -138,6 +147,7 @@ async function graph(
   action: 'callers' | 'callees',
   params: Params,
   deps: ResolvedToolDeps,
+  signal: AbortSignal | undefined,
 ): Promise<ToolResult> {
   const prefix = `mnemora_code ${action}`;
   rejectUnknown(params, ['action', 'symbol', 'limit']);
@@ -146,8 +156,8 @@ async function graph(
   if (!isEnabled(deps.config)) return disabledResult(prefix, deps.config);
   const result =
     action === 'callers'
-      ? await deps.client.codeCallers(symbol, limit)
-      : await deps.client.codeCallees(symbol, limit);
+      ? await deps.client.codeCallers(symbol, limit, { signal })
+      : await deps.client.codeCallees(symbol, limit, { signal });
   if (!result.ok) {
     return clientErrorResult(
       prefix,
@@ -174,13 +184,17 @@ function graphResult(action: 'callers' | 'callees', value: CodeGraphResponse): T
   });
 }
 
-async function impact(params: Params, deps: ResolvedToolDeps): Promise<ToolResult> {
+async function impact(
+  params: Params,
+  deps: ResolvedToolDeps,
+  signal: AbortSignal | undefined,
+): Promise<ToolResult> {
   const prefix = 'mnemora_code impact';
   rejectUnknown(params, ['action', 'symbol', 'limit']);
   const symbol = readSymbol(params);
   const limit = readLimit(params);
   if (!isEnabled(deps.config)) return disabledResult(prefix, deps.config);
-  const result = await deps.client.codeImpact(symbol, limit);
+  const result = await deps.client.codeImpact(symbol, limit, { signal });
   if (!result.ok) {
     return clientErrorResult(
       prefix,

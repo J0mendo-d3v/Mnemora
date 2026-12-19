@@ -131,16 +131,32 @@ async function handlePending(_args: string, ctx: PiContext, deps: CommandDeps): 
 
 function refreshPending(deps: CommandDeps): void {
   if (deps.pending === undefined) return;
-  void deps.pending.refresh();
+  void deps.pending.refresh({ force: true });
 }
 
-function cachedRecommendation(deps: CommandDeps, verdictId: string): string {
-  if (deps.pending === undefined) return '(not loaded)';
-  try {
-    return deps.pending.verdict(verdictId)?.recommendation ?? '(not loaded)';
-  } catch {
-    return '(not loaded)';
+async function freshRecommendation(
+  ctx: PiContext,
+  deps: CommandDeps,
+  verdictId: string,
+): Promise<string | null> {
+  const pending = deps.pending;
+  if (pending === undefined) {
+    safeNotify(ctx, `verdict summary unavailable for ${verdictId}; decision cancelled`, 'error');
+    return null;
   }
+  if (!pending.hasFreshSummary() || pending.verdict(verdictId) === undefined) {
+    try {
+      await pending.refresh({ force: true });
+    } catch {
+      // Fall through to the freshness check below.
+    }
+  }
+  const verdict = pending.verdict(verdictId);
+  if (!pending.hasFreshSummary() || verdict === undefined) {
+    safeNotify(ctx, `verdict summary unavailable for ${verdictId}; decision cancelled`, 'error');
+    return null;
+  }
+  return verdict.recommendation;
 }
 
 async function handleDecide(args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
@@ -176,11 +192,13 @@ async function handleDecide(args: string, ctx: PiContext, deps: CommandDeps): Pr
     safeNotify(ctx, 'decision cancelled: interactive confirmation required', 'warning');
     return;
   }
+  const recommendation = await freshRecommendation(ctx, deps, verdictId);
+  if (recommendation === null) return;
   const message = [
     `Verdict: ${verdictId}`,
     `Outcome: ${outcome}`,
     `Reason: ${reason === '' ? '(none)' : clipText(reason, 200)}`,
-    `Recommendation: ${cachedRecommendation(deps, verdictId)}`,
+    `Recommendation: ${recommendation}`,
   ].join('\n');
   let confirmed = false;
   try {

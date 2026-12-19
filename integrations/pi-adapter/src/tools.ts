@@ -1,5 +1,4 @@
 import type { PiContext, PiHost, ToolDefinition, ToolResult } from './host';
-import { systemIdSource } from './ids';
 import { runAdvisorAction } from './tools/advisor';
 import { runCodeAction } from './tools/code';
 import { runContextAction } from './tools/context';
@@ -23,6 +22,7 @@ type ActionRunner = (
   params: Params,
   ctx: PiContext,
   deps: ResolvedToolDeps,
+  signal: AbortSignal | undefined,
 ) => Promise<ToolResult>;
 
 interface ToolSpec {
@@ -49,7 +49,7 @@ const TOOL_SPECS: readonly ToolSpec[] = [
     ],
     parameters: memoryParameters,
     actions: MEMORY_ACTIONS,
-    run: (action, params, ctx, deps) => runMemoryAction(action, params, ctx, deps),
+    run: (action, params, ctx, deps, signal) => runMemoryAction(action, params, ctx, deps, signal),
   },
   {
     name: 'mnemora_code',
@@ -63,7 +63,7 @@ const TOOL_SPECS: readonly ToolSpec[] = [
     ],
     parameters: codeParameters,
     actions: CODE_ACTIONS,
-    run: (action, params, _ctx, deps) => runCodeAction(action, params, deps),
+    run: (action, params, _ctx, deps, signal) => runCodeAction(action, params, deps, signal),
   },
   {
     name: 'mnemora_advisor',
@@ -77,7 +77,7 @@ const TOOL_SPECS: readonly ToolSpec[] = [
     ],
     parameters: advisorParameters,
     actions: ADVISOR_ACTIONS,
-    run: (action, params, ctx, deps) => runAdvisorAction(action, params, ctx, deps),
+    run: (action, params, ctx, deps, signal) => runAdvisorAction(action, params, ctx, deps, signal),
   },
   {
     name: 'mnemora_context',
@@ -91,7 +91,7 @@ const TOOL_SPECS: readonly ToolSpec[] = [
     ],
     parameters: contextParameters,
     actions: CONTEXT_ACTIONS,
-    run: (action, params, ctx, deps) => runContextAction(action, params, ctx, deps),
+    run: (action, params, ctx, deps, signal) => runContextAction(action, params, ctx, deps, signal),
   },
 ];
 
@@ -103,12 +103,15 @@ function buildDefinition(spec: ToolSpec, deps: ResolvedToolDeps): ToolDefinition
     promptSnippet: spec.promptSnippet,
     promptGuidelines: spec.promptGuidelines,
     parameters: spec.parameters,
-    async execute(_toolCallId, params, _signal, _onUpdate, ctx): Promise<ToolResult> {
+    async execute(_toolCallId, params, signal, _onUpdate, ctx): Promise<ToolResult> {
       let action = 'unknown';
+      if (signal?.aborted === true) {
+        return errorResult(`${spec.name} failed: aborted`, 'aborted');
+      }
       try {
         const parsed = asParams(params);
         action = readAction(parsed, spec.actions);
-        return await spec.run(action, parsed, ctx, deps);
+        return await spec.run(action, parsed, ctx, deps, signal);
       } catch (error) {
         if (error instanceof InputError) {
           return errorResult(`${spec.name} invalid input: ${error.message}`, 'invalid');
@@ -124,7 +127,6 @@ export function registerTools(host: PiHost, deps: ToolDeps): void {
     config: deps.config,
     client: deps.client,
     clock: deps.clock,
-    idSource: deps.idSource ?? systemIdSource,
     pending: deps.pending,
   };
   for (const spec of TOOL_SPECS) host.registerTool(buildDefinition(spec, resolved));

@@ -22,11 +22,13 @@ export function normalizeContent(content: string): string {
 
 export function idempotencyKey(
   sessionId: string,
+  memoryType: MemoryType,
+  confidence: MemoryConfidence,
   normalizedContent: string,
   evidenceRef: string,
 ): string {
   return createHash('sha256')
-    .update(`${sessionId}\n${normalizedContent}\n${evidenceRef}`)
+    .update(`${sessionId}\n${memoryType}\n${confidence}\n${normalizedContent}\n${evidenceRef}`)
     .digest('hex')
     .slice(0, 32);
 }
@@ -43,6 +45,8 @@ export function buildObservation(input: ObservationInput): MemoryIngestRequest {
     event_type: OBSERVATION_EVENT_TYPE,
     idempotency_key: idempotencyKey(
       input.sessionId,
+      input.memoryType,
+      input.confidence,
       normalizeContent(input.content),
       input.evidenceRef,
     ),

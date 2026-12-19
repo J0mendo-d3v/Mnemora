@@ -9,6 +9,7 @@ import {
   readEnum,
   readLimit,
   readRequiredString,
+  rejectSecret,
   rejectUnknown,
   type Params,
 } from './validate';
@@ -34,32 +35,38 @@ export async function runAdvisorAction(
   params: Params,
   ctx: PiContext,
   deps: ResolvedToolDeps,
+  signal: AbortSignal | undefined,
 ): Promise<ToolResult> {
-  if (action === 'evaluate') return evaluate(params, ctx, deps);
-  return verdicts(params, deps);
+  if (action === 'evaluate') return evaluate(params, ctx, deps, signal);
+  return verdicts(params, deps, signal);
 }
 
 async function evaluate(
   params: Params,
   ctx: PiContext,
   deps: ResolvedToolDeps,
+  signal: AbortSignal | undefined,
 ): Promise<ToolResult> {
   const prefix = 'mnemora_advisor evaluate';
   rejectUnknown(params, ['action', 'question', 'alternatives', 'impact']);
   const question = readRequiredString(params, 'question', MAX_QUESTION_CHARS);
+  rejectSecret('question', question);
   const alternatives = readAlternatives(params);
   const impact = readEnum(params, 'impact', IMPACTS, 'LOW');
   if (!isEnabled(deps.config)) return disabledResult(prefix, deps.config);
-  const result = await deps.client.advisorEvaluate({
-    project_id: deps.config.projectId,
-    question,
-    alternatives: alternatives.map((alternative) => ({
-      id: alternative.id,
-      title: alternative.title,
-      description: alternative.description,
-    })),
-    impact,
-  });
+  const result = await deps.client.advisorEvaluate(
+    {
+      project_id: deps.config.projectId,
+      question,
+      alternatives: alternatives.map((alternative) => ({
+        id: alternative.id,
+        title: alternative.title,
+        description: alternative.description,
+      })),
+      impact,
+    },
+    { signal },
+  );
   if (!result.ok) return clientErrorResult(prefix, result.error);
   const value = result.value;
   safeNotify(
@@ -67,7 +74,7 @@ async function evaluate(
     `advisor verdict created: ${value.verdict_id} (${impact}, ${value.intervention_level})`,
     'info',
   );
-  if (deps.pending !== undefined) void deps.pending.refresh();
+  if (deps.pending !== undefined) void deps.pending.refresh({ force: true });
   const lines = [
     `verdict: ${value.verdict_id} (status ${value.status}, intervention ${value.intervention_level})`,
     `confidence: ${value.dictamen.confidence}`,
@@ -83,13 +90,17 @@ async function evaluate(
   });
 }
 
-async function verdicts(params: Params, deps: ResolvedToolDeps): Promise<ToolResult> {
+async function verdicts(
+  params: Params,
+  deps: ResolvedToolDeps,
+  signal: AbortSignal | undefined,
+): Promise<ToolResult> {
   const prefix = 'mnemora_advisor verdicts';
   rejectUnknown(params, ['action', 'status', 'limit']);
   const status = readEnum(params, 'status', VERDICT_STATUSES, 'PROPOSED');
   const limit = readLimit(params);
   if (!isEnabled(deps.config)) return disabledResult(prefix, deps.config);
-  const result = await deps.client.advisorListVerdicts(status, limit);
+  const result = await deps.client.advisorListVerdicts(status, limit, { signal });
   if (!result.ok) return clientErrorResult(prefix, result.error);
   const value = result.value;
   const lines = [`verdicts (${status}): ${value.results.length} shown of ${value.total}`];

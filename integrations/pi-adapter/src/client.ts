@@ -50,7 +50,12 @@ export type ClientErrorKind =
   | 'conflict'
   | 'not_found'
   | 'too_large'
+  | 'aborted'
   | 'protocol';
+
+export interface RequestOptions {
+  readonly signal?: AbortSignal | undefined;
+}
 
 export interface ClientError {
   readonly kind: ClientErrorKind;
@@ -121,19 +126,29 @@ export class MnemoraClient {
     this.timer = options.timer ?? systemTimer;
   }
 
-  ready(): Promise<Result<ReadyResponse>> {
-    return this.request('GET', '/ready', {}, undefined, parseReadyResponse);
+  ready(options?: RequestOptions): Promise<Result<ReadyResponse>> {
+    return this.request('GET', '/ready', {}, undefined, parseReadyResponse, options);
   }
 
-  postCaptureEvents(batch: CaptureEventsRequest): Promise<Result<CaptureEventsResponse>> {
+  postCaptureEvents(
+    batch: CaptureEventsRequest,
+    options?: RequestOptions,
+  ): Promise<Result<CaptureEventsResponse>> {
     const body = {
       project_id: batch.project_id,
       events: batch.events.map((event) => stripTenant(event)),
     };
-    return this.request('POST', '/v1/capture/events', {}, body, parseCaptureEventsResponse);
+    return this.request(
+      'POST',
+      '/v1/capture/events',
+      {},
+      body,
+      parseCaptureEventsResponse,
+      options,
+    );
   }
 
-  getSnapshot(sessionId: string): Promise<Result<CaptureSnapshot>> {
+  getSnapshot(sessionId: string, options?: RequestOptions): Promise<Result<CaptureSnapshot>> {
     const path = `/v1/capture/sessions/${encodeURIComponent(sessionId)}/snapshot`;
     return this.request(
       'GET',
@@ -141,55 +156,79 @@ export class MnemoraClient {
       { project_id: this.projectId },
       undefined,
       parseCaptureSnapshot,
+      options,
     );
   }
 
-  listSessions(limit?: number, offset?: number): Promise<Result<CaptureSessionListResponse>> {
+  listSessions(
+    limit?: number,
+    offset?: number,
+    options?: RequestOptions,
+  ): Promise<Result<CaptureSessionListResponse>> {
     return this.request(
       'GET',
       '/v1/capture/sessions',
       { project_id: this.projectId, limit, offset },
       undefined,
       parseCaptureSessionListResponse,
+      options,
     );
   }
 
-  memorySearch(q: string, limit?: number): Promise<Result<MemorySearchResponse>> {
+  memorySearch(
+    q: string,
+    limit?: number,
+    options?: RequestOptions,
+  ): Promise<Result<MemorySearchResponse>> {
     return this.request(
       'GET',
       '/v1/memory/search',
       { project_id: this.projectId, q, limit },
       undefined,
       parseMemorySearchResponse,
+      options,
     );
   }
 
-  memoryGet(id: string): Promise<Result<MemoryDetailResponse>> {
+  memoryGet(id: string, options?: RequestOptions): Promise<Result<MemoryDetailResponse>> {
     return this.request(
       'GET',
       `/v1/memory/${encodeURIComponent(id)}`,
       { project_id: this.projectId },
       undefined,
       parseMemoryDetailResponse,
+      options,
     );
   }
 
-  memoryIngest(observation: MemoryIngestRequest): Promise<Result<MemoryIngestResponse>> {
+  memoryIngest(
+    observation: MemoryIngestRequest,
+    options?: RequestOptions,
+  ): Promise<Result<MemoryIngestResponse>> {
     return this.request(
       'POST',
       '/v1/memory/ingest',
       {},
       stripTenant(observation),
       parseMemoryIngestResponse,
+      options,
     );
   }
 
-  codeExplore(args: CodeExploreRequest): Promise<Result<CodeExploreResponse>> {
+  codeExplore(
+    args: CodeExploreRequest,
+    options?: RequestOptions,
+  ): Promise<Result<CodeExploreResponse>> {
     const path = `/v1/projects/${encodeURIComponent(this.projectId)}/code/explore`;
-    return this.request('POST', path, {}, stripTenant(args), parseCodeExploreResponse);
+    return this.request('POST', path, {}, stripTenant(args), parseCodeExploreResponse, options);
   }
 
-  codeSearch(q: string, limit?: number, pathPrefix?: string): Promise<Result<CodeSearchResponse>> {
+  codeSearch(
+    q: string,
+    limit?: number,
+    pathPrefix?: string,
+    options?: RequestOptions,
+  ): Promise<Result<CodeSearchResponse>> {
     const path = `/v1/projects/${encodeURIComponent(this.projectId)}/code/search`;
     return this.request(
       'GET',
@@ -197,10 +236,15 @@ export class MnemoraClient {
       { q, limit, path_prefix: pathPrefix },
       undefined,
       parseCodeSearchResponse,
+      options,
     );
   }
 
-  codeCallers(symbol: string, maxNodes?: number): Promise<Result<CodeGraphResponse>> {
+  codeCallers(
+    symbol: string,
+    maxNodes?: number,
+    options?: RequestOptions,
+  ): Promise<Result<CodeGraphResponse>> {
     const path = `/v1/projects/${encodeURIComponent(this.projectId)}/code/callers`;
     return this.request(
       'GET',
@@ -208,10 +252,15 @@ export class MnemoraClient {
       { qualified_name: symbol, max_nodes: maxNodes },
       undefined,
       parseCodeGraphResponse,
+      options,
     );
   }
 
-  codeCallees(symbol: string, maxNodes?: number): Promise<Result<CodeGraphResponse>> {
+  codeCallees(
+    symbol: string,
+    maxNodes?: number,
+    options?: RequestOptions,
+  ): Promise<Result<CodeGraphResponse>> {
     const path = `/v1/projects/${encodeURIComponent(this.projectId)}/code/callees`;
     return this.request(
       'GET',
@@ -219,10 +268,15 @@ export class MnemoraClient {
       { qualified_name: symbol, max_nodes: maxNodes },
       undefined,
       parseCodeGraphResponse,
+      options,
     );
   }
 
-  codeImpact(symbol: string, maxNodes?: number): Promise<Result<CodeImpactResponse>> {
+  codeImpact(
+    symbol: string,
+    maxNodes?: number,
+    options?: RequestOptions,
+  ): Promise<Result<CodeImpactResponse>> {
     const path = `/v1/projects/${encodeURIComponent(this.projectId)}/code/impact`;
     return this.request(
       'GET',
@@ -230,32 +284,42 @@ export class MnemoraClient {
       { qualified_name: symbol, max_nodes: maxNodes },
       undefined,
       parseCodeImpactResponse,
+      options,
     );
   }
 
-  contextBuild(args: ContextBuildRequest): Promise<Result<ContextBuildResponse>> {
+  contextBuild(
+    args: ContextBuildRequest,
+    options?: RequestOptions,
+  ): Promise<Result<ContextBuildResponse>> {
     return this.request(
       'POST',
       '/v1/context/build',
       {},
       stripTenant(args),
       parseContextBuildResponse,
+      options,
     );
   }
 
-  advisorEvaluate(args: AdvisorEvaluateRequest): Promise<Result<AdvisorEvaluateResponse>> {
+  advisorEvaluate(
+    args: AdvisorEvaluateRequest,
+    options?: RequestOptions,
+  ): Promise<Result<AdvisorEvaluateResponse>> {
     return this.request(
       'POST',
       '/v1/advisor/evaluate',
       {},
       stripTenant(args),
       parseAdvisorEvaluateResponse,
+      options,
     );
   }
 
   advisorListVerdicts(
     status: VerdictStatus | null = null,
     limit?: number,
+    options?: RequestOptions,
   ): Promise<Result<VerdictListResponse>> {
     return this.request(
       'GET',
@@ -267,6 +331,7 @@ export class MnemoraClient {
       },
       undefined,
       parseVerdictListResponse,
+      options,
     );
   }
 
@@ -274,6 +339,7 @@ export class MnemoraClient {
     id: string,
     outcome: DecisionOutcome,
     reason: string,
+    options?: RequestOptions,
   ): Promise<Result<DecisionResponse>> {
     return this.request(
       'POST',
@@ -281,6 +347,7 @@ export class MnemoraClient {
       { project_id: this.projectId },
       { outcome, reason },
       parseDecisionResponse,
+      options,
     );
   }
 
@@ -366,8 +433,23 @@ export class MnemoraClient {
     query: Readonly<Record<string, string | number | undefined>>,
     body: unknown,
     parse: (value: unknown) => T | null,
+    options?: RequestOptions,
   ): Promise<Result<T>> {
+    const callerSignal = options?.signal;
+    if (callerSignal?.aborted === true) return fail('aborted', 'request aborted');
     const controller = new AbortController();
+    let callerAborted = false;
+    const onCallerAbort = (): void => {
+      callerAborted = true;
+      controller.abort();
+    };
+    if (callerSignal !== undefined) {
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+      if (callerSignal.aborted) {
+        callerAborted = true;
+        controller.abort();
+      }
+    }
     let timedOut = false;
     let timerStarted = false;
     let timerHandle: unknown;
@@ -394,18 +476,22 @@ export class MnemoraClient {
       try {
         response = await this.fetchImpl(url.toString(), init);
       } catch {
+        if (callerAborted) return fail('aborted', 'request aborted');
         if (timedOut) return fail('unavailable', 'request timed out');
         return fail('unavailable', 'network error');
       }
+      if (callerAborted) return fail('aborted', 'request aborted');
 
       const read = await this.readBody(response, controller);
       if (!read.ok) {
         if (read.reason === 'too_large') {
           return fail('too_large', 'response body exceeded limit', response.status);
         }
+        if (callerAborted) return fail('aborted', 'request aborted');
         if (timedOut) return fail('unavailable', 'request timed out');
         return fail('unavailable', 'network error');
       }
+      if (callerAborted) return fail('aborted', 'request aborted');
 
       const status = response.status;
       if (status >= 200 && status < 300) {
@@ -449,8 +535,10 @@ export class MnemoraClient {
       }
       return fail('protocol', `unexpected HTTP status ${status}`, status);
     } catch {
+      if (callerAborted) return fail('aborted', 'request aborted');
       return fail('protocol', 'request could not be completed');
     } finally {
+      if (callerSignal !== undefined) callerSignal.removeEventListener('abort', onCallerAbort);
       if (timerStarted) this.timer.clearTimeout(timerHandle);
     }
   }

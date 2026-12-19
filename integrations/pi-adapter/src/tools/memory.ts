@@ -3,7 +3,14 @@ import { formatUtcTimestamp } from '../events';
 import { clipText } from '../format';
 import type { PiContext, ToolResult } from '../host';
 import { buildObservation } from './observation';
-import { clientErrorResult, disabledResult, isEnabled, okResult, safeNotify } from './result';
+import {
+  clientErrorResult,
+  disabledResult,
+  errorResult,
+  isEnabled,
+  okResult,
+  safeNotify,
+} from './result';
 import { resolveToolSessionId } from './session';
 import type { ResolvedToolDeps } from './types';
 import {
@@ -29,19 +36,24 @@ export async function runMemoryAction(
   params: Params,
   ctx: PiContext,
   deps: ResolvedToolDeps,
+  signal: AbortSignal | undefined,
 ): Promise<ToolResult> {
-  if (action === 'search') return search(params, deps);
-  if (action === 'get') return get(params, deps);
-  return submitObservation(params, ctx, deps);
+  if (action === 'search') return search(params, deps, signal);
+  if (action === 'get') return get(params, deps, signal);
+  return submitObservation(params, ctx, deps, signal);
 }
 
-async function search(params: Params, deps: ResolvedToolDeps): Promise<ToolResult> {
+async function search(
+  params: Params,
+  deps: ResolvedToolDeps,
+  signal: AbortSignal | undefined,
+): Promise<ToolResult> {
   const prefix = 'mnemora_memory search';
   rejectUnknown(params, ['action', 'query', 'limit']);
   const query = readQuery(params);
   const limit = readLimit(params);
   if (!isEnabled(deps.config)) return disabledResult(prefix, deps.config);
-  const result = await deps.client.memorySearch(query, limit);
+  const result = await deps.client.memorySearch(query, limit, { signal });
   if (!result.ok) return clientErrorResult(prefix, result.error);
   const items = result.value.results;
   const lines = [`memory search "${clipText(query, 100)}": ${items.length} result(s)`];
@@ -59,12 +71,16 @@ async function search(params: Params, deps: ResolvedToolDeps): Promise<ToolResul
   });
 }
 
-async function get(params: Params, deps: ResolvedToolDeps): Promise<ToolResult> {
+async function get(
+  params: Params,
+  deps: ResolvedToolDeps,
+  signal: AbortSignal | undefined,
+): Promise<ToolResult> {
   const prefix = 'mnemora_memory get';
   rejectUnknown(params, ['action', 'id']);
   const id = readId(params, 'id');
   if (!isEnabled(deps.config)) return disabledResult(prefix, deps.config);
-  const result = await deps.client.memoryGet(id);
+  const result = await deps.client.memoryGet(id, { signal });
   if (!result.ok) return clientErrorResult(prefix, result.error);
   const memory = result.value;
   const text = [
@@ -84,6 +100,7 @@ async function submitObservation(
   params: Params,
   ctx: PiContext,
   deps: ResolvedToolDeps,
+  signal: AbortSignal | undefined,
 ): Promise<ToolResult> {
   const prefix = 'mnemora_memory submit_observation';
   rejectUnknown(params, ['action', 'content', 'evidence_ref', 'confidence', 'memory_type']);
@@ -92,7 +109,10 @@ async function submitObservation(
   const confidence = readEnum(params, 'confidence', CONFIDENCES, 'MEDIUM');
   const memoryType = readEnum(params, 'memory_type', MEMORY_TYPES, 'PROJECT_MEMORY');
   if (!isEnabled(deps.config)) return disabledResult(prefix, deps.config);
-  const sessionId = resolveToolSessionId(ctx, deps.idSource);
+  const sessionId = resolveToolSessionId(ctx);
+  if (sessionId === null) {
+    return errorResult(`${prefix} failed: no active session id`, 'no_session');
+  }
   const observation = buildObservation({
     projectId: deps.config.projectId,
     content,
@@ -102,7 +122,7 @@ async function submitObservation(
     sessionId,
     timestamp: formatUtcTimestamp(deps.clock.now()),
   });
-  const result = await deps.client.memoryIngest(observation);
+  const result = await deps.client.memoryIngest(observation, { signal });
   if (!result.ok) return clientErrorResult(prefix, result.error);
   const value = result.value;
   if (!value.duplicate) {

@@ -78,20 +78,26 @@ export function readOptionalString(
   return trimmed;
 }
 
+export function rejectSecret(field: string, value: string): void {
+  if (looksLikeSecret(value)) throw new InputError(`${field} looks like a secret`);
+}
+
 export function readQuery(params: Params, field = 'query'): string {
-  return readRequiredString(params, field, MAX_QUERY_CHARS);
+  const value = readRequiredString(params, field, MAX_QUERY_CHARS);
+  rejectSecret(field, value);
+  return value;
 }
 
 export function readSymbol(params: Params, field = 'symbol'): string {
   const value = readRequiredString(params, field, MAX_SYMBOL_CHARS);
-  if (looksLikeSecret(value)) throw new InputError(`${field} looks like a secret`);
+  rejectSecret(field, value);
   return value;
 }
 
 export function readId(params: Params, field: string): string {
   const value = readRequiredString(params, field, MAX_ID_CHARS);
   if (!ID_PATTERN.test(value)) throw new InputError(`${field} has an invalid format`);
-  if (looksLikeSecret(value)) throw new InputError(`${field} looks like a secret`);
+  rejectSecret(field, value);
   return value;
 }
 
@@ -182,7 +188,11 @@ export function readAlternatives(
       }
     }
     const title = readRequiredString(entry, 'title', MAX_ALTERNATIVE_TITLE_CHARS);
+    rejectSecret(`alternatives[${index}].title`, title);
     const description = readOptionalString(entry, 'description', MAX_ALTERNATIVE_DESCRIPTION_CHARS);
+    if (description !== undefined) {
+      rejectSecret(`alternatives[${index}].description`, description);
+    }
     result.push({ id: `alt-${index + 1}`, title, description: description ?? '' });
   });
   return result;
