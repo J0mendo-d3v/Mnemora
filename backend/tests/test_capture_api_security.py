@@ -199,3 +199,24 @@ def test_capture_unexpected_error_returns_generic_500_with_sanitized_log(
     assert payload["method"] == "POST"
     assert "Traceback" in payload["exception"]
     assert "RuntimeError" in payload["exception"]
+
+
+def test_capture_events_reject_event_project_mismatch_with_422(tmp_path) -> None:
+    settings = Settings(
+        database_path=tmp_path / "project-mismatch.db",
+        sqlite_busy_timeout_ms=1000,
+    )
+    app = create_app(settings)
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/capture/events",
+            json=events_body(event_payload(seq=0, project_id=OTHER_PROJECT)),
+        )
+
+    assert response.status_code == 422, response.text
+    assert response.json() == {"detail": "events.0.project_id: must match project_id"}
+    assert capture_counts(settings) == {
+        "capture_sessions": 0,
+        "capture_events": 0,
+        "capture_watermarks": 0,
+    }

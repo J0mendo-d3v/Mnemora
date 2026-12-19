@@ -95,7 +95,10 @@ carries the domain fields `session_id`, `source`, `seq`, `event_type`,
 `evidence_ref`. Optional event scope fields must match the request scope.
 Each event is limited to 4 KiB serialized, up to 20 `path_refs`, up to 10
 `counts` keys and `duration_ms` at most 86,400,000. The serialized request body
-is limited to 256 KiB; larger requests return `413`.
+is limited to 256 KiB by a streaming ASGI middleware that runs before routing
+and authentication: a declared `Content-Length` over the limit returns `413`
+without reading the body, and chunked or absent/lying `Content-Length` bodies
+are counted as they stream and aborted once the running total exceeds the limit.
 
 The response reports `accepted`, `duplicates`, `redactions`, per-session and
 per-source `watermarks` (`last_seq` and `last_contiguous_seq`), and `gaps` /
@@ -157,9 +160,9 @@ Response example:
 ```
 
 Status codes: `200` accepted or fully duplicate batch, `401` missing or
-invalid bearer token, `403` foreign tenant, `413` body over 256 KiB, `422`
-invalid event, path, field or limit, `500` generic internal error, `503`
-storage busy or locked.
+invalid bearer token, `403` foreign tenant, `413` body over 256 KiB (checked
+before authentication), `422` invalid event, path, field or limit, `500`
+generic internal error, `503` storage busy or locked.
 
 ### `GET /v1/capture/sessions`
 
@@ -233,4 +236,7 @@ the latest packaged migrations. It returns `200`
 `{"status": "ready", "migrations": 11}` when healthy or `503` with
 `Retry-After: 1` and `{"status": "not_ready", "reason": "database"}` (or
 `"migrations"`) when not. Responses never include database paths or exception
-text. `GET /health` remains a pure process liveness check without persistence.
+text. Each failed probe logs at most one `ready.not_ready` warning per reason
+per 30 seconds with only `reason` and `error_class` fields (never the message or
+database path). `GET /health` remains a pure process liveness check without
+persistence.

@@ -25,6 +25,8 @@ from capture_support import key_block, token_like
 from memory_api_support import payload as memory_payload
 from mnemora.api import create_app
 from mnemora.capture import MAX_BATCH_BYTES
+from mnemora.capture.errors import CaptureLimitError, CaptureValidationError
+from mnemora.capture.service import CaptureService
 from mnemora.config.settings import Settings
 
 
@@ -445,3 +447,49 @@ def test_capture_requests_leave_memory_code_and_advisor_tables_unchanged(
     assert listed.status_code == 200, listed.text
 
     assert table_snapshot(tmp_settings) == before
+
+
+def test_post_capture_events_maps_service_validation_error_to_422(
+    client: TestClient, tmp_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = "rejected" + "-value-42"
+
+    def fail_ingest(self: object, batch: object) -> object:
+        del self, batch
+        raise CaptureValidationError(f"events.0.evidence_ref: rejected {marker}")
+
+    monkeypatch.setattr(CaptureService, "ingest_batch", fail_ingest)
+    response = post_events(client, event_payload(seq=0))
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert "evidence_ref" in detail
+    assert marker not in response.text
+    assert capture_counts(tmp_settings) == {
+        "capture_sessions": 0,
+        "capture_events": 0,
+        "capture_watermarks": 0,
+    }
+
+
+def test_post_capture_events_maps_service_limit_error_to_422(
+    client: TestClient, tmp_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = "oversized" + "-payload-77"
+
+    def fail_ingest(self: object, batch: object) -> object:
+        del self, batch
+        raise CaptureLimitError(f"batch serialized size {marker} exceeds limit")
+
+    monkeypatch.setattr(CaptureService, "ingest_batch", fail_ingest)
+    response = post_events(client, event_payload(seq=0))
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert "batch" in detail
+    assert marker not in response.text
+    assert capture_counts(tmp_settings) == {
+        "capture_sessions": 0,
+        "capture_events": 0,
+        "capture_watermarks": 0,
+    }
