@@ -1,0 +1,845 @@
+export type JsonObject = Readonly<Record<string, unknown>>;
+
+export type CaptureEventType =
+  | 'SESSION_STARTED'
+  | 'TOOL_EXECUTED'
+  | 'TOOL_FAILED'
+  | 'FILE_CHANGED'
+  | 'SESSION_COMPACTED'
+  | 'SESSION_ENDED';
+
+export type CaptureOutcome = 'OK' | 'ERROR' | 'CANCELLED';
+
+export interface CaptureEvent {
+  readonly session_id: string;
+  readonly source: string;
+  readonly seq: number;
+  readonly event_type: CaptureEventType;
+  readonly occurred_at: string;
+  readonly harness: string;
+  readonly actor: string;
+  readonly tool_name?: string | null;
+  readonly outcome?: CaptureOutcome | null;
+  readonly duration_ms?: number | null;
+  readonly path_refs?: readonly string[];
+  readonly counts?: Readonly<Record<string, number>>;
+  readonly evidence_ref?: string | null;
+}
+
+export interface CaptureEventsRequest {
+  readonly project_id: string;
+  readonly events: readonly CaptureEvent[];
+}
+
+export interface CaptureWatermark {
+  readonly session_id: string;
+  readonly source: string;
+  readonly last_seq: number;
+  readonly last_contiguous_seq: number;
+}
+
+export interface CaptureSeqReport {
+  readonly source: string;
+  readonly seq: number;
+  readonly last_seq_before: number;
+  readonly last_contiguous_seq: number;
+}
+
+export interface CaptureEventsResponse {
+  readonly accepted: number;
+  readonly duplicates: number;
+  readonly redactions: number;
+  readonly watermarks: readonly CaptureWatermark[];
+  readonly gaps: readonly CaptureSeqReport[];
+  readonly out_of_order: readonly CaptureSeqReport[];
+}
+
+export interface CaptureSnapshot {
+  readonly algorithm_version: number;
+  readonly tenant_id: string;
+  readonly project_id: string;
+  readonly session_id: string;
+  readonly started_at: string | null;
+  readonly ended_at: string | null;
+  readonly event_counts: Readonly<Record<string, number>>;
+  readonly tool_counts: Readonly<Record<string, number>>;
+  readonly tool_failure_counts: Readonly<Record<string, number>>;
+  readonly modified_files: readonly string[];
+  readonly modified_files_total: number;
+  readonly compaction_count: number;
+  readonly last_seq_by_source: Readonly<Record<string, number>>;
+  readonly sources_total: number;
+  readonly sources_truncated: boolean;
+  readonly pending_verdicts: number;
+  readonly snapshot_hash: string;
+}
+
+export interface CaptureSession {
+  readonly tenant_id: string;
+  readonly project_id: string;
+  readonly session_id: string;
+  readonly harness: string;
+  readonly first_seen_at: string;
+  readonly last_seen_at: string;
+  readonly ended_at: string | null;
+  readonly event_count: number;
+}
+
+export interface CaptureSessionListResponse {
+  readonly project_id: string;
+  readonly limit: number;
+  readonly offset: number;
+  readonly results: readonly CaptureSession[];
+}
+
+export interface ReadyResponse {
+  readonly status: 'ready';
+  readonly migrations: number;
+}
+
+export type MemoryType = 'PROJECT_MEMORY' | 'PERSONAL_GLOBAL_KNOWLEDGE' | 'USER_MEMORY';
+export type MemoryState = 'CANDIDATE' | 'ACTIVE' | 'UNCERTAIN' | 'DEPRECATED' | 'DELETED';
+export type MemoryConfidence = 'LOW' | 'MEDIUM' | 'HIGH' | 'VERIFIED';
+export type AdvisorConfidence = 'LOW' | 'MEDIUM' | 'HIGH';
+export type Impact = 'LOW' | 'MEDIUM' | 'HIGH' | 'IRREVERSIBLE' | 'LEGAL' | 'PRIVACY' | 'SECURITY';
+export type InterventionLevel = 'OBSERVATION' | 'OBJECTION' | 'BLOCK' | 'ESCALATION';
+export type VerdictStatus = 'PROPOSED' | 'ACCEPTED' | 'REJECTED' | 'SUPERSEDED';
+export type DecisionOutcome = 'ACCEPT' | 'REJECT';
+export type ContextItemKind =
+  'CONSTRAINT' | 'MEMORY' | 'EVIDENCE' | 'CODE_SYMBOL' | 'DECISION' | 'UNCERTAIN_FACT';
+export type Language = 'python' | 'typescript' | 'tsx' | 'javascript' | 'jsx';
+
+export interface MemoryIngestRequest {
+  readonly project_id: string;
+  readonly memory_type: MemoryType;
+  readonly content: string;
+  readonly actor: string;
+  readonly session_id: string;
+  readonly harness: string;
+  readonly timestamp: string;
+  readonly event_type: string;
+  readonly idempotency_key: string;
+  readonly confidence?: MemoryConfidence;
+  readonly evidence_refs?: readonly string[];
+  readonly evidence_type?: string;
+  readonly source_type?: string;
+  readonly artifact_ref?: string | null;
+}
+
+export interface MemoryIngestResponse {
+  readonly memory_id: string;
+  readonly state: MemoryState;
+  readonly duplicate: boolean;
+}
+
+export interface MemorySearchResult {
+  readonly memory_id: string;
+  readonly tenant_id: string;
+  readonly project_id: string;
+  readonly memory_type: MemoryType;
+  readonly state: MemoryState;
+  readonly confidence: MemoryConfidence;
+  readonly content: string;
+  readonly score: number;
+}
+
+export interface MemorySearchResponse {
+  readonly results: readonly MemorySearchResult[];
+}
+
+export interface MemoryDetailResponse {
+  readonly memory_id: string;
+  readonly tenant_id: string;
+  readonly project_id: string;
+  readonly memory_type: MemoryType;
+  readonly state: MemoryState;
+  readonly confidence: MemoryConfidence;
+  readonly content: string;
+  readonly version_id: string;
+  readonly version_number: number;
+}
+
+export interface CodeExploreRequest {
+  readonly query: string;
+  readonly focus_paths?: readonly string[];
+  readonly focus_symbols?: readonly string[];
+  readonly max_bytes?: number;
+  readonly max_chars?: number;
+  readonly max_depth?: number;
+  readonly max_edges?: number;
+  readonly max_nodes?: number;
+  readonly max_snippet_lines?: number;
+  readonly max_snippets?: number;
+  readonly unresolved_limit?: number;
+}
+
+export interface CodeExploreResponse {
+  readonly query: string;
+  readonly summary: string;
+  readonly relevant_symbols: readonly JsonObject[];
+  readonly relations: readonly JsonObject[];
+  readonly call_paths: readonly JsonObject[];
+  readonly dependencies: readonly JsonObject[];
+  readonly snippets: readonly JsonObject[];
+  readonly impact: JsonObject;
+  readonly unresolved_refs: readonly JsonObject[];
+  readonly evidence: readonly JsonObject[];
+  readonly freshness: JsonObject;
+  readonly context_limits: JsonObject;
+}
+
+export interface ChannelSelection {
+  readonly code?: boolean;
+  readonly lexical?: boolean;
+  readonly semantic?: boolean;
+}
+
+export interface ContextBuildRequest {
+  readonly project_id: string;
+  readonly query: string;
+  readonly budget_bytes?: number;
+  readonly channels?: ChannelSelection;
+  readonly date_from?: string | null;
+  readonly date_to?: string | null;
+  readonly focus_paths?: readonly string[];
+  readonly focus_symbols?: readonly string[];
+  readonly languages?: readonly Language[];
+  readonly source_kinds?: readonly string[];
+  readonly state_filter?: MemoryState;
+}
+
+export interface Citation {
+  readonly citation_id: string;
+  readonly kind: ContextItemKind;
+  readonly label: string;
+  readonly locator: string | null;
+}
+
+export interface ContextPackage {
+  readonly items_by_section: Readonly<Record<string, readonly JsonObject[]>>;
+  readonly citations: readonly Citation[];
+  readonly budget: JsonObject;
+  readonly recoverable_pointers: readonly string[];
+  readonly algorithm_version: string;
+  readonly pip_version: number;
+  readonly context_hash: string;
+}
+
+export interface BuildDiagnostics {
+  readonly algorithm_version: string;
+  readonly pip_version: number;
+  readonly channels: readonly JsonObject[];
+  readonly fused_candidates: number;
+  readonly scope_violations_dropped: number;
+  readonly redactions: number;
+}
+
+export interface ContextBuildResponse {
+  readonly package: ContextPackage;
+  readonly diagnostics: BuildDiagnostics;
+}
+
+export interface AdvisorAlternative {
+  readonly id: string;
+  readonly title: string;
+  readonly description?: string;
+}
+
+export interface AdvisorEvaluateRequest {
+  readonly project_id: string;
+  readonly question: string;
+  readonly alternatives?: readonly AdvisorAlternative[];
+  readonly impact?: Impact;
+  readonly context_budget_bytes?: number;
+}
+
+export interface Dictamen {
+  readonly question: string;
+  readonly context_and_constraints: string;
+  readonly alternatives_considered: readonly JsonObject[];
+  readonly evidence_and_sources: readonly string[];
+  readonly evaluation_and_risks: string;
+  readonly recommendation: string;
+  readonly confidence: AdvisorConfidence;
+  readonly authority_required: 'USER';
+  readonly intervention_level: InterventionLevel;
+  readonly pip_version: number;
+  readonly effective_config: JsonObject;
+  readonly context_hash: string;
+  readonly generator_id: string;
+  readonly generator_version: string;
+}
+
+export interface AdvisorEvaluateResponse {
+  readonly verdict_id: string;
+  readonly status: VerdictStatus;
+  readonly dictamen: Dictamen;
+  readonly intervention_level: InterventionLevel;
+  readonly context_hash: string;
+  readonly citations: readonly Citation[];
+  readonly pip_version: number;
+  readonly generator_id: string;
+  readonly generator_version: string;
+  readonly context_diagnostics_unavailable: boolean;
+  readonly diagnostics: JsonObject | null;
+}
+
+export interface Verdict {
+  readonly id: string;
+  readonly tenant_id: string;
+  readonly project_id: string;
+  readonly created_at: string;
+  readonly question: string;
+  readonly impact: Impact;
+  readonly status: VerdictStatus;
+  readonly confidence: AdvisorConfidence;
+  readonly intervention_level: InterventionLevel;
+  readonly dictamen: Dictamen;
+  readonly context_hash: string;
+  readonly pip_version: number;
+  readonly effective_config: JsonObject;
+  readonly generator_id: string;
+  readonly generator_version: string;
+  readonly output_hash: string;
+}
+
+export interface VerdictListResponse {
+  readonly project_id: string;
+  readonly status: VerdictStatus | null;
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+  readonly results: readonly Verdict[];
+}
+
+export interface DecisionResponse {
+  readonly id: string;
+  readonly tenant_id: string;
+  readonly project_id: string;
+  readonly verdict_id: string;
+  readonly decided_by: string;
+  readonly outcome: DecisionOutcome;
+  readonly reason: string;
+  readonly created_at: string;
+}
+
+type UnknownRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is UnknownRecord {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isString(value: unknown): value is string {
+  return typeof value === 'string';
+}
+
+function isNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isInteger(value: unknown): value is number {
+  return isNumber(value) && Number.isInteger(value);
+}
+
+function isStringArray(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every(isString);
+}
+
+function isObjectArray(value: unknown): value is readonly JsonObject[] {
+  return Array.isArray(value) && value.every(isRecord);
+}
+
+function isNumberRecord(value: unknown): value is Readonly<Record<string, number>> {
+  return isRecord(value) && Object.values(value).every(isNumber);
+}
+
+function isOneOf<T extends string>(value: unknown, values: readonly T[]): value is T {
+  return typeof value === 'string' && (values as readonly string[]).includes(value);
+}
+
+const MEMORY_TYPES = ['PROJECT_MEMORY', 'PERSONAL_GLOBAL_KNOWLEDGE', 'USER_MEMORY'] as const;
+const MEMORY_STATES = ['CANDIDATE', 'ACTIVE', 'UNCERTAIN', 'DEPRECATED', 'DELETED'] as const;
+const MEMORY_CONFIDENCES = ['LOW', 'MEDIUM', 'HIGH', 'VERIFIED'] as const;
+const ADVISOR_CONFIDENCES = ['LOW', 'MEDIUM', 'HIGH'] as const;
+const IMPACTS = ['LOW', 'MEDIUM', 'HIGH', 'IRREVERSIBLE', 'LEGAL', 'PRIVACY', 'SECURITY'] as const;
+const INTERVENTION_LEVELS = ['OBSERVATION', 'OBJECTION', 'BLOCK', 'ESCALATION'] as const;
+const VERDICT_STATUSES = ['PROPOSED', 'ACCEPTED', 'REJECTED', 'SUPERSEDED'] as const;
+const DECISION_OUTCOMES = ['ACCEPT', 'REJECT'] as const;
+const CONTEXT_KINDS = [
+  'CONSTRAINT',
+  'MEMORY',
+  'EVIDENCE',
+  'CODE_SYMBOL',
+  'DECISION',
+  'UNCERTAIN_FACT',
+] as const;
+
+export function parseReadyResponse(value: unknown): ReadyResponse | null {
+  if (!isRecord(value) || value.status !== 'ready') return null;
+  if (!isInteger(value.migrations) || value.migrations < 0) return null;
+  return { status: 'ready', migrations: value.migrations };
+}
+
+function parseWatermark(value: unknown): CaptureWatermark | null {
+  if (!isRecord(value)) return null;
+  if (!isString(value.session_id) || !isString(value.source)) return null;
+  if (!isInteger(value.last_seq) || !isInteger(value.last_contiguous_seq)) return null;
+  return {
+    session_id: value.session_id,
+    source: value.source,
+    last_seq: value.last_seq,
+    last_contiguous_seq: value.last_contiguous_seq,
+  };
+}
+
+function parseSeqReport(value: unknown): CaptureSeqReport | null {
+  if (!isRecord(value)) return null;
+  if (!isString(value.source)) return null;
+  if (!isInteger(value.seq) || !isInteger(value.last_seq_before)) return null;
+  if (!isInteger(value.last_contiguous_seq)) return null;
+  return {
+    source: value.source,
+    seq: value.seq,
+    last_seq_before: value.last_seq_before,
+    last_contiguous_seq: value.last_contiguous_seq,
+  };
+}
+
+function parseArray<T>(value: unknown, parse: (item: unknown) => T | null): T[] | null {
+  if (!Array.isArray(value)) return null;
+  const parsed: T[] = [];
+  for (const item of value) {
+    const result = parse(item);
+    if (result === null) return null;
+    parsed.push(result);
+  }
+  return parsed;
+}
+
+export function parseCaptureEventsResponse(value: unknown): CaptureEventsResponse | null {
+  if (!isRecord(value)) return null;
+  if (!isInteger(value.accepted) || !isInteger(value.duplicates)) return null;
+  if (!isInteger(value.redactions)) return null;
+  const watermarks = parseArray(value.watermarks, parseWatermark);
+  const gaps = parseArray(value.gaps, parseSeqReport);
+  const outOfOrder = parseArray(value.out_of_order, parseSeqReport);
+  if (watermarks === null || gaps === null || outOfOrder === null) return null;
+  return {
+    accepted: value.accepted,
+    duplicates: value.duplicates,
+    redactions: value.redactions,
+    watermarks,
+    gaps,
+    out_of_order: outOfOrder,
+  };
+}
+
+export function parseCaptureSnapshot(value: unknown): CaptureSnapshot | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isInteger(value.algorithm_version) ||
+    !isString(value.tenant_id) ||
+    !isString(value.project_id) ||
+    !isString(value.session_id) ||
+    !(value.started_at === null || isString(value.started_at)) ||
+    !(value.ended_at === null || isString(value.ended_at)) ||
+    !isNumberRecord(value.event_counts) ||
+    !isNumberRecord(value.tool_counts) ||
+    !isNumberRecord(value.tool_failure_counts) ||
+    !isStringArray(value.modified_files) ||
+    !isInteger(value.modified_files_total) ||
+    !isInteger(value.compaction_count) ||
+    !isNumberRecord(value.last_seq_by_source) ||
+    !isInteger(value.sources_total) ||
+    typeof value.sources_truncated !== 'boolean' ||
+    !isInteger(value.pending_verdicts) ||
+    !isString(value.snapshot_hash)
+  ) {
+    return null;
+  }
+  return {
+    algorithm_version: value.algorithm_version,
+    tenant_id: value.tenant_id,
+    project_id: value.project_id,
+    session_id: value.session_id,
+    started_at: value.started_at,
+    ended_at: value.ended_at,
+    event_counts: value.event_counts,
+    tool_counts: value.tool_counts,
+    tool_failure_counts: value.tool_failure_counts,
+    modified_files: value.modified_files,
+    modified_files_total: value.modified_files_total,
+    compaction_count: value.compaction_count,
+    last_seq_by_source: value.last_seq_by_source,
+    sources_total: value.sources_total,
+    sources_truncated: value.sources_truncated,
+    pending_verdicts: value.pending_verdicts,
+    snapshot_hash: value.snapshot_hash,
+  };
+}
+
+export function parseCaptureSessionListResponse(value: unknown): CaptureSessionListResponse | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.project_id) ||
+    !isInteger(value.limit) ||
+    !isInteger(value.offset) ||
+    !Array.isArray(value.results)
+  ) {
+    return null;
+  }
+  const results: CaptureSession[] = [];
+  for (const item of value.results) {
+    if (!isRecord(item)) return null;
+    if (
+      !isString(item.tenant_id) ||
+      !isString(item.project_id) ||
+      !isString(item.session_id) ||
+      !isString(item.harness) ||
+      !isString(item.first_seen_at) ||
+      !isString(item.last_seen_at) ||
+      !(item.ended_at === null || isString(item.ended_at)) ||
+      !isInteger(item.event_count)
+    ) {
+      return null;
+    }
+    results.push({
+      tenant_id: item.tenant_id,
+      project_id: item.project_id,
+      session_id: item.session_id,
+      harness: item.harness,
+      first_seen_at: item.first_seen_at,
+      last_seen_at: item.last_seen_at,
+      ended_at: item.ended_at,
+      event_count: item.event_count,
+    });
+  }
+  return {
+    project_id: value.project_id,
+    limit: value.limit,
+    offset: value.offset,
+    results,
+  };
+}
+
+export function parseMemoryIngestResponse(value: unknown): MemoryIngestResponse | null {
+  if (!isRecord(value)) return null;
+  if (!isString(value.memory_id) || !isOneOf(value.state, MEMORY_STATES)) return null;
+  if (typeof value.duplicate !== 'boolean') return null;
+  return { memory_id: value.memory_id, state: value.state, duplicate: value.duplicate };
+}
+
+export function parseMemorySearchResponse(value: unknown): MemorySearchResponse | null {
+  if (!isRecord(value) || !Array.isArray(value.results)) return null;
+  const results: MemorySearchResult[] = [];
+  for (const item of value.results) {
+    if (!isRecord(item)) return null;
+    if (!isString(item.memory_id) || !isString(item.tenant_id) || !isString(item.project_id)) {
+      return null;
+    }
+    if (!isOneOf(item.memory_type, MEMORY_TYPES) || !isOneOf(item.state, MEMORY_STATES)) {
+      return null;
+    }
+    if (!isOneOf(item.confidence, MEMORY_CONFIDENCES) || !isString(item.content)) return null;
+    if (!isNumber(item.score)) return null;
+    results.push({
+      memory_id: item.memory_id,
+      tenant_id: item.tenant_id,
+      project_id: item.project_id,
+      memory_type: item.memory_type,
+      state: item.state,
+      confidence: item.confidence,
+      content: item.content,
+      score: item.score,
+    });
+  }
+  return { results };
+}
+
+export function parseMemoryDetailResponse(value: unknown): MemoryDetailResponse | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.memory_id) ||
+    !isString(value.tenant_id) ||
+    !isString(value.project_id) ||
+    !isOneOf(value.memory_type, MEMORY_TYPES) ||
+    !isOneOf(value.state, MEMORY_STATES) ||
+    !isOneOf(value.confidence, MEMORY_CONFIDENCES) ||
+    !isString(value.content) ||
+    !isString(value.version_id) ||
+    !isInteger(value.version_number)
+  ) {
+    return null;
+  }
+  return {
+    memory_id: value.memory_id,
+    tenant_id: value.tenant_id,
+    project_id: value.project_id,
+    memory_type: value.memory_type,
+    state: value.state,
+    confidence: value.confidence,
+    content: value.content,
+    version_id: value.version_id,
+    version_number: value.version_number,
+  };
+}
+
+export function parseCodeExploreResponse(value: unknown): CodeExploreResponse | null {
+  if (!isRecord(value)) return null;
+  if (!isString(value.query) || !isString(value.summary)) return null;
+  const arrayFields = [
+    'relevant_symbols',
+    'relations',
+    'call_paths',
+    'dependencies',
+    'snippets',
+    'unresolved_refs',
+    'evidence',
+  ] as const;
+  for (const field of arrayFields) {
+    if (!isObjectArray(value[field])) return null;
+  }
+  if (!isRecord(value.impact) || !isRecord(value.freshness) || !isRecord(value.context_limits)) {
+    return null;
+  }
+  return {
+    query: value.query,
+    summary: value.summary,
+    relevant_symbols: value.relevant_symbols as readonly JsonObject[],
+    relations: value.relations as readonly JsonObject[],
+    call_paths: value.call_paths as readonly JsonObject[],
+    dependencies: value.dependencies as readonly JsonObject[],
+    snippets: value.snippets as readonly JsonObject[],
+    impact: value.impact,
+    unresolved_refs: value.unresolved_refs as readonly JsonObject[],
+    evidence: value.evidence as readonly JsonObject[],
+    freshness: value.freshness,
+    context_limits: value.context_limits,
+  };
+}
+
+function parseCitation(value: unknown): Citation | null {
+  if (!isRecord(value)) return null;
+  if (!isString(value.citation_id) || !isOneOf(value.kind, CONTEXT_KINDS)) return null;
+  if (!isString(value.label)) return null;
+  if (!(value.locator === null || isString(value.locator))) return null;
+  return {
+    citation_id: value.citation_id,
+    kind: value.kind,
+    label: value.label,
+    locator: value.locator,
+  };
+}
+
+function parseContextPackage(value: unknown): ContextPackage | null {
+  if (!isRecord(value)) return null;
+  if (!isRecord(value.items_by_section)) return null;
+  const sections: Record<string, readonly JsonObject[]> = {};
+  for (const [key, items] of Object.entries(value.items_by_section)) {
+    if (!isObjectArray(items)) return null;
+    sections[key] = items;
+  }
+  const citations = parseArray(value.citations, parseCitation);
+  if (citations === null || !isRecord(value.budget)) return null;
+  if (!isStringArray(value.recoverable_pointers)) return null;
+  if (!isString(value.algorithm_version) || !isInteger(value.pip_version)) return null;
+  if (!isString(value.context_hash)) return null;
+  return {
+    items_by_section: sections,
+    citations,
+    budget: value.budget,
+    recoverable_pointers: value.recoverable_pointers,
+    algorithm_version: value.algorithm_version,
+    pip_version: value.pip_version,
+    context_hash: value.context_hash,
+  };
+}
+
+function parseBuildDiagnostics(value: unknown): BuildDiagnostics | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.algorithm_version) ||
+    !isInteger(value.pip_version) ||
+    !isObjectArray(value.channels) ||
+    !isInteger(value.fused_candidates) ||
+    !isInteger(value.scope_violations_dropped) ||
+    !isInteger(value.redactions)
+  ) {
+    return null;
+  }
+  return {
+    algorithm_version: value.algorithm_version,
+    pip_version: value.pip_version,
+    channels: value.channels,
+    fused_candidates: value.fused_candidates,
+    scope_violations_dropped: value.scope_violations_dropped,
+    redactions: value.redactions,
+  };
+}
+
+export function parseContextBuildResponse(value: unknown): ContextBuildResponse | null {
+  if (!isRecord(value)) return null;
+  const contextPackage = parseContextPackage(value.package);
+  const diagnostics = parseBuildDiagnostics(value.diagnostics);
+  if (contextPackage === null || diagnostics === null) return null;
+  return { package: contextPackage, diagnostics };
+}
+
+function parseDictamen(value: unknown): Dictamen | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.question) ||
+    !isString(value.context_and_constraints) ||
+    !isObjectArray(value.alternatives_considered) ||
+    !isStringArray(value.evidence_and_sources) ||
+    !isString(value.evaluation_and_risks) ||
+    !isString(value.recommendation) ||
+    !isOneOf(value.confidence, ADVISOR_CONFIDENCES) ||
+    value.authority_required !== 'USER' ||
+    !isOneOf(value.intervention_level, INTERVENTION_LEVELS) ||
+    !isInteger(value.pip_version) ||
+    !isRecord(value.effective_config) ||
+    !isString(value.context_hash) ||
+    !isString(value.generator_id) ||
+    !isString(value.generator_version)
+  ) {
+    return null;
+  }
+  return {
+    question: value.question,
+    context_and_constraints: value.context_and_constraints,
+    alternatives_considered: value.alternatives_considered,
+    evidence_and_sources: value.evidence_and_sources,
+    evaluation_and_risks: value.evaluation_and_risks,
+    recommendation: value.recommendation,
+    confidence: value.confidence,
+    authority_required: 'USER',
+    intervention_level: value.intervention_level,
+    pip_version: value.pip_version,
+    effective_config: value.effective_config,
+    context_hash: value.context_hash,
+    generator_id: value.generator_id,
+    generator_version: value.generator_version,
+  };
+}
+
+export function parseAdvisorEvaluateResponse(value: unknown): AdvisorEvaluateResponse | null {
+  if (!isRecord(value)) return null;
+  if (!isString(value.verdict_id) || !isOneOf(value.status, VERDICT_STATUSES)) return null;
+  const dictamen = parseDictamen(value.dictamen);
+  if (dictamen === null) return null;
+  if (!isOneOf(value.intervention_level, INTERVENTION_LEVELS)) return null;
+  if (!isString(value.context_hash)) return null;
+  const citations = parseArray(value.citations, parseCitation);
+  if (citations === null || !isInteger(value.pip_version)) return null;
+  if (!isString(value.generator_id) || !isString(value.generator_version)) return null;
+  let diagnosticsUnavailable = false;
+  if (value.context_diagnostics_unavailable !== undefined) {
+    if (typeof value.context_diagnostics_unavailable !== 'boolean') return null;
+    diagnosticsUnavailable = value.context_diagnostics_unavailable;
+  }
+  let diagnostics: JsonObject | null = null;
+  if (value.diagnostics !== undefined && value.diagnostics !== null) {
+    if (!isRecord(value.diagnostics)) return null;
+    diagnostics = value.diagnostics;
+  }
+  return {
+    verdict_id: value.verdict_id,
+    status: value.status,
+    dictamen,
+    intervention_level: value.intervention_level,
+    context_hash: value.context_hash,
+    citations,
+    pip_version: value.pip_version,
+    generator_id: value.generator_id,
+    generator_version: value.generator_version,
+    context_diagnostics_unavailable: diagnosticsUnavailable,
+    diagnostics,
+  };
+}
+
+function parseVerdict(value: unknown): Verdict | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.id) ||
+    !isString(value.tenant_id) ||
+    !isString(value.project_id) ||
+    !isString(value.created_at) ||
+    !isString(value.question) ||
+    !isOneOf(value.impact, IMPACTS) ||
+    !isOneOf(value.status, VERDICT_STATUSES) ||
+    !isOneOf(value.confidence, ADVISOR_CONFIDENCES) ||
+    !isOneOf(value.intervention_level, INTERVENTION_LEVELS) ||
+    !isString(value.context_hash) ||
+    !isInteger(value.pip_version) ||
+    !isRecord(value.effective_config) ||
+    !isString(value.generator_id) ||
+    !isString(value.generator_version) ||
+    !isString(value.output_hash)
+  ) {
+    return null;
+  }
+  const dictamen = parseDictamen(value.dictamen);
+  if (dictamen === null) return null;
+  return {
+    id: value.id,
+    tenant_id: value.tenant_id,
+    project_id: value.project_id,
+    created_at: value.created_at,
+    question: value.question,
+    impact: value.impact,
+    status: value.status,
+    confidence: value.confidence,
+    intervention_level: value.intervention_level,
+    dictamen,
+    context_hash: value.context_hash,
+    pip_version: value.pip_version,
+    effective_config: value.effective_config,
+    generator_id: value.generator_id,
+    generator_version: value.generator_version,
+    output_hash: value.output_hash,
+  };
+}
+
+export function parseVerdictListResponse(value: unknown): VerdictListResponse | null {
+  if (!isRecord(value)) return null;
+  if (!isString(value.project_id)) return null;
+  if (!(value.status === null || isOneOf(value.status, VERDICT_STATUSES))) return null;
+  if (!isInteger(value.total) || !isInteger(value.limit) || !isInteger(value.offset)) return null;
+  const results = parseArray(value.results, parseVerdict);
+  if (results === null) return null;
+  return {
+    project_id: value.project_id,
+    status: value.status,
+    total: value.total,
+    limit: value.limit,
+    offset: value.offset,
+    results,
+  };
+}
+
+export function parseDecisionResponse(value: unknown): DecisionResponse | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.id) ||
+    !isString(value.tenant_id) ||
+    !isString(value.project_id) ||
+    !isString(value.verdict_id) ||
+    !isString(value.decided_by) ||
+    !isOneOf(value.outcome, DECISION_OUTCOMES) ||
+    !isString(value.reason) ||
+    !isString(value.created_at)
+  ) {
+    return null;
+  }
+  return {
+    id: value.id,
+    tenant_id: value.tenant_id,
+    project_id: value.project_id,
+    verdict_id: value.verdict_id,
+    decided_by: value.decided_by,
+    outcome: value.outcome,
+    reason: value.reason,
+    created_at: value.created_at,
+  };
+}
