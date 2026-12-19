@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+import structlog
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -12,6 +13,19 @@ from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.migrations import discover_migrations, read_migration_state
 
 RETRY_AFTER_SECONDS = "1"
+READY_LOG_INTERVAL_SECONDS = 30.0
+
+logger = structlog.get_logger("mnemora.api.ready")
+
+NotReadyReason = Literal["database", "migrations"]
+
+
+class SchemaMigrationsMissingError(RuntimeError):
+    """Raised when the schema_migrations table is absent or empty."""
+
+
+class MigrationVersionMismatchError(RuntimeError):
+    """Raised when applied migrations differ from the packaged migrations."""
 
 
 class ReadyResponse(BaseModel):
@@ -25,13 +39,30 @@ class NotReadyResponse(BaseModel):
     """Readiness payload when the database or migrations are unavailable."""
 
     status: Literal["not_ready"] = "not_ready"
-    reason: Literal["database", "migrations"]
+    reason: NotReadyReason
 
 
 router = APIRouter(tags=["system"])
 
 
-def _not_ready(reason: Literal["database", "migrations"]) -> JSONResponse:
+def _log_not_ready(request: Request, *, reason: NotReadyReason, error_class: str) -> None:
+    clock = request.app.state.ready_clock
+    logged_at = request.app.state.ready_log_times
+    now = clock()
+    previous = logged_at.get(reason)
+    if previous is not None and now - previous < READY_LOG_INTERVAL_SECONDS:
+        return
+    logged_at[reason] = now
+    logger.warning("ready.not_ready", reason=reason, error_class=error_class)
+
+
+def _not_ready(
+    request: Request,
+    *,
+    reason: NotReadyReason,
+    error_class: str,
+) -> JSONResponse:
+    _log_not_ready(request, reason=reason, error_class=error_class)
     body = NotReadyResponse(status="not_ready", reason=reason)
     return JSONResponse(
         status_code=503,
@@ -40,17 +71,18 @@ def _not_ready(reason: Literal["database", "migrations"]) -> JSONResponse:
     )
 
 
-def _migrations_ready(applied_count: int, latest_version: int | None) -> bool:
-    try:
-        expected = discover_migrations()
-    except Exception:
-        return False
+def _verify_migrations(applied_count: int, latest_version: int | None) -> int:
+    if applied_count == 0 and latest_version is None:
+        raise SchemaMigrationsMissingError("schema_migrations is missing or empty")
+    expected = discover_migrations()
     if not expected:
-        return False
-    return applied_count == len(expected) and latest_version == expected[-1].version
+        raise MigrationVersionMismatchError("packaged migrations are missing")
+    if applied_count != len(expected) or latest_version != expected[-1].version:
+        raise MigrationVersionMismatchError("applied migrations are out of date")
+    return applied_count
 
 
-def _load_state(settings: Any) -> tuple[int, int | None]:
+def _open_ready_connection(settings: Any) -> Any:
     connection = connect(
         settings.database_path,
         busy_timeout_ms=settings.sqlite_busy_timeout_ms,
@@ -58,10 +90,10 @@ def _load_state(settings: Any) -> tuple[int, int | None]:
     )
     try:
         connection.execute("SELECT 1").fetchone()
-        state = read_migration_state(connection)
-        return state.applied_count, state.latest_version
-    finally:
+    except Exception:
         connection.close()
+        raise
+    return connection
 
 
 def _storage_response_definition() -> dict[str, Any]:
@@ -86,9 +118,18 @@ def read_ready(request: Request) -> ReadyResponse | JSONResponse:
     """Check the database connection and that migrations match the package."""
     settings = request.app.state.settings
     try:
-        applied_count, latest_version = _load_state(settings)
-    except Exception:
-        return _not_ready("database")
-    if not _migrations_ready(applied_count, latest_version):
-        return _not_ready("migrations")
+        connection = _open_ready_connection(settings)
+    except Exception as exc:
+        return _not_ready(request, reason="database", error_class=type(exc).__name__)
+    try:
+        try:
+            state = read_migration_state(connection)
+        except Exception as exc:
+            return _not_ready(request, reason="migrations", error_class=type(exc).__name__)
+    finally:
+        connection.close()
+    try:
+        applied_count = _verify_migrations(state.applied_count, state.latest_version)
+    except Exception as exc:
+        return _not_ready(request, reason="migrations", error_class=type(exc).__name__)
     return ReadyResponse(status="ready", migrations=applied_count)

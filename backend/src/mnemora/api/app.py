@@ -6,6 +6,7 @@ import structlog
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
+from mnemora.api.body_limit import BodyLimitMiddleware
 from mnemora.api.errors import (
     storage_unavailable_exception_handler,
     unexpected_exception_handler,
@@ -22,12 +23,14 @@ from mnemora.api.routers import (
     profile,
     ready,
 )
+from mnemora.capture.models import MAX_BATCH_BYTES
 from mnemora.config.settings import Settings, get_settings
 from mnemora.infra.sqlite.migrations import initialize_database
 from mnemora.logging import configure_logging
 from mnemora.memory.errors import MemoryStorageUnavailableError
 
 logger = structlog.get_logger("mnemora.api.app")
+BODY_LIMITS: dict[str, int] = {"/v1/capture/events": MAX_BATCH_BYTES}
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -55,12 +58,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     app = FastAPI(title=config.app_name, version=config.version)
+    app.add_middleware(BodyLimitMiddleware, limits=BODY_LIMITS)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(MemoryStorageUnavailableError, storage_unavailable_exception_handler)
     app.add_exception_handler(Exception, unexpected_exception_handler)
     app.state.settings = config
     app.state.version = config.version
     app.state.started_at = time.monotonic()
+    app.state.ready_clock = time.monotonic
+    app.state.ready_log_times = {}
     app.include_router(health.router)
     app.include_router(ready.router)
     app.include_router(diagnostics.router)

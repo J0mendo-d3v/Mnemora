@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from mnemora.api.auth import AUTH_ERROR_RESPONSES, get_effective_tenant, require_api_token
 from mnemora.api.capture_schemas import (
@@ -23,14 +24,38 @@ from mnemora.api.schemas import ErrorResponse
 from mnemora.capture.enums import CaptureOutcome
 from mnemora.capture.errors import CaptureValidationError
 from mnemora.capture.models import (
-    MAX_BATCH_BYTES,
     CaptureBatch,
     CaptureEvent,
 )
 from mnemora.capture.ports import MAX_SESSION_LIST_LIMIT, MAX_SESSION_LIST_OFFSET
 from mnemora.capture.service import DEFAULT_SESSION_LIST_LIMIT
 
-CAPTURE_BODY_TOO_LARGE_DETAIL = "request body too large"
+_FIELD_PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[0-9]+)?(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+_KNOWN_CAPTURE_FIELDS = frozenset(
+    {
+        "actor",
+        "batch",
+        "counts",
+        "duration_ms",
+        "event",
+        "event_type",
+        "events",
+        "evidence_ref",
+        "harness",
+        "limit",
+        "occurred_at",
+        "offset",
+        "outcome",
+        "path_ref",
+        "path_refs",
+        "project_id",
+        "seq",
+        "session_id",
+        "source",
+        "tenant_id",
+        "tool_name",
+    }
+)
 
 
 def _storage_unavailable_response() -> dict[str, Any]:
@@ -68,32 +93,29 @@ EffectiveTenant = Annotated[str, Depends(get_effective_tenant)]
 ProjectQuery = Annotated[str, Query(min_length=1)]
 
 
-async def enforce_capture_body_limit(request: Request) -> None:
-    """Reject oversized capture bodies from Content-Length or a bounded read."""
-    raw_length = request.headers.get("content-length")
-    if raw_length is not None:
-        try:
-            declared = int(raw_length)
-        except ValueError:
-            declared = -1
-        if declared > MAX_BATCH_BYTES:
-            raise HTTPException(status_code=413, detail=CAPTURE_BODY_TOO_LARGE_DETAIL)
-    received = 0
-    async for chunk in request.stream():
-        received += len(chunk)
-        if received > MAX_BATCH_BYTES:
-            raise HTTPException(status_code=413, detail=CAPTURE_BODY_TOO_LARGE_DETAIL)
-
-
 def _capture_error_detail(exc: CaptureValidationError, *, prefix: str | None = None) -> str:
+    """Return sanitized field names only for a capture domain error."""
     text = str(exc)
     for model_prefix in ("CaptureBatch: ", "CaptureEvent: "):
         if text.startswith(model_prefix):
             text = text[len(model_prefix) :]
     text = text.replace("Value error, ", "")
+    fields: list[str] = []
+    for part in text.split(";"):
+        cleaned = part.strip()
+        if not cleaned:
+            continue
+        candidates = _FIELD_PATH.findall(cleaned.split(":", 1)[0]) or _FIELD_PATH.findall(cleaned)
+        for token in candidates:
+            if token.rsplit(".", 1)[-1] in _KNOWN_CAPTURE_FIELDS:
+                if token not in fields:
+                    fields.append(token)
+                break
+    if not fields:
+        fields = ["input"]
     if prefix is not None:
-        return f"{prefix}: {text}" if text else f"{prefix}: invalid value"
-    return text or "invalid capture batch"
+        return "; ".join(f"{prefix}.{field}: invalid value" for field in fields)
+    return "; ".join(f"{field}: invalid value" for field in fields)
 
 
 def _event_payload(
@@ -146,7 +168,6 @@ def _batch_from_request(payload: CaptureEventsRequest, *, tenant_id: str) -> Cap
     "/capture/events",
     response_model=CaptureEventsResponse,
     responses=ERROR_RESPONSES,
-    dependencies=[Depends(enforce_capture_body_limit)],
 )
 def submit_capture_events(
     payload: CaptureEventsRequest,
@@ -155,7 +176,10 @@ def submit_capture_events(
 ) -> CaptureEventsResponse:
     """Append one idempotent, redacted capture batch and report watermarks."""
     batch = _batch_from_request(payload, tenant_id=tenant_id)
-    result = services.service.ingest_batch(batch)
+    try:
+        result = services.service.ingest_batch(batch)
+    except CaptureValidationError as exc:
+        raise HTTPException(status_code=422, detail=_capture_error_detail(exc)) from exc
     session_ids = sorted({item.session_id for item in batch.events})
     watermarks: list[CaptureWatermarkModel] = []
     with services.unit_of_work.read() as repos:
