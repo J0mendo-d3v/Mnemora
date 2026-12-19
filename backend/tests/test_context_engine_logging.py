@@ -15,12 +15,25 @@ from mnemora.api.errors import sanitize_log_value as api_sanitize_log_value
 from mnemora.code_intel.freshness import FreshnessStatus
 from mnemora.code_intel.kinds import Language
 from mnemora.config.pip import ProjectProfile
-from mnemora.context_engine import ContextEngineService, ContextRequest, sanitize_log_value
+from mnemora.context_engine import (
+    CHANNEL_UNAVAILABLE_EVENT,
+    ChannelSelection,
+    ContextEngineService,
+    ContextRequest,
+    sanitize_log_value,
+)
 from mnemora.context_engine.ports import (
     CodeSymbolCandidate,
     DecisionCandidate,
     MemoryCandidate,
     MemoryProvenance,
+)
+from mnemora.context_engine.service import (
+    CHANNEL_CODE,
+    CHANNEL_DECISIONS,
+    CHANNEL_LEXICAL,
+    CHANNEL_PROVENANCE,
+    CHANNEL_SEMANTIC,
 )
 from mnemora.logging import configure_logging
 from mnemora.memory.enums import Confidence, MemoryState
@@ -45,8 +58,8 @@ class _WorkingMemoryChannel:
             MemoryCandidate(
                 memory_id="memory-1",
                 version_id="version-1",
-                tenant_id=TENANT,
-                project_id=PROJECT,
+                tenant_id=request.tenant_id,
+                project_id=request.project_id,
                 state=MemoryState.ACTIVE,
                 confidence=Confidence.HIGH,
                 text="neutral note",
@@ -60,8 +73,8 @@ class _WorkingCodeChannel:
         return (
             CodeSymbolCandidate(
                 symbol_id="symbol-1",
-                tenant_id=TENANT,
-                project_id=PROJECT,
+                tenant_id=request.tenant_id,
+                project_id=request.project_id,
                 qualified_name="pkg.mod.Widget",
                 name="Widget",
                 file_path="pkg/mod.py",
@@ -105,9 +118,74 @@ class _RaisingDecisions:
         raise self._error(DETAIL)
 
 
+class _RaisingProvenance:
+    def __init__(self, error: type[Exception]) -> None:
+        self._error = error
+
+    def provenance_for(self, memory_ids, *, tenant_id: str, project_id: str):
+        raise self._error(DETAIL)
+
+
 class _OpenProfile:
     def get(self, tenant_id: str, project_id: str) -> ProjectProfile:
         return ProjectProfile(tenant_id=tenant_id, project_id=project_id)
+
+
+class _AllChannelsProfile:
+    def get(self, tenant_id: str, project_id: str) -> ProjectProfile:
+        return ProjectProfile(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            channels=ChannelSelection(lexical=True, semantic=True, code=True),
+        )
+
+
+_STAGE_ERRORS: tuple[tuple[str, type[Exception]], ...] = (
+    (CHANNEL_LEXICAL, ValueError),
+    (CHANNEL_SEMANTIC, KeyError),
+    (CHANNEL_CODE, OSError),
+    (CHANNEL_PROVENANCE, RuntimeError),
+    (CHANNEL_DECISIONS, LookupError),
+)
+
+
+def _exploding_processor(logger: Any, method_name: str, event_dict: dict[str, Any]) -> str:
+    raise RuntimeError(DETAIL)
+
+
+def _configure_exploding_logging() -> None:
+    structlog.configure(
+        processors=[_exploding_processor],
+        logger_factory=structlog.PrintLoggerFactory(),
+        cache_logger_on_first_use=False,
+    )
+
+
+def _stage_service(stage: str, error: type[Exception]) -> ContextEngineService:
+    if stage == CHANNEL_LEXICAL:
+        return _service(lexical=_RaisingChannel(error))
+    if stage == CHANNEL_SEMANTIC:
+        return _service(semantic=_RaisingChannel(error), profile=_AllChannelsProfile())
+    if stage == CHANNEL_CODE:
+        return _service(code=_RaisingChannel(error))
+    if stage == CHANNEL_PROVENANCE:
+        return _service(provenance=_RaisingProvenance(error))
+    return _service(decisions=_RaisingDecisions(error))
+
+
+def _stage_request(
+    stage: str, *, tenant_id: str = TENANT, project_id: str = PROJECT
+) -> ContextRequest:
+    return ContextRequest(
+        tenant_id=tenant_id,
+        project_id=project_id,
+        query=QUERY,
+        channels={
+            "lexical": True,
+            "semantic": stage == CHANNEL_SEMANTIC,
+            "code": True,
+        },
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -179,6 +257,55 @@ def test_failed_stages_log_one_warning_per_channel_without_message_or_query(
     raw = json.dumps(events)
     assert DETAIL not in raw
     assert QUERY not in raw
+
+
+@pytest.mark.parametrize(("stage", "error"), _STAGE_ERRORS)
+def test_failed_stage_logs_one_sanitized_warning_for_its_channel(
+    stage: str, error: type[Exception], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Every stage failing alone warns once with only class and sanitized scope."""
+    configure_logging()
+    tenant = "tenant\x01-1"
+    project = "project\x1f-1"
+    service = _stage_service(stage, error)
+
+    result = service.build_detailed(_stage_request(stage, tenant_id=tenant, project_id=project))
+
+    diagnostic = next(entry for entry in result.diagnostics.channels if entry.channel == stage)
+    assert diagnostic.used is False
+    assert diagnostic.reason == f"unavailable:{error.__name__}"
+
+    events = _events(capsys)
+    warnings = [event for event in events if event.get("level") == "warning"]
+    assert len(warnings) == 1
+    warning = warnings[0]
+    assert warning["event"] == CHANNEL_UNAVAILABLE_EVENT
+    assert warning["channel"] == stage
+    assert warning["error_class"] == error.__name__
+    assert warning["tenant_id"] == sanitize_log_value(tenant)
+    assert warning["project_id"] == sanitize_log_value(project)
+    assert "exception" not in warning
+    raw = json.dumps(events)
+    assert DETAIL not in raw
+    assert QUERY not in raw
+
+
+@pytest.mark.parametrize(("stage", "error"), _STAGE_ERRORS)
+def test_raising_logging_processor_still_degrades_and_completes(
+    stage: str, error: type[Exception], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A failing logging pipeline never escapes: the stage still degrades."""
+    _configure_exploding_logging()
+    service = _stage_service(stage, error)
+
+    result = service.build_detailed(_stage_request(stage))
+
+    diagnostic = next(entry for entry in result.diagnostics.channels if entry.channel == stage)
+    assert diagnostic.used is False
+    assert diagnostic.reason == f"unavailable:{error.__name__}"
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
 
 
 def test_successful_build_logs_nothing_at_warning_level(
