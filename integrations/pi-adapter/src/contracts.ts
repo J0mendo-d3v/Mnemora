@@ -188,6 +188,57 @@ export interface CodeExploreResponse {
   readonly context_limits: JsonObject;
 }
 
+export interface CodeSymbolSummary {
+  readonly id: string;
+  readonly kind: string;
+  readonly name: string;
+  readonly qualified_name: string;
+  readonly file_path: string;
+  readonly start_line: number;
+}
+
+export interface CodeSearchResult extends CodeSymbolSummary {
+  readonly score: number;
+}
+
+export interface CodeSearchResponse {
+  readonly results: readonly CodeSearchResult[];
+  readonly limit: number;
+  readonly offset: number;
+}
+
+export interface CodeGraphNode {
+  readonly depth: number;
+  readonly symbol: CodeSymbolSummary;
+}
+
+export interface CodeEdge {
+  readonly edge_kind: string;
+  readonly source_qualified_name: string;
+  readonly target_qualified_name: string;
+  readonly depth: number;
+}
+
+export interface CodeGraphResponse {
+  readonly root: CodeSymbolSummary;
+  readonly nodes: readonly CodeGraphNode[];
+  readonly relations: readonly CodeEdge[];
+  readonly assumptions: readonly string[];
+  readonly returned_nodes: number;
+  readonly returned_edges: number;
+  readonly truncated: boolean;
+}
+
+export interface CodeImpactResponse {
+  readonly root: CodeSymbolSummary;
+  readonly direct: readonly CodeGraphNode[];
+  readonly transitive: readonly CodeGraphNode[];
+  readonly assumptions: readonly string[];
+  readonly returned_nodes: number;
+  readonly returned_edges: number;
+  readonly truncated: boolean;
+}
+
 export interface ChannelSelection {
   readonly code?: boolean;
   readonly lexical?: boolean;
@@ -616,6 +667,105 @@ export function parseCodeExploreResponse(value: unknown): CodeExploreResponse | 
     freshness: value.freshness,
     context_limits: value.context_limits,
   };
+}
+
+function parseCodeSymbolSummary(value: unknown): CodeSymbolSummary | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.id) ||
+    !isString(value.kind) ||
+    !isString(value.name) ||
+    !isString(value.qualified_name) ||
+    !isString(value.file_path) ||
+    !isInteger(value.start_line)
+  ) {
+    return null;
+  }
+  return {
+    id: value.id,
+    kind: value.kind,
+    name: value.name,
+    qualified_name: value.qualified_name,
+    file_path: value.file_path,
+    start_line: value.start_line,
+  };
+}
+
+function parseCodeSearchResult(value: unknown): CodeSearchResult | null {
+  const summary = parseCodeSymbolSummary(value);
+  if (summary === null || !isRecord(value) || !isNumber(value.score)) return null;
+  return { ...summary, score: value.score };
+}
+
+export function parseCodeSearchResponse(value: unknown): CodeSearchResponse | null {
+  if (!isRecord(value) || !isInteger(value.limit) || !isInteger(value.offset)) return null;
+  const results = parseArray(value.results, parseCodeSearchResult);
+  if (results === null) return null;
+  return { results, limit: value.limit, offset: value.offset };
+}
+
+function parseCodeGraphNode(value: unknown): CodeGraphNode | null {
+  if (!isRecord(value) || !isInteger(value.depth)) return null;
+  const symbol = parseCodeSymbolSummary(value.symbol);
+  if (symbol === null) return null;
+  return { depth: value.depth, symbol };
+}
+
+function parseCodeEdge(value: unknown): CodeEdge | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.edge_kind) ||
+    !isString(value.source_qualified_name) ||
+    !isString(value.target_qualified_name) ||
+    !isInteger(value.depth)
+  ) {
+    return null;
+  }
+  return {
+    edge_kind: value.edge_kind,
+    source_qualified_name: value.source_qualified_name,
+    target_qualified_name: value.target_qualified_name,
+    depth: value.depth,
+  };
+}
+
+function parseGraphTail(value: UnknownRecord): {
+  readonly assumptions: readonly string[];
+  readonly returned_nodes: number;
+  readonly returned_edges: number;
+  readonly truncated: boolean;
+} | null {
+  if (!isStringArray(value.assumptions)) return null;
+  if (!isInteger(value.returned_nodes) || !isInteger(value.returned_edges)) return null;
+  if (typeof value.truncated !== 'boolean') return null;
+  return {
+    assumptions: value.assumptions,
+    returned_nodes: value.returned_nodes,
+    returned_edges: value.returned_edges,
+    truncated: value.truncated,
+  };
+}
+
+export function parseCodeGraphResponse(value: unknown): CodeGraphResponse | null {
+  if (!isRecord(value)) return null;
+  const root = parseCodeSymbolSummary(value.root);
+  const tail = parseGraphTail(value);
+  if (root === null || tail === null) return null;
+  const nodes = parseArray(value.nodes, parseCodeGraphNode);
+  const relations = parseArray(value.relations, parseCodeEdge);
+  if (nodes === null || relations === null) return null;
+  return { root, nodes, relations, ...tail };
+}
+
+export function parseCodeImpactResponse(value: unknown): CodeImpactResponse | null {
+  if (!isRecord(value)) return null;
+  const root = parseCodeSymbolSummary(value.root);
+  const tail = parseGraphTail(value);
+  if (root === null || tail === null) return null;
+  const direct = parseArray(value.direct, parseCodeGraphNode);
+  const transitive = parseArray(value.transitive, parseCodeGraphNode);
+  if (direct === null || transitive === null) return null;
+  return { root, direct, transitive, ...tail };
 }
 
 function parseCitation(value: unknown): Citation | null {

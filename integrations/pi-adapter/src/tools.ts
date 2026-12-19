@@ -1,0 +1,131 @@
+import type { PiContext, PiHost, ToolDefinition, ToolResult } from './host';
+import { systemIdSource } from './ids';
+import { runAdvisorAction } from './tools/advisor';
+import { runCodeAction } from './tools/code';
+import { runContextAction } from './tools/context';
+import { runMemoryAction } from './tools/memory';
+import { errorResult } from './tools/result';
+import {
+  ADVISOR_ACTIONS,
+  advisorParameters,
+  CODE_ACTIONS,
+  codeParameters,
+  CONTEXT_ACTIONS,
+  contextParameters,
+  MEMORY_ACTIONS,
+  memoryParameters,
+} from './tools/schemas';
+import type { ResolvedToolDeps, ToolDeps } from './tools/types';
+import { asParams, InputError, readAction, type Params } from './tools/validate';
+
+type ActionRunner = (
+  action: string,
+  params: Params,
+  ctx: PiContext,
+  deps: ResolvedToolDeps,
+) => Promise<ToolResult>;
+
+interface ToolSpec {
+  readonly name: string;
+  readonly label: string;
+  readonly description: string;
+  readonly promptSnippet: string;
+  readonly promptGuidelines: readonly string[];
+  readonly parameters: Readonly<Record<string, unknown>>;
+  readonly actions: readonly string[];
+  readonly run: ActionRunner;
+}
+
+const TOOL_SPECS: readonly ToolSpec[] = [
+  {
+    name: 'mnemora_memory',
+    label: 'Mnemora Memory',
+    description:
+      'Read Mnemora memories or submit a memory candidate observation. ' +
+      'Actions: search, get, submit_observation. Never writes project files.',
+    promptSnippet: 'Search, read or submit Mnemora memory observations',
+    promptGuidelines: [
+      'Use mnemora_memory search or get to recall authorized project memory, and mnemora_memory submit_observation only to propose a memory candidate for human review.',
+    ],
+    parameters: memoryParameters,
+    actions: MEMORY_ACTIONS,
+    run: (action, params, ctx, deps) => runMemoryAction(action, params, ctx, deps),
+  },
+  {
+    name: 'mnemora_code',
+    label: 'Mnemora Code',
+    description:
+      'Query the indexed project code graph. ' +
+      'Actions: explore, search, callers, callees, impact. Never registers or indexes projects.',
+    promptSnippet: 'Explore symbols, callers, callees and impact from the Mnemora code index',
+    promptGuidelines: [
+      'Use mnemora_code for indexed symbol search, callers, callees, impact and code exploration instead of guessing from memory.',
+    ],
+    parameters: codeParameters,
+    actions: CODE_ACTIONS,
+    run: (action, params, _ctx, deps) => runCodeAction(action, params, deps),
+  },
+  {
+    name: 'mnemora_advisor',
+    label: 'Mnemora Advisor',
+    description:
+      'Evaluate a decision question or list verdicts. ' +
+      'Actions: evaluate, verdicts. Accepting or rejecting a verdict is human-only via /mnemora:decide.',
+    promptSnippet: 'Request an Advisor evaluation or list existing verdicts',
+    promptGuidelines: [
+      'Use mnemora_advisor evaluate to request an advisory verdict; the agent must never accept or reject a verdict itself, because only the human command /mnemora:decide records a decision.',
+    ],
+    parameters: advisorParameters,
+    actions: ADVISOR_ACTIONS,
+    run: (action, params, ctx, deps) => runAdvisorAction(action, params, ctx, deps),
+  },
+  {
+    name: 'mnemora_context',
+    label: 'Mnemora Context',
+    description:
+      'Build an on-demand context package or read the compact capture snapshot of the current session. ' +
+      'Actions: build, snapshot.',
+    promptSnippet: 'Build an on-demand context package or read the session capture snapshot',
+    promptGuidelines: [
+      'Use mnemora_context build to retrieve a bounded context package and mnemora_context snapshot for the compact session snapshot.',
+    ],
+    parameters: contextParameters,
+    actions: CONTEXT_ACTIONS,
+    run: (action, params, ctx, deps) => runContextAction(action, params, ctx, deps),
+  },
+];
+
+function buildDefinition(spec: ToolSpec, deps: ResolvedToolDeps): ToolDefinition {
+  return {
+    name: spec.name,
+    label: spec.label,
+    description: spec.description,
+    promptSnippet: spec.promptSnippet,
+    promptGuidelines: spec.promptGuidelines,
+    parameters: spec.parameters,
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx): Promise<ToolResult> {
+      let action = 'unknown';
+      try {
+        const parsed = asParams(params);
+        action = readAction(parsed, spec.actions);
+        return await spec.run(action, parsed, ctx, deps);
+      } catch (error) {
+        if (error instanceof InputError) {
+          return errorResult(`${spec.name} invalid input: ${error.message}`, 'invalid');
+        }
+        return errorResult(`${spec.name} ${action} failed: unexpected`, 'unexpected');
+      }
+    },
+  };
+}
+
+export function registerTools(host: PiHost, deps: ToolDeps): void {
+  const resolved: ResolvedToolDeps = {
+    config: deps.config,
+    client: deps.client,
+    clock: deps.clock,
+    idSource: deps.idSource ?? systemIdSource,
+    pending: deps.pending,
+  };
+  for (const spec of TOOL_SPECS) host.registerTool(buildDefinition(spec, resolved));
+}

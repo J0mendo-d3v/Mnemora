@@ -6,6 +6,9 @@ import {
   parseCaptureSessionListResponse,
   parseCaptureSnapshot,
   parseCodeExploreResponse,
+  parseCodeGraphResponse,
+  parseCodeImpactResponse,
+  parseCodeSearchResponse,
   parseContextBuildResponse,
   parseDecisionResponse,
   parseMemoryDetailResponse,
@@ -21,6 +24,9 @@ import {
   type CaptureSnapshot,
   type CodeExploreRequest,
   type CodeExploreResponse,
+  type CodeGraphResponse,
+  type CodeImpactResponse,
+  type CodeSearchResponse,
   type ContextBuildRequest,
   type ContextBuildResponse,
   type DecisionOutcome,
@@ -181,6 +187,50 @@ export class MnemoraClient {
   codeExplore(args: CodeExploreRequest): Promise<Result<CodeExploreResponse>> {
     const path = `/v1/projects/${encodeURIComponent(this.projectId)}/code/explore`;
     return this.request('POST', path, {}, stripTenant(args), parseCodeExploreResponse);
+  }
+
+  codeSearch(q: string, limit?: number, pathPrefix?: string): Promise<Result<CodeSearchResponse>> {
+    const path = `/v1/projects/${encodeURIComponent(this.projectId)}/code/search`;
+    return this.request(
+      'GET',
+      path,
+      { q, limit, path_prefix: pathPrefix },
+      undefined,
+      parseCodeSearchResponse,
+    );
+  }
+
+  codeCallers(symbol: string, maxNodes?: number): Promise<Result<CodeGraphResponse>> {
+    const path = `/v1/projects/${encodeURIComponent(this.projectId)}/code/callers`;
+    return this.request(
+      'GET',
+      path,
+      { qualified_name: symbol, max_nodes: maxNodes },
+      undefined,
+      parseCodeGraphResponse,
+    );
+  }
+
+  codeCallees(symbol: string, maxNodes?: number): Promise<Result<CodeGraphResponse>> {
+    const path = `/v1/projects/${encodeURIComponent(this.projectId)}/code/callees`;
+    return this.request(
+      'GET',
+      path,
+      { qualified_name: symbol, max_nodes: maxNodes },
+      undefined,
+      parseCodeGraphResponse,
+    );
+  }
+
+  codeImpact(symbol: string, maxNodes?: number): Promise<Result<CodeImpactResponse>> {
+    const path = `/v1/projects/${encodeURIComponent(this.projectId)}/code/impact`;
+    return this.request(
+      'GET',
+      path,
+      { qualified_name: symbol, max_nodes: maxNodes },
+      undefined,
+      parseCodeImpactResponse,
+    );
   }
 
   contextBuild(args: ContextBuildRequest): Promise<Result<ContextBuildResponse>> {

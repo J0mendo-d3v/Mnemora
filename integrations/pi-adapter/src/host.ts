@@ -10,9 +10,16 @@
 // - docs/extensions.md "Session Events": session_start, session_before_compact,
 //   session_compact, session_shutdown
 // - docs/extensions.md "tool_execution_start / tool_execution_update / tool_execution_end"
-// - examples/extensions/status-line.ts, notify.ts, permission-gate.ts, protected-paths.ts, todo.ts
+// - docs/extensions.md "pi.registerTool(definition)" and "Custom Tools > Tool Definition":
+//   name, label, description, promptSnippet, promptGuidelines, parameters (JSON Schema),
+//   execute(toolCallId, params, signal, onUpdate, ctx) returning content/details/isError
+// - docs/extensions.md "pi.registerCommand(name, options)": description, handler(args, ctx),
+//   getArgumentCompletions(prefix)
+// - examples/extensions/status-line.ts, notify.ts, permission-gate.ts, protected-paths.ts,
+//   hello.ts, dynamic-tools.ts, todo.ts
 //
-// Layout is additive: later units (T4) extend these groups with new members only.
+// Layout is additive: renderers (renderCall/renderResult) are documented as optional and are
+// deliberately not modelled because they depend on host TUI classes.
 
 export type ExtensionMode = 'tui' | 'rpc' | 'json' | 'print';
 
@@ -106,22 +113,39 @@ export interface ToolResult {
   readonly isError?: boolean;
 }
 
+// Documented `execute` updates use the same result shape (docs/extensions.md "Tool Definition").
+export type ToolUpdateCallback = (update: ToolResult) => void;
+
 export interface ToolDefinition {
   readonly name: string;
   readonly label: string;
   readonly description: string;
+  readonly promptSnippet?: string;
+  readonly promptGuidelines?: readonly string[];
   readonly parameters: Readonly<Record<string, unknown>>;
   execute(
     toolCallId: string,
     params: unknown,
     signal: AbortSignal | undefined,
+    onUpdate: ToolUpdateCallback | undefined,
     ctx: PiContext,
   ): Promise<ToolResult>;
+}
+
+// Autocomplete items returned by getArgumentCompletions (docs/extensions.md
+// "pi.registerCommand(name, options)").
+export interface ArgumentCompletionItem {
+  readonly value: string;
+  readonly label: string;
+  readonly description?: string;
 }
 
 // pi.registerCommand subset (docs/extensions.md "pi.registerCommand(name, options)").
 export interface CommandDefinition {
   readonly description: string;
+  getArgumentCompletions?(
+    prefix: string,
+  ): readonly ArgumentCompletionItem[] | null | Promise<readonly ArgumentCompletionItem[] | null>;
   handler(args: string, ctx: PiContext): void | Promise<void>;
 }
 

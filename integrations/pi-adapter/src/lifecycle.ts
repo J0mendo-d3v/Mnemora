@@ -22,6 +22,7 @@ import {
   type IdSource,
   type SequenceCounter,
 } from './ids';
+import { footerStatusText, type PendingHandle, type PendingSummary } from './pending';
 import { looksLikeSecret, sanitizePath } from './redact';
 import { systemTimer, type Clock, type Timer } from './time';
 
@@ -59,6 +60,7 @@ export interface LifecycleDeps {
   readonly timer?: Timer;
   readonly idSource: IdSource;
   readonly reprobeIntervalMs?: number;
+  readonly pending?: PendingHandle | undefined;
 }
 
 export interface LifecycleStats {
@@ -71,6 +73,7 @@ export interface LifecycleStats {
 
 export interface LifecycleCapture {
   stats(): LifecycleStats;
+  source(): string;
 }
 
 interface StartRecord {
@@ -137,6 +140,8 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
   let dropped = 0;
   let duplicates = 0;
   let status: StatusState | null = null;
+  let lastStatusText: string | null = null;
+  let lastCtx: PiContext | null = null;
   let probeDegraded = false;
   let sessionId: string | null = null;
   let sequence: SequenceCounter | null = null;
@@ -196,16 +201,28 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     }
   }
 
+  function pendingSummary(): PendingSummary | null {
+    if (deps.pending === undefined) return null;
+    try {
+      return deps.pending.current();
+    } catch {
+      errors += 1;
+      return null;
+    }
+  }
+
   function applyStatus(next: StatusState, ctx: PiContext): void {
-    if (status === next) return;
+    const text = footerStatusText(next, pendingSummary());
     const previous = status;
     status = next;
-    const ui = ctx.ui;
-    safeUi(() => ui.setStatus(STATUS_KEY, `mnemora: ${next}`));
+    if (text !== lastStatusText) {
+      lastStatusText = text;
+      safeUi(() => ctx.ui.setStatus(STATUS_KEY, text));
+    }
     if (previous === 'ok' && next === 'degraded') {
-      safeUi(() => ui.notify('Mnemora backend unavailable', 'warning'));
+      safeUi(() => ctx.ui.notify('Mnemora backend unavailable', 'warning'));
     } else if (previous === 'degraded' && next === 'ok') {
-      safeUi(() => ui.notify('Mnemora backend recovered', 'info'));
+      safeUi(() => ctx.ui.notify('Mnemora backend recovered', 'info'));
     }
   }
 
@@ -315,13 +332,35 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
       );
   }
 
+  function launchPendingRefresh(ctx: PiContext, atGeneration: number): void {
+    const pending = deps.pending;
+    if (pending === undefined) return;
+    Promise.resolve()
+      .then(() => pending.refresh())
+      .then(
+        (summary) => {
+          if (generation !== atGeneration) return;
+          if (summary === null || summary.count <= 0) return;
+          if (lastCtx !== null && status !== null) refreshStatus(lastCtx);
+          safeUi(() =>
+            ctx.ui.notify(`${summary.count} pending verdict(s): /mnemora:pending`, 'info'),
+          );
+        },
+        () => {
+          errors += 1;
+        },
+      );
+  }
+
   function handleSessionStart(_payload: unknown, ctx: PiContext): void {
     if (!enabled) {
       clearReprobe();
+      lastCtx = null;
       applyStatus('off', ctx);
       return;
     }
     clearReprobe();
+    lastCtx = ctx;
     sessionId = resolveSessionId(ctx);
     sequence = sequenceFor(sessionId);
     compactionReported = false;
@@ -330,6 +369,7 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     record(ctx, buildSessionStarted);
     if (status === null) refreshStatus(ctx);
     launchProbe(ctx, current);
+    launchPendingRefresh(ctx, current);
   }
 
   function handleToolStart(payload: unknown, ctx: PiContext): void {
@@ -452,10 +492,12 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     sequence = null;
     compactionReported = false;
     generation += 1;
+    lastCtx = null;
     clearReprobe();
     if (enabled) await boundedFlush(ctx);
     clearReprobe();
     status = null;
+    lastStatusText = null;
     probeDegraded = false;
     safeUi(() => ctx.ui.setStatus(STATUS_KEY, undefined));
   }
@@ -470,6 +512,16 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
         errors += 1;
       }
     };
+  }
+
+  if (deps.pending !== undefined) {
+    try {
+      deps.pending.subscribe(() => {
+        if (lastCtx !== null && status !== null) refreshStatus(lastCtx);
+      });
+    } catch {
+      errors += 1;
+    }
   }
 
   host.on('session_start', wrap(handleSessionStart));
@@ -487,5 +539,6 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
       pendingStarts: starts.size,
       seenToolCalls: seen.size,
     }),
+    source: () => currentSource(),
   };
 }
