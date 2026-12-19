@@ -105,6 +105,20 @@ Audit events are appended for `advisor.evaluate`, `advisor.decision` and
 question text, memory content, decision reason text and secrets are never
 stored in audit payloads.
 
+### Timestamps
+
+Advisor timestamp columns store canonical fixed-width UTC text
+`YYYY-MM-DDTHH:MM:SS.ffffff+00:00` (naive input is treated as UTC and other
+offsets are converted to UTC before writing). Migration 0010 enforces this
+invariant with a length and GLOB CHECK on `advisor_verdicts.created_at`,
+`advisor_decisions.created_at` and `advisor_project_profiles.updated_at`; a raw
+write with any other form fails with `IntegrityError`. `audit_events.created_at`
+is owned by migration 0001 (not amended) and is canonicalized by the audit
+writer. Migration 0010 was amended in place before its first release to add
+these CHECK constraints, so the pinned checksum in the migration test tracks
+the amended file and no legacy-row backfill is needed (the branch and 0010 were
+never published).
+
 ## Threat model
 
 - Access control: every `/v1` route requires `Authorization: Bearer <token>`

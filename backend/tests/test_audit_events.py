@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -253,6 +254,39 @@ def test_audit_event_defaults_id_and_timestamp_and_is_append_only(tmp_path: Path
         assert [row[0] for row in connection.execute("SELECT id FROM audit_events").fetchall()] == [
             event.id
         ]
+    finally:
+        connection.close()
+
+
+def test_audit_append_writes_created_at_in_canonical_utc_text(tmp_path: Path) -> None:
+    connection = _connection(tmp_path)
+    try:
+        repository = SqliteAuditEventRepository(connection)
+        cases = (
+            ("naive", datetime(2026, 1, 2, 3, 4, 5), "2026-01-02T03:04:05.000000+00:00"),
+            (
+                "offset",
+                datetime(2026, 1, 2, 5, 4, 5, tzinfo=timezone(timedelta(hours=2))),
+                "2026-01-02T03:04:05.000000+00:00",
+            ),
+            (
+                "utc",
+                datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),
+                "2026-01-02T03:04:05.000000+00:00",
+            ),
+            (
+                "micro",
+                datetime(2026, 1, 2, 3, 4, 5, 123456, tzinfo=UTC),
+                "2026-01-02T03:04:05.123456+00:00",
+            ),
+        )
+        for event_id, created_at, expected in cases:
+            repository.append(_event(event_id, created_at=created_at))
+            stored = connection.execute(
+                "SELECT created_at FROM audit_events WHERE id = ?", (event_id,)
+            ).fetchone()
+            assert stored is not None
+            assert str(stored[0]) == expected
     finally:
         connection.close()
 

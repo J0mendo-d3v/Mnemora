@@ -35,6 +35,7 @@ from mnemora.infra.sqlite.advisor_profiles import SqliteAdvisorProfileRepository
 from mnemora.infra.sqlite.advisor_verdicts import (
     SqliteAdvisorVerdictEvidenceRepository,
     SqliteAdvisorVerdictRepository,
+    canonical_utc_text,
 )
 from mnemora.memory.enums import MemoryState
 
@@ -626,6 +627,7 @@ def test_verdict_add_writes_created_at_in_canonical_utc_text(tmp_path: Path) -> 
                 "micro-offset",
                 datetime(2026, 1, 2, 5, 4, 5, 123456, tzinfo=timezone(timedelta(hours=2))),
             ),
+            ("micro-utc", datetime(2026, 1, 2, 3, 4, 5, 123456, tzinfo=UTC)),
         )
         for verdict_id, created_at in cases:
             repository.add(verdict_record(verdict_id, created_at=created_at))
@@ -639,10 +641,84 @@ def test_verdict_add_writes_created_at_in_canonical_utc_text(tmp_path: Path) -> 
         assert stored["utc"] == "2026-01-02T03:04:05.000000+00:00"
         assert stored["micro-naive"] == "2026-01-02T03:04:05.123456+00:00"
         assert stored["micro-offset"] == "2026-01-02T03:04:05.123456+00:00"
+        assert stored["micro-utc"] == "2026-01-02T03:04:05.123456+00:00"
 
         loaded = repository.get("offset", tenant_id=TENANT, project_id=PROJECT)
         assert loaded is not None
         assert loaded.created_at == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
         assert loaded.created_at.utcoffset() == timedelta(0)
+    finally:
+        connection.close()
+
+
+def test_every_advisor_write_path_stores_canonical_timestamps(tmp_path: Path) -> None:
+    connection = _connection(tmp_path)
+    try:
+        verdicts = SqliteAdvisorVerdictRepository(connection)
+        decisions = SqliteAdvisorDecisionRepository(connection)
+        profiles = SqliteAdvisorProfileRepository(connection)
+        cases = (
+            ("naive", datetime(2026, 1, 2, 3, 4, 5)),
+            ("offset", datetime(2026, 1, 2, 5, 4, 5, tzinfo=timezone(timedelta(hours=2)))),
+            ("utc", datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)),
+            ("micro", datetime(2026, 1, 2, 3, 4, 5, 123456, tzinfo=UTC)),
+        )
+
+        for label, created_at in cases:
+            verdicts.add_verdict_with_evidence(
+                verdict_record(f"with-evidence-{label}", created_at=created_at),
+                (evidence_ref(ref_id=f"memory-{label}"),),
+            )
+            verdicts.add(verdict_record(f"decision-verdict-{label}", created_at=created_at))
+            decisions.append(
+                decision_record(
+                    f"decision-{label}",
+                    verdict_id=f"decision-verdict-{label}",
+                    created_at=created_at,
+                )
+            )
+
+        verdicts.add(verdict_record("supersede-old", created_at=datetime(2026, 1, 2, 3, 4, 5)))
+        verdicts.add(
+            verdict_record(
+                "supersede-new",
+                created_at=datetime(2026, 1, 2, 5, 4, 5, tzinfo=timezone(timedelta(hours=2))),
+            )
+        )
+        verdicts.supersede("supersede-old", "supersede-new", tenant_id=TENANT, project_id=PROJECT)
+
+        verdict_text = {
+            str(row["id"]): str(row["created_at"])
+            for row in connection.execute("SELECT id, created_at FROM advisor_verdicts")
+        }
+        decision_text = {
+            str(row["id"]): str(row["created_at"])
+            for row in connection.execute("SELECT id, created_at FROM advisor_decisions")
+        }
+        for label, created_at in cases:
+            expected = canonical_utc_text(created_at)
+            assert verdict_text[f"with-evidence-{label}"] == expected
+            assert verdict_text[f"decision-verdict-{label}"] == expected
+            assert decision_text[f"decision-{label}"] == expected
+        assert verdict_text["supersede-old"] == "2026-01-02T03:04:05.000000+00:00"
+        assert verdict_text["supersede-new"] == "2026-01-02T03:04:05.000000+00:00"
+
+        profile = ProjectProfile(tenant_id=TENANT, project_id=PROJECT)
+        profiles.upsert(profile)
+        inserted = str(
+            connection.execute(
+                "SELECT updated_at FROM advisor_project_profiles WHERE project_id = ?",
+                (PROJECT,),
+            ).fetchone()[0]
+        )
+        profiles.upsert(profile)
+        updated = str(
+            connection.execute(
+                "SELECT updated_at FROM advisor_project_profiles WHERE project_id = ?",
+                (PROJECT,),
+            ).fetchone()[0]
+        )
+        for text in (inserted, updated):
+            assert text == canonical_utc_text(datetime.fromisoformat(text))
     finally:
         connection.close()

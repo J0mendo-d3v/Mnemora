@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from datetime import UTC, datetime, timedelta, timezone
 
+from advisor_support import decision_record, verdict_record
 from context_engine_support import (
     NOW,
     OTHER_PROJECT,
@@ -28,8 +29,12 @@ from mnemora.context_engine import (
     MemoryCandidate,
     RrfParams,
 )
+from mnemora.infra.sqlite.advisor_decisions import SqliteAdvisorDecisionRepository
 from mnemora.infra.sqlite.advisor_profiles import SqliteAdvisorProfileRepository
-from mnemora.infra.sqlite.advisor_verdicts import canonical_utc_text
+from mnemora.infra.sqlite.advisor_verdicts import (
+    SqliteAdvisorVerdictRepository,
+    canonical_utc_text,
+)
 from mnemora.infra.sqlite.connection import transaction
 from mnemora.infra.sqlite.context_channels import (
     SqliteLexicalMemoryChannel,
@@ -780,6 +785,82 @@ def test_decisions_reader_orders_and_filters_on_raw_canonical_text(tmp_path) -> 
             canonical_utc_text(upper),
             10,
         )
+    finally:
+        connection.close()
+
+
+def test_decisions_reader_bounds_through_repository_match_datetime_order(tmp_path) -> None:
+    connection = open_database(tmp_path / "decision_repo_bounds.db")
+    try:
+        verdicts = SqliteAdvisorVerdictRepository(connection)
+        decisions = SqliteAdvisorDecisionRepository(connection)
+        lower = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        upper = lower + timedelta(seconds=2)
+        rows = (
+            ("verdict-before", lower - timedelta(microseconds=1)),
+            ("verdict-lower", lower),
+            ("verdict-middle-naive", datetime(2026, 1, 2, 3, 4, 6)),
+            (
+                "verdict-middle-offset",
+                datetime(2026, 1, 2, 5, 4, 6, tzinfo=timezone(timedelta(hours=2))),
+            ),
+            ("verdict-upper", upper),
+            ("verdict-after", upper + timedelta(microseconds=1)),
+        )
+        for verdict_id, created_at in rows:
+            verdicts.add(verdict_record(verdict_id, created_at=created_at))
+            decisions.append(
+                decision_record(
+                    f"decision-{verdict_id}",
+                    verdict_id=verdict_id,
+                    created_at=created_at,
+                )
+            )
+        stored = {
+            str(row["id"]): str(row["created_at"])
+            for row in connection.execute("SELECT id, created_at FROM advisor_verdicts")
+        }
+        for verdict_id, created_at in rows:
+            assert stored[verdict_id] == canonical_utc_text(created_at)
+
+        def _as_utc(value: datetime) -> datetime:
+            return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+        expected = [
+            verdict_id
+            for verdict_id, created_at in sorted(
+                (
+                    (verdict_id, _as_utc(created_at))
+                    for verdict_id, created_at in rows
+                    if lower <= _as_utc(created_at) <= upper
+                ),
+                key=lambda item: (item[1], item[0]),
+                reverse=True,
+            )
+        ]
+        reader = SqliteAcceptedDecisionReader(connection)
+        for date_from, date_to in (
+            (lower, upper),
+            (datetime(2026, 1, 2, 3, 4, 5), datetime(2026, 1, 2, 3, 4, 7)),
+            (
+                datetime(2026, 1, 2, 5, 4, 5, tzinfo=timezone(timedelta(hours=2))),
+                datetime(2026, 1, 2, 5, 4, 7, tzinfo=timezone(timedelta(hours=2))),
+            ),
+        ):
+            listed = reader.list_accepted(
+                tenant_id=TENANT,
+                project_id=PROJECT,
+                limit=10,
+                date_from=date_from,
+                date_to=date_to,
+            )
+            assert [decision.verdict_id for decision in listed] == expected
+        assert expected == [
+            "verdict-upper",
+            "verdict-middle-offset",
+            "verdict-middle-naive",
+            "verdict-lower",
+        ]
     finally:
         connection.close()
 

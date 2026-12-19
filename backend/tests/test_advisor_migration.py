@@ -27,6 +27,15 @@ from advisor_support import (
 from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.migrations import MIGRATIONS_DIR, apply_migrations
 
+CANONICAL_CREATED_AT = "2026-02-03T00:00:00.000000+00:00"
+NON_CANONICAL_TIMESTAMPS = (
+    "2026-02-03T00:00:00+00:00",
+    "2026-02-03T02:00:00.000000+02:00",
+    "2026-02-03T00:00:00.000000Z",
+    "2026-02-03 00:00:00.000000+00:00",
+    "2026-02-03T00:00:00.00000+00:00",
+)
+
 SCOPED_TABLES = ADVISOR_TABLES
 BASE_MIGRATIONS = tuple(
     sorted(
@@ -483,8 +492,79 @@ def test_advisor_verdict_insert_requires_proposed_status_at_database_level(tmp_p
         connection.close()
 
 
+def test_advisor_owned_timestamps_reject_non_canonical_raw_writes(tmp_path: Path) -> None:
+    connection = open_database(tmp_path / "db.sqlite")
+    try:
+        insert_verdict(connection, "verdict-canonical", created_at=CANONICAL_CREATED_AT)
+        insert_decision(
+            connection,
+            "decision-canonical",
+            verdict_id="verdict-canonical",
+            created_at=CANONICAL_CREATED_AT,
+        )
+        connection.execute(
+            """
+            INSERT INTO advisor_project_profiles (
+                tenant_id, project_id, profile_version, config, updated_at
+            ) VALUES (?, ?, 1, '{}', ?)
+            """,
+            (TENANT, PROJECT, CANONICAL_CREATED_AT),
+        )
+
+        for index, timestamp in enumerate(NON_CANONICAL_TIMESTAMPS):
+            with pytest.raises(sqlite3.IntegrityError):
+                insert_verdict(connection, f"bad-verdict-{index}", created_at=timestamp)
+            with pytest.raises(sqlite3.IntegrityError):
+                insert_decision(
+                    connection,
+                    f"bad-decision-{index}",
+                    verdict_id="verdict-canonical",
+                    created_at=timestamp,
+                )
+            with pytest.raises(sqlite3.IntegrityError):
+                connection.execute(
+                    """
+                    INSERT INTO advisor_project_profiles (
+                        tenant_id, project_id, profile_version, config, updated_at
+                    ) VALUES (?, ?, 1, '{}', ?)
+                    """,
+                    (TENANT, f"bad-project-{index}", timestamp),
+                )
+
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "UPDATE advisor_verdicts SET created_at = ? WHERE id = 'verdict-canonical'",
+                (NON_CANONICAL_TIMESTAMPS[0],),
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "UPDATE advisor_project_profiles SET updated_at = ? "
+                "WHERE tenant_id = ? AND project_id = ?",
+                (NON_CANONICAL_TIMESTAMPS[0], TENANT, PROJECT),
+            )
+
+        assert [str(row[0]) for row in connection.execute("SELECT id FROM advisor_verdicts")] == [
+            "verdict-canonical"
+        ]
+        assert [str(row[0]) for row in connection.execute("SELECT id FROM advisor_decisions")] == [
+            "decision-canonical"
+        ]
+        assert (
+            connection.execute(
+                "SELECT updated_at FROM advisor_project_profiles WHERE project_id = ?",
+                (PROJECT,),
+            ).fetchone()[0]
+            == CANONICAL_CREATED_AT
+        )
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        connection.close()
+
+
 def test_advisor_migration_0010_checksum_is_pinned(tmp_path: Path) -> None:
-    expected = "d80d674243b9b8a245d42f9adec29ccb06157162e1fa5d266c114ddd0d3feb2a"
+    # Migration 0010 was amended in place before its first release to add the
+    # canonical UTC timestamp CHECK constraints; the pin tracks that amendment.
+    expected = "b73340a2cbd4d138157f9602a2fe2b59f9406191446597bcea12f725deb51480"
     assert (
         hashlib.sha256((MIGRATIONS_DIR / "0010_advisor.sql").read_bytes()).hexdigest() == expected
     )

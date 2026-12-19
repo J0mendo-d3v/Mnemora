@@ -42,7 +42,7 @@ TENANT = "default"
 OTHER_TENANT = "other-tenant"
 PROJECT = "proj-1"
 OTHER_PROJECT = "proj-2"
-NOW = "2026-02-03T00:00:00+00:00"
+NOW = "2026-02-03T00:00:00.000000+00:00"
 CONTEXT_HASH = "a" * 64
 OUTPUT_HASH = "b" * 64
 
