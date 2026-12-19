@@ -15,6 +15,7 @@ from mnemora.advisor.errors import (
     AdvisorNotFoundError,
     AdvisorValidationError,
     InvalidVerdictTransitionError,
+    ProfileChangedError,
 )
 from mnemora.advisor.generator import RuleBasedDictamenGenerator
 from mnemora.advisor.models import (
@@ -64,6 +65,7 @@ __all__ = [
     "Impact",
     "InterventionLevel",
     "InvalidVerdictTransitionError",
+    "ProfileChangedError",
     "RuleBasedDictamenGenerator",
     "VerdictEvidenceKind",
     "VerdictEvidenceRef",

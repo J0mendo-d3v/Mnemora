@@ -37,9 +37,17 @@ class SqliteAdvisorUnitOfWork:
         self._connection = connection
 
     @contextmanager
+    def _read(self) -> Iterator[SqliteAdvisorRepositories]:
+        with translate_storage_errors():
+            yield SqliteAdvisorRepositories(self._connection)
+
+    @contextmanager
     def _transaction(self) -> Iterator[SqliteAdvisorRepositories]:
         with translate_storage_errors(), transaction(self._connection):
             yield SqliteAdvisorRepositories(self._connection)
+
+    def read(self) -> AbstractContextManager[AdvisorRepositories]:
+        return self._read()
 
     def transaction(self) -> AbstractContextManager[AdvisorRepositories]:
         return self._transaction()

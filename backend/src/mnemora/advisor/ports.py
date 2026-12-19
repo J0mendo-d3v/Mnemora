@@ -112,6 +112,8 @@ class AdvisorRepositories(Protocol):
 
 
 class AdvisorUnitOfWork(Protocol):
-    """Opens one transaction and binds the advisor repositories to it (D6)."""
+    """Opens read and write scopes and binds advisor repositories (D6)."""
+
+    def read(self) -> AbstractContextManager[AdvisorRepositories]: ...
 
     def transaction(self) -> AbstractContextManager[AdvisorRepositories]: ...

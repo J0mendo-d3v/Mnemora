@@ -15,3 +15,7 @@ class AdvisorNotFoundError(AdvisorDomainError):
 
 class InvalidVerdictTransitionError(AdvisorDomainError):
     """Raised when a verdict status cannot move to the requested outcome."""
+
+
+class ProfileChangedError(AdvisorDomainError):
+    """Raised when the profile changed between the read and the write phase."""

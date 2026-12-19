@@ -530,7 +530,17 @@ def evidence_refs_for(
     dictamen: Dictamen,
     resolved: dict[tuple[ContextItemKind, int], str],
 ) -> tuple[VerdictEvidenceRef, ...]:
-    """Build traceability rows with OPPOSES > SUPPORTS > CONTEXT precedence."""
+    """Build deduplicated traceability rows in package order (R3-003).
+
+    Rows are deduplicated by (kind, ref_id), keeping the first occurrence in
+    package order. Conflicting stances for one reference merge with
+    OPPOSES > SUPPORTS > CONTEXT precedence.
+    """
+    precedence = {
+        EvidenceStance.CONTEXT: 0,
+        EvidenceStance.SUPPORTS: 1,
+        EvidenceStance.OPPOSES: 2,
+    }
     stances: dict[str, EvidenceStance] = {}
     for evaluation in dictamen.alternatives_considered:
         for ref in evaluation.supporting_evidence_refs:
@@ -538,18 +548,28 @@ def evidence_refs_for(
         for ref in evaluation.opposing_evidence_refs:
             stances[ref] = EvidenceStance.OPPOSES
     refs: list[VerdictEvidenceRef] = []
+    indexed: dict[tuple[VerdictEvidenceKind, str], int] = {}
     for kind in SECTION_ORDER:
         for index, item in enumerate(package.items_by_section.get(kind, ())):
             citation = resolved[(kind, index)]
             evidence_kind, ref_id = _evidence_identity(item, citation)
-            refs.append(
-                VerdictEvidenceRef(
-                    kind=evidence_kind,
-                    ref_id=ref_id,
-                    memory_id=item.provenance.memory_id,
-                    stance=stances.get(citation, EvidenceStance.CONTEXT),
+            stance = stances.get(citation, EvidenceStance.CONTEXT)
+            key = (evidence_kind, ref_id)
+            existing_index = indexed.get(key)
+            if existing_index is None:
+                indexed[key] = len(refs)
+                refs.append(
+                    VerdictEvidenceRef(
+                        kind=evidence_kind,
+                        ref_id=ref_id,
+                        memory_id=item.provenance.memory_id,
+                        stance=stance,
+                    )
                 )
-            )
+                continue
+            existing = refs[existing_index]
+            if precedence[stance] > precedence[existing.stance]:
+                refs[existing_index] = existing.model_copy(update={"stance": stance})
     return tuple(refs)
 
 

@@ -1,7 +1,8 @@
 """Advisor service: evaluate requests and record human decisions (S6-S9; D5-D7).
 
-The service is deterministic, never calls an external model and only touches
-advisor and audit repositories through one unit-of-work transaction.
+The service is deterministic and never calls an external model. Evaluation
+reads the profile, builds context and generates the dictamen outside any write
+lock, then opens the write transaction only for persistence and audit.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from pydantic import ConfigDict
 
 from mnemora.advisor import rules
 from mnemora.advisor.enums import DecisionOutcome
-from mnemora.advisor.errors import AdvisorValidationError
+from mnemora.advisor.errors import AdvisorValidationError, ProfileChangedError
 from mnemora.advisor.models import (
     AdvisorModel,
     AdvisorRequest,
@@ -20,7 +21,7 @@ from mnemora.advisor.models import (
     VerdictRecord,
     compute_output_hash,
 )
-from mnemora.advisor.ports import AdvisorUnitOfWork, DictamenGenerator
+from mnemora.advisor.ports import AdvisorRepositories, AdvisorUnitOfWork, DictamenGenerator
 from mnemora.audit.models import AuditEvent
 from mnemora.config.pip import ProjectProfile
 from mnemora.context_engine.models import ContextPackage, ContextRequest
@@ -84,21 +85,28 @@ class AdvisorService:
         self._generator = generator
 
     def evaluate(self, request: AdvisorRequest) -> EvaluationResult:
-        """Build context, generate and persist one PROPOSED verdict with audit."""
+        """Build context and dictamen outside the write lock, then persist.
+
+        Raises ProfileChangedError when the stored profile differs at write time;
+        callers may retry once.
+        """
         validated = rules.revalidate_request(request)
+        with self._unit_of_work.read() as repos:
+            profile = self._profile_for(repos, validated)
+        rules.ensure_profile_allowed(profile)
+        package = self._context_builder.build(self._context_request(validated, profile))
+        dictamen = self._generator.generate(validated, package, profile)
+        resolved = rules.citation_ids(package)
+        refs = rules.evidence_refs_for(package, dictamen, resolved)
+        verdict = self._verdict(validated, dictamen)
         with self._unit_of_work.transaction() as repos:
-            stored = repos.profiles.get(validated.tenant_id, validated.project_id)
-            profile = (
-                stored
-                if stored is not None
-                else rules.default_profile(validated.tenant_id, validated.project_id)
-            )
-            rules.ensure_profile_allowed(profile)
-            package = self._context_builder.build(self._context_request(validated, profile))
-            dictamen = self._generator.generate(validated, package, profile)
-            resolved = rules.citation_ids(package)
-            refs = rules.evidence_refs_for(package, dictamen, resolved)
-            verdict = self._verdict(validated, dictamen)
+            current = self._profile_for(repos, validated)
+            if current != profile:
+                raise ProfileChangedError(
+                    f"profile for tenant {validated.tenant_id!r} project "
+                    f"{validated.project_id!r} changed from version "
+                    f"{profile.profile_version} to {current.profile_version}"
+                )
             repos.verdicts.add_verdict_with_evidence(verdict, refs)
             repos.audit.append(self._evaluation_event(validated, verdict, package, refs))
             return EvaluationResult(verdict=verdict, evidence_refs=refs)
@@ -135,6 +143,12 @@ class AdvisorService:
             )
             repos.audit.append(self._decision_event(decision))
             return decision
+
+    def _profile_for(self, repos: AdvisorRepositories, request: AdvisorRequest) -> ProjectProfile:
+        stored = repos.profiles.get(request.tenant_id, request.project_id)
+        if stored is not None:
+            return stored
+        return rules.default_profile(request.tenant_id, request.project_id)
 
     def _context_request(self, request: AdvisorRequest, profile: ProjectProfile) -> ContextRequest:
         return ContextRequest(
