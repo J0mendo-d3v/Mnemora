@@ -21,9 +21,14 @@ is intentionally deferred to T5. Until then the package only carries the
 - `src/client.ts`: `MnemoraClient` over injected `fetch`/clock/timer with bearer
   auth, request timeout, response size cap and `Result` error mapping.
 - `src/breaker.ts`, `src/backoff.ts`, `src/queue.ts`: circuit breaker,
-  deterministic bounded backoff and bounded drop-oldest FIFO queue.
+  deterministic bounded backoff and bounded drop-oldest FIFO queue. The breaker
+  owns the half-open probe: one probe at a time, released or auto-expired after
+  `probeTimeoutMs` back to `open` with a fresh cool-down, and late results of an
+  abandoned probe are ignored.
 - `src/sender.ts`: `Flusher` batching, retries, non-retryable batch drop,
-  status/counters and shutdown `flush(deadlineMs)` with a hard deadline.
+  status/counters and shutdown `flush(deadlineMs)` with a hard deadline. Every
+  send attempt releases the breaker probe on all exit paths (success, failure,
+  deadline abort, thrown error).
 
 ## Configuration
 
@@ -31,7 +36,7 @@ All configuration is read from the environment; nothing is stored.
 
 | Variable                       | Default                 | Notes                                                     |
 | ------------------------------ | ----------------------- | --------------------------------------------------------- |
-| `MNEMORA_URL`                  | `http://127.0.0.1:8000` | Loopback only unless remote access is explicitly allowed  |
+| `MNEMORA_URL`                  | `http://127.0.0.1:8000` | Loopback or HTTPS remote; plain `http:` remote refused    |
 | `MNEMORA_API_TOKEN`            | unset                   | At least 16 chars, no whitespace/control chars            |
 | `MNEMORA_PROJECT_ID`           | sanitized cwd basename  | Lowercase `[a-z0-9._-]`, max 64 chars, fallback `project` |
 | `MNEMORA_ADAPTER_MODE`         | `observer`              | `observer` or `off`; other values become `off`            |
@@ -46,6 +51,23 @@ The token is only ever sent in the `Authorization: Bearer` header. Invalid
 configuration disables sending with a typed `disabledReason` and never echoes
 the rejected token. The tenant is never sent by the adapter; the server is
 authoritative.
+
+### URL policy
+
+Loopback hosts (`127.0.0.1`, `localhost`, `::1`) accept `http:` and `https:`.
+Non-loopback hosts are refused unless `MNEMORA_ALLOW_REMOTE=1` and a valid
+token is set, and they must use `https:`: a remote `http:` URL is refused with
+`remote-requires-https` even when remote access and a token are configured
+(S3, D7).
+
+### Retryable statuses
+
+The client maps 408, 425, 429, 5xx and network/timeout failures to the typed
+`unavailable` kind; 400/404/409/413/422 stay non-retryable. `Retry-After` is
+honored on 408, 425, 429 and 503 in both the seconds and HTTP-date forms,
+bounded to 30 s. The flusher retries `unavailable` batches with backoff
+(max of backoff and `Retry-After`) until the flush deadline or breaker open,
+and drops only non-retryable batches with a sanitized reason.
 
 ## Development
 
