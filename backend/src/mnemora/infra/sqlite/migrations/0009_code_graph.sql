@@ -11,7 +11,11 @@
 -- scanning the project's symbol id index; an index over the FTS5 content
 -- shadow table's symbol_id column so per-file stale-row cleanup no longer scans
 -- the whole FTS table); from the first release on, schema changes require a new
--- numbered migration.
+-- numbered migration. A local development database created from an earlier
+-- unreleased draft of 0009 keeps the old checksum recorded in
+-- schema_migrations; startup then fails loudly with checksum drift instead of
+-- hitting missing tables or columns, and the local dev database must be deleted
+-- and recreated (or the matching build restored).
 -- Phase 3 code intelligence graph schema (S8, S9, S12; decisions D4, D5, D6).
 -- Stores only metadata, spans, hashes and derived relations: never file
 -- content. Soft-coded tenant_id/project_id scope on every table; deleting a

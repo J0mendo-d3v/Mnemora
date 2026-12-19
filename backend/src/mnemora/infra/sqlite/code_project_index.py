@@ -1,4 +1,52 @@
-"""Builds the resolver `ProjectIndex` from the SQLite code repositories (D7, D9)."""
+"""Builds the resolver `ProjectIndex` from the SQLite code repositories (D7, D9).
+
+Scoped sync builds the resolver batch and this `ProjectIndex` from the affected
+files plus a bounded dependency closure; the closure lives in
+`mnemora.code_intel.indexer` (`_SyncClosureBuilder`) and is documented here so
+its equivalence claim with a full index is explicit. Reading `python_resolver.py`
+and `typescript_resolver.py`, a resolution of file F needs exactly these
+cross-file facts:
+
+* Depth 1 - direct import/export targets. The symbols/exports of every module F
+  directly imports, plus submodules reached by `from pkg import sub` or dotted
+  module attributes (`qualified.imported`), and TypeScript relative `export ...
+  from` targets of F itself. Includes Python root and `src/` layouts, packages
+  with/without `__init__.py`, relative levels and aliases (`import x as y`,
+  `from . import sibling as s`), and TypeScript relative specifiers with
+  emitted-extension mapping (`.js` -> `.ts`, `.jsx` -> `.tsx`, `.mjs` -> `.mts`,
+  `.cjs` -> `.cts`), directory indexes and namespace/default/aliased imports.
+* Transitive re-export chains only. Python `from M import X` bindings in M are
+  consulted only when M does not define X directly (no child symbol, no
+  submodule), so package `__init__.py` re-exports, barrel modules and aliased
+  re-exports follow the requested name hop by hop (cycle-safe). TypeScript
+  `export * from` and `export { x } from` chains are followed recursively,
+  including barrel-of-barrels and cyclic re-export chains (the resolver bounds
+  export traversal by `MAX_EXPORT_DEPTH`/visited paths).
+* Transitive base-class chains only. `EXTENDS` targets and their own `EXTENDS`
+  chains in both languages are followed because `self.method`/`cls.method` and
+  `this`/`super` inherited member lookup needs each ancestor's symbols and
+  resolved bases. A base class reached through re-export chains resolves via
+  those same name-preserving re-export edges.
+* Alias chains are the `as` bindings along those edges: the requested local
+  name is translated to the imported name at each re-export/base hop.
+
+Plain imports of an imported module are NOT needed transitively: they do not
+change any symbol, export or base lookup F performs, so the closure never grows
+through them. References neither resolver maps to a project file - tsconfig
+`paths`, `node_modules`/package specifiers, Python stdlib/builtins, dynamic
+imports and `getattr`/`importlib` dispatch - stay unresolved in both modes; the
+closure never invents a file for them.
+
+The closure is bounded by `_SYNC_CLOSURE_MAX_DEPTH` (32 transitive hops) and a
+size threshold (more than 25% of discovered project files). Hitting either bound
+falls back to building the full project index over every discovered file, so
+correctness never depends on the bound. The full known-path set is still exposed
+to resolvers for path/module classification, and the full index still resolves
+every discovered file's extraction; scoped sync supplies every closure file's
+extraction and symbols, so both modes compute identical symbols, edges,
+unresolved references (including candidates/retry state), FTS rows and file
+fingerprints.
+"""
 
 from __future__ import annotations
 

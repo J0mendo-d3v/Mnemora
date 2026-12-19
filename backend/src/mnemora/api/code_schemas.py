@@ -459,6 +459,7 @@ class CodeExploreContextLimitsModel(CodeModel):
     truncated_summary: bool
     query_truncated: bool
     unresolved_limit: int
+    unresolved_effective_limit: int
     unresolved_total: int
     unresolved_truncated: bool
     dropped_blocks: list[str]

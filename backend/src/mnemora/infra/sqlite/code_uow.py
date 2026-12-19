@@ -211,7 +211,7 @@ class _SqliteUnresolvedRepository:
               AND u.retry_state = 'PENDING'
               AND u.confidence IN ('UNRESOLVED', 'AMBIGUOUS')
               AND u.reason NOT IN (
-                  'dynamic_dispatch', 'unsupported_syntax', 'tsconfig_path'
+                  'dynamic_dispatch', 'unsupported_syntax'
               )
             ORDER BY source_path, u.kind, u.name, u.confidence, u.reason, u.candidates
             """,

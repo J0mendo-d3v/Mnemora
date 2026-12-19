@@ -74,7 +74,6 @@ _SEED_LIMIT = 5
 _IMPACT_SEED_LIMIT = 3
 _CALL_PATH_LIMIT = 60
 _DEPENDENCY_LIMIT = 60
-_UNRESOLVED_LIMIT = 30
 _FTS_CANDIDATE_LIMIT = 40
 _BUDGET_FLAG_NAMES = (
     "truncated_nodes",
@@ -488,8 +487,10 @@ def _apply_response_budget(
     ) -> CodeExploreContextLimits:
         snippets: list[CodeSnippet] = values["snippets"]
         returned_chars = sum(len(snippet.text) for snippet in snippets)
+        unresolved_returned = len(values["unresolved"])
+        unresolved_effective_limit = min(limits_template.unresolved_limit, unresolved_returned)
         unresolved_truncated = (
-            limits_template.unresolved_total > len(values["unresolved"])
+            limits_template.unresolved_total > unresolved_effective_limit
             or flags["truncated_unresolved_refs"]
         )
         dropped_blocks = tuple(
@@ -509,6 +510,7 @@ def _apply_response_budget(
             stale_snippets=sum(1 for snippet in snippets if snippet.stale),
             truncated=truncated,
             query_truncated=query_truncated,
+            unresolved_effective_limit=unresolved_effective_limit,
             unresolved_truncated=unresolved_truncated,
             dropped_blocks=dropped_blocks,
             **flags,
@@ -862,8 +864,8 @@ class CodeExploreService:
             limit=query.unresolved_limit,
         )
         unresolved_all = unresolved_outcome.references
-        unresolved = unresolved_all[:_UNRESOLVED_LIMIT]
-        truncated_unresolved_refs = unresolved_outcome.total > len(unresolved)
+        unresolved = unresolved_all
+        truncated_unresolved_refs = unresolved_outcome.truncated
         impact_dynamic = sum(
             1 for item in unresolved_all if item.confidence.value == "UNSUPPORTED_DYNAMIC"
         )
@@ -951,8 +953,9 @@ class CodeExploreService:
             truncated_summary=False,
             query_truncated=query_truncated,
             unresolved_limit=query.unresolved_limit,
+            unresolved_effective_limit=min(query.unresolved_limit, len(unresolved)),
             unresolved_total=unresolved_outcome.total,
-            unresolved_truncated=unresolved_outcome.total > len(unresolved),
+            unresolved_truncated=unresolved_outcome.truncated,
             dropped_blocks=(),
         )
         response = CodeExploreResponse(

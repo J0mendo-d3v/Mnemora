@@ -5,6 +5,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import ClassVar
 
+import structlog
+
 from mnemora.code_intel.extraction import ExtractedSymbol
 from mnemora.code_intel.ids import symbol_id as compute_symbol_id
 from mnemora.code_intel.kinds import SymbolKind
@@ -17,6 +19,29 @@ from mnemora.infra.sqlite.code_unresolved import (
 from mnemora.infra.sqlite.repository import Repository
 from mnemora.ingestion.sanitization import contains_secret_like
 from mnemora.retrieval.query import sanitize_query
+
+logger = structlog.get_logger("mnemora.infra.sqlite.code_symbols")
+
+_FTS_SHADOW_INDEX = "idx_code_symbol_fts_content_symbol_id"
+_FTS_CREATE_SQL = """
+CREATE VIRTUAL TABLE code_symbol_fts USING fts5(
+    symbol_id UNINDEXED,
+    tenant_id UNINDEXED,
+    project_id UNINDEXED,
+    name,
+    qualified_name,
+    signature,
+    docstring,
+    path,
+    tokenize = 'unicode61 remove_diacritics 2'
+)
+"""
+_FTS_INSERT_SQL = """
+INSERT INTO code_symbol_fts (
+    rowid, symbol_id, tenant_id, project_id, name,
+    qualified_name, signature, docstring, path
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
 
 _SYMBOL_COLUMNS = (
     "id, tenant_id, project_id, file_path, kind, name, qualified_name, "
@@ -218,6 +243,69 @@ def _fts_redacted(symbol: ExtractedSymbol) -> bool:
     )
 
 
+def _fts_objects(connection: sqlite3.Connection) -> tuple[set[str], set[str]]:
+    table_rows = connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table'"
+    ).fetchall()
+    index_rows = connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'index'"
+    ).fetchall()
+    return (
+        {str(row[0]) for row in table_rows},
+        {str(row[0]) for row in index_rows},
+    )
+
+
+def _repopulate_all_fts(connection: sqlite3.Connection) -> int:
+    rows = connection.execute(
+        """
+        SELECT rowid, id, tenant_id, project_id, name, qualified_name,
+               signature, docstring, file_path
+        FROM code_symbols
+        ORDER BY rowid
+        """
+    ).fetchall()
+    inserted = 0
+    for row in rows:
+        name = str(row["name"])
+        qualified_name = str(row["qualified_name"])
+        signature = None if row["signature"] is None else str(row["signature"])
+        docstring = None if row["docstring"] is None else str(row["docstring"])
+        if _fts_redacted_values(name, qualified_name, signature, docstring):
+            continue
+        connection.execute(
+            _FTS_INSERT_SQL,
+            (
+                int(row["rowid"]),
+                str(row["id"]),
+                str(row["tenant_id"]),
+                str(row["project_id"]),
+                name,
+                qualified_name,
+                signature,
+                docstring,
+                str(row["file_path"]),
+            ),
+        )
+        inserted += 1
+    return inserted
+
+
+def _recreate_fts_storage(connection: sqlite3.Connection) -> int:
+    connection.execute("DROP TABLE IF EXISTS code_symbol_fts")
+    connection.execute(_FTS_CREATE_SQL)
+    connection.execute(
+        f"CREATE INDEX IF NOT EXISTS {_FTS_SHADOW_INDEX} ON code_symbol_fts_content (c0)"
+    )
+    return _repopulate_all_fts(connection)
+
+
+def _ensure_fts_shadow_index(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        f"CREATE INDEX IF NOT EXISTS {_FTS_SHADOW_INDEX} ON code_symbol_fts_content (c0)"
+    )
+
+
 class SqliteCodeSymbolRepository(Repository):
     """Symbol persistence with atomic per-file replacement and FTS5 sync."""
 
@@ -281,6 +369,20 @@ class SqliteCodeSymbolRepository(Repository):
                 for identifier, (_, qualified_name) in existing.items()
                 if identifier not in new_ids
             }
+            tables, _indexes = _fts_objects(self.connection)
+            if "code_symbol_fts" not in tables or "code_symbol_fts_content" not in tables:
+                reason = (
+                    "shadow_table_missing" if "code_symbol_fts" in tables else "fts_table_missing"
+                )
+                _recreate_fts_storage(self.connection)
+                logger.warning(
+                    "code_fts_shadow_lookup_fallback",
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    relative_path=relative_path,
+                    reason=reason,
+                    lookup="code_symbols_rebuild",
+                )
             # FTS rows mirror the code_symbols integer rowid; drop this file's
             # old rows only when the id also matches (updated symbols are
             # reinserted below).
@@ -386,20 +488,57 @@ class SqliteCodeSymbolRepository(Repository):
             live_ids = [plan.ids_by_key[symbol.local_key] for symbol in plan.ordered]
             stale_rowids: set[int] = set()
             chunk_size = 400
+            _tables, indexes = _fts_objects(self.connection)
+            shadow_index_available = _FTS_SHADOW_INDEX in indexes
+            fallback_logged = False
             for offset in range(0, len(live_ids), chunk_size):
                 chunk = live_ids[offset : offset + chunk_size]
                 placeholders = ", ".join("?" for _ in chunk)
-                # FTS5 exposes UNINDEXED columns only through its content shadow
-                # table (`c0` is symbol_id, `id` mirrors the FTS rowid); the
-                # index on `c0` keeps this lookup per-symbol instead of a full
-                # virtual-table scan per file.
-                stale_rows = self.connection.execute(
-                    f"""
-                    SELECT id FROM code_symbol_fts_content
-                    WHERE c0 IN ({placeholders})
-                    """,
-                    chunk,
-                ).fetchall()
+                if shadow_index_available:
+                    # FTS5 exposes UNINDEXED columns only through its content
+                    # shadow table (`c0` is symbol_id, `id` mirrors the FTS
+                    # rowid); the index on `c0` keeps this lookup per-symbol
+                    # instead of a full virtual-table scan per file.
+                    try:
+                        stale_rows = self.connection.execute(
+                            f"""
+                            SELECT id FROM code_symbol_fts_content
+                            WHERE c0 IN ({placeholders})
+                            """,
+                            chunk,
+                        ).fetchall()
+                    except sqlite3.OperationalError as exc:
+                        shadow_index_available = False
+                        logger.warning(
+                            "code_fts_shadow_lookup_fallback",
+                            tenant_id=tenant_id,
+                            project_id=project_id,
+                            relative_path=relative_path,
+                            reason="shadow_query_failed",
+                            lookup="public_table",
+                            error_type=type(exc).__name__,
+                        )
+                        fallback_logged = True
+                if not shadow_index_available:
+                    if not fallback_logged:
+                        logger.warning(
+                            "code_fts_shadow_lookup_fallback",
+                            tenant_id=tenant_id,
+                            project_id=project_id,
+                            relative_path=relative_path,
+                            reason="shadow_index_missing",
+                            lookup="public_table",
+                        )
+                        fallback_logged = True
+                    stale_rows = self.connection.execute(
+                        f"""
+                        SELECT rowid FROM code_symbol_fts
+                        WHERE symbol_id IN ({placeholders})
+                        """,
+                        chunk,
+                    ).fetchall()
+                    stale_rowids.update(int(row["rowid"]) for row in stale_rows)
+                    continue
                 stale_rowids.update(int(row["id"]) for row in stale_rows)
             fts_rowids_to_replace = {
                 rowid_by_id[identifier] for identifier in live_ids
@@ -418,12 +557,7 @@ class SqliteCodeSymbolRepository(Repository):
                     fts_redacted += 1
                     continue
                 self.connection.execute(
-                    """
-                    INSERT INTO code_symbol_fts (
-                        rowid, symbol_id, tenant_id, project_id, name,
-                        qualified_name, signature, docstring, path
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
+                    _FTS_INSERT_SQL,
                     (
                         rowid_by_id[identifier],
                         identifier,
@@ -496,51 +630,65 @@ class SqliteCodeSymbolRepository(Repository):
                 """,
                 (tenant_id, project_id),
             ).fetchall()
-            self.connection.execute(
-                """
-                DELETE FROM code_symbol_fts
-                WHERE (tenant_id = ? AND project_id = ?)
-                   OR rowid IN (
-                       SELECT rowid FROM code_symbols
-                       WHERE tenant_id = ? AND project_id = ?
-                   )
-                   OR symbol_id IN (
-                       SELECT id FROM code_symbols
-                       WHERE tenant_id = ? AND project_id = ?
-                   )
-                """,
-                (tenant_id, project_id) * 3,
-            )
-            fts_rows = 0
-            fts_redacted = 0
-            for row in rows:
-                name = str(row["name"])
-                qualified_name = str(row["qualified_name"])
-                signature = None if row["signature"] is None else str(row["signature"])
-                docstring = None if row["docstring"] is None else str(row["docstring"])
-                if _fts_redacted_values(name, qualified_name, signature, docstring):
-                    fts_redacted += 1
-                    continue
+            tables, _indexes = _fts_objects(self.connection)
+            if "code_symbol_fts" not in tables or "code_symbol_fts_content" not in tables:
+                _recreate_fts_storage(self.connection)
+                logger.info(
+                    "code_fts_storage_repaired",
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                )
+                fts_redacted = 0
+                for row in rows:
+                    name = str(row["name"])
+                    qualified_name = str(row["qualified_name"])
+                    signature = None if row["signature"] is None else str(row["signature"])
+                    docstring = None if row["docstring"] is None else str(row["docstring"])
+                    if _fts_redacted_values(name, qualified_name, signature, docstring):
+                        fts_redacted += 1
+                fts_rows = len(rows) - fts_redacted
+            else:
                 self.connection.execute(
                     """
-                    INSERT INTO code_symbol_fts (
-                        rowid, symbol_id, tenant_id, project_id, name,
-                        qualified_name, signature, docstring, path
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    DELETE FROM code_symbol_fts
+                    WHERE (tenant_id = ? AND project_id = ?)
+                       OR rowid IN (
+                           SELECT rowid FROM code_symbols
+                           WHERE tenant_id = ? AND project_id = ?
+                       )
+                       OR symbol_id IN (
+                           SELECT id FROM code_symbols
+                           WHERE tenant_id = ? AND project_id = ?
+                       )
                     """,
-                    (
-                        int(row["rowid"]),
-                        str(row["id"]),
-                        tenant_id,
-                        project_id,
-                        name,
-                        qualified_name,
-                        signature,
-                        docstring,
-                        str(row["file_path"]),
-                    ),
+                    (tenant_id, project_id) * 3,
                 )
-                fts_rows += 1
+                fts_rows = 0
+                fts_redacted = 0
+                for row in rows:
+                    name = str(row["name"])
+                    qualified_name = str(row["qualified_name"])
+                    signature = None if row["signature"] is None else str(row["signature"])
+                    docstring = None if row["docstring"] is None else str(row["docstring"])
+                    if _fts_redacted_values(name, qualified_name, signature, docstring):
+                        fts_redacted += 1
+                        continue
+                    self.connection.execute(
+                        _FTS_INSERT_SQL,
+                        (
+                            int(row["rowid"]),
+                            str(row["id"]),
+                            tenant_id,
+                            project_id,
+                            name,
+                            qualified_name,
+                            signature,
+                            docstring,
+                            str(row["file_path"]),
+                        ),
+                    )
+                    fts_rows += 1
+                _ensure_fts_shadow_index(self.connection)
         return SymbolFtsRebuildCounts(
             symbols=len(rows), fts_rows=fts_rows, fts_redacted=fts_redacted
         )
