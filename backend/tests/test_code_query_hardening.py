@@ -304,13 +304,14 @@ def test_unresolved_refs_capped_with_total_and_422_above_hard_max(
 
     explored = client.post(
         "/v1/projects/many/code/explore",
-        json={"query": "caller", "unresolved_limit": 500},
+        json={"query": "caller", "unresolved_limit": 500, "max_bytes": 262144},
     )
     assert explored.status_code == 200, explored.text
     explored_body = explored.json()
-    assert len(explored_body["unresolved_refs"]) <= 30
+    assert len(explored_body["unresolved_refs"]) == 500
     limits = explored_body["context_limits"]
     assert limits["unresolved_limit"] == 500
+    assert limits["unresolved_effective_limit"] == 500
     assert limits["unresolved_total"] >= 520
     assert limits["unresolved_truncated"] is True
 
@@ -348,6 +349,39 @@ def test_dot_segments_rejected_in_focus_paths_and_search_path_prefix(
     )
     assert direct.status_code == 422
     assert set(direct.json()) == {"detail"}
+
+
+def test_behavior_change_422_messages_are_exact(client: TestClient, tmp_settings: Settings) -> None:
+    setup_corpus(client, tmp_settings, "python_project")
+
+    tiny_budget = client.post(
+        "/v1/projects/python_project/code/explore",
+        json={"query": "User", "max_bytes": 4095},
+    )
+    assert tiny_budget.status_code == 422
+    assert tiny_budget.json() == {
+        "detail": "body.max_bytes: Input should be greater than or equal to 4096"
+    }
+
+    focus_dot = client.post(
+        "/v1/projects/python_project/code/explore",
+        json={"query": "User", "focus_paths": ["./app/models.py"]},
+    )
+    assert focus_dot.status_code == 422
+    assert focus_dot.json() == {
+        "detail": (
+            "invalid focus path: relative path contains an invalid segment: './app/models.py'"
+        )
+    }
+
+    search_dot = client.get(
+        "/v1/projects/python_project/code/search",
+        params={"q": "User", "path_prefix": "a/./b"},
+    )
+    assert search_dot.status_code == 422
+    assert search_dot.json() == {
+        "detail": "invalid path_prefix: relative path contains an invalid segment: 'a/./b'"
+    }
 
 
 def test_validate_relative_path_keeps_backslash_and_rejects_dot_segments() -> None:

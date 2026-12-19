@@ -20,9 +20,15 @@ from code_persistence_support import (
     save_unresolved,
     table_names,
 )
+from mnemora.api import create_app
 from mnemora.code_intel import SymbolKind, symbol_id
+from mnemora.config.settings import Settings
 from mnemora.infra.sqlite.connection import connect
-from mnemora.infra.sqlite.migrations import MIGRATIONS_DIR, apply_migrations
+from mnemora.infra.sqlite.migrations import (
+    MIGRATIONS_DIR,
+    MigrationError,
+    apply_migrations,
+)
 
 SCOPED_TABLES = (
     "code_projects",
@@ -593,3 +599,29 @@ def test_code_graph_rejects_cross_project_and_cross_tenant_symbol_links(tmp_path
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
     finally:
         connection.close()
+
+
+def test_app_startup_rejects_amended_0009_checksum_with_actionable_error(
+    tmp_path: Path,
+) -> None:
+    database_path = tmp_path / "dev.sqlite"
+    settings = Settings(database_path=database_path, sqlite_busy_timeout_ms=1000)
+    create_app(settings)
+
+    connection = _open(database_path)
+    try:
+        connection.execute(
+            "UPDATE schema_migrations SET checksum = ? WHERE version = 9",
+            ("0" * 64,),
+        )
+    finally:
+        connection.close()
+
+    with pytest.raises(MigrationError) as excinfo:
+        create_app(settings)
+
+    message = str(excinfo.value)
+    assert "0009_code_graph" in message
+    assert "checksum drift" in message
+    assert "delete and recreate the local development database" in message
+    assert "restore the matching build" in message

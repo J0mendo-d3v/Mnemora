@@ -90,13 +90,60 @@ def _write_project(root: Path, files: int) -> None:
         )
 
 
-def _build_indexer(connection: Any) -> CodeIndexerService:
+class _CountingExtractor:
+    def __init__(self, inner: Any, registry: _CountingRegistry) -> None:
+        self._inner = inner
+        self._registry = registry
+
+    def extract(self, source: bytes, relative_path: str) -> Any:
+        self._registry.extractor_calls += 1
+        return self._inner.extract(source, relative_path)
+
+
+class _CountingResolver:
+    def __init__(self, inner: Any, registry: _CountingRegistry) -> None:
+        self._inner = inner
+        self._registry = registry
+
+    def resolve(self, extractions: Any, project_index: Any) -> Any:
+        self._registry.resolver_calls += 1
+        self._registry.resolved_extractions += len(extractions)
+        return self._inner.resolve(extractions, project_index)
+
+
+class _CountingRegistry:
+    """Wrap the default registry to count extractor/resolver invocations in a run."""
+
+    def __init__(self) -> None:
+        self._inner = DefaultCodeLanguageRegistry()
+        self._extractors: dict[Language, _CountingExtractor] = {}
+        self._resolvers: dict[Language, _CountingResolver] = {}
+        self.extractor_calls = 0
+        self.resolver_calls = 0
+        self.resolved_extractions = 0
+
+    def extractor_for(self, language: Language) -> Any:
+        cached = self._extractors.get(language)
+        if cached is None:
+            cached = _CountingExtractor(self._inner.extractor_for(language), self)
+            self._extractors[language] = cached
+        return cached
+
+    def resolver_for(self, language: Language) -> Any:
+        cached = self._resolvers.get(language)
+        if cached is None:
+            cached = _CountingResolver(self._inner.resolver_for(language), self)
+            self._resolvers[language] = cached
+        return cached
+
+
+def _build_indexer(connection: Any, registry: Any | None = None) -> CodeIndexerService:
     file_system = LocalFileSystem()
-    registry = DefaultCodeLanguageRegistry()
+    resolved_registry = registry or DefaultCodeLanguageRegistry()
     return CodeIndexerService(
         discovery=FileDiscovery(file_system),
-        extractors=registry,
-        resolvers=registry,
+        extractors=resolved_registry,
+        resolvers=resolved_registry,
         unit_of_work=SqliteCodeUnitOfWork(connection),
         file_system=file_system,
         clock=SystemClock(),
@@ -122,7 +169,8 @@ def _index_phase(root: Path, database_path: Path, files: int) -> dict[str, Any]:
     apply_migrations(connection)
     try:
         project = _register(connection, root)
-        indexer = _build_indexer(connection)
+        registry = _CountingRegistry()
+        indexer = _build_indexer(connection, registry)
         started = time.perf_counter()
         result = indexer.index(project)
         seconds = time.perf_counter() - started
@@ -138,6 +186,9 @@ def _index_phase(root: Path, database_path: Path, files: int) -> dict[str, Any]:
                 "edges": result.counts.edges,
                 "unresolved": result.counts.unresolved,
             },
+            "extractor_calls": registry.extractor_calls,
+            "resolver_calls": registry.resolver_calls,
+            "resolved_extractions": registry.resolved_extractions,
             "status": result.status.value,
         }
     finally:
@@ -155,7 +206,8 @@ def _sync_phase(root: Path, database_path: Path) -> dict[str, Any]:
             + "\n\ndef benchmark_added_symbol() -> int:\n    return 42\n",
             encoding="utf-8",
         )
-        indexer = _build_indexer(connection)
+        registry = _CountingRegistry()
+        indexer = _build_indexer(connection, registry)
         started = time.perf_counter()
         result = indexer.sync(project)
         seconds = time.perf_counter() - started
@@ -171,6 +223,9 @@ def _sync_phase(root: Path, database_path: Path) -> dict[str, Any]:
                 "edges": result.counts.edges,
                 "unresolved": result.counts.unresolved,
             },
+            "extractor_calls": registry.extractor_calls,
+            "resolver_calls": registry.resolver_calls,
+            "resolved_extractions": registry.resolved_extractions,
             "status": result.status.value,
         }
     finally:
