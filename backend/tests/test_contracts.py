@@ -149,3 +149,38 @@ def test_new_phase4_contract_models_are_exported() -> None:
     ):
         assert name in SCHEMA_MODELS
         assert (CONTRACTS_DIR / "schemas" / name).is_file()
+
+
+def test_generated_openapi_includes_capture_and_ready_endpoints() -> None:
+    document: dict[str, Any] = build_openapi_document()
+
+    paths = document["paths"]
+    assert "post" in paths["/v1/capture/events"]
+    assert "get" in paths["/v1/capture/sessions"]
+    assert "get" in paths["/v1/capture/sessions/{session_id}/snapshot"]
+    assert "get" in paths["/ready"]
+    assert "get" in paths["/health"]
+
+    schemas = document["components"]["schemas"]
+    for name in (
+        "CaptureEventsRequest",
+        "CaptureEventsResponse",
+        "CaptureSessionListResponse",
+        "CaptureSnapshotResponse",
+        "ReadyResponse",
+        "NotReadyResponse",
+    ):
+        assert name in schemas
+
+
+def test_new_phase5_contract_models_are_exported() -> None:
+    for name in (
+        "capture-events-request.json",
+        "capture-events-response.json",
+        "capture-session-list-response.json",
+        "capture-snapshot-response.json",
+        "ready-response.json",
+        "ready-not-ready-response.json",
+    ):
+        assert name in SCHEMA_MODELS
+        assert (CONTRACTS_DIR / "schemas" / name).is_file()
