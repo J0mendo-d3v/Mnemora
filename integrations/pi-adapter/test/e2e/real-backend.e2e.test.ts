@@ -14,7 +14,7 @@ import {
   backendPythonMissingError,
   backendPythonSkipMessage,
   resolveBackendPython,
-} from '../support/backend-python';
+} from '../../../../tools/e2e/backend-python';
 import { FakeContext, FakeHost } from '../support/fake-host';
 
 const backendDir = fileURLToPath(new URL('../../../../backend', import.meta.url));

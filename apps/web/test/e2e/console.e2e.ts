@@ -12,17 +12,12 @@ import MemoriesPage from '@/app/memories/page';
 import ProjectDetailPage from '@/app/projects/[id]/page';
 import ProjectsPage from '@/app/projects/page';
 import { BackendClient } from '@/server/backend';
+import { delay, freePort, htmlText, renderServerElement, runId, waitFor } from '@/test/e2e-support';
 import {
   backendPythonMissingError,
   backendPythonSkipMessage,
-  delay,
-  freePort,
-  htmlText,
-  renderServerElement,
   resolveBackendPython,
-  runId,
-  waitFor,
-} from '@/test/e2e-support';
+} from '../../../../tools/e2e/backend-python';
 
 const backendDir = fileURLToPath(new URL('../../../../backend', import.meta.url));
 const backendPython = resolveBackendPython(backendDir);
