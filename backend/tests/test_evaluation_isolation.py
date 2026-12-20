@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+from mnemora.evaluation import harness
 from mnemora.evaluation.cli import main
 from mnemora.evaluation.harness import run_evaluation
 from mnemora.evaluation.isolation import (
@@ -103,3 +106,80 @@ def test_cli_refuses_external_models_without_creating_output(
     assert code == 2
     assert not out_dir.exists()
     assert "external-model" in capsys.readouterr().err.lower()
+
+
+def _stub_evaluation(monkeypatch: pytest.MonkeyPatch, *, mrr: float = 0.8) -> None:
+    monkeypatch.setattr(
+        harness,
+        "evaluate_quality",
+        lambda *args, **kwargs: ({"memory_mrr": mrr}, {}),
+    )
+    monkeypatch.setattr(
+        harness,
+        "measure_latencies",
+        lambda *args, **kwargs: (
+            {"memory_search": {"p50_ms": 1.0, "p95_ms": 2.0, "max_ms": 3.0}},
+            {},
+            0.0,
+        ),
+    )
+    monkeypatch.setattr(harness, "run_failure_scenarios", lambda *args, **kwargs: [])
+
+
+def test_reports_with_same_injected_timestamp_never_overwrite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    timestamp = datetime(2026, 2, 3, 12, 0, 0, tzinfo=UTC)
+    quality_values = iter([0.81, 0.42])
+    monkeypatch.setattr(
+        harness,
+        "evaluate_quality",
+        lambda *args, **kwargs: ({"memory_mrr": next(quality_values)}, {}),
+    )
+    monkeypatch.setattr(
+        harness,
+        "measure_latencies",
+        lambda *args, **kwargs: (
+            {"memory_search": {"p50_ms": 1.0, "p95_ms": 2.0, "max_ms": 3.0}},
+            {},
+            0.0,
+        ),
+    )
+    monkeypatch.setattr(harness, "run_failure_scenarios", lambda *args, **kwargs: [])
+    out_dir = tmp_path / "out"
+
+    first = run_evaluation(
+        quick=True, out_dir=out_dir, model_root=tmp_path / "no-model", now=timestamp
+    )
+    second = run_evaluation(
+        quick=True, out_dir=out_dir, model_root=tmp_path / "no-model", now=timestamp
+    )
+
+    assert first.report_path == out_dir / "evaluation-20260203T120000Z.json"
+    assert second.report_path == out_dir / "evaluation-20260203T120000Z-2.json"
+    assert first.report_path != second.report_path
+    assert sorted(path.name for path in out_dir.glob("evaluation-*.json")) == [
+        "evaluation-20260203T120000Z-2.json",
+        "evaluation-20260203T120000Z.json",
+    ]
+    first_payload = json.loads(first.report_path.read_text(encoding="utf-8"))
+    second_payload = json.loads(second.report_path.read_text(encoding="utf-8"))
+    assert first_payload["summary"]["quality"]["memory_mrr"] == 0.81
+    assert second_payload["summary"]["quality"]["memory_mrr"] != 0.81
+
+
+def test_report_filename_attempts_are_bounded_to_one_hundred(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_evaluation(monkeypatch)
+    timestamp = datetime(2026, 2, 3, 12, 0, 0, tzinfo=UTC)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    for attempt in range(1, 101):
+        suffix = "" if attempt == 1 else f"-{attempt}"
+        (out_dir / f"evaluation-20260203T120000Z{suffix}.json").write_text("{}", encoding="utf-8")
+
+    with pytest.raises(FileExistsError):
+        run_evaluation(quick=True, out_dir=out_dir, model_root=tmp_path / "no-model", now=timestamp)
+    assert len(list(out_dir.glob("evaluation-*.json"))) == 100
+    assert not (out_dir / "evaluation-20260203T120000Z-101.json").exists()

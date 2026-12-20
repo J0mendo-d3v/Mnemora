@@ -148,6 +148,45 @@ def test_check_and_update_baseline_are_mutually_exclusive(
     assert "not allowed with argument" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("extra", [[], ["--check"]])
+def test_force_baseline_requires_update_baseline(
+    extra: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out_dir = tmp_path / "out"
+    _install_fake_run(monkeypatch, tmp_path, _synthetic_report())
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["run", "--force-baseline", "--out", str(out_dir), *extra])
+    assert exc_info.value.code == 2
+    err = capsys.readouterr().err
+    assert "--force-baseline" in err
+    assert "--update-baseline" in err
+
+
+def test_update_baseline_refuses_invalid_existing_baseline_unless_forced(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo_root = tmp_path / "repo"
+    baseline_path = repo_root / "docs" / "benchmarks" / "evaluation-baseline.json"
+    monkeypatch.setattr(cli, "REPO_ROOT", repo_root)
+    baseline_path.parent.mkdir(parents=True)
+    baseline_path.write_text("{not json", encoding="utf-8")
+    report = _synthetic_report()
+    out_dir = _install_fake_run(monkeypatch, tmp_path, report)
+
+    assert cli.main(["run", "--out", str(out_dir), "--update-baseline"]) == 1
+    assert "existing baseline is invalid" in capsys.readouterr().err
+    assert baseline_path.read_text(encoding="utf-8") == "{not json"
+
+    assert cli.main(["run", "--out", str(out_dir), "--update-baseline", "--force-baseline"]) == 0
+    payload = json.loads(baseline_path.read_text(encoding="utf-8"))
+    assert payload["summary"] == report["summary"]
+
+
 def test_update_baseline_refuses_quick_crashed_and_mode_mismatch(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -318,6 +357,56 @@ def test_latency_threshold_uses_max_of_factor_and_five_ms_floor(
     _install_fake_run(monkeypatch, tmp_path, beyond_floor)
     assert cli.main(["run", "--out", str(out_dir), "--check"]) == 1
     assert "time.memory_search.p95_ms" in capsys.readouterr().err
+
+
+def test_latency_threshold_uses_triple_factor_when_larger_than_floor(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo_root = tmp_path / "repo"
+    baseline_path = repo_root / "docs" / "benchmarks" / "evaluation-baseline.json"
+    monkeypatch.setattr(cli, "REPO_ROOT", repo_root)
+    baseline_path.parent.mkdir(parents=True)
+    baseline_report = _synthetic_report(p95_ms=10.0)
+    baseline_path.write_text(
+        render_baseline_json(baseline_document(baseline_report)), encoding="utf-8"
+    )
+
+    within_triple = _synthetic_report(p95_ms=29.9)
+    out_dir = _install_fake_run(monkeypatch, tmp_path, within_triple)
+    assert cli.main(["run", "--out", str(out_dir), "--check"]) == 0
+    capsys.readouterr()
+
+    beyond_triple = _synthetic_report(p95_ms=30.1)
+    _install_fake_run(monkeypatch, tmp_path, beyond_triple)
+    assert cli.main(["run", "--out", str(out_dir), "--check"]) == 1
+    assert "time.memory_search.p95_ms" in capsys.readouterr().err
+
+
+def test_quality_tolerance_is_zero_point_zero_two(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo_root = tmp_path / "repo"
+    baseline_path = repo_root / "docs" / "benchmarks" / "evaluation-baseline.json"
+    monkeypatch.setattr(cli, "REPO_ROOT", repo_root)
+    baseline_path.parent.mkdir(parents=True)
+    baseline_report = _synthetic_report(mrr=0.8)
+    baseline_path.write_text(
+        render_baseline_json(baseline_document(baseline_report)), encoding="utf-8"
+    )
+
+    at_tolerance = _synthetic_report(mrr=0.78)
+    out_dir = _install_fake_run(monkeypatch, tmp_path, at_tolerance)
+    assert cli.main(["run", "--out", str(out_dir), "--check"]) == 0
+    capsys.readouterr()
+
+    beyond_tolerance = _synthetic_report(mrr=0.7799)
+    _install_fake_run(monkeypatch, tmp_path, beyond_tolerance)
+    assert cli.main(["run", "--out", str(out_dir), "--check"]) == 1
+    assert "quality.memory_mrr" in capsys.readouterr().err
 
 
 def test_cli_exit_codes_for_refusal_failure_and_missing_baseline(

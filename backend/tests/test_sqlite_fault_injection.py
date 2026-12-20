@@ -8,11 +8,18 @@ from pathlib import Path
 import pytest
 
 from mnemora.infra.sqlite.connection import connect
+from mnemora.infra.sqlite.error_translation import (
+    is_busy_or_locked_error as public_is_busy_or_locked_error,
+)
 from mnemora.infra.sqlite.fault_injection import (
     hold_write_lock,
     is_busy_or_locked_error,
     raw_operational_error,
 )
+
+
+def test_fault_injection_exposes_the_public_classifier() -> None:
+    assert is_busy_or_locked_error is public_is_busy_or_locked_error
 
 
 def _prepare(path: Path) -> None:

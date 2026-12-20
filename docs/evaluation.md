@@ -28,8 +28,11 @@ timeout 900 .venv/bin/python -m mnemora.evaluation run --quick
   `quick`. The write is atomic (temporary file in the same directory followed by
   `os.replace`). It refuses to write, exiting `2`, when the run had any
   `crashed` failure, was `--quick`, or its `embedding_mode` differs from an
-  existing baseline unless `--force-baseline` is given. `--update-baseline`
-  never compares against the baseline it just wrote.
+  existing baseline unless `--force-baseline` is given. It exits `1` when an
+  existing baseline is invalid unless `--force-baseline` is given.
+  `--update-baseline` never compares against the baseline it just wrote.
+- `--force-baseline` is only valid together with `--update-baseline`; passing it
+  alone or with `--check` is an argparse usage error (exit `2`).
 - `--update-baseline` and `--check` are mutually exclusive; passing both is an
   argparse usage error (exit `2`).
 - `--check` validates the full baseline schema (`summary.quality`,
@@ -50,7 +53,11 @@ timeout 900 .venv/bin/python -m mnemora.evaluation run --quick
 
 - Running with `--out docs/benchmarks` also writes the Markdown companion
   `docs/benchmarks/evaluation-phase6.md`. Every run writes a JSON report named
-  `evaluation-<UTC timestamp>.json`.
+  `evaluation-<UTC timestamp>.json`. Reports are created exclusively (open mode
+  `x`) and never overwritten; when the name already exists, a monotonically
+  increasing numeric suffix is appended (`evaluation-<timestamp>-2.json`, then
+  `-3.json` and so on) up to 100 attempts, keeping every filename within the
+  console loader's `evaluation-*.json` pattern.
 - Exit codes: `2` for refusal (external-model settings or a refused
   `--update-baseline`), `1` for an evaluation failure, regression, or
   missing/invalid baseline, and `0` on success.
@@ -159,7 +166,10 @@ workspace:
   `MemoryStorageUnavailableError` (`degraded_gracefully`). A raw
   `sqlite3.OperationalError` reporting a busy/locked database is mapped to
   `degraded_gracefully` only in this gateway scenario; unknown exceptions are
-  never blanket-mapped.
+  never blanket-mapped. Busy/locked classification uses the public
+  `mnemora.infra.sqlite.error_translation.is_busy_or_locked_error` helper
+  (SQLite busy/locked error codes or locked/table-locked/busy messages), shared
+  with the storage error translator and fault-injection helpers.
 - `oversized_input`: `CodeExploreService.explore` rejects a query beyond the
   documented bound with `CodeQueryValidationError` (`rejected_cleanly`).
 - `malformed_input`: the Ingestion Gateway rejects whitespace-only content with
