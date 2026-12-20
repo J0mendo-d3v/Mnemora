@@ -1,0 +1,29 @@
+{
+  "description": "Bounded projection of the latest integral evaluation report.",
+  "properties": {
+    "generated_at": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Generated At",
+      "type": "string"
+    },
+    "schema_version": {
+      "maximum": 1,
+      "minimum": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "summary": {
+      "additionalProperties": true,
+      "title": "Summary",
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema_version",
+    "generated_at",
+    "summary"
+  ],
+  "title": "ConsoleEvaluationResponse",
+  "type": "object"
+}

@@ -184,3 +184,39 @@ def test_new_phase5_contract_models_are_exported() -> None:
     ):
         assert name in SCHEMA_MODELS
         assert (CONTRACTS_DIR / "schemas" / name).is_file()
+
+
+def test_generated_openapi_includes_console_endpoints() -> None:
+    document: dict[str, Any] = build_openapi_document()
+
+    paths = document["paths"]
+    assert "get" in paths["/v1/console/overview"]
+    assert "get" in paths["/v1/console/projects"]
+    assert "get" in paths["/v1/console/projects/{project_id}/index"]
+    assert "get" in paths["/v1/console/memories"]
+    assert "get" in paths["/v1/console/evaluation/latest"]
+    for path, methods in paths.items():
+        if path.startswith("/v1/console"):
+            assert set(methods) == {"get"}, (path, methods)
+
+    schemas = document["components"]["schemas"]
+    for name in (
+        "ConsoleOverviewResponse",
+        "ConsoleProjectListResponse",
+        "ConsoleProjectIndexResponse",
+        "ConsoleMemoryListResponse",
+        "ConsoleEvaluationResponse",
+    ):
+        assert name in schemas
+
+
+def test_new_phase6_contract_models_are_exported() -> None:
+    for name in (
+        "console-overview-response.json",
+        "console-project-list-response.json",
+        "console-project-index-response.json",
+        "console-memory-list-response.json",
+        "console-evaluation-response.json",
+    ):
+        assert name in SCHEMA_MODELS
+        assert (CONTRACTS_DIR / "schemas" / name).is_file()

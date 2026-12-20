@@ -204,6 +204,106 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/console/evaluation/latest': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Console Evaluation Latest
+     * @description Return the bounded newest evaluation report summary or 404.
+     */
+    get: operations['get_console_evaluation_latest_v1_console_evaluation_latest_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/console/memories': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Console Memories
+     * @description List bounded memory summaries filtered by project, state and type.
+     */
+    get: operations['list_console_memories_v1_console_memories_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/console/overview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Console Overview
+     * @description Return version, health, readiness, safe diagnostics and tenant counts.
+     */
+    get: operations['get_console_overview_v1_console_overview_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/console/projects': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Console Projects
+     * @description List known projects and their per-project counters in id order.
+     */
+    get: operations['list_console_projects_v1_console_projects_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/console/projects/{project_id}/index': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Console Project Index
+     * @description Return stored code index state and freshness for one known project.
+     */
+    get: operations['get_console_project_index_v1_console_projects__project_id__index_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/context/build': {
     parameters: {
       query?: never;
@@ -1773,6 +1873,202 @@ export interface components {
      */
     'Confidence-Input': 'LOW' | 'MEDIUM' | 'HIGH' | 'VERIFIED';
     /**
+     * ConsoleDiagnosticsModel
+     * @description Cheap database and migration summary; heavy probes stay on `/diagnostics`.
+     */
+    ConsoleDiagnosticsModel: {
+      /**
+       * Database
+       * @constant
+       */
+      database: 'reachable';
+      /** Migrations Applied */
+      migrations_applied: number;
+    };
+    /**
+     * ConsoleEvaluationResponse
+     * @description Bounded projection of the latest integral evaluation report.
+     */
+    ConsoleEvaluationResponse: {
+      /** Generated At */
+      generated_at: string;
+      /** Schema Version */
+      schema_version: number;
+      /** Summary */
+      summary: {
+        [key: string]: unknown;
+      };
+    };
+    /**
+     * ConsoleFreshnessModel
+     * @description Bounded freshness status computed by the existing freshness service.
+     */
+    ConsoleFreshnessModel: {
+      /** Created */
+      created: number;
+      /** Deleted */
+      deleted: number;
+      /** Is Current */
+      is_current: boolean;
+      /** Modified */
+      modified: number;
+      /** Parse Errors */
+      parse_errors: number;
+      /** Reasons */
+      reasons: string[];
+      /** Skipped */
+      skipped: number;
+      status: components['schemas']['FreshnessStatus'];
+      /** Unchanged */
+      unchanged: number;
+    };
+    /**
+     * ConsoleHealthModel
+     * @description Process liveness summary.
+     */
+    ConsoleHealthModel: {
+      /**
+       * Status
+       * @default ok
+       * @constant
+       */
+      status: 'ok';
+      /** Uptime Seconds */
+      uptime_seconds: number;
+    };
+    /**
+     * ConsoleLanguageFilesModel
+     * @description Indexed file count for one supported language.
+     */
+    ConsoleLanguageFilesModel: {
+      /** Files */
+      files: number;
+      language: components['schemas']['Language'];
+    };
+    /**
+     * ConsoleMemoryListResponse
+     * @description Response contract for `GET /v1/console/memories`.
+     */
+    ConsoleMemoryListResponse: {
+      /** Limit */
+      limit: number;
+      /** Offset */
+      offset: number;
+      /** Results */
+      results: components['schemas']['ConsoleMemorySummary'][];
+    };
+    /**
+     * ConsoleMemorySummary
+     * @description Bounded memory list row that never carries full content bodies.
+     */
+    ConsoleMemorySummary: {
+      confidence: components['schemas']['mnemora__memory__enums__Confidence'];
+      /** Created At */
+      created_at: string;
+      /** Id */
+      id: string;
+      /** Project Id */
+      project_id: string;
+      state: components['schemas']['MemoryState'];
+      /** Summary */
+      summary: string;
+      type: components['schemas']['MemoryType'];
+      /** Updated At */
+      updated_at: string;
+    };
+    /**
+     * ConsoleOverviewResponse
+     * @description Response contract for `GET /v1/console/overview`.
+     */
+    ConsoleOverviewResponse: {
+      /** Capture Session Count */
+      capture_session_count: number;
+      diagnostics?: components['schemas']['ConsoleDiagnosticsModel'] | null;
+      health: components['schemas']['ConsoleHealthModel'];
+      last_evaluation?: components['schemas']['ConsoleEvaluationResponse'] | null;
+      /** Memory Counts By State */
+      memory_counts_by_state: {
+        [key: string]: number;
+      };
+      /** Memory Counts By Type */
+      memory_counts_by_type: {
+        [key: string]: number;
+      };
+      /** Memory Total */
+      memory_total: number;
+      /** Pending Verdict Count */
+      pending_verdict_count: number;
+      readiness: components['schemas']['ConsoleReadinessModel'];
+      /** Version */
+      version: string;
+    };
+    /**
+     * ConsoleProjectIndexResponse
+     * @description Response contract for `GET /v1/console/projects/{project_id}/index`.
+     */
+    ConsoleProjectIndexResponse: {
+      /** Edges */
+      edges: number;
+      /** Files */
+      files: number;
+      freshness?: components['schemas']['ConsoleFreshnessModel'] | null;
+      /** Languages */
+      languages: components['schemas']['ConsoleLanguageFilesModel'][];
+      /** Last Indexed At */
+      last_indexed_at?: string | null;
+      /** Project Id */
+      project_id: string;
+      /** Registered */
+      registered: boolean;
+      /** Symbols */
+      symbols: number;
+    };
+    /**
+     * ConsoleProjectListResponse
+     * @description Response contract for `GET /v1/console/projects`.
+     */
+    ConsoleProjectListResponse: {
+      /** Limit */
+      limit: number;
+      /** Offset */
+      offset: number;
+      /** Results */
+      results: components['schemas']['ConsoleProjectSummary'][];
+    };
+    /**
+     * ConsoleProjectSummary
+     * @description One known project id with per-project counters.
+     */
+    ConsoleProjectSummary: {
+      /** Capture Sessions */
+      capture_sessions: number;
+      /** Code Files */
+      code_files: number;
+      /** Code Symbols */
+      code_symbols: number;
+      /** Memories */
+      memories: number;
+      /** Pending Verdicts */
+      pending_verdicts: number;
+      /** Project Id */
+      project_id: string;
+    };
+    /**
+     * ConsoleReadinessModel
+     * @description Database and migration readiness summary without internal details.
+     */
+    ConsoleReadinessModel: {
+      /** Migrations */
+      migrations?: number | null;
+      /** Reason */
+      reason?: ('database' | 'migrations') | null;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: 'ready' | 'not_ready';
+    };
+    /**
      * ContextBuildRequest
      * @description Request body for the provisional `POST /v1/context/build` endpoint.
      */
@@ -3186,6 +3482,420 @@ export interface operations {
         };
       };
       /** @description Invalid capture input or domain rule */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_console_evaluation_latest_v1_console_evaluation_latest_get: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConsoleEvaluationResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Resource not found in scope */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid query or path parameter */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  list_console_memories_v1_console_memories_get: {
+    parameters: {
+      query?: {
+        project_id?: string | null;
+        state?: components['schemas']['MemoryState'] | null;
+        type?: components['schemas']['MemoryType'] | null;
+        limit?: number;
+        offset?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConsoleMemoryListResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Resource not found in scope */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid query or path parameter */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_console_overview_v1_console_overview_get: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConsoleOverviewResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Resource not found in scope */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid query or path parameter */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  list_console_projects_v1_console_projects_get: {
+    parameters: {
+      query?: {
+        limit?: number;
+        offset?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConsoleProjectListResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Resource not found in scope */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid query or path parameter */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_console_project_index_v1_console_projects__project_id__index_get: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConsoleProjectIndexResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Resource not found in scope */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid query or path parameter */
       422: {
         headers: {
           [name: string]: unknown;

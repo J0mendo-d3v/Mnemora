@@ -1,0 +1,80 @@
+{
+  "$defs": {
+    "ConsoleProjectSummary": {
+      "description": "One known project id with per-project counters.",
+      "properties": {
+        "capture_sessions": {
+          "minimum": 0,
+          "title": "Capture Sessions",
+          "type": "integer"
+        },
+        "code_files": {
+          "minimum": 0,
+          "title": "Code Files",
+          "type": "integer"
+        },
+        "code_symbols": {
+          "minimum": 0,
+          "title": "Code Symbols",
+          "type": "integer"
+        },
+        "memories": {
+          "minimum": 0,
+          "title": "Memories",
+          "type": "integer"
+        },
+        "pending_verdicts": {
+          "minimum": 0,
+          "title": "Pending Verdicts",
+          "type": "integer"
+        },
+        "project_id": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Project Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "memories",
+        "code_files",
+        "code_symbols",
+        "capture_sessions",
+        "pending_verdicts"
+      ],
+      "title": "ConsoleProjectSummary",
+      "type": "object"
+    }
+  },
+  "description": "Response contract for `GET /v1/console/projects`.",
+  "properties": {
+    "limit": {
+      "maximum": 100,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+    },
+    "offset": {
+      "maximum": 10000,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+    },
+    "results": {
+      "items": {
+        "$ref": "#/$defs/ConsoleProjectSummary"
+      },
+      "maxItems": 100,
+      "title": "Results",
+      "type": "array"
+    }
+  },
+  "required": [
+    "limit",
+    "offset",
+    "results"
+  ],
+  "title": "ConsoleProjectListResponse",
+  "type": "object"
+}

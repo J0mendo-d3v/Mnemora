@@ -1,10 +1,16 @@
-.PHONY: backend-test web-test adapter-lint adapter-typecheck adapter-test adapter-e2e contracts check
+.PHONY: backend-test web-test web-e2e evaluation adapter-lint adapter-typecheck adapter-test adapter-e2e contracts check
 
 backend-test:
 	cd backend && uv run pytest
 
 web-test:
 	pnpm test
+
+web-e2e:
+	pnpm --filter @mnemora/web test:e2e
+
+evaluation:
+	cd backend && uv run python -m mnemora.evaluation run --out /tmp/mnemora-evaluation
 
 adapter-lint:
 	pnpm --filter @mnemora/pi-adapter lint

@@ -17,7 +17,9 @@ tools, audit and traceability.
   [`docs/pi-adapter.md`](docs/pi-adapter.md).
 - `odd/` — ODD task specifications and logs.
 
-Documentation index: [`docs/README.md`](docs/README.md).
+Documentation index: [`docs/README.md`](docs/README.md). Phase 6 results,
+measured evaluation numbers, security model and remaining limits are summarized in
+[`docs/phase-6-report.md`](docs/phase-6-report.md).
 
 ## Development
 
@@ -41,6 +43,11 @@ requires configuring `MNEMORA_API_TOKEN` (see the threat model in
 [`docs/code-intelligence.md`](docs/code-intelligence.md#authentication-tenant-authority-and-threat-model)).
 
 ### Web
+
+The minimal read-only console (dashboard, projects, memories and code explore)
+renders on the server against the console API and the existing read endpoints; see
+[`docs/web-console.md`](docs/web-console.md) for pages, environment variables and
+the security model.
 
 ```bash
 pnpm install --frozen-lockfile

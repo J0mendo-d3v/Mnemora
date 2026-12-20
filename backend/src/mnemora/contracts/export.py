@@ -46,6 +46,13 @@ from mnemora.api.code_schemas import (
     CodeStatusResponseModel,
     CodeSymbolResponseModel,
 )
+from mnemora.api.console_schemas import (
+    ConsoleEvaluationResponse,
+    ConsoleMemoryListResponse,
+    ConsoleOverviewResponse,
+    ConsoleProjectIndexResponse,
+    ConsoleProjectListResponse,
+)
 from mnemora.api.routers.ready import NotReadyResponse, ReadyResponse
 from mnemora.api.schemas import (
     ErrorResponse,
@@ -87,6 +94,11 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "code-search-response.json": CodeSearchResponseModel,
     "code-status-response.json": CodeStatusResponseModel,
     "code-symbol-response.json": CodeSymbolResponseModel,
+    "console-evaluation-response.json": ConsoleEvaluationResponse,
+    "console-memory-list-response.json": ConsoleMemoryListResponse,
+    "console-overview-response.json": ConsoleOverviewResponse,
+    "console-project-index-response.json": ConsoleProjectIndexResponse,
+    "console-project-list-response.json": ConsoleProjectListResponse,
     "context-build-request.json": ContextBuildRequest,
     "context-build-response.json": ContextBuildResponse,
     "diagnostics-response.json": DiagnosticsResponse,

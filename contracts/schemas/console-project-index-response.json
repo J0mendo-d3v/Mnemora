@@ -1,0 +1,180 @@
+{
+  "$defs": {
+    "ConsoleFreshnessModel": {
+      "description": "Bounded freshness status computed by the existing freshness service.",
+      "properties": {
+        "created": {
+          "minimum": 0,
+          "title": "Created",
+          "type": "integer"
+        },
+        "deleted": {
+          "minimum": 0,
+          "title": "Deleted",
+          "type": "integer"
+        },
+        "is_current": {
+          "title": "Is Current",
+          "type": "boolean"
+        },
+        "modified": {
+          "minimum": 0,
+          "title": "Modified",
+          "type": "integer"
+        },
+        "parse_errors": {
+          "minimum": 0,
+          "title": "Parse Errors",
+          "type": "integer"
+        },
+        "reasons": {
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 16,
+          "title": "Reasons",
+          "type": "array"
+        },
+        "skipped": {
+          "minimum": 0,
+          "title": "Skipped",
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/FreshnessStatus"
+        },
+        "unchanged": {
+          "minimum": 0,
+          "title": "Unchanged",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "is_current",
+        "created",
+        "modified",
+        "deleted",
+        "unchanged",
+        "skipped",
+        "parse_errors",
+        "reasons"
+      ],
+      "title": "ConsoleFreshnessModel",
+      "type": "object"
+    },
+    "ConsoleLanguageFilesModel": {
+      "description": "Indexed file count for one supported language.",
+      "properties": {
+        "files": {
+          "minimum": 0,
+          "title": "Files",
+          "type": "integer"
+        },
+        "language": {
+          "$ref": "#/$defs/Language"
+        }
+      },
+      "required": [
+        "language",
+        "files"
+      ],
+      "title": "ConsoleLanguageFilesModel",
+      "type": "object"
+    },
+    "FreshnessStatus": {
+      "description": "Freshness state reported at query start (D8).",
+      "enum": [
+        "SYNCED",
+        "PENDING",
+        "DEGRADED"
+      ],
+      "title": "FreshnessStatus",
+      "type": "string"
+    },
+    "Language": {
+      "description": "Source languages indexed in V1 (S4).",
+      "enum": [
+        "python",
+        "typescript",
+        "tsx",
+        "javascript",
+        "jsx"
+      ],
+      "title": "Language",
+      "type": "string"
+    }
+  },
+  "description": "Response contract for `GET /v1/console/projects/{project_id}/index`.",
+  "properties": {
+    "edges": {
+      "minimum": 0,
+      "title": "Edges",
+      "type": "integer"
+    },
+    "files": {
+      "minimum": 0,
+      "title": "Files",
+      "type": "integer"
+    },
+    "freshness": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ConsoleFreshnessModel"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "languages": {
+      "items": {
+        "$ref": "#/$defs/ConsoleLanguageFilesModel"
+      },
+      "maxItems": 5,
+      "title": "Languages",
+      "type": "array"
+    },
+    "last_indexed_at": {
+      "anyOf": [
+        {
+          "maxLength": 64,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Last Indexed At"
+    },
+    "project_id": {
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "registered": {
+      "title": "Registered",
+      "type": "boolean"
+    },
+    "symbols": {
+      "minimum": 0,
+      "title": "Symbols",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "project_id",
+    "registered",
+    "files",
+    "symbols",
+    "edges",
+    "languages"
+  ],
+  "title": "ConsoleProjectIndexResponse",
+  "type": "object"
+}
