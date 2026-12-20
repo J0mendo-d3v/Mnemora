@@ -100,6 +100,6 @@ def test_cli_refuses_external_models_without_creating_output(
     monkeypatch.setenv("MNEMORA_EXTERNAL_MODELS_ALLOWED", "1")
     out_dir = tmp_path / "out"
     code = main(["run", "--quick", "--out", str(out_dir)])
-    assert code != 0
+    assert code == 2
     assert not out_dir.exists()
     assert "external-model" in capsys.readouterr().err.lower()

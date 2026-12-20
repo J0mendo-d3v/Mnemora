@@ -43,8 +43,11 @@ Pi adapter rule. Invalid configuration produces the degraded state with the
   languages, last indexed time, registration and freshness.
 - `/memories` — paginated read-only memory list with `project`, `state` and
   `type` filters. A search box uses the existing `GET /v1/memory/search` endpoint
-  and requires a project. Invalid filter or pagination values are ignored or
-  clamped safely. Rows link to the memory detail page.
+  and requires a project. That endpoint has no `type` parameter, so when a text
+  query and a type filter are both set the console filters the returned hits by
+  type on the server and shows a visible note explaining this. Invalid filter or
+  pagination values are ignored or clamped safely. Rows link to the memory detail
+  page.
 - `/memories/[id]` — one memory inspected through the existing
   `GET /v1/memory/{memory_id}` endpoint with `project_id` in the query. Content
   is rendered as plain text, never as HTML.
@@ -57,6 +60,16 @@ Screens use Spanish interface text, semantic landmarks, headings, table
 captions, labels, visible keyboard focus, `prefers-color-scheme` styling and
 `prefers-reduced-motion` handling in one `globals.css` file. No CSS framework or
 new runtime dependency is added.
+
+## Pagination
+
+List and search pages request one more row than the visible page size (`limit +
+1`) whenever the endpoint allows it, and hide the `Siguiente` link when no extra
+row came back. This avoids a `Siguiente` link that leads to an empty last page on
+exact multiples of the page size. The backend caps the page size at 50 for
+memories and search and 100 for projects; at that maximum the extra row cannot
+be requested, so the console falls back to keeping the next link while a full
+page is returned.
 
 ## Security model (D2)
 
@@ -72,6 +85,11 @@ new runtime dependency is added.
   `unauthorized`, `forbidden`, `not_found`, `invalid_request`, `server`, `http`).
   Unknown or unavailable backends render a clear `Backend no disponible` section
   with the reason kind only.
+- **Failure logging.** Every backend failure emits one structured JSON line to
+  `console.error` with `endpoint` (path only, no query values), `status`, `kind`,
+  `issue_paths` (Zod issue paths only, no response values) and `duration_ms`.
+  The token, `Authorization` header, query values and response bodies are never
+  logged. The logger is injectable in `BackendClient` for tests.
 - **Read-only behavior.** Requests use the shared GET helper with a 3 second
   timeout and a bounded response size (256 KiB). The only non-GET request is the
   existing read-only code explore query, which its backend contract exposes as
@@ -81,7 +99,13 @@ new runtime dependency is added.
 - **Validated responses.** Every JSON response body is parsed with Zod against
   the generated console and read contracts (`src/contracts/api.d.ts`). Invalid
   JSON, schema mismatches and oversized responses become typed errors instead of
-  crashes.
+  crashes. Response enum fields (memory states and types, confidence, language,
+  freshness status, health/readiness status and reason, symbol, edge and
+  reference kinds, resolution confidence/strategy and unresolved reasons) are
+  parsed as strings so a new backend enum value never degrades the whole page;
+  known values are documented with the schema and unknown values are displayed
+  as-is. Query and path input filters still validate against the known state and
+  type sets.
 - **Safe rendering.** Memory content, summaries and code snippets are rendered
   as React text nodes/preformatted text, never with `dangerouslySetInnerHTML`.
   React escapes `<script>` content as plain text.
@@ -97,9 +121,11 @@ pnpm --filter @mnemora/web typecheck
 ```
 
 The suite covers the backend client (success, timeout, oversized response,
-schema mismatch, HTTP status mapping and token-safe error messages), every page
-with a fake client for populated, empty and degraded states, pagination links,
-filter query handling and invalid input, XSS escaping, no mutation requests and
-the server-only boundary. Evaluation reports and console API contracts are
+schema mismatch, tolerant parsing of unknown enum values, structured failure
+logging without secrets, HTTP status mapping and token-safe error messages),
+input parameter clamping and validation, every page with a fake client for
+populated, empty and degraded states, pagination links and exact-multiple last
+pages, type-filtered search notes, filter query handling and invalid input, XSS
+escaping, no mutation requests and the server-only boundary. Evaluation reports and console API contracts are
 documented in [`console.md`](console.md); the code explore API is documented in
 [`code-intelligence.md`](code-intelligence.md).

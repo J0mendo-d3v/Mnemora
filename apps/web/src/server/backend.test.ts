@@ -252,7 +252,7 @@ describe('BackendClient requests', () => {
     await expectKind(misconfigured.getOverview(), 'config');
   });
 
-  it('never logs the token', async () => {
+  it('logs nothing on success and never logs the token, query values or response bodies', async () => {
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -260,11 +260,6 @@ describe('BackendClient requests', () => {
       const fetchImpl = fakeFetch(jsonResponse(overviewFixture));
       const client = new BackendClient({ env: BASE_ENV, fetchImpl });
       await client.getOverview();
-      const failing = new BackendClient({
-        env: BASE_ENV,
-        fetchImpl: fakeFetch(jsonResponse({ detail: TOKEN }, 500)),
-      });
-      await expectKind(failing.getOverview(), 'server');
       expect(logSpy).not.toHaveBeenCalled();
       expect(errorSpy).not.toHaveBeenCalled();
       expect(warnSpy).not.toHaveBeenCalled();
@@ -273,5 +268,144 @@ describe('BackendClient requests', () => {
       errorSpy.mockRestore();
       warnSpy.mockRestore();
     }
+  });
+
+  it('logs one structured JSON line on every backend failure without token or query values', async () => {
+    const logger = vi.fn();
+    const fetchImpl = fakeFetch(jsonResponse({ detail: `failure for ${TOKEN}` }, 500));
+    const client = new BackendClient({ env: BASE_ENV, fetchImpl, logger });
+
+    await expectKind(
+      client.searchMemories({ q: 'private query value', project: 'proj-alpha' }),
+      'server',
+    );
+
+    expect(logger).toHaveBeenCalledTimes(1);
+    const record = logger.mock.calls[0]![0];
+    expect(record).toMatchObject({
+      endpoint: '/v1/memory/search',
+      status: 500,
+      kind: 'server',
+      issue_paths: [],
+    });
+    expect(typeof record.duration_ms).toBe('number');
+    const line = JSON.stringify(record);
+    expect(line).not.toContain(TOKEN);
+    expect(line).not.toContain('private query value');
+    expect(line).not.toContain('proj-alpha');
+    expect(line).not.toContain('failure for');
+  });
+
+  it('writes the structured failure line to console.error by default', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const fetchImpl = fakeFetch(jsonResponse({ detail: TOKEN }, 500));
+      const client = new BackendClient({ env: BASE_ENV, fetchImpl });
+      await expectKind(client.getOverview(), 'server');
+
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      const line = String(errorSpy.mock.calls[0]![0]);
+      const record = JSON.parse(line);
+      expect(record).toMatchObject({
+        endpoint: '/v1/console/overview',
+        status: 500,
+        kind: 'server',
+        issue_paths: [],
+      });
+      expect(typeof record.duration_ms).toBe('number');
+      expect(line).not.toContain(TOKEN);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('logs zod issue paths without response values on schema failures', async () => {
+    const logger = vi.fn();
+    const payload = {
+      ...overviewFixture,
+      memory_total: 'secret-value-should-not-log',
+      health: { status: 123, uptime_seconds: -1 },
+    };
+    const client = new BackendClient({
+      env: BASE_ENV,
+      fetchImpl: fakeFetch(jsonResponse(payload)),
+      logger,
+    });
+
+    await expectKind(client.getOverview(), 'schema');
+
+    expect(logger).toHaveBeenCalledTimes(1);
+    const record = logger.mock.calls[0]![0];
+    expect(record.kind).toBe('schema');
+    expect(record.status).toBe(200);
+    expect(record.issue_paths).toEqual(
+      expect.arrayContaining(['memory_total', 'health.status', 'health.uptime_seconds']),
+    );
+    const line = JSON.stringify(record);
+    expect(line).not.toContain('secret-value-should-not-log');
+    expect(line).not.toContain(TOKEN);
+  });
+
+  it('accepts unknown backend enum values instead of degrading the response', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const client = new BackendClient({ env: BASE_ENV, fetchImpl });
+
+    fetchImpl.mockResolvedValueOnce(
+      jsonResponse({
+        ...overviewFixture,
+        health: { status: 'DEGRADED', uptime_seconds: 1 },
+        readiness: { status: 'not_ready', reason: 'future_reason', migrations: 1 },
+      }),
+    );
+    await expect(client.getOverview()).resolves.toMatchObject({
+      health: { status: 'DEGRADED' },
+      readiness: { reason: 'future_reason' },
+    });
+
+    fetchImpl.mockResolvedValueOnce(
+      jsonResponse({
+        ...memoryDetailFixture,
+        state: 'ARCHIVED_FUTURE',
+        memory_type: 'FUTURE_TYPE',
+      }),
+    );
+    await expect(client.getMemory('memory-1', 'proj-alpha')).resolves.toMatchObject({
+      state: 'ARCHIVED_FUTURE',
+      memory_type: 'FUTURE_TYPE',
+    });
+
+    fetchImpl.mockResolvedValueOnce(
+      jsonResponse({
+        ...projectIndexFixture,
+        languages: [{ language: 'rust', files: 1 }],
+        freshness: { ...projectIndexFixture.freshness!, status: 'STALE_FUTURE' },
+      }),
+    );
+    await expect(client.getProjectIndex('proj-alpha')).resolves.toMatchObject({
+      languages: [{ language: 'rust', files: 1 }],
+      freshness: { status: 'STALE_FUTURE' },
+    });
+
+    fetchImpl.mockResolvedValueOnce(
+      jsonResponse({
+        ...codeExploreFixture,
+        evidence: [
+          {
+            confidence: 'FUTURE_CONFIDENCE',
+            evidence_source: 'static',
+            file_path: 'src/app.py',
+            ref_end_line: 1,
+            ref_start_line: 1,
+            relation_kind: 'FUTURE_EDGE_KIND',
+            source: 'app.a',
+            strategy: 'future_strategy',
+            target: 'app.b',
+          },
+        ],
+      }),
+    );
+    await expect(client.exploreCode('proj-alpha', 'UserService')).resolves.toMatchObject({
+      evidence: [{ relation_kind: 'FUTURE_EDGE_KIND' }],
+    });
   });
 });

@@ -13,14 +13,8 @@ export const overviewFixture: ConsoleOverview = {
   health: { status: 'ok', uptime_seconds: 42.5 },
   readiness: { status: 'ready', reason: null, migrations: 11 },
   diagnostics: {
-    sqlite_version: '3.45.0',
-    journal_mode: 'wal',
-    foreign_keys: true,
-    integrity_ok: true,
+    database: 'reachable',
     migrations_applied: 11,
-    fts5_available: true,
-    vector_extension_available: true,
-    embedding_manifest_verified: false,
   },
   memory_counts_by_state: {
     CANDIDATE: 2,

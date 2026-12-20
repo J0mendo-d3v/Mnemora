@@ -27,7 +27,7 @@ describe('ProjectsPage', () => {
 
     render(await ProjectsPage({ searchParams: Promise.resolve({}) }));
 
-    expect(listProjects).toHaveBeenCalledWith({ limit: 20, offset: 0 });
+    expect(listProjects).toHaveBeenCalledWith({ limit: 21, offset: 0 });
     expect(screen.getByRole('heading', { level: 1, name: 'Proyectos' })).toBeInTheDocument();
     const table = screen.getByRole('table', { name: 'Proyectos registrados' });
     expect(within(table).getByRole('link', { name: 'proj-alpha' })).toHaveAttribute(
@@ -38,11 +38,11 @@ describe('ProjectsPage', () => {
   });
 
   it('renders pagination links preserving limit and offset', async () => {
-    const results = Array.from({ length: 20 }, (_, index) => ({
+    const results = Array.from({ length: 21 }, (_, index) => ({
       ...projectsFixture.results[0]!,
       project_id: `proj-${String(index).padStart(2, '0')}`,
     }));
-    const listProjects = vi.fn().mockResolvedValue({ limit: 20, offset: 20, results });
+    const listProjects = vi.fn().mockResolvedValue({ limit: 21, offset: 20, results });
     mocks.getBackendClient.mockReturnValue({ listProjects });
 
     render(
@@ -51,7 +51,8 @@ describe('ProjectsPage', () => {
       }),
     );
 
-    expect(listProjects).toHaveBeenCalledWith({ limit: 20, offset: 20 });
+    expect(listProjects).toHaveBeenCalledWith({ limit: 21, offset: 20 });
+    expect(screen.getAllByRole('row')).toHaveLength(21);
     const nav = screen.getByRole('navigation', { name: 'Paginación' });
     expect(within(nav).getByRole('link', { name: 'Anterior' })).toHaveAttribute(
       'href',
@@ -61,6 +62,20 @@ describe('ProjectsPage', () => {
       'href',
       '/projects?limit=20&offset=40',
     );
+  });
+
+  it('hides the next link on an exact-multiple last page', async () => {
+    const results = Array.from({ length: 20 }, (_, index) => ({
+      ...projectsFixture.results[0]!,
+      project_id: `proj-${String(index).padStart(2, '0')}`,
+    }));
+    const listProjects = vi.fn().mockResolvedValue({ limit: 21, offset: 0, results });
+    mocks.getBackendClient.mockReturnValue({ listProjects });
+
+    render(await ProjectsPage({ searchParams: Promise.resolve({ limit: '20' }) }));
+
+    expect(listProjects).toHaveBeenCalledWith({ limit: 21, offset: 0 });
+    expect(screen.queryByRole('navigation', { name: 'Paginación' })).toBeNull();
   });
 
   it('ignores invalid pagination query values safely', async () => {
@@ -73,7 +88,7 @@ describe('ProjectsPage', () => {
       }),
     );
 
-    expect(listProjects).toHaveBeenCalledWith({ limit: 20, offset: 0 });
+    expect(listProjects).toHaveBeenCalledWith({ limit: 21, offset: 0 });
     expect(screen.getByText('No hay proyectos registrados.')).toBeInTheDocument();
   });
 

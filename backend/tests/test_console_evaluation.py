@@ -197,6 +197,30 @@ def test_evaluation_latest_rejects_invalid_reports(tmp_path: Path, data: bytes) 
         assert "secret" not in response.text.lower()
 
 
+def test_evaluation_latest_rejects_deeply_nested_report_without_500(tmp_path: Path) -> None:
+    evaluation_dir = tmp_path / "evaluation"
+    settings = Settings(
+        database_path=tmp_path / "data" / "mnemora.db",
+        sqlite_busy_timeout_ms=1000,
+        evaluation_dir=evaluation_dir,
+    )
+    nested = (
+        b'{"schema_version": 1, "generated_at": "t", "summary": {"nested": '
+        + b"[" * 5000
+        + b"]" * 5000
+        + b"}}"
+    )
+    assert len(nested) < 256 * 1024
+    _write(evaluation_dir / "evaluation-nested.json", nested)
+    with _client(settings) as client:
+        response = client.get("/v1/console/evaluation/latest")
+        assert response.status_code == 404, response.text
+        assert response.json() == {"detail": "no evaluation report"}
+        overview = client.get("/v1/console/overview")
+        assert overview.status_code == 200, overview.text
+        assert overview.json()["last_evaluation"] is None
+
+
 def test_evaluation_latest_enforces_file_and_summary_size_limits(tmp_path: Path) -> None:
     evaluation_dir = tmp_path / "evaluation"
     settings = Settings(

@@ -1,13 +1,14 @@
 {
   "embedding_mode": "local_onnx",
-  "generated_at": "2026-12-19T20:49:35.050684+00:00",
+  "generated_at": "2026-12-20T04:12:30.190033+00:00",
+  "quick": false,
   "schema_version": 1,
   "summary": {
     "consumption": {
       "database_mb": 0.707,
-      "embedding_model_rss_delta_mb": 320.2813,
-      "peak_rss_mb": 437.6484,
-      "vm_hwm_mb": 437.6484
+      "embedding_model_rss_delta_mb": 320.1992,
+      "peak_rss_mb": 451.2109,
+      "vm_hwm_mb": 451.2109
     },
     "failures": {
       "crashed": 0,
@@ -29,29 +30,29 @@
     },
     "time": {
       "capture_ingest": {
-        "max_ms": 1.0634,
-        "p50_ms": 0.5367,
-        "p95_ms": 0.8096
+        "max_ms": 0.6419,
+        "p50_ms": 0.3531,
+        "p95_ms": 0.5046
       },
       "code_explore": {
-        "max_ms": 17.6194,
-        "p50_ms": 14.386,
-        "p95_ms": 17.4577
+        "max_ms": 17.1491,
+        "p50_ms": 9.7259,
+        "p95_ms": 16.1691
       },
       "context_build": {
-        "max_ms": 9.472,
-        "p50_ms": 6.6485,
-        "p95_ms": 8.1051
+        "max_ms": 4.3157,
+        "p50_ms": 3.9294,
+        "p95_ms": 4.2795
       },
       "memory_ingest": {
-        "max_ms": 18.8936,
-        "p50_ms": 15.5319,
-        "p95_ms": 18.6803
+        "max_ms": 16.3154,
+        "p50_ms": 10.805,
+        "p95_ms": 11.9824
       },
       "memory_search": {
-        "max_ms": 0.815,
-        "p50_ms": 0.4229,
-        "p95_ms": 0.7965
+        "max_ms": 0.5903,
+        "p50_ms": 0.405,
+        "p95_ms": 0.4454
       }
     }
   }

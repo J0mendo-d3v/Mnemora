@@ -39,7 +39,7 @@ describe('MemoriesPage', () => {
       project: 'proj-alpha',
       state: 'ACTIVE',
       type: 'PROJECT_MEMORY',
-      limit: 20,
+      limit: 21,
       offset: 0,
     });
     const table = screen.getByRole('table', { name: 'Memorias' });
@@ -71,13 +71,49 @@ describe('MemoriesPage', () => {
       q: 'wal mode',
       project: 'proj-alpha',
       states: ['ACTIVE'],
-      limit: 20,
+      limit: 21,
       offset: 0,
     });
     expect(screen.getByRole('link', { name: 'memory-1' })).toHaveAttribute(
       'href',
       '/memories/memory-1?project_id=proj-alpha',
     );
+  });
+
+  it('applies the type filter to search hits and shows a visible note', async () => {
+    const searchMemories = vi.fn().mockResolvedValue({
+      results: [
+        memorySearchFixture.results[0]!,
+        {
+          ...memorySearchFixture.results[0]!,
+          memory_id: 'memory-user',
+          memory_type: 'USER_MEMORY',
+        },
+      ],
+    });
+    mocks.getBackendClient.mockReturnValue({ searchMemories });
+
+    render(
+      await MemoriesPage({
+        searchParams: Promise.resolve({
+          q: 'wal mode',
+          project: 'proj-alpha',
+          type: 'PROJECT_MEMORY',
+        }),
+      }),
+    );
+
+    expect(searchMemories).toHaveBeenCalledWith({
+      q: 'wal mode',
+      project: 'proj-alpha',
+      limit: 21,
+      offset: 0,
+    });
+    expect(screen.getByRole('link', { name: 'memory-1' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'memory-user' })).toBeNull();
+    expect(
+      screen.getByText(/El filtro de tipo se aplica sobre los resultados devueltos/i),
+    ).toBeInTheDocument();
   });
 
   it('asks for a project instead of searching without one', async () => {
@@ -111,12 +147,12 @@ describe('MemoriesPage', () => {
     expect(screen.getByText('No hay memorias registradas.')).toBeInTheDocument();
   });
 
-  it('renders pagination links preserving filters', async () => {
-    const results = Array.from({ length: 20 }, (_, index) => ({
+  it('renders pagination links preserving filters only when more rows exist', async () => {
+    const results = Array.from({ length: 21 }, (_, index) => ({
       ...memoriesFixture.results[0]!,
       id: `memory-${index}`,
     }));
-    const listMemories = vi.fn().mockResolvedValue({ limit: 20, offset: 20, results });
+    const listMemories = vi.fn().mockResolvedValue({ limit: 21, offset: 20, results });
     mocks.getBackendClient.mockReturnValue({ listMemories });
 
     render(
@@ -129,6 +165,13 @@ describe('MemoriesPage', () => {
       }),
     );
 
+    expect(listMemories).toHaveBeenCalledWith({
+      project: 'proj-alpha',
+      state: 'ACTIVE',
+      limit: 21,
+      offset: 20,
+    });
+    expect(screen.getAllByRole('row')).toHaveLength(21);
     const nav = screen.getByRole('navigation', { name: 'Paginación' });
     expect(within(nav).getByRole('link', { name: 'Anterior' })).toHaveAttribute(
       'href',
@@ -138,6 +181,20 @@ describe('MemoriesPage', () => {
       'href',
       '/memories?project=proj-alpha&state=ACTIVE&limit=20&offset=40',
     );
+  });
+
+  it('hides the next link on an exact-multiple last page', async () => {
+    const results = Array.from({ length: 20 }, (_, index) => ({
+      ...memoriesFixture.results[0]!,
+      id: `memory-${index}`,
+    }));
+    const listMemories = vi.fn().mockResolvedValue({ limit: 21, offset: 0, results });
+    mocks.getBackendClient.mockReturnValue({ listMemories });
+
+    render(await MemoriesPage({ searchParams: Promise.resolve({}) }));
+
+    expect(listMemories).toHaveBeenCalledWith({ limit: 21, offset: 0 });
+    expect(screen.queryByRole('navigation', { name: 'Paginación' })).toBeNull();
   });
 
   it('renders empty search results without losing the query', async () => {

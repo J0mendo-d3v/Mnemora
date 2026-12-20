@@ -22,7 +22,21 @@ from mnemora.evaluation.report import (
 )
 
 
-def _synthetic_report(*, mrr: float = 0.8, p95_ms: float = 10.0, crashes: int = 0) -> dict:
+def _synthetic_report(
+    *,
+    mrr: float = 0.8,
+    p95_ms: float = 10.0,
+    crashes: int = 0,
+    embedding_mode: str = "lexical_only",
+    quick: bool = False,
+) -> dict:
+    operations = (
+        "memory_ingest",
+        "memory_search",
+        "context_build",
+        "code_explore",
+        "capture_ingest",
+    )
     summary = {
         "quality": {
             "memory_recall_at_5": 0.9,
@@ -37,7 +51,8 @@ def _synthetic_report(*, mrr: float = 0.8, p95_ms: float = 10.0, crashes: int = 
             "context_ndcg_at_10": 0.88,
         },
         "time": {
-            "memory_search": {"p50_ms": p95_ms / 2, "p95_ms": p95_ms, "max_ms": p95_ms},
+            operation: {"p50_ms": p95_ms / 2, "p95_ms": p95_ms, "max_ms": p95_ms}
+            for operation in operations
         },
         "consumption": {"peak_rss_mb": 120.0, "vm_hwm_mb": 120.0, "database_mb": 1.0},
         "failures": {
@@ -50,9 +65,9 @@ def _synthetic_report(*, mrr: float = 0.8, p95_ms: float = 10.0, crashes: int = 
     return build_report(
         generated_at="2026-02-03T12:00:00+00:00",
         machine={"cpu": "synthetic", "mem": 1024, "python": "3.12.0"},
-        embedding_mode="lexical_only",
+        embedding_mode=embedding_mode,
         summary=summary,
-        details={"synthetic": True},
+        details={"synthetic": True, "quick": quick},
     )
 
 
@@ -122,6 +137,214 @@ def test_update_baseline_writes_committed_baseline(
     assert payload["schema_version"] == 1
     assert payload["summary"] == report["summary"]
     assert calls
+
+
+def test_check_and_update_baseline_are_mutually_exclusive(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["run", "--check", "--update-baseline"])
+    assert exc_info.value.code == 2
+    assert "not allowed with argument" in capsys.readouterr().err
+
+
+def test_update_baseline_refuses_quick_crashed_and_mode_mismatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo_root = tmp_path / "repo"
+    baseline_path = repo_root / "docs" / "benchmarks" / "evaluation-baseline.json"
+    monkeypatch.setattr(cli, "REPO_ROOT", repo_root)
+
+    report = _synthetic_report()
+    out_dir = _install_fake_run(monkeypatch, tmp_path, report)
+    assert cli.main(["run", "--quick", "--out", str(out_dir), "--update-baseline"]) == 2
+    assert "--quick" in capsys.readouterr().err
+    assert not baseline_path.exists()
+
+    crashed = _synthetic_report(crashes=1)
+    _install_fake_run(monkeypatch, tmp_path, crashed)
+    assert cli.main(["run", "--out", str(out_dir), "--update-baseline"]) == 2
+    assert "crashed" in capsys.readouterr().err
+    assert not baseline_path.exists()
+
+    existing = _synthetic_report(embedding_mode="local_onnx")
+    baseline_path.parent.mkdir(parents=True)
+    original = render_baseline_json(baseline_document(existing))
+    baseline_path.write_text(original, encoding="utf-8")
+    _install_fake_run(monkeypatch, tmp_path, report)
+    assert cli.main(["run", "--out", str(out_dir), "--update-baseline"]) == 2
+    assert "baseline mode mismatch" in capsys.readouterr().err
+    assert baseline_path.read_text(encoding="utf-8") == original
+
+    assert cli.main(["run", "--out", str(out_dir), "--update-baseline", "--force-baseline"]) == 0
+    updated = json.loads(baseline_path.read_text(encoding="utf-8"))
+    assert updated["embedding_mode"] == "lexical_only"
+    assert updated["quick"] is False
+
+
+def test_update_baseline_writes_atomically_in_same_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo_root = tmp_path / "repo"
+    baseline_path = repo_root / "docs" / "benchmarks" / "evaluation-baseline.json"
+    monkeypatch.setattr(cli, "REPO_ROOT", repo_root)
+    report = _synthetic_report()
+    out_dir = _install_fake_run(monkeypatch, tmp_path, report)
+    real_replace = os.replace
+    calls: list[tuple[Path, Path]] = []
+
+    def spy_replace(source: object, destination: object) -> None:
+        calls.append((Path(str(source)), Path(str(destination))))
+        real_replace(source, destination)
+
+    monkeypatch.setattr(cli.os, "replace", spy_replace)
+    assert cli.main(["run", "--out", str(out_dir), "--update-baseline"]) == 0
+    assert len(calls) == 1
+    source, destination = calls[0]
+    assert destination == baseline_path
+    assert source.parent == baseline_path.parent
+    assert source != baseline_path
+    assert not source.exists()
+
+
+def test_update_baseline_never_compares_against_file_it_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo_root = tmp_path / "repo"
+    monkeypatch.setattr(cli, "REPO_ROOT", repo_root)
+    report = _synthetic_report()
+    out_dir = _install_fake_run(monkeypatch, tmp_path, report)
+
+    def fail_compare(*args: object, **kwargs: object) -> list[str]:
+        raise AssertionError("comparison must not run while updating the baseline")
+
+    monkeypatch.setattr(cli, "compare_to_baseline", fail_compare)
+    assert cli.main(["run", "--out", str(out_dir), "--update-baseline"]) == 0
+
+
+def test_check_rejects_missing_corrupt_and_incomplete_baselines(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo_root = tmp_path / "repo"
+    baseline_path = repo_root / "docs" / "benchmarks" / "evaluation-baseline.json"
+    monkeypatch.setattr(cli, "REPO_ROOT", repo_root)
+    report = _synthetic_report()
+    out_dir = _install_fake_run(monkeypatch, tmp_path, report)
+
+    assert cli.main(["run", "--out", str(out_dir), "--check"]) == 1
+    missing_err = capsys.readouterr().err
+    assert "baseline" in missing_err.lower()
+    assert "missing" in missing_err.lower()
+
+    baseline_path.parent.mkdir(parents=True)
+    baseline_path.write_text("{not json", encoding="utf-8")
+    assert cli.main(["run", "--out", str(out_dir), "--check"]) == 1
+    assert "invalid" in capsys.readouterr().err.lower()
+
+    valid = json.loads(render_baseline_json(baseline_document(report)))
+    cases = []
+    missing_time = json.loads(json.dumps(valid))
+    del missing_time["summary"]["time"]
+    cases.append(missing_time)
+    missing_failure_key = json.loads(json.dumps(valid))
+    del missing_failure_key["summary"]["failures"]["crashed"]
+    cases.append(missing_failure_key)
+    non_numeric_quality = json.loads(json.dumps(valid))
+    non_numeric_quality["summary"]["quality"]["memory_mrr"] = "0.8"
+    cases.append(non_numeric_quality)
+    missing_time_stat = json.loads(json.dumps(valid))
+    del missing_time_stat["summary"]["time"]["memory_search"]["p95_ms"]
+    cases.append(missing_time_stat)
+    for corrupted in cases:
+        baseline_path.write_text(json.dumps(corrupted), encoding="utf-8")
+        assert cli.main(["run", "--out", str(out_dir), "--check"]) == 1
+        assert "invalid" in capsys.readouterr().err.lower()
+
+
+def test_check_rejects_baseline_mode_mismatch_without_comparing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo_root = tmp_path / "repo"
+    baseline_path = repo_root / "docs" / "benchmarks" / "evaluation-baseline.json"
+    monkeypatch.setattr(cli, "REPO_ROOT", repo_root)
+    baseline_path.parent.mkdir(parents=True)
+
+    baseline_report = _synthetic_report(embedding_mode="local_onnx")
+    baseline_path.write_text(
+        render_baseline_json(baseline_document(baseline_report)), encoding="utf-8"
+    )
+    report = _synthetic_report(embedding_mode="lexical_only")
+    out_dir = _install_fake_run(monkeypatch, tmp_path, report)
+    assert cli.main(["run", "--out", str(out_dir), "--check"]) == 1
+    err = capsys.readouterr().err
+    assert "baseline mode mismatch" in err
+    assert "quality." not in err
+
+    same_mode = _synthetic_report(embedding_mode="lexical_only")
+    baseline_path.write_text(render_baseline_json(baseline_document(same_mode)), encoding="utf-8")
+    _install_fake_run(monkeypatch, tmp_path, same_mode)
+    assert cli.main(["run", "--quick", "--out", str(out_dir), "--check"]) == 1
+    err = capsys.readouterr().err
+    assert "baseline mode mismatch" in err
+    assert "quick" in err
+
+
+def test_latency_threshold_uses_max_of_factor_and_five_ms_floor(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo_root = tmp_path / "repo"
+    baseline_path = repo_root / "docs" / "benchmarks" / "evaluation-baseline.json"
+    monkeypatch.setattr(cli, "REPO_ROOT", repo_root)
+    baseline_path.parent.mkdir(parents=True)
+    baseline_report = _synthetic_report(p95_ms=1.0)
+    baseline_path.write_text(
+        render_baseline_json(baseline_document(baseline_report)), encoding="utf-8"
+    )
+
+    within_floor = _synthetic_report(p95_ms=5.5)
+    out_dir = _install_fake_run(monkeypatch, tmp_path, within_floor)
+    assert cli.main(["run", "--out", str(out_dir), "--check"]) == 0
+    capsys.readouterr()
+
+    beyond_floor = _synthetic_report(p95_ms=6.1)
+    _install_fake_run(monkeypatch, tmp_path, beyond_floor)
+    assert cli.main(["run", "--out", str(out_dir), "--check"]) == 1
+    assert "time.memory_search.p95_ms" in capsys.readouterr().err
+
+
+def test_cli_exit_codes_for_refusal_failure_and_missing_baseline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo_root = tmp_path / "repo"
+    monkeypatch.setattr(cli, "REPO_ROOT", repo_root)
+    out_dir = tmp_path / "out"
+
+    monkeypatch.setenv("MNEMORA_EXTERNAL_MODELS_ALLOWED", "true")
+    assert cli.main(["run", "--quick", "--out", str(out_dir)]) == 2
+    assert "external-model" in capsys.readouterr().err.lower()
+    monkeypatch.delenv("MNEMORA_EXTERNAL_MODELS_ALLOWED")
+
+    def failing_run(**kwargs: object) -> EvaluationResult:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(cli, "run_evaluation", failing_run)
+    assert cli.main(["run", "--quick", "--out", str(out_dir)]) == 1
+    assert "evaluation failed" in capsys.readouterr().err
+
+    report = _synthetic_report()
+    _install_fake_run(monkeypatch, tmp_path, report)
+    assert cli.main(["run", "--out", str(out_dir), "--check"]) == 1
+    assert "missing" in capsys.readouterr().err.lower()
 
 
 def test_quick_cli_end_to_end_under_60_seconds(tmp_path: Path) -> None:

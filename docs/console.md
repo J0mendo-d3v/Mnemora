@@ -31,8 +31,10 @@ body `{"detail": "internal error"}`.
 - Project identifiers in paths and filters: 1 to 512 characters.
 - Memory list summaries: at most 200 characters; full content bodies are never
   returned by the console list.
+- Freshness reasons: at most 16 entries, each at most 128 characters.
 - Evaluation report file: at most 256 KiB; returned summary projection at most
-  64 KiB serialized; `generated_at` at most 128 characters.
+  64 KiB serialized; JSON nesting depth at most 32; `generated_at` at most 128
+  characters.
 
 ## `GET /v1/console/overview`
 
@@ -46,12 +48,11 @@ and the latest evaluation summary when a valid report exists.
   returns `{"status": "ready", "reason": null, "migrations": 11}` or
   `{"status": "not_ready", "reason": "database"|"migrations", "migrations": null}`
   without database paths or exception text.
-- `diagnostics` is a bounded subset of the `/diagnostics` probes:
-  `sqlite_version`, `journal_mode`, `foreign_keys`, `integrity_ok`,
-  `migrations_applied`, `fts5_available`, `vector_extension_available` and
-  `embedding_manifest_verified`. It never includes model directories,
-  filesystem paths or raw errors, and the vector probe runs on an in-memory
-  connection so the application database is not modified.
+- `diagnostics` is a cheap summary: `database` is `"reachable"` after a
+  trivial query and `migrations_applied` comes from `read_migration_state`. It
+  performs no integrity scan, vector-extension probe or embedding manifest
+  verification, so repeated overview calls stay bounded. Heavy probes remain
+  on `GET /diagnostics`; this summary never includes paths or raw errors.
 - `memory_counts_by_state` and `memory_counts_by_type` always contain every
   `MemoryState` / `MemoryType` key, zero-filled when absent; `memory_total` is
   their sum.
@@ -68,14 +69,8 @@ Example:
   "health": { "status": "ok", "uptime_seconds": 12.5 },
   "readiness": { "status": "ready", "reason": null, "migrations": 11 },
   "diagnostics": {
-    "sqlite_version": "3.x.x",
-    "journal_mode": "wal",
-    "foreign_keys": true,
-    "integrity_ok": true,
-    "migrations_applied": 11,
-    "fts5_available": true,
-    "vector_extension_available": true,
-    "embedding_manifest_verified": false
+    "database": "reachable",
+    "migrations_applied": 11
   },
   "memory_counts_by_state": {
     "CANDIDATE": 2,
@@ -208,7 +203,7 @@ candidate are opened without following symlinks and every read is confined to
 that directory. Reports are ordered by modification time and then file name.
 
 A report must be at most 256 KiB, valid UTF-8 JSON (no `NaN`/`Infinity`
-constants) shaped as
+constants, nesting depth at most 32) shaped as
 `{"schema_version": 1, "generated_at": "<non-empty string>", "summary": {...}}`,
 with a JSON object summary whose canonical serialized form is at most 64 KiB.
 Only `generated_at`, `schema_version` and `summary` are returned; extra

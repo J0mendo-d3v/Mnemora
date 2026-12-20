@@ -24,16 +24,36 @@ timeout 900 .venv/bin/python -m mnemora.evaluation run --quick
 - `--quick` keeps the full quality evaluation but uses a small latency sample
   count for tests and CI. The end-to-end quick run stays well under 60 seconds.
 - `--update-baseline` writes `docs/benchmarks/evaluation-baseline.json` from the
-  run's quality, latency and failure summary.
-- `--check` compares the current summary with the committed baseline and exits
-  `1` on any regression:
+  run's quality, latency and failure summary, including `embedding_mode` and
+  `quick`. The write is atomic (temporary file in the same directory followed by
+  `os.replace`). It refuses to write, exiting `2`, when the run had any
+  `crashed` failure, was `--quick`, or its `embedding_mode` differs from an
+  existing baseline unless `--force-baseline` is given. `--update-baseline`
+  never compares against the baseline it just wrote.
+- `--update-baseline` and `--check` are mutually exclusive; passing both is an
+  argparse usage error (exit `2`).
+- `--check` validates the full baseline schema (`summary.quality`,
+  `summary.time`, `summary.failures`, `embedding_mode` and `quick`, with the
+  expected keys and numeric types). A missing baseline exits `1` with a missing
+  message; a corrupt or incomplete baseline exits `1` with an invalid message.
+  A baseline whose `embedding_mode` or `quick` flag differs from the current run
+  fails with `baseline mode mismatch` (exit `1`) before any comparison. Then it
+  compares the current summary and exits `1` on any regression:
   - every quality metric may not fall more than `0.02` absolute below the
     baseline value;
-  - every operation's p95 latency may not exceed `3x` its baseline p95 value;
+  - every operation's p95 latency may not exceed
+    `max(baseline_p95 * 3, baseline_p95 + 5 ms)`; the 5 ms floor avoids
+    flaky failures on sub-millisecond baseline values;
   - any `crashed` failure scenario is a regression (expected `0`).
+
+  Comparison never silently skips an absent section or required key.
+
 - Running with `--out docs/benchmarks` also writes the Markdown companion
   `docs/benchmarks/evaluation-phase6.md`. Every run writes a JSON report named
   `evaluation-<UTC timestamp>.json`.
+- Exit codes: `2` for refusal (external-model settings or a refused
+  `--update-baseline`), `1` for an evaluation failure, regression, or
+  missing/invalid baseline, and `0` on success.
 
 ## Isolation and external models
 
@@ -65,6 +85,9 @@ The JSON report has schema version `1` and deterministic sorted-key order:
   "details": {}
 }
 ```
+
+The committed baseline projection contains `schema_version`, `generated_at`,
+`embedding_mode`, `quick` and `summary`.
 
 `summary` stays compatible with the console endpoint
 `GET /v1/console/evaluation/latest`, which reads `evaluation-*.json` files and
@@ -133,13 +156,19 @@ workspace:
   degrades and lexical context is still returned (`degraded_gracefully`).
 - `database_busy_locked`: a write through the Ingestion Gateway while another
   connection holds a SQLite write lock ends in the typed retryable
-  `MemoryStorageUnavailableError` (`degraded_gracefully`).
+  `MemoryStorageUnavailableError` (`degraded_gracefully`). A raw
+  `sqlite3.OperationalError` reporting a busy/locked database is mapped to
+  `degraded_gracefully` only in this gateway scenario; unknown exceptions are
+  never blanket-mapped.
 - `oversized_input`: `CodeExploreService.explore` rejects a query beyond the
   documented bound with `CodeQueryValidationError` (`rejected_cleanly`).
 - `malformed_input`: the Ingestion Gateway rejects whitespace-only content with
-  `MemoryValidationError` (`rejected_cleanly`).
-- `missing_code_project`: the public registered-project loader reports a missing
-  project instead of returning data (`rejected_cleanly`).
+  `MemoryValidationError` (`rejected_cleanly`). Observation and query inputs are
+  constructed inside the guarded block so validation errors classify as
+  `rejected_cleanly`.
+- `missing_code_project`: the public code explore endpoint is called for an
+  unregistered project and its typed 404 `project not found` result is asserted
+  as `rejected_cleanly`.
 
 Any other unhandled error is classified `crashed`; the expected count is zero.
 The report summary counts `total`, `degraded_gracefully`, `rejected_cleanly`

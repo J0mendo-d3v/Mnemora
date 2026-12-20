@@ -21,6 +21,7 @@ from context_engine_support import OTHER_PROJECT, add_memory, add_verdict
 from memory_api_support import payload as memory_payload
 from mnemora import __version__
 from mnemora.api import create_app
+from mnemora.code_intel.freshness import FreshnessReport, FreshnessService, FreshnessStatus
 from mnemora.config.settings import Settings
 from mnemora.infra.sqlite.migrations import discover_migrations
 from mnemora.memory.enums import MemoryState, MemoryType
@@ -130,21 +131,10 @@ def test_console_overview_reports_empty_database_without_internal_details(
         "reason": None,
         "migrations": len(discover_migrations()),
     }
-    diagnostics = body["diagnostics"]
-    assert set(diagnostics) == {
-        "sqlite_version",
-        "journal_mode",
-        "foreign_keys",
-        "integrity_ok",
-        "migrations_applied",
-        "fts5_available",
-        "vector_extension_available",
-        "embedding_manifest_verified",
+    assert body["diagnostics"] == {
+        "database": "reachable",
+        "migrations_applied": len(discover_migrations()),
     }
-    assert diagnostics["journal_mode"] == "wal"
-    assert diagnostics["foreign_keys"] is True
-    assert diagnostics["integrity_ok"] is True
-    assert diagnostics["migrations_applied"] == len(discover_migrations())
     assert body["memory_counts_by_state"] == {state.value: 0 for state in MemoryState}
     assert body["memory_counts_by_type"] == {memory_type.value: 0 for memory_type in MemoryType}
     assert body["memory_total"] == 0
@@ -428,6 +418,31 @@ def test_console_index_reports_counts_and_existing_freshness_logic(
     assert stale_body["freshness"]["status"] == "PENDING"
     assert stale_body["freshness"]["is_current"] is False
     assert stale_body["freshness"]["modified"] >= 1
+
+
+def test_console_index_truncates_long_freshness_reasons(
+    client: TestClient, tmp_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_settings.database_path.parent / "long-reason-project"
+    write_clean_project(root)
+    register_and_index(client, project_id="long-reason", root=root, languages=["python"])
+
+    def long_reason(
+        self: FreshnessService, project: object, *, strict_limits: bool = False
+    ) -> FreshnessReport:
+        return FreshnessReport(
+            status=FreshnessStatus.DEGRADED,
+            reasons=("r" * 500,),
+        )
+
+    monkeypatch.setattr(FreshnessService, "check", long_reason)
+
+    response = client.get("/v1/console/projects/long-reason/index")
+
+    assert response.status_code == 200, response.text
+    freshness = response.json()["freshness"]
+    assert freshness["reasons"] == ["r" * 128]
+    assert len(freshness["reasons"][0]) == 128
 
 
 def test_console_index_is_tenant_scoped(client: TestClient, tmp_settings: Settings) -> None:
