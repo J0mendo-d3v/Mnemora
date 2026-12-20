@@ -88,6 +88,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command != "run":
         parser.error(f"unsupported command: {args.command}")
+    if args.force_baseline and not args.update_baseline:
+        parser.error("--force-baseline requires --update-baseline")
 
     try:
         ensure_no_external_models()

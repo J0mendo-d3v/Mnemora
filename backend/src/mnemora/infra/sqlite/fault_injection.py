@@ -8,7 +8,9 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from mnemora.infra.sqlite.connection import DEFAULT_BUSY_TIMEOUT_MS, connect
-from mnemora.infra.sqlite.error_translation import _is_busy_or_locked
+from mnemora.infra.sqlite.error_translation import (
+    is_busy_or_locked_error as is_busy_or_locked_error,
+)
 
 
 @contextmanager
@@ -35,8 +37,3 @@ def hold_write_lock(
 def raw_operational_error(message: str = "database is locked") -> sqlite3.OperationalError:
     """Build a raw SQLite operational error for classification tests."""
     return sqlite3.OperationalError(message)
-
-
-def is_busy_or_locked_error(exc: BaseException) -> bool:
-    """Report whether an exception is a raw SQLite busy/locked operational error."""
-    return isinstance(exc, sqlite3.OperationalError) and _is_busy_or_locked(exc)

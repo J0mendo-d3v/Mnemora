@@ -60,6 +60,7 @@ from mnemora.retrieval.service import RetrievalService
 DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[4]
 BENCHMARKS_DATA_DIR = Path(__file__).resolve().parents[3] / "benchmarks" / "data"
 EVAL_BUDGET_BYTES = 128 * 1024
+_REPORT_FILENAME_ATTEMPTS = 100
 _STATE_ACTIONS: dict[MemoryState, str] = {
     MemoryState.ACTIVE: "promote",
     MemoryState.UNCERTAIN: "mark_uncertain",
@@ -584,6 +585,22 @@ def _vm_hwm_mb() -> float | None:
     return None if kb is None else round(kb / 1024.0, 4)
 
 
+def _write_report_exclusive(out_path: Path, stamp: str, text: str) -> Path:
+    for attempt in range(1, _REPORT_FILENAME_ATTEMPTS + 1):
+        suffix = "" if attempt == 1 else f"-{attempt}"
+        candidate = out_path / f"evaluation-{stamp}{suffix}.json"
+        try:
+            with candidate.open("x", encoding="utf-8") as handle:
+                handle.write(text)
+        except FileExistsError:
+            continue
+        return candidate
+    raise FileExistsError(
+        f"could not allocate a unique evaluation report name in {out_path} "
+        f"after {_REPORT_FILENAME_ATTEMPTS} attempts"
+    )
+
+
 def run_evaluation(
     *,
     quick: bool,
@@ -661,8 +678,9 @@ def run_evaluation(
 
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
-    report_path = out_path / f"evaluation-{generated.strftime('%Y%m%dT%H%M%SZ')}.json"
-    report_path.write_text(render_report_json(report), encoding="utf-8")
+    report_path = _write_report_exclusive(
+        out_path, generated.strftime("%Y%m%dT%H%M%SZ"), render_report_json(report)
+    )
     if out_path.resolve() == (Path(repository_root) / "docs" / "benchmarks").resolve():
         markdown_path = out_path / "evaluation-phase6.md"
         markdown_path.write_text(render_markdown(report), encoding="utf-8")
