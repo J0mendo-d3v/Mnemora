@@ -16,6 +16,13 @@ from typing import Any
 from pydantic import BaseModel
 
 from mnemora.api import create_app
+from mnemora.api.schemas import (
+    ErrorResponse,
+    MemoryDetailResponse,
+    MemoryIngestRequest,
+    MemoryIngestResponse,
+    MemorySearchResponse,
+)
 from mnemora.config.pip import ProjectProfile
 from mnemora.config.settings import Settings
 from mnemora.core.diagnostics import DiagnosticsResponse, MigrationsDiagnostics
@@ -26,7 +33,12 @@ CONTRACTS_DIR = REPO_ROOT / "contracts"
 
 SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "diagnostics-response.json": DiagnosticsResponse,
+    "error-response.json": ErrorResponse,
     "health-response.json": HealthResponse,
+    "memory-detail-response.json": MemoryDetailResponse,
+    "memory-ingest-request.json": MemoryIngestRequest,
+    "memory-ingest-response.json": MemoryIngestResponse,
+    "memory-search-response.json": MemorySearchResponse,
     "migrations-diagnostics.json": MigrationsDiagnostics,
     "project-profile.json": ProjectProfile,
 }

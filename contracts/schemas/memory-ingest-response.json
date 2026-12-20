@@ -1,0 +1,38 @@
+{
+  "$defs": {
+    "MemoryState": {
+      "description": "Memory lifecycle states; DELETED is terminal.",
+      "enum": [
+        "CANDIDATE",
+        "ACTIVE",
+        "UNCERTAIN",
+        "DEPRECATED",
+        "DELETED"
+      ],
+      "title": "MemoryState",
+      "type": "string"
+    }
+  },
+  "description": "Response contract for `POST /v1/memory/ingest`.",
+  "properties": {
+    "duplicate": {
+      "title": "Duplicate",
+      "type": "boolean"
+    },
+    "memory_id": {
+      "minLength": 1,
+      "title": "Memory Id",
+      "type": "string"
+    },
+    "state": {
+      "$ref": "#/$defs/MemoryState"
+    }
+  },
+  "required": [
+    "memory_id",
+    "state",
+    "duplicate"
+  ],
+  "title": "MemoryIngestResponse",
+  "type": "object"
+}

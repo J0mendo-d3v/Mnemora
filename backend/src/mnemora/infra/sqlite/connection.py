@@ -9,7 +9,10 @@ DEFAULT_BUSY_TIMEOUT_MS = 5000
 
 
 def connect(
-    database_path: Path, *, busy_timeout_ms: int = DEFAULT_BUSY_TIMEOUT_MS
+    database_path: Path,
+    *,
+    busy_timeout_ms: int = DEFAULT_BUSY_TIMEOUT_MS,
+    check_same_thread: bool = True,
 ) -> sqlite3.Connection:
     """Open a connection with the base pragmas applied.
 
@@ -25,7 +28,9 @@ def connect(
 
     # isolation_level=None keeps the driver in autocommit mode so transactions
     # are explicit through `transaction()`.
-    connection = sqlite3.connect(database_path, isolation_level=None)
+    connection = sqlite3.connect(
+        database_path, isolation_level=None, check_same_thread=check_same_thread
+    )
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     connection.execute("PRAGMA journal_mode = WAL")
