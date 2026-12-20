@@ -1,0 +1,108 @@
+{
+  "$defs": {
+    "CaptureSeqReportModel": {
+      "description": "One sequence anomaly report returned after accepting a batch.",
+      "properties": {
+        "last_contiguous_seq": {
+          "title": "Last Contiguous Seq",
+          "type": "integer"
+        },
+        "last_seq_before": {
+          "title": "Last Seq Before",
+          "type": "integer"
+        },
+        "seq": {
+          "title": "Seq",
+          "type": "integer"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "seq",
+        "last_seq_before",
+        "last_contiguous_seq"
+      ],
+      "title": "CaptureSeqReportModel",
+      "type": "object"
+    },
+    "CaptureWatermarkModel": {
+      "description": "Current per-session, per-source watermark after a batch append.",
+      "properties": {
+        "last_contiguous_seq": {
+          "title": "Last Contiguous Seq",
+          "type": "integer"
+        },
+        "last_seq": {
+          "title": "Last Seq",
+          "type": "integer"
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "source",
+        "last_seq",
+        "last_contiguous_seq"
+      ],
+      "title": "CaptureWatermarkModel",
+      "type": "object"
+    }
+  },
+  "description": "Response body for `POST /v1/capture/events`.",
+  "properties": {
+    "accepted": {
+      "title": "Accepted",
+      "type": "integer"
+    },
+    "duplicates": {
+      "title": "Duplicates",
+      "type": "integer"
+    },
+    "gaps": {
+      "items": {
+        "$ref": "#/$defs/CaptureSeqReportModel"
+      },
+      "title": "Gaps",
+      "type": "array"
+    },
+    "out_of_order": {
+      "items": {
+        "$ref": "#/$defs/CaptureSeqReportModel"
+      },
+      "title": "Out Of Order",
+      "type": "array"
+    },
+    "redactions": {
+      "title": "Redactions",
+      "type": "integer"
+    },
+    "watermarks": {
+      "items": {
+        "$ref": "#/$defs/CaptureWatermarkModel"
+      },
+      "title": "Watermarks",
+      "type": "array"
+    }
+  },
+  "required": [
+    "accepted",
+    "duplicates",
+    "redactions",
+    "watermarks",
+    "gaps",
+    "out_of_order"
+  ],
+  "title": "CaptureEventsResponse",
+  "type": "object"
+}

@@ -1,10 +1,22 @@
-.PHONY: backend-test web-test contracts check
+.PHONY: backend-test web-test adapter-lint adapter-typecheck adapter-test adapter-e2e contracts check
 
 backend-test:
 	cd backend && uv run pytest
 
 web-test:
 	pnpm test
+
+adapter-lint:
+	pnpm --filter @mnemora/pi-adapter lint
+
+adapter-typecheck:
+	pnpm --filter @mnemora/pi-adapter typecheck
+
+adapter-test:
+	pnpm --filter @mnemora/pi-adapter test
+
+adapter-e2e:
+	pnpm --filter @mnemora/pi-adapter test:e2e
 
 contracts:
 	cd backend && uv run python -m mnemora.contracts.export

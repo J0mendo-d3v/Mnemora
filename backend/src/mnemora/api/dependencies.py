@@ -8,6 +8,7 @@ from fastapi import Request
 from mnemora.advisor.generator import RuleBasedDictamenGenerator
 from mnemora.advisor.service import AdvisorService
 from mnemora.audit.models import AuditEvent
+from mnemora.capture.service import CaptureService
 from mnemora.code_intel.discovery import FileDiscovery
 from mnemora.code_intel.explore import CodeExploreService
 from mnemora.code_intel.filesystem import LocalFileSystem
@@ -22,6 +23,7 @@ from mnemora.context_engine.service import ContextBuildResult, ContextEngineServ
 from mnemora.curator.service import CuratorService
 from mnemora.infra.codeintel.registry import DefaultCodeLanguageRegistry
 from mnemora.infra.sqlite.advisor_uow import SqliteAdvisorUnitOfWork
+from mnemora.infra.sqlite.capture_uow import SqliteCaptureUnitOfWork
 from mnemora.infra.sqlite.code_queries import (
     SqliteCodeQueryReadPort,
     load_registered_project,
@@ -271,5 +273,31 @@ def get_context_services(request: Request) -> Iterator[ContextServices]:
         # semantic channel stays unavailable in this phase.
         engine = build_context_engine(connection, settings)
         yield ContextServices(engine=engine)
+    finally:
+        connection.close()
+
+
+@dataclass(frozen=True)
+class CaptureServices:
+    """Capture journal service and unit of work for one request connection."""
+
+    service: CaptureService
+    unit_of_work: SqliteCaptureUnitOfWork
+
+
+def get_capture_services(request: Request) -> Iterator[CaptureServices]:
+    """Open one SQLite connection and wire capture services for the request."""
+    settings = request.app.state.settings
+    connection = connect(
+        settings.database_path,
+        busy_timeout_ms=settings.sqlite_busy_timeout_ms,
+        check_same_thread=False,
+    )
+    try:
+        unit_of_work = SqliteCaptureUnitOfWork(connection)
+        yield CaptureServices(
+            service=CaptureService(unit_of_work=unit_of_work),
+            unit_of_work=unit_of_work,
+        )
     finally:
         connection.close()

@@ -1,0 +1,93 @@
+{
+  "$defs": {
+    "CaptureSessionModel": {
+      "description": "Stored capture session aggregate returned by the session listing.",
+      "properties": {
+        "ended_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ended At"
+        },
+        "event_count": {
+          "title": "Event Count",
+          "type": "integer"
+        },
+        "first_seen_at": {
+          "format": "date-time",
+          "title": "First Seen At",
+          "type": "string"
+        },
+        "harness": {
+          "title": "Harness",
+          "type": "string"
+        },
+        "last_seen_at": {
+          "format": "date-time",
+          "title": "Last Seen At",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        },
+        "tenant_id": {
+          "title": "Tenant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tenant_id",
+        "project_id",
+        "session_id",
+        "harness",
+        "first_seen_at",
+        "last_seen_at",
+        "ended_at",
+        "event_count"
+      ],
+      "title": "CaptureSessionModel",
+      "type": "object"
+    }
+  },
+  "description": "Paginated session listing for one project.",
+  "properties": {
+    "limit": {
+      "title": "Limit",
+      "type": "integer"
+    },
+    "offset": {
+      "title": "Offset",
+      "type": "integer"
+    },
+    "project_id": {
+      "title": "Project Id",
+      "type": "string"
+    },
+    "results": {
+      "items": {
+        "$ref": "#/$defs/CaptureSessionModel"
+      },
+      "title": "Results",
+      "type": "array"
+    }
+  },
+  "required": [
+    "project_id",
+    "limit",
+    "offset",
+    "results"
+  ],
+  "title": "CaptureSessionListResponse",
+  "type": "object"
+}

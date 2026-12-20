@@ -28,6 +28,12 @@ from mnemora.api.advisor_schemas import (
     VerdictListResponse,
     VerdictResponseModel,
 )
+from mnemora.api.capture_schemas import (
+    CaptureEventsRequest,
+    CaptureEventsResponse,
+    CaptureSessionListResponse,
+    CaptureSnapshotResponse,
+)
 from mnemora.api.code_schemas import (
     CodeExploreRequest,
     CodeExploreResponseModel,
@@ -40,6 +46,7 @@ from mnemora.api.code_schemas import (
     CodeStatusResponseModel,
     CodeSymbolResponseModel,
 )
+from mnemora.api.routers.ready import NotReadyResponse, ReadyResponse
 from mnemora.api.schemas import (
     ErrorResponse,
     MemoryDetailResponse,
@@ -66,6 +73,10 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "advisor-evaluate-response.json": AdvisorEvaluateResponse,
     "advisor-verdict-list-response.json": VerdictListResponse,
     "advisor-verdict-response.json": VerdictResponseModel,
+    "capture-events-request.json": CaptureEventsRequest,
+    "capture-events-response.json": CaptureEventsResponse,
+    "capture-session-list-response.json": CaptureSessionListResponse,
+    "capture-snapshot-response.json": CaptureSnapshotResponse,
     "code-explore-request.json": CodeExploreRequest,
     "code-explore-response.json": CodeExploreResponseModel,
     "code-graph-response.json": CodeGraphResponseModel,
@@ -90,6 +101,8 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "project-profile.json": ProjectProfile,
     "project-profile-response.json": ProfileResponse,
     "project-profile-update-request.json": ProfileUpdateRequest,
+    "ready-not-ready-response.json": NotReadyResponse,
+    "ready-response.json": ReadyResponse,
 }
 
 

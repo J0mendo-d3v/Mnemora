@@ -1,0 +1,204 @@
+{
+  "$defs": {
+    "CaptureEventRequest": {
+      "additionalProperties": false,
+      "description": "One event payload accepted inside a capture batch.",
+      "properties": {
+        "actor": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:@-]{1,64}$",
+          "title": "Actor",
+          "type": "string"
+        },
+        "counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Counts",
+          "type": "object"
+        },
+        "duration_ms": {
+          "anyOf": [
+            {
+              "maximum": 86400000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration Ms"
+        },
+        "event_type": {
+          "$ref": "#/$defs/CaptureEventType"
+        },
+        "evidence_ref": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Evidence Ref"
+        },
+        "harness": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:@-]{1,64}$",
+          "title": "Harness",
+          "type": "string"
+        },
+        "occurred_at": {
+          "format": "date-time",
+          "title": "Occurred At",
+          "type": "string"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CaptureOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "path_refs": {
+          "items": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Path Refs",
+          "type": "array"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Id"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "session_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+          "title": "Session Id",
+          "type": "string"
+        },
+        "source": {
+          "maxLength": 32,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:-]{1,32}$",
+          "title": "Source",
+          "type": "string"
+        },
+        "tenant_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tenant Id"
+        },
+        "tool_name": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tool Name"
+        }
+      },
+      "required": [
+        "session_id",
+        "source",
+        "seq",
+        "event_type",
+        "occurred_at",
+        "harness",
+        "actor"
+      ],
+      "title": "CaptureEventRequest",
+      "type": "object"
+    },
+    "CaptureEventType": {
+      "description": "Lifecycle events accepted by the Phase 5 capture journal (D3).\n\n``SESSION_STARTED`` is a documented extension of the spec event list (the\nadapter maps the Pi ``session_start`` hook to it). Every other spec event\nthat a hook cannot confirm, such as ``TASK_COMPLETED``, ``TEST_RESULT``,\n``BUILD_RESULT``, ``VALIDATION_RESULT``, ``TASK_STARTED``, the\n``DECISION_*`` pair, ``ERROR_OBSERVED``, ``ERROR_RESOLVED``,\n``LEARNING_CANDIDATE`` and ``USER_CORRECTION``, is deliberately NOT\naccepted in Phase 5 (S4, D3).",
+      "enum": [
+        "SESSION_STARTED",
+        "TOOL_EXECUTED",
+        "TOOL_FAILED",
+        "FILE_CHANGED",
+        "SESSION_COMPACTED",
+        "SESSION_ENDED"
+      ],
+      "title": "CaptureEventType",
+      "type": "string"
+    },
+    "CaptureOutcome": {
+      "description": "Observed tool outcome reported with a capture event.",
+      "enum": [
+        "OK",
+        "ERROR",
+        "CANCELLED"
+      ],
+      "title": "CaptureOutcome",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Request body for `POST /v1/capture/events`.",
+  "properties": {
+    "events": {
+      "items": {
+        "$ref": "#/$defs/CaptureEventRequest"
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "title": "Events",
+      "type": "array"
+    },
+    "project_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "title": "Project Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project_id",
+    "events"
+  ],
+  "title": "CaptureEventsRequest",
+  "type": "object"
+}

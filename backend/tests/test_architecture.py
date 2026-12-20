@@ -16,6 +16,7 @@ DOMAIN_CONTEXTS = (
     "doc_graph",
     "advisor",
     "context_engine",
+    "capture",
     "curator",
     "integrations",
     "audit",

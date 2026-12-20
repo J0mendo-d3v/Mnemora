@@ -1,0 +1,125 @@
+{
+  "description": "Deterministic compact snapshot for one capture session.",
+  "properties": {
+    "algorithm_version": {
+      "title": "Algorithm Version",
+      "type": "integer"
+    },
+    "compaction_count": {
+      "title": "Compaction Count",
+      "type": "integer"
+    },
+    "ended_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Ended At"
+    },
+    "event_counts": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Event Counts",
+      "type": "object"
+    },
+    "last_seq_by_source": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Last Seq By Source",
+      "type": "object"
+    },
+    "modified_files": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Modified Files",
+      "type": "array"
+    },
+    "modified_files_total": {
+      "title": "Modified Files Total",
+      "type": "integer"
+    },
+    "pending_verdicts": {
+      "title": "Pending Verdicts",
+      "type": "integer"
+    },
+    "project_id": {
+      "title": "Project Id",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "snapshot_hash": {
+      "title": "Snapshot Hash",
+      "type": "string"
+    },
+    "sources_total": {
+      "title": "Sources Total",
+      "type": "integer"
+    },
+    "sources_truncated": {
+      "title": "Sources Truncated",
+      "type": "boolean"
+    },
+    "started_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Started At"
+    },
+    "tenant_id": {
+      "title": "Tenant Id",
+      "type": "string"
+    },
+    "tool_counts": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Tool Counts",
+      "type": "object"
+    },
+    "tool_failure_counts": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Tool Failure Counts",
+      "type": "object"
+    }
+  },
+  "required": [
+    "algorithm_version",
+    "tenant_id",
+    "project_id",
+    "session_id",
+    "started_at",
+    "ended_at",
+    "event_counts",
+    "tool_counts",
+    "tool_failure_counts",
+    "modified_files",
+    "modified_files_total",
+    "compaction_count",
+    "last_seq_by_source",
+    "sources_total",
+    "sources_truncated",
+    "pending_verdicts",
+    "snapshot_hash"
+  ],
+  "title": "CaptureSnapshotResponse",
+  "type": "object"
+}

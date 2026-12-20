@@ -1,0 +1,195 @@
+export const CONFIG_DEFAULTS = {
+  url: 'http://127.0.0.1:8000',
+  batchSize: 20,
+  queueSize: 500,
+  flushIntervalMs: 2000,
+  requestTimeoutMs: 2000,
+  shutdownDeadlineMs: 1500,
+} as const;
+
+export type AdapterMode = 'observer' | 'off';
+
+export type ConfigDisabledReason =
+  | 'invalid-mode'
+  | 'mode-off'
+  | 'invalid-token'
+  | 'invalid-url'
+  | 'url-credentials'
+  | 'unsupported-scheme'
+  | 'remote-host-refused'
+  | 'remote-requires-https'
+  | 'remote-requires-token';
+
+export interface AdapterLimits {
+  readonly batchSize: number;
+  readonly queueSize: number;
+  readonly flushIntervalMs: number;
+  readonly requestTimeoutMs: number;
+  readonly shutdownDeadlineMs: number;
+}
+
+export interface AdapterConfig {
+  readonly url: string | null;
+  readonly token: string | null;
+  readonly projectId: string;
+  readonly mode: AdapterMode;
+  readonly canSend: boolean;
+  readonly disabledReason: ConfigDisabledReason | null;
+  readonly limits: AdapterLimits;
+}
+
+const TOKEN_MIN_LENGTH = 16;
+const TOKEN_BAD_CHARS = /[\s\x00-\x1f\x7f-\x9f]/;
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+
+function boundedInt(raw: string | undefined, fallback: number, min: number, max: number): number {
+  if (raw === undefined) return fallback;
+  const trimmed = raw.trim();
+  if (!/^-?\d+$/.test(trimmed)) return fallback;
+  const value = Number(trimmed);
+  if (Number.isNaN(value)) return fallback;
+  if (value < min) return min;
+  if (value > max) return max;
+  return value;
+}
+
+function cwdBasename(cwd: string): string {
+  const trimmed = cwd.replace(/[\\/]+$/, '');
+  const parts = trimmed.split(/[\\/]/);
+  return parts[parts.length - 1] ?? '';
+}
+
+export function sanitizeProjectId(raw: string): string {
+  const replaced = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^-+/, '')
+    .replace(/-+$/, '');
+  const bounded = replaced.slice(0, 64).replace(/-+$/, '');
+  if (bounded === '' || bounded === '.' || bounded === '..') return 'project';
+  return bounded;
+}
+
+function parseUrl(raw: string): { url: string | null; reason: ConfigDisabledReason | null } {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return { url: null, reason: 'invalid-url' };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { url: null, reason: 'unsupported-scheme' };
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    return { url: null, reason: 'url-credentials' };
+  }
+  const path = parsed.pathname.replace(/\/+$/, '');
+  return { url: `${parsed.origin}${path}`, reason: null };
+}
+
+export function loadConfig(env: Record<string, string | undefined>, cwd: string): AdapterConfig {
+  const rawMode = env.MNEMORA_ADAPTER_MODE;
+  let mode: AdapterMode = 'observer';
+  let modeReason: ConfigDisabledReason | null = null;
+  if (rawMode === undefined || rawMode === 'observer') {
+    mode = 'observer';
+  } else if (rawMode === 'off') {
+    mode = 'off';
+    modeReason = 'mode-off';
+  } else {
+    mode = 'off';
+    modeReason = 'invalid-mode';
+  }
+
+  const rawToken = env.MNEMORA_API_TOKEN;
+  let token: string | null = null;
+  let tokenInvalid = false;
+  if (rawToken !== undefined) {
+    if (
+      rawToken.trim() === '' ||
+      rawToken.length < TOKEN_MIN_LENGTH ||
+      TOKEN_BAD_CHARS.test(rawToken)
+    ) {
+      tokenInvalid = true;
+    } else {
+      token = rawToken;
+    }
+  }
+
+  const urlInput = env.MNEMORA_URL ?? CONFIG_DEFAULTS.url;
+  const parsedUrl = parseUrl(urlInput);
+  const allowRemote = env.MNEMORA_ALLOW_REMOTE === '1';
+
+  let urlReason: ConfigDisabledReason | null = parsedUrl.reason;
+  if (urlReason === null && parsedUrl.url !== null) {
+    const remoteUrl = new URL(parsedUrl.url);
+    const host = remoteUrl.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (!LOOPBACK_HOSTS.has(host)) {
+      if (!allowRemote) {
+        urlReason = 'remote-host-refused';
+      } else if (remoteUrl.protocol !== 'https:') {
+        urlReason = 'remote-requires-https';
+      } else if (token === null) {
+        urlReason = 'remote-requires-token';
+      }
+    }
+  }
+
+  let disabledReason: ConfigDisabledReason | null = modeReason;
+  if (disabledReason === null && tokenInvalid) disabledReason = 'invalid-token';
+  if (disabledReason === null) disabledReason = urlReason;
+
+  const projectSource =
+    env.MNEMORA_PROJECT_ID !== undefined && env.MNEMORA_PROJECT_ID.trim() !== ''
+      ? env.MNEMORA_PROJECT_ID
+      : cwdBasename(cwd);
+  const limits: AdapterLimits = Object.freeze({
+    batchSize: boundedInt(env.MNEMORA_BATCH_SIZE, CONFIG_DEFAULTS.batchSize, 1, 100),
+    queueSize: boundedInt(env.MNEMORA_QUEUE_SIZE, CONFIG_DEFAULTS.queueSize, 50, 5000),
+    flushIntervalMs: boundedInt(
+      env.MNEMORA_FLUSH_INTERVAL_MS,
+      CONFIG_DEFAULTS.flushIntervalMs,
+      250,
+      30000,
+    ),
+    requestTimeoutMs: boundedInt(
+      env.MNEMORA_REQUEST_TIMEOUT_MS,
+      CONFIG_DEFAULTS.requestTimeoutMs,
+      200,
+      30000,
+    ),
+    shutdownDeadlineMs: boundedInt(
+      env.MNEMORA_SHUTDOWN_DEADLINE_MS,
+      CONFIG_DEFAULTS.shutdownDeadlineMs,
+      100,
+      5000,
+    ),
+  });
+
+  return Object.freeze({
+    url: parsedUrl.url,
+    token,
+    projectId: sanitizeProjectId(projectSource),
+    mode,
+    canSend: disabledReason === null,
+    disabledReason,
+    limits,
+  });
+}
+
+export function describeConfig(config: AdapterConfig): string {
+  const send = config.canSend ? 'enabled' : `disabled (${config.disabledReason ?? 'unknown'})`;
+  return [
+    `url: ${config.url ?? '(invalid)'}`,
+    `token: ${config.token === null ? 'unset' : 'set'}`,
+    `project_id: ${config.projectId}`,
+    `mode: ${config.mode}`,
+    `send: ${send}`,
+    `batch_size: ${config.limits.batchSize}`,
+    `queue_size: ${config.limits.queueSize}`,
+    `flush_interval_ms: ${config.limits.flushIntervalMs}`,
+    `request_timeout_ms: ${config.limits.requestTimeoutMs}`,
+    `shutdown_deadline_ms: ${config.limits.shutdownDeadlineMs}`,
+  ].join('\n');
+}

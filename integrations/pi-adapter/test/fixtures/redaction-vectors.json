@@ -1,0 +1,107 @@
+{
+  "_how_to_regenerate": "Generated with backend/.venv/bin/python from mnemora.capture.redaction.redact_text. Regenerate by running an inline Python script from the repo root that adds backend/src to sys.path, builds sample inputs from fragments, calls redact_text on each input, and writes [{name, input, expected, redactions}] under the vectors key. Format with prettier.",
+  "vectors": [
+    {
+      "name": "plain text",
+      "input": "routine status line without sensitive spans",
+      "expected": "routine status line without sensitive spans",
+      "redactions": 0
+    },
+    {
+      "name": "token-like run",
+      "input": "value=AKIAAAAAAAAAAAAAAAAA next",
+      "expected": "value=[REDACTED] next",
+      "redactions": 1
+    },
+    {
+      "name": "unordered prefix run",
+      "input": "value=sk-xxxxxxxxxxxxxxxxxxxxxxxx next",
+      "expected": "value=[REDACTED] next",
+      "redactions": 1
+    },
+    {
+      "name": "git prefix run",
+      "input": "value=ghp_BBBBBBBBBBBBBBBBBBBBBBBB next",
+      "expected": "value=[REDACTED] next",
+      "redactions": 1
+    },
+    {
+      "name": "chat prefix run",
+      "input": "value=xoxb-a1a1a1a1a1a1 next",
+      "expected": "value=[REDACTED] next",
+      "redactions": 1
+    },
+    {
+      "name": "jwt pair",
+      "input": "eyJaaaaaaaaaaaa.eyJbbbbbbbbbbbb.sig",
+      "expected": "[REDACTED].sig",
+      "redactions": 1
+    },
+    {
+      "name": "bearer header",
+      "input": "Authorization: Bearer cccccccccccccccccccc",
+      "expected": "Authorization: [REDACTED]",
+      "redactions": 1
+    },
+    {
+      "name": "password assignment",
+      "input": "password: pppppppppppp",
+      "expected": "[REDACTED]",
+      "redactions": 1
+    },
+    {
+      "name": "api key assignment",
+      "input": "api_key: kkkkkkkkkk",
+      "expected": "[REDACTED]",
+      "redactions": 1
+    },
+    {
+      "name": "access token assignment",
+      "input": "access_token= tttttttttt",
+      "expected": "[REDACTED]",
+      "redactions": 1
+    },
+    {
+      "name": "pem full block",
+      "input": "-----BEGIN PRIVATE KEY-----\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n-----END PRIVATE KEY-----",
+      "expected": "[REDACTED]",
+      "redactions": 1
+    },
+    {
+      "name": "pem truncated block",
+      "input": "before\n-----BEGIN RSA PRIVATE KEY-----\nAAAAAAAAAAAAAAAAAAAA\ntail-without-end",
+      "expected": "before\n[REDACTED]",
+      "redactions": 1
+    },
+    {
+      "name": "pem crlf block",
+      "input": "-----BEGIN OPENSSH PRIVATE KEY-----\r\nAAAAAAAAAAAAAAAAAAAAAAAA\r\n-----END OPENSSH PRIVATE KEY-----",
+      "expected": "[REDACTED]",
+      "redactions": 1
+    },
+    {
+      "name": "multiple spans",
+      "input": "AKIAAAAAAAAAAAAAAAAA sk-dddddddddddddddddddd done",
+      "expected": "[REDACTED] [REDACTED] done",
+      "redactions": 2
+    },
+    {
+      "name": "identifier untouched",
+      "input": "123e4567-e89b-12d3-a456-426614174000 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": "123e4567-e89b-12d3-a456-426614174000 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "redactions": 0
+    },
+    {
+      "name": "relative path untouched",
+      "input": "src/example.py",
+      "expected": "src/example.py",
+      "redactions": 0
+    },
+    {
+      "name": "already redacted marker",
+      "input": "[REDACTED] stays",
+      "expected": "[REDACTED] stays",
+      "redactions": 0
+    }
+  ]
+}
