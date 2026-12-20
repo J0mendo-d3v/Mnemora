@@ -1,0 +1,413 @@
+{
+  "$defs": {
+    "CodeFreshnessModel": {
+      "description": "Freshness block attached to every code query response (D8).",
+      "properties": {
+        "age_ms": {
+          "default": 0,
+          "title": "Age Ms",
+          "type": "integer"
+        },
+        "cached": {
+          "default": false,
+          "title": "Cached",
+          "type": "boolean"
+        },
+        "created": {
+          "title": "Created",
+          "type": "integer"
+        },
+        "deleted": {
+          "title": "Deleted",
+          "type": "integer"
+        },
+        "is_current": {
+          "title": "Is Current",
+          "type": "boolean"
+        },
+        "last_run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodeRunSummaryModel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "modified": {
+          "title": "Modified",
+          "type": "integer"
+        },
+        "parse_errors": {
+          "title": "Parse Errors",
+          "type": "integer"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "sample_paths": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sample Paths",
+          "type": "array"
+        },
+        "skipped": {
+          "title": "Skipped",
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/FreshnessStatus"
+        },
+        "unchanged": {
+          "title": "Unchanged",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "is_current",
+        "created",
+        "modified",
+        "deleted",
+        "unchanged",
+        "skipped",
+        "parse_errors",
+        "sample_paths",
+        "reasons",
+        "last_run"
+      ],
+      "title": "CodeFreshnessModel",
+      "type": "object"
+    },
+    "CodeRunCountsModel": {
+      "description": "All counters of one index or sync run.",
+      "properties": {
+        "created": {
+          "default": 0,
+          "title": "Created",
+          "type": "integer"
+        },
+        "deleted": {
+          "default": 0,
+          "title": "Deleted",
+          "type": "integer"
+        },
+        "discovered": {
+          "default": 0,
+          "title": "Discovered",
+          "type": "integer"
+        },
+        "duplicates_dropped": {
+          "default": 0,
+          "title": "Duplicates Dropped",
+          "type": "integer"
+        },
+        "edges": {
+          "default": 0,
+          "title": "Edges",
+          "type": "integer"
+        },
+        "errors": {
+          "default": 0,
+          "title": "Errors",
+          "type": "integer"
+        },
+        "modified": {
+          "default": 0,
+          "title": "Modified",
+          "type": "integer"
+        },
+        "moved": {
+          "default": 0,
+          "title": "Moved",
+          "type": "integer"
+        },
+        "skipped": {
+          "default": 0,
+          "title": "Skipped",
+          "type": "integer"
+        },
+        "symbols": {
+          "default": 0,
+          "title": "Symbols",
+          "type": "integer"
+        },
+        "unchanged": {
+          "default": 0,
+          "title": "Unchanged",
+          "type": "integer"
+        },
+        "unresolved": {
+          "default": 0,
+          "title": "Unresolved",
+          "type": "integer"
+        },
+        "unsupported_constructs": {
+          "default": 0,
+          "title": "Unsupported Constructs",
+          "type": "integer"
+        }
+      },
+      "title": "CodeRunCountsModel",
+      "type": "object"
+    },
+    "CodeRunSummaryModel": {
+      "description": "Persisted run summary exposed in freshness/status responses.",
+      "properties": {
+        "counts": {
+          "$ref": "#/$defs/CodeRunCountsModel"
+        },
+        "duration_ms": {
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error_summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Error Summary"
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Finished At"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "started_at": {
+          "title": "Started At",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "kind",
+        "status",
+        "started_at",
+        "finished_at",
+        "duration_ms",
+        "error_summary",
+        "counts"
+      ],
+      "title": "CodeRunSummaryModel",
+      "type": "object"
+    },
+    "CodeSearchResultModel": {
+      "description": "One search result with its BM25 score.",
+      "properties": {
+        "end_column": {
+          "title": "End Column",
+          "type": "integer"
+        },
+        "end_line": {
+          "title": "End Line",
+          "type": "integer"
+        },
+        "exported": {
+          "title": "Exported",
+          "type": "boolean"
+        },
+        "file_path": {
+          "title": "File Path",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/SymbolKind"
+        },
+        "language": {
+          "$ref": "#/$defs/Language"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "qualified_name": {
+          "title": "Qualified Name",
+          "type": "string"
+        },
+        "score": {
+          "title": "Score",
+          "type": "number"
+        },
+        "signature": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Signature"
+        },
+        "start_column": {
+          "title": "Start Column",
+          "type": "integer"
+        },
+        "start_line": {
+          "title": "Start Line",
+          "type": "integer"
+        },
+        "tenant_id": {
+          "title": "Tenant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "tenant_id",
+        "project_id",
+        "kind",
+        "name",
+        "qualified_name",
+        "file_path",
+        "language",
+        "start_line",
+        "start_column",
+        "end_line",
+        "end_column",
+        "signature",
+        "exported",
+        "score"
+      ],
+      "title": "CodeSearchResultModel",
+      "type": "object"
+    },
+    "FreshnessStatus": {
+      "description": "Freshness state reported at query start (D8).",
+      "enum": [
+        "SYNCED",
+        "PENDING",
+        "DEGRADED"
+      ],
+      "title": "FreshnessStatus",
+      "type": "string"
+    },
+    "Language": {
+      "description": "Source languages indexed in V1 (S4).",
+      "enum": [
+        "python",
+        "typescript",
+        "tsx",
+        "javascript",
+        "jsx"
+      ],
+      "title": "Language",
+      "type": "string"
+    },
+    "SymbolKind": {
+      "description": "Symbol kinds persisted in `code_symbols` (S5, D3).\n\n`project` and `file` are structural node kinds owned by the query layer;\nextractors emit `module` as the root symbol of every source file.",
+      "enum": [
+        "project",
+        "file",
+        "module",
+        "class",
+        "interface",
+        "function",
+        "method",
+        "property",
+        "variable",
+        "constant",
+        "type_alias",
+        "enum"
+      ],
+      "title": "SymbolKind",
+      "type": "string"
+    }
+  },
+  "description": "Response contract for `GET .../code/search`.",
+  "properties": {
+    "freshness": {
+      "$ref": "#/$defs/CodeFreshnessModel"
+    },
+    "kinds": {
+      "items": {
+        "$ref": "#/$defs/SymbolKind"
+      },
+      "title": "Kinds",
+      "type": "array"
+    },
+    "language": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Language"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "limit": {
+      "title": "Limit",
+      "type": "integer"
+    },
+    "offset": {
+      "title": "Offset",
+      "type": "integer"
+    },
+    "path_prefix": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Path Prefix"
+    },
+    "results": {
+      "items": {
+        "$ref": "#/$defs/CodeSearchResultModel"
+      },
+      "title": "Results",
+      "type": "array"
+    }
+  },
+  "required": [
+    "results",
+    "limit",
+    "offset",
+    "kinds",
+    "language",
+    "path_prefix",
+    "freshness"
+  ],
+  "title": "CodeSearchResponseModel",
+  "type": "object"
+}

@@ -1,13 +1,26 @@
 """Process settings loaded from the environment."""
 
+import re
+from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
+from typing import Annotated
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from mnemora import __version__
 
 _DEFAULT_DATABASE_PATH = Path.home() / ".local" / "share" / "mnemora" / "mnemora.db"
+DEFAULT_CODE_MAX_FILES_PER_PROJECT = 100000
+DEFAULT_CODE_MAX_WALK_ENTRIES = 500000
+_MIN_API_TOKEN_LENGTH = 16
+_BLANK_API_TOKEN_MESSAGE = (
+    "MNEMORA_API_TOKEN is set but empty; unset it to run without authentication "
+    "or provide a token of at least 16 characters"
+)
+_TOKEN_WHITESPACE_MESSAGE = "MNEMORA_API_TOKEN must not contain whitespace or control characters"
+_WHITESPACE_OR_CONTROL_CHARACTERS = re.compile(r"[\s\x00-\x1f\x7f-\x9f]")
 
 
 class Settings(BaseSettings):
@@ -19,9 +32,44 @@ class Settings(BaseSettings):
     version: str = __version__
     environment: str = "local"
     log_level: str = "INFO"
+    tenant_id: str = Field(default="default", min_length=1)
+    api_token: str | None = None
     database_path: Path = _DEFAULT_DATABASE_PATH
     sqlite_busy_timeout_ms: int = 5000
     embedding_indexing_enabled: bool = False
+    code_allowed_roots: Annotated[list[Path], NoDecode] = Field(default_factory=list)
+    code_max_files_per_project: int = Field(default=DEFAULT_CODE_MAX_FILES_PER_PROJECT, ge=1)
+    code_max_walk_entries: int = Field(default=DEFAULT_CODE_MAX_WALK_ENTRIES, ge=1)
+    code_freshness_cache_ms: int = Field(default=0, ge=0)
+
+    @field_validator("api_token", mode="before")
+    @classmethod
+    def _validate_api_token(cls, value: object) -> object:
+        """Reject blank, whitespace/control-bearing or short tokens."""
+        if value is None:
+            return None
+        if isinstance(value, str):
+            if not value.strip():
+                raise ValueError(_BLANK_API_TOKEN_MESSAGE)
+            if _WHITESPACE_OR_CONTROL_CHARACTERS.search(value):
+                raise ValueError(_TOKEN_WHITESPACE_MESSAGE)
+            if len(value) < _MIN_API_TOKEN_LENGTH:
+                raise ValueError(
+                    f"MNEMORA_API_TOKEN must be at least {_MIN_API_TOKEN_LENGTH} characters"
+                )
+        return value
+
+    @field_validator("code_allowed_roots", mode="before")
+    @classmethod
+    def _parse_code_allowed_roots(cls, value: object) -> object:
+        """Parse colon-separated environment roots into a list of paths."""
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return [Path(part.strip()) for part in value.split(":") if part.strip()]
+        if isinstance(value, Sequence):
+            return [Path(str(item)) for item in value]
+        return value
 
 
 @lru_cache(maxsize=1)

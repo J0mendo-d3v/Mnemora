@@ -200,14 +200,18 @@ def test_search_requires_project_and_isolates_tenant_and_project(
         key="other-project",
         project_id="proj-2",
     )
-    other_tenant = _ingest(
-        client,
-        "isolationtoken",
-        key="other-tenant",
-        tenant_id="tenant-b",
+    foreign_ingest = client.post(
+        "/v1/memory/ingest",
+        json=payload(
+            content="isolationtoken",
+            key="other-tenant",
+            tenant_id="tenant-b",
+        ),
     )
+    assert foreign_ingest.status_code == 403
+    assert foreign_ingest.json() == {"detail": "tenant not allowed"}
     with curator(tmp_settings) as service:
-        for memory_id in (same, other_project, other_tenant):
+        for memory_id in (same, other_project):
             service.promote(memory_id, actor="reviewer")
 
     default_scope = client.get(
@@ -225,8 +229,8 @@ def test_search_requires_project_and_isolates_tenant_and_project(
             "project_id": "proj-1",
         },
     )
-    assert tenant_scope.status_code == 200
-    assert [item["memory_id"] for item in tenant_scope.json()["results"]] == [other_tenant]
+    assert tenant_scope.status_code == 403
+    assert tenant_scope.json() == {"detail": "tenant not allowed"}
 
     project_scope = client.get(
         "/v1/memory/search",

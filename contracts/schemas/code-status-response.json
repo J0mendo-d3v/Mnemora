@@ -1,0 +1,298 @@
+{
+  "$defs": {
+    "CodeFreshnessModel": {
+      "description": "Freshness block attached to every code query response (D8).",
+      "properties": {
+        "age_ms": {
+          "default": 0,
+          "title": "Age Ms",
+          "type": "integer"
+        },
+        "cached": {
+          "default": false,
+          "title": "Cached",
+          "type": "boolean"
+        },
+        "created": {
+          "title": "Created",
+          "type": "integer"
+        },
+        "deleted": {
+          "title": "Deleted",
+          "type": "integer"
+        },
+        "is_current": {
+          "title": "Is Current",
+          "type": "boolean"
+        },
+        "last_run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodeRunSummaryModel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "modified": {
+          "title": "Modified",
+          "type": "integer"
+        },
+        "parse_errors": {
+          "title": "Parse Errors",
+          "type": "integer"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "sample_paths": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sample Paths",
+          "type": "array"
+        },
+        "skipped": {
+          "title": "Skipped",
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/FreshnessStatus"
+        },
+        "unchanged": {
+          "title": "Unchanged",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "is_current",
+        "created",
+        "modified",
+        "deleted",
+        "unchanged",
+        "skipped",
+        "parse_errors",
+        "sample_paths",
+        "reasons",
+        "last_run"
+      ],
+      "title": "CodeFreshnessModel",
+      "type": "object"
+    },
+    "CodeRunCountsModel": {
+      "description": "All counters of one index or sync run.",
+      "properties": {
+        "created": {
+          "default": 0,
+          "title": "Created",
+          "type": "integer"
+        },
+        "deleted": {
+          "default": 0,
+          "title": "Deleted",
+          "type": "integer"
+        },
+        "discovered": {
+          "default": 0,
+          "title": "Discovered",
+          "type": "integer"
+        },
+        "duplicates_dropped": {
+          "default": 0,
+          "title": "Duplicates Dropped",
+          "type": "integer"
+        },
+        "edges": {
+          "default": 0,
+          "title": "Edges",
+          "type": "integer"
+        },
+        "errors": {
+          "default": 0,
+          "title": "Errors",
+          "type": "integer"
+        },
+        "modified": {
+          "default": 0,
+          "title": "Modified",
+          "type": "integer"
+        },
+        "moved": {
+          "default": 0,
+          "title": "Moved",
+          "type": "integer"
+        },
+        "skipped": {
+          "default": 0,
+          "title": "Skipped",
+          "type": "integer"
+        },
+        "symbols": {
+          "default": 0,
+          "title": "Symbols",
+          "type": "integer"
+        },
+        "unchanged": {
+          "default": 0,
+          "title": "Unchanged",
+          "type": "integer"
+        },
+        "unresolved": {
+          "default": 0,
+          "title": "Unresolved",
+          "type": "integer"
+        },
+        "unsupported_constructs": {
+          "default": 0,
+          "title": "Unsupported Constructs",
+          "type": "integer"
+        }
+      },
+      "title": "CodeRunCountsModel",
+      "type": "object"
+    },
+    "CodeRunSummaryModel": {
+      "description": "Persisted run summary exposed in freshness/status responses.",
+      "properties": {
+        "counts": {
+          "$ref": "#/$defs/CodeRunCountsModel"
+        },
+        "duration_ms": {
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error_summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Error Summary"
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Finished At"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "started_at": {
+          "title": "Started At",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "kind",
+        "status",
+        "started_at",
+        "finished_at",
+        "duration_ms",
+        "error_summary",
+        "counts"
+      ],
+      "title": "CodeRunSummaryModel",
+      "type": "object"
+    },
+    "FreshnessStatus": {
+      "description": "Freshness state reported at query start (D8).",
+      "enum": [
+        "SYNCED",
+        "PENDING",
+        "DEGRADED"
+      ],
+      "title": "FreshnessStatus",
+      "type": "string"
+    },
+    "Language": {
+      "description": "Source languages indexed in V1 (S4).",
+      "enum": [
+        "python",
+        "typescript",
+        "tsx",
+        "javascript",
+        "jsx"
+      ],
+      "title": "Language",
+      "type": "string"
+    }
+  },
+  "description": "Response contract for `GET .../code/status`.",
+  "properties": {
+    "canonical_root": {
+      "title": "Canonical Root",
+      "type": "string"
+    },
+    "extra_ignores": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Extra Ignores",
+      "type": "array"
+    },
+    "freshness": {
+      "$ref": "#/$defs/CodeFreshnessModel"
+    },
+    "languages": {
+      "items": {
+        "$ref": "#/$defs/Language"
+      },
+      "title": "Languages",
+      "type": "array"
+    },
+    "last_run": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CodeRunSummaryModel"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "project_id": {
+      "title": "Project Id",
+      "type": "string"
+    },
+    "tenant_id": {
+      "title": "Tenant Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "tenant_id",
+    "project_id",
+    "canonical_root",
+    "languages",
+    "extra_ignores",
+    "freshness",
+    "last_run"
+  ],
+  "title": "CodeStatusResponseModel",
+  "type": "object"
+}

@@ -1,0 +1,4 @@
+*.log
+generated/
+build/
+__pycache__/

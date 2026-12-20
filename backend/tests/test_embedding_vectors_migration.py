@@ -130,9 +130,9 @@ def test_embedding_vectors_migration_applies_from_empty_database(tmp_path: Path)
     try:
         state = apply_migrations(connection)
 
-        assert state.applied_count == 8
-        assert state.latest_version == 8
-        assert state.latest_name == "memory_version_embedding_hash"
+        assert state.applied_count == 9
+        assert state.latest_version == 9
+        assert state.latest_name == "code_graph"
         assert "embedding_vectors" in _table_names(connection)
 
         columns = {
@@ -187,9 +187,9 @@ def test_embedding_vectors_migration_applies_over_previous_base_and_preserves_da
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 8
-        assert state.latest_version == 8
-        assert state.latest_name == "memory_version_embedding_hash"
+        assert state.applied_count == 9
+        assert state.latest_version == 9
+        assert state.latest_name == "code_graph"
         assert "embedding_vectors" in _table_names(connection)
         assert [
             str(row[0]) for row in connection.execute("SELECT cache_key FROM embedding_cache")

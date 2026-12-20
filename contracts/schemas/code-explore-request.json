@@ -1,0 +1,92 @@
+{
+  "description": "Request body for `POST .../code/explore` (S11, D10).",
+  "properties": {
+    "focus_paths": {
+      "items": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Focus Paths",
+      "type": "array"
+    },
+    "focus_symbols": {
+      "items": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Focus Symbols",
+      "type": "array"
+    },
+    "max_bytes": {
+      "default": 65536,
+      "maximum": 262144,
+      "minimum": 4096,
+      "title": "Max Bytes",
+      "type": "integer"
+    },
+    "max_chars": {
+      "default": 8000,
+      "maximum": 200000,
+      "minimum": 200,
+      "title": "Max Chars",
+      "type": "integer"
+    },
+    "max_depth": {
+      "default": 2,
+      "maximum": 4,
+      "minimum": 0,
+      "title": "Max Depth",
+      "type": "integer"
+    },
+    "max_edges": {
+      "default": 500,
+      "maximum": 1000,
+      "minimum": 1,
+      "title": "Max Edges",
+      "type": "integer"
+    },
+    "max_nodes": {
+      "default": 200,
+      "maximum": 500,
+      "minimum": 1,
+      "title": "Max Nodes",
+      "type": "integer"
+    },
+    "max_snippet_lines": {
+      "default": 40,
+      "maximum": 40,
+      "minimum": 1,
+      "title": "Max Snippet Lines",
+      "type": "integer"
+    },
+    "max_snippets": {
+      "default": 20,
+      "maximum": 20,
+      "minimum": 1,
+      "title": "Max Snippets",
+      "type": "integer"
+    },
+    "query": {
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Query",
+      "type": "string"
+    },
+    "unresolved_limit": {
+      "default": 100,
+      "maximum": 500,
+      "minimum": 1,
+      "title": "Unresolved Limit",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "query"
+  ],
+  "title": "CodeExploreRequest",
+  "type": "object"
+}
