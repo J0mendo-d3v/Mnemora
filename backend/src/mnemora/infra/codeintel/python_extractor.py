@@ -12,6 +12,7 @@ from mnemora.code_intel.extraction import (
     ExtractionError,
     ExtractionResult,
     SourceSpan,
+    code_point_column,
 )
 from mnemora.code_intel.kinds import Language, ReferenceKind, SymbolKind
 from mnemora.infra.codeintel.grammars import parse
@@ -60,6 +61,7 @@ class _Scope:
 class _PythonExtractorBuilder:
     def __init__(self, source: bytes, relative_path: str, module_name: str) -> None:
         self._source = source
+        self._lines = source.split(b"\n")
         self._relative_path = relative_path
         self._module_name = module_name
         self._symbols: list[ExtractedSymbol] = []
@@ -139,23 +141,28 @@ class _PythonExtractorBuilder:
     def _normalized_text(self, node: Node) -> str:
         return " ".join(self._text(node).split())
 
+    def _column(self, row: int, byte_column: int) -> int:
+        if row < 0 or row >= len(self._lines):
+            return 1
+        return code_point_column(self._lines[row], byte_column, first_line=row == 0)
+
     def _span(self, node: Node) -> SourceSpan:
         start_line = node.start_point.row + 1
-        start_column = node.start_point.column + 1
         end_line = node.end_point.row + 1
-        end_column = node.end_point.column + 1
+        start_column = self._column(node.start_point.row, node.start_point.column)
+        end_column = self._column(node.end_point.row, node.end_point.column)
         if end_line == start_line and end_column <= start_column:
             end_column = start_column + 1
         return SourceSpan(start_line, start_column, end_line, end_column)
 
     def _module_span(self) -> SourceSpan:
-        lines = self._source.split(b"\n")
-        end_line = max(1, len(lines))
+        end_line = max(1, len(self._lines))
         if end_line == 1:
-            end_column = max(2, len(lines[0]) + 1)
+            first = self._lines[0]
+            end_column = max(2, code_point_column(first, len(first), first_line=True))
         else:
-            last = lines[-1]
-            end_column = len(last) + 1 if last else 1
+            last = self._lines[-1]
+            end_column = code_point_column(last, len(last))
         return SourceSpan(1, 1, end_line, end_column)
 
     def _add_symbol(

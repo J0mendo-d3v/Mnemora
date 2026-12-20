@@ -1,0 +1,460 @@
+{
+  "$defs": {
+    "BudgetReportModel": {
+      "description": "Byte budget accounting with an explicitly estimated token count.",
+      "properties": {
+        "budget_bytes": {
+          "title": "Budget Bytes",
+          "type": "integer"
+        },
+        "bytes_used": {
+          "title": "Bytes Used",
+          "type": "integer"
+        },
+        "dropped_items": {
+          "title": "Dropped Items",
+          "type": "integer"
+        },
+        "token_estimate": {
+          "title": "Token Estimate",
+          "type": "integer"
+        },
+        "token_estimate_is_estimate": {
+          "title": "Token Estimate Is Estimate",
+          "type": "boolean"
+        },
+        "truncated": {
+          "title": "Truncated",
+          "type": "boolean"
+        },
+        "truncated_sections": {
+          "items": {
+            "$ref": "#/$defs/ContextItemKind"
+          },
+          "title": "Truncated Sections",
+          "type": "array"
+        }
+      },
+      "required": [
+        "budget_bytes",
+        "bytes_used",
+        "token_estimate",
+        "token_estimate_is_estimate",
+        "truncated",
+        "truncated_sections",
+        "dropped_items"
+      ],
+      "title": "BudgetReportModel",
+      "type": "object"
+    },
+    "BuildDiagnosticsModel": {
+      "description": "Deterministic diagnostics block of one context build.",
+      "properties": {
+        "algorithm_version": {
+          "title": "Algorithm Version",
+          "type": "string"
+        },
+        "channels": {
+          "items": {
+            "$ref": "#/$defs/ChannelDiagnosticModel"
+          },
+          "title": "Channels",
+          "type": "array"
+        },
+        "fused_candidates": {
+          "title": "Fused Candidates",
+          "type": "integer"
+        },
+        "pip_version": {
+          "title": "Pip Version",
+          "type": "integer"
+        },
+        "redactions": {
+          "title": "Redactions",
+          "type": "integer"
+        },
+        "scope_violations_dropped": {
+          "title": "Scope Violations Dropped",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "algorithm_version",
+        "pip_version",
+        "channels",
+        "fused_candidates",
+        "scope_violations_dropped",
+        "redactions"
+      ],
+      "title": "BuildDiagnosticsModel",
+      "type": "object"
+    },
+    "ChannelDiagnosticModel": {
+      "description": "Whether one retrieval channel ran, why not, and its candidate count.",
+      "properties": {
+        "candidates": {
+          "title": "Candidates",
+          "type": "integer"
+        },
+        "channel": {
+          "title": "Channel",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reason"
+        },
+        "used": {
+          "title": "Used",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "channel",
+        "used",
+        "reason",
+        "candidates"
+      ],
+      "title": "ChannelDiagnosticModel",
+      "type": "object"
+    },
+    "CitationModel": {
+      "description": "One citation from the context package.",
+      "properties": {
+        "citation_id": {
+          "title": "Citation Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ContextItemKind"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "locator": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Locator"
+        }
+      },
+      "required": [
+        "citation_id",
+        "kind",
+        "label",
+        "locator"
+      ],
+      "title": "CitationModel",
+      "type": "object"
+    },
+    "ContextItemKind": {
+      "description": "Sections of a ContextPackage (S4).",
+      "enum": [
+        "CONSTRAINT",
+        "MEMORY",
+        "EVIDENCE",
+        "CODE_SYMBOL",
+        "DECISION",
+        "UNCERTAIN_FACT"
+      ],
+      "title": "ContextItemKind",
+      "type": "string"
+    },
+    "ContextItemModel": {
+      "description": "One packaged context item with scores and provenance.",
+      "properties": {
+        "channel_scores": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Channel Scores",
+          "type": "object"
+        },
+        "kind": {
+          "$ref": "#/$defs/ContextItemKind"
+        },
+        "provenance": {
+          "$ref": "#/$defs/ProvenanceModel"
+        },
+        "score": {
+          "title": "Score",
+          "type": "number"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "text",
+        "score",
+        "channel_scores",
+        "provenance"
+      ],
+      "title": "ContextItemModel",
+      "type": "object"
+    },
+    "ContextPackageModel": {
+      "description": "Deterministic, hashable context snapshot.",
+      "properties": {
+        "algorithm_version": {
+          "title": "Algorithm Version",
+          "type": "string"
+        },
+        "budget": {
+          "$ref": "#/$defs/BudgetReportModel"
+        },
+        "citations": {
+          "items": {
+            "$ref": "#/$defs/CitationModel"
+          },
+          "title": "Citations",
+          "type": "array"
+        },
+        "context_hash": {
+          "title": "Context Hash",
+          "type": "string"
+        },
+        "items_by_section": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/ContextItemModel"
+            },
+            "type": "array"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/ContextItemKind"
+          },
+          "title": "Items By Section",
+          "type": "object"
+        },
+        "pip_version": {
+          "title": "Pip Version",
+          "type": "integer"
+        },
+        "recoverable_pointers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Recoverable Pointers",
+          "type": "array"
+        }
+      },
+      "required": [
+        "items_by_section",
+        "citations",
+        "budget",
+        "recoverable_pointers",
+        "algorithm_version",
+        "pip_version",
+        "context_hash"
+      ],
+      "title": "ContextPackageModel",
+      "type": "object"
+    },
+    "FreshnessStatus": {
+      "description": "Freshness state reported at query start (D8).",
+      "enum": [
+        "SYNCED",
+        "PENDING",
+        "DEGRADED"
+      ],
+      "title": "FreshnessStatus",
+      "type": "string"
+    },
+    "ProvenanceModel": {
+      "description": "Traceable origin of one context item.",
+      "properties": {
+        "code_symbol_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Code Symbol Id"
+        },
+        "decision_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Decision Id"
+        },
+        "event_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Event Id"
+        },
+        "evidence_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Evidence Id"
+        },
+        "evidence_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Ids",
+          "type": "array"
+        },
+        "freshness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FreshnessStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "memory_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Memory Id"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Path"
+        },
+        "source_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Source Ids",
+          "type": "array"
+        },
+        "span": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpanModel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stale": {
+          "title": "Stale",
+          "type": "boolean"
+        },
+        "version_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Version Id"
+        }
+      },
+      "required": [
+        "memory_id",
+        "version_id",
+        "source_ids",
+        "evidence_ids",
+        "event_id",
+        "decision_id",
+        "evidence_id",
+        "code_symbol_id",
+        "path",
+        "span",
+        "freshness",
+        "stale"
+      ],
+      "title": "ProvenanceModel",
+      "type": "object"
+    },
+    "SpanModel": {
+      "description": "1-based source span of a code symbol provenance record.",
+      "properties": {
+        "end_column": {
+          "title": "End Column",
+          "type": "integer"
+        },
+        "end_line": {
+          "title": "End Line",
+          "type": "integer"
+        },
+        "start_column": {
+          "title": "Start Column",
+          "type": "integer"
+        },
+        "start_line": {
+          "title": "Start Line",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start_line",
+        "start_column",
+        "end_line",
+        "end_column"
+      ],
+      "title": "SpanModel",
+      "type": "object"
+    }
+  },
+  "description": "Response body for the provisional `POST /v1/context/build` endpoint.",
+  "properties": {
+    "diagnostics": {
+      "$ref": "#/$defs/BuildDiagnosticsModel"
+    },
+    "package": {
+      "$ref": "#/$defs/ContextPackageModel"
+    }
+  },
+  "required": [
+    "package",
+    "diagnostics"
+  ],
+  "title": "ContextBuildResponse",
+  "type": "object"
+}

@@ -1,0 +1,31 @@
+{
+  "$defs": {
+    "DecisionOutcome": {
+      "description": "Human decision outcomes on a proposed verdict (D6).",
+      "enum": [
+        "ACCEPT",
+        "REJECT"
+      ],
+      "title": "DecisionOutcome",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Request body for `POST /v1/advisor/verdicts/{verdict_id}/decision`.",
+  "properties": {
+    "outcome": {
+      "$ref": "#/$defs/DecisionOutcome"
+    },
+    "reason": {
+      "default": "",
+      "maxLength": 1000,
+      "title": "Reason",
+      "type": "string"
+    }
+  },
+  "required": [
+    "outcome"
+  ],
+  "title": "DecisionRequest",
+  "type": "object"
+}

@@ -16,6 +16,18 @@ from typing import Any
 from pydantic import BaseModel
 
 from mnemora.api import create_app
+from mnemora.api.advisor_schemas import (
+    AdvisorEvaluateRequest,
+    AdvisorEvaluateResponse,
+    ContextBuildRequest,
+    ContextBuildResponse,
+    DecisionRequest,
+    DecisionResponse,
+    ProfileResponse,
+    ProfileUpdateRequest,
+    VerdictListResponse,
+    VerdictResponseModel,
+)
 from mnemora.api.code_schemas import (
     CodeExploreRequest,
     CodeExploreResponseModel,
@@ -48,6 +60,12 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 CONTRACTS_DIR = REPO_ROOT / "contracts"
 
 SCHEMA_MODELS: dict[str, type[BaseModel]] = {
+    "advisor-decision-request.json": DecisionRequest,
+    "advisor-decision-response.json": DecisionResponse,
+    "advisor-evaluate-request.json": AdvisorEvaluateRequest,
+    "advisor-evaluate-response.json": AdvisorEvaluateResponse,
+    "advisor-verdict-list-response.json": VerdictListResponse,
+    "advisor-verdict-response.json": VerdictResponseModel,
     "code-explore-request.json": CodeExploreRequest,
     "code-explore-response.json": CodeExploreResponseModel,
     "code-graph-response.json": CodeGraphResponseModel,
@@ -58,6 +76,8 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "code-search-response.json": CodeSearchResponseModel,
     "code-status-response.json": CodeStatusResponseModel,
     "code-symbol-response.json": CodeSymbolResponseModel,
+    "context-build-request.json": ContextBuildRequest,
+    "context-build-response.json": ContextBuildResponse,
     "diagnostics-response.json": DiagnosticsResponse,
     "embedding-diagnostics.json": EmbeddingDiagnostics,
     "error-response.json": ErrorResponse,
@@ -68,6 +88,8 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "memory-search-response.json": MemorySearchResponse,
     "migrations-diagnostics.json": MigrationsDiagnostics,
     "project-profile.json": ProjectProfile,
+    "project-profile-response.json": ProfileResponse,
+    "project-profile-update-request.json": ProfileUpdateRequest,
 }
 
 

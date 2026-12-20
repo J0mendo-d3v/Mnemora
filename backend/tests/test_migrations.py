@@ -29,7 +29,15 @@ INDEX_SQL = """
 CREATE INDEX idx_audit_events_project ON audit_events (project_id);
 """
 
-ALLOWED_TABLE_PREFIXES = ("memory_", "kg_", "code_", "doc_", "embedding_", "audit_")
+ALLOWED_TABLE_PREFIXES = (
+    "memory_",
+    "kg_",
+    "code_",
+    "doc_",
+    "embedding_",
+    "audit_",
+    "advisor_",
+)
 
 
 def _write_migration(directory: Path, filename: str, sql: str) -> Path:

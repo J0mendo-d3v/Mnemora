@@ -1,21 +1,34 @@
 """Uniform HTTP error shaping for API validation failures (S7)."""
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from typing import Any
 
 import structlog
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIRoute
 from pydantic import ValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from mnemora.infra.sqlite.error_translation import translate_storage_errors
 from mnemora.memory.errors import MemoryStorageUnavailableError
 
 logger = structlog.get_logger("mnemora.api")
 RETRY_AFTER_SECONDS = "1"
+BUSY_STORAGE_DETAIL = "memory storage is busy; retry later"
 _MAX_LOG_VALUE_LENGTH = 128
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def busy_storage_response(detail: str = BUSY_STORAGE_DETAIL) -> JSONResponse:
+    """Return the retryable 503 body with Retry-After."""
+    return JSONResponse(
+        status_code=503,
+        content={"detail": detail},
+        headers={"Retry-After": RETRY_AFTER_SECONDS},
+    )
 
 
 def sanitize_log_value(value: object) -> str | None:
@@ -64,11 +77,7 @@ async def storage_unavailable_exception_handler(_request: Request, exc: Exceptio
     """Return retryable storage lock failures as 503 with Retry-After."""
     if not isinstance(exc, MemoryStorageUnavailableError):
         raise exc
-    return JSONResponse(
-        status_code=503,
-        content={"detail": str(exc)},
-        headers={"Retry-After": RETRY_AFTER_SECONDS},
-    )
+    return busy_storage_response(str(exc))
 
 
 def request_log_context(request: Request, *, route_name: str | None = None) -> dict[str, object]:
@@ -97,3 +106,33 @@ async def unexpected_exception_handler(request: Request, exc: Exception) -> Resp
         **request_log_context(request),
     )
     return JSONResponse(status_code=500, content={"detail": "internal error"})
+
+
+class SanitizedErrorAPIRoute(APIRoute):
+    """Map unexpected endpoint failures to a generic logged 500 body."""
+
+    def get_route_handler(
+        self,
+    ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        original = super().get_route_handler()
+        route_name = self.name
+
+        async def handler(request: Request) -> Response:
+            try:
+                with translate_storage_errors():
+                    return await original(request)
+            except (
+                StarletteHTTPException,
+                RequestValidationError,
+                MemoryStorageUnavailableError,
+            ):
+                raise
+            except Exception as exc:
+                logger.exception(
+                    "api_endpoint_internal_error",
+                    error_type=type(exc).__name__,
+                    **request_log_context(request, route_name=route_name),
+                )
+                return JSONResponse(status_code=500, content={"detail": "internal error"})
+
+        return handler

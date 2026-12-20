@@ -1,6 +1,416 @@
 {
   "components": {
     "schemas": {
+      "AdvisorAlternativeRequest": {
+        "additionalProperties": false,
+        "description": "One caller-supplied alternative in an advisor evaluation request.",
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "AdvisorAlternativeRequest",
+        "type": "object"
+      },
+      "AdvisorEvaluateRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /v1/advisor/evaluate`.",
+        "properties": {
+          "alternatives": {
+            "items": {
+              "$ref": "#/components/schemas/AdvisorAlternativeRequest"
+            },
+            "maxItems": 10,
+            "title": "Alternatives",
+            "type": "array"
+          },
+          "context_budget_bytes": {
+            "default": 32768,
+            "maximum": 131072.0,
+            "minimum": 2048.0,
+            "title": "Context Budget Bytes",
+            "type": "integer"
+          },
+          "impact": {
+            "$ref": "#/components/schemas/Impact",
+            "default": "LOW"
+          },
+          "project_id": {
+            "minLength": 1,
+            "title": "Project Id",
+            "type": "string"
+          },
+          "question": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "question"
+        ],
+        "title": "AdvisorEvaluateRequest",
+        "type": "object"
+      },
+      "AdvisorEvaluateResponse": {
+        "description": "Response body for `POST /v1/advisor/evaluate`.",
+        "properties": {
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/CitationModel"
+            },
+            "title": "Citations",
+            "type": "array"
+          },
+          "context_diagnostics_unavailable": {
+            "default": false,
+            "title": "Context Diagnostics Unavailable",
+            "type": "boolean"
+          },
+          "context_hash": {
+            "title": "Context Hash",
+            "type": "string"
+          },
+          "diagnostics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluateDiagnosticsModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dictamen": {
+            "$ref": "#/components/schemas/DictamenModel"
+          },
+          "generator_id": {
+            "title": "Generator Id",
+            "type": "string"
+          },
+          "generator_version": {
+            "title": "Generator Version",
+            "type": "string"
+          },
+          "intervention_level": {
+            "$ref": "#/components/schemas/InterventionLevel"
+          },
+          "pip_version": {
+            "title": "Pip Version",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VerdictStatus"
+          },
+          "verdict_id": {
+            "title": "Verdict Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict_id",
+          "status",
+          "dictamen",
+          "intervention_level",
+          "context_hash",
+          "citations",
+          "pip_version",
+          "generator_id",
+          "generator_version"
+        ],
+        "title": "AdvisorEvaluateResponse",
+        "type": "object"
+      },
+      "AdvisorMode": {
+        "description": "Advisor authority modes (spec 3.4).",
+        "enum": [
+          "assisted_decision",
+          "autonomous_decision"
+        ],
+        "title": "AdvisorMode",
+        "type": "string"
+      },
+      "AlternativeEvaluationModel": {
+        "description": "Evaluation of one alternative inside the dictamen.",
+        "properties": {
+          "alternative_id": {
+            "title": "Alternative Id",
+            "type": "string"
+          },
+          "opposing_evidence_refs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Opposing Evidence Refs",
+            "type": "array"
+          },
+          "risks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Risks",
+            "type": "array"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "supporting_evidence_refs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Supporting Evidence Refs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "alternative_id",
+          "supporting_evidence_refs",
+          "opposing_evidence_refs",
+          "score",
+          "risks"
+        ],
+        "title": "AlternativeEvaluationModel",
+        "type": "object"
+      },
+      "AuthorityRequired": {
+        "description": "Who must decide; always USER in assisted mode (S7, D5).",
+        "enum": [
+          "USER"
+        ],
+        "title": "AuthorityRequired",
+        "type": "string"
+      },
+      "BudgetReportModel": {
+        "description": "Byte budget accounting with an explicitly estimated token count.",
+        "properties": {
+          "budget_bytes": {
+            "title": "Budget Bytes",
+            "type": "integer"
+          },
+          "bytes_used": {
+            "title": "Bytes Used",
+            "type": "integer"
+          },
+          "dropped_items": {
+            "title": "Dropped Items",
+            "type": "integer"
+          },
+          "token_estimate": {
+            "title": "Token Estimate",
+            "type": "integer"
+          },
+          "token_estimate_is_estimate": {
+            "title": "Token Estimate Is Estimate",
+            "type": "boolean"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "truncated_sections": {
+            "items": {
+              "$ref": "#/components/schemas/ContextItemKind"
+            },
+            "title": "Truncated Sections",
+            "type": "array"
+          }
+        },
+        "required": [
+          "budget_bytes",
+          "bytes_used",
+          "token_estimate",
+          "token_estimate_is_estimate",
+          "truncated",
+          "truncated_sections",
+          "dropped_items"
+        ],
+        "title": "BudgetReportModel",
+        "type": "object"
+      },
+      "BuildDiagnosticsModel": {
+        "description": "Deterministic diagnostics block of one context build.",
+        "properties": {
+          "algorithm_version": {
+            "title": "Algorithm Version",
+            "type": "string"
+          },
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/ChannelDiagnosticModel"
+            },
+            "title": "Channels",
+            "type": "array"
+          },
+          "fused_candidates": {
+            "title": "Fused Candidates",
+            "type": "integer"
+          },
+          "pip_version": {
+            "title": "Pip Version",
+            "type": "integer"
+          },
+          "redactions": {
+            "title": "Redactions",
+            "type": "integer"
+          },
+          "scope_violations_dropped": {
+            "title": "Scope Violations Dropped",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "algorithm_version",
+          "pip_version",
+          "channels",
+          "fused_candidates",
+          "scope_violations_dropped",
+          "redactions"
+        ],
+        "title": "BuildDiagnosticsModel",
+        "type": "object"
+      },
+      "ChannelDiagnosticModel": {
+        "description": "Whether one retrieval channel ran, why not, and its candidate count.",
+        "properties": {
+          "candidates": {
+            "title": "Candidates",
+            "type": "integer"
+          },
+          "channel": {
+            "title": "Channel",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "used": {
+            "title": "Used",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "channel",
+          "used",
+          "reason",
+          "candidates"
+        ],
+        "title": "ChannelDiagnosticModel",
+        "type": "object"
+      },
+      "ChannelSelection": {
+        "additionalProperties": false,
+        "description": "Enabled retrieval channels (D3).",
+        "properties": {
+          "code": {
+            "default": true,
+            "title": "Code",
+            "type": "boolean"
+          },
+          "lexical": {
+            "default": true,
+            "title": "Lexical",
+            "type": "boolean"
+          },
+          "semantic": {
+            "default": false,
+            "title": "Semantic",
+            "type": "boolean"
+          }
+        },
+        "title": "ChannelSelection",
+        "type": "object"
+      },
+      "ChannelWeights": {
+        "additionalProperties": false,
+        "description": "Per-channel Reciprocal Rank Fusion weights (D3).",
+        "properties": {
+          "code": {
+            "default": 1.0,
+            "minimum": 0.0,
+            "title": "Code",
+            "type": "number"
+          },
+          "lexical": {
+            "default": 1.0,
+            "minimum": 0.0,
+            "title": "Lexical",
+            "type": "number"
+          },
+          "semantic": {
+            "default": 1.0,
+            "minimum": 0.0,
+            "title": "Semantic",
+            "type": "number"
+          }
+        },
+        "title": "ChannelWeights",
+        "type": "object"
+      },
+      "CitationModel": {
+        "description": "One citation from the context package.",
+        "properties": {
+          "citation_id": {
+            "title": "Citation Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ContextItemKind"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "locator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locator"
+          }
+        },
+        "required": [
+          "citation_id",
+          "kind",
+          "label",
+          "locator"
+        ],
+        "title": "CitationModel",
+        "type": "object"
+      },
       "CodeCallPathModel": {
         "description": "A bounded chain of CALLS edges starting from an explore seed.",
         "properties": {
@@ -1887,7 +2297,7 @@
         "title": "CodeUnresolvedModel",
         "type": "object"
       },
-      "Confidence": {
+      "Confidence-Input": {
         "description": "Confidence level, a dimension separate from memory state.",
         "enum": [
           "LOW",
@@ -1897,6 +2307,307 @@
         ],
         "title": "Confidence",
         "type": "string"
+      },
+      "ContextBuildRequest": {
+        "additionalProperties": false,
+        "description": "Request body for the provisional `POST /v1/context/build` endpoint.",
+        "properties": {
+          "budget_bytes": {
+            "default": 32768,
+            "maximum": 131072.0,
+            "minimum": 2048.0,
+            "title": "Budget Bytes",
+            "type": "integer"
+          },
+          "channels": {
+            "$ref": "#/components/schemas/ChannelSelection"
+          },
+          "date_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date From"
+          },
+          "date_to": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date To"
+          },
+          "focus_paths": {
+            "items": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Focus Paths",
+            "type": "array"
+          },
+          "focus_symbols": {
+            "items": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Focus Symbols",
+            "type": "array"
+          },
+          "languages": {
+            "items": {
+              "$ref": "#/components/schemas/Language"
+            },
+            "maxItems": 10,
+            "title": "Languages",
+            "type": "array"
+          },
+          "project_id": {
+            "minLength": 1,
+            "title": "Project Id",
+            "type": "string"
+          },
+          "query": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "source_kinds": {
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9._-]+$",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Source Kinds",
+            "type": "array"
+          },
+          "state_filter": {
+            "$ref": "#/components/schemas/MemoryState",
+            "default": "ACTIVE"
+          }
+        },
+        "required": [
+          "project_id",
+          "query"
+        ],
+        "title": "ContextBuildRequest",
+        "type": "object"
+      },
+      "ContextBuildResponse": {
+        "description": "Response body for the provisional `POST /v1/context/build` endpoint.",
+        "properties": {
+          "diagnostics": {
+            "$ref": "#/components/schemas/BuildDiagnosticsModel"
+          },
+          "package": {
+            "$ref": "#/components/schemas/ContextPackageModel"
+          }
+        },
+        "required": [
+          "package",
+          "diagnostics"
+        ],
+        "title": "ContextBuildResponse",
+        "type": "object"
+      },
+      "ContextItemKind": {
+        "description": "Sections of a ContextPackage (S4).",
+        "enum": [
+          "CONSTRAINT",
+          "MEMORY",
+          "EVIDENCE",
+          "CODE_SYMBOL",
+          "DECISION",
+          "UNCERTAIN_FACT"
+        ],
+        "title": "ContextItemKind",
+        "type": "string"
+      },
+      "ContextItemModel": {
+        "description": "One packaged context item with scores and provenance.",
+        "properties": {
+          "channel_scores": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Channel Scores",
+            "type": "object"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ContextItemKind"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/ProvenanceModel"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "text",
+          "score",
+          "channel_scores",
+          "provenance"
+        ],
+        "title": "ContextItemModel",
+        "type": "object"
+      },
+      "ContextPackageModel": {
+        "description": "Deterministic, hashable context snapshot.",
+        "properties": {
+          "algorithm_version": {
+            "title": "Algorithm Version",
+            "type": "string"
+          },
+          "budget": {
+            "$ref": "#/components/schemas/BudgetReportModel"
+          },
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/CitationModel"
+            },
+            "title": "Citations",
+            "type": "array"
+          },
+          "context_hash": {
+            "title": "Context Hash",
+            "type": "string"
+          },
+          "items_by_section": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/ContextItemModel"
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/ContextItemKind"
+            },
+            "title": "Items By Section",
+            "type": "object"
+          },
+          "pip_version": {
+            "title": "Pip Version",
+            "type": "integer"
+          },
+          "recoverable_pointers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Recoverable Pointers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items_by_section",
+          "citations",
+          "budget",
+          "recoverable_pointers",
+          "algorithm_version",
+          "pip_version",
+          "context_hash"
+        ],
+        "title": "ContextPackageModel",
+        "type": "object"
+      },
+      "DecisionOutcome": {
+        "description": "Human decision outcomes on a proposed verdict (D6).",
+        "enum": [
+          "ACCEPT",
+          "REJECT"
+        ],
+        "title": "DecisionOutcome",
+        "type": "string"
+      },
+      "DecisionRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /v1/advisor/verdicts/{verdict_id}/decision`.",
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/DecisionOutcome"
+          },
+          "reason": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "DecisionRequest",
+        "type": "object"
+      },
+      "DecisionResponse": {
+        "description": "Append-only decision record returned by the decision endpoint.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_by": {
+            "title": "Decided By",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/DecisionOutcome"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "verdict_id": {
+            "title": "Verdict Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tenant_id",
+          "project_id",
+          "verdict_id",
+          "decided_by",
+          "outcome",
+          "reason",
+          "created_at"
+        ],
+        "title": "DecisionResponse",
+        "type": "object"
       },
       "DiagnosticsResponse": {
         "description": "Response contract for `GET /diagnostics`.",
@@ -1960,6 +2671,89 @@
           "embeddings"
         ],
         "title": "DiagnosticsResponse",
+        "type": "object"
+      },
+      "DictamenModel": {
+        "description": "Full structured dictamen with every S7 field.",
+        "properties": {
+          "alternatives_considered": {
+            "items": {
+              "$ref": "#/components/schemas/AlternativeEvaluationModel"
+            },
+            "title": "Alternatives Considered",
+            "type": "array"
+          },
+          "authority_required": {
+            "$ref": "#/components/schemas/AuthorityRequired"
+          },
+          "confidence": {
+            "$ref": "#/components/schemas/mnemora__advisor__enums__Confidence"
+          },
+          "context_and_constraints": {
+            "title": "Context And Constraints",
+            "type": "string"
+          },
+          "context_hash": {
+            "title": "Context Hash",
+            "type": "string"
+          },
+          "effective_config": {
+            "additionalProperties": true,
+            "title": "Effective Config",
+            "type": "object"
+          },
+          "evaluation_and_risks": {
+            "title": "Evaluation And Risks",
+            "type": "string"
+          },
+          "evidence_and_sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence And Sources",
+            "type": "array"
+          },
+          "generator_id": {
+            "title": "Generator Id",
+            "type": "string"
+          },
+          "generator_version": {
+            "title": "Generator Version",
+            "type": "string"
+          },
+          "intervention_level": {
+            "$ref": "#/components/schemas/InterventionLevel"
+          },
+          "pip_version": {
+            "title": "Pip Version",
+            "type": "integer"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "recommendation": {
+            "title": "Recommendation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "context_and_constraints",
+          "alternatives_considered",
+          "evidence_and_sources",
+          "evaluation_and_risks",
+          "recommendation",
+          "confidence",
+          "authority_required",
+          "intervention_level",
+          "pip_version",
+          "effective_config",
+          "context_hash",
+          "generator_id",
+          "generator_version"
+        ],
+        "title": "DictamenModel",
         "type": "object"
       },
       "EdgeKind": {
@@ -2064,6 +2858,46 @@
         "title": "ErrorResponse",
         "type": "object"
       },
+      "EvaluateDiagnosticsModel": {
+        "description": "Diagnostics summary returned with an evaluation response.",
+        "properties": {
+          "channels_unavailable": {
+            "items": {
+              "$ref": "#/components/schemas/UnavailableChannelModel"
+            },
+            "title": "Channels Unavailable",
+            "type": "array"
+          },
+          "dropped_items": {
+            "title": "Dropped Items",
+            "type": "integer"
+          },
+          "scope_violations_dropped": {
+            "title": "Scope Violations Dropped",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "truncated_sections": {
+            "items": {
+              "$ref": "#/components/schemas/ContextItemKind"
+            },
+            "title": "Truncated Sections",
+            "type": "array"
+          }
+        },
+        "required": [
+          "channels_unavailable",
+          "scope_violations_dropped",
+          "truncated",
+          "truncated_sections",
+          "dropped_items"
+        ],
+        "title": "EvaluateDiagnosticsModel",
+        "type": "object"
+      },
       "FreshnessStatus": {
         "description": "Freshness state reported at query start (D8).",
         "enum": [
@@ -2100,6 +2934,20 @@
         "title": "HealthResponse",
         "type": "object"
       },
+      "Impact": {
+        "description": "Decision impact classes; high-impact classes force escalation (S7, D5).",
+        "enum": [
+          "LOW",
+          "MEDIUM",
+          "HIGH",
+          "IRREVERSIBLE",
+          "LEGAL",
+          "PRIVACY",
+          "SECURITY"
+        ],
+        "title": "Impact",
+        "type": "string"
+      },
       "IndexRunKind": {
         "description": "Run kind persisted in `code_index_runs`.",
         "enum": [
@@ -2120,6 +2968,17 @@
         "title": "IndexRunStatus",
         "type": "string"
       },
+      "InterventionLevel": {
+        "description": "Intervention levels named by S7; BLOCK is only ever recommended (D5).",
+        "enum": [
+          "OBSERVATION",
+          "OBJECTION",
+          "BLOCK",
+          "ESCALATION"
+        ],
+        "title": "InterventionLevel",
+        "type": "string"
+      },
       "Language": {
         "description": "Source languages indexed in V1 (S4).",
         "enum": [
@@ -2136,7 +2995,7 @@
         "description": "Response contract for `GET /v1/memory/{memory_id}`.",
         "properties": {
           "confidence": {
-            "$ref": "#/components/schemas/Confidence"
+            "$ref": "#/components/schemas/mnemora__memory__enums__Confidence"
           },
           "content": {
             "title": "Content",
@@ -2208,7 +3067,7 @@
             "title": "Artifact Ref"
           },
           "confidence": {
-            "$ref": "#/components/schemas/Confidence",
+            "$ref": "#/components/schemas/Confidence-Input",
             "default": "MEDIUM"
           },
           "content": {
@@ -2335,7 +3194,7 @@
         "description": "One ranked hit with the memory's current version content and state.",
         "properties": {
           "confidence": {
-            "$ref": "#/components/schemas/Confidence"
+            "$ref": "#/components/schemas/mnemora__memory__enums__Confidence"
           },
           "content": {
             "title": "Content",
@@ -2439,6 +3298,229 @@
         "title": "MigrationsDiagnostics",
         "type": "object"
       },
+      "ProfileResponse": {
+        "description": "Effective project profile plus whether a stored row exists.",
+        "properties": {
+          "advisor_mode": {
+            "$ref": "#/components/schemas/AdvisorMode"
+          },
+          "channels": {
+            "$ref": "#/components/schemas/ChannelSelection"
+          },
+          "context_budget_bytes": {
+            "title": "Context Budget Bytes",
+            "type": "integer"
+          },
+          "default_state_filter": {
+            "$ref": "#/components/schemas/MemoryState"
+          },
+          "external_models_allowed": {
+            "title": "External Models Allowed",
+            "type": "boolean"
+          },
+          "profile_version": {
+            "title": "Profile Version",
+            "type": "integer"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "rrf": {
+            "$ref": "#/components/schemas/RrfParams"
+          },
+          "stored": {
+            "title": "Stored",
+            "type": "boolean"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "project_id",
+          "profile_version",
+          "advisor_mode",
+          "external_models_allowed",
+          "context_budget_bytes",
+          "rrf",
+          "channels",
+          "default_state_filter",
+          "stored"
+        ],
+        "title": "ProfileResponse",
+        "type": "object"
+      },
+      "ProfileUpdateRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `PUT /v1/projects/{project_id}/profile`.",
+        "properties": {
+          "advisor_mode": {
+            "$ref": "#/components/schemas/AdvisorMode",
+            "default": "assisted_decision"
+          },
+          "channels": {
+            "$ref": "#/components/schemas/ChannelSelection"
+          },
+          "context_budget_bytes": {
+            "default": 32768,
+            "title": "Context Budget Bytes",
+            "type": "integer"
+          },
+          "default_state_filter": {
+            "$ref": "#/components/schemas/MemoryState",
+            "default": "ACTIVE"
+          },
+          "external_models_allowed": {
+            "default": false,
+            "title": "External Models Allowed",
+            "type": "boolean"
+          },
+          "rrf": {
+            "$ref": "#/components/schemas/RrfParams"
+          }
+        },
+        "title": "ProfileUpdateRequest",
+        "type": "object"
+      },
+      "ProvenanceModel": {
+        "description": "Traceable origin of one context item.",
+        "properties": {
+          "code_symbol_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Symbol Id"
+          },
+          "decision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Id"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "evidence_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Id"
+          },
+          "evidence_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Ids",
+            "type": "array"
+          },
+          "freshness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FreshnessStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memory_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Id"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "source_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Ids",
+            "type": "array"
+          },
+          "span": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpanModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
+          }
+        },
+        "required": [
+          "memory_id",
+          "version_id",
+          "source_ids",
+          "evidence_ids",
+          "event_id",
+          "decision_id",
+          "evidence_id",
+          "code_symbol_id",
+          "path",
+          "span",
+          "freshness",
+          "stale"
+        ],
+        "title": "ProvenanceModel",
+        "type": "object"
+      },
       "ReferenceKind": {
         "description": "Reference kinds emitted by extractors and consumed by resolvers (S6).",
         "enum": [
@@ -2476,6 +3558,58 @@
         "title": "ResolutionStrategy",
         "type": "string"
       },
+      "RrfParams": {
+        "additionalProperties": false,
+        "description": "Configurable Reciprocal Rank Fusion parameters (D3; no universal weights).",
+        "properties": {
+          "candidate_limit": {
+            "default": 50,
+            "minimum": 1.0,
+            "title": "Candidate Limit",
+            "type": "integer"
+          },
+          "k": {
+            "default": 60,
+            "minimum": 1.0,
+            "title": "K",
+            "type": "integer"
+          },
+          "weights": {
+            "$ref": "#/components/schemas/ChannelWeights"
+          }
+        },
+        "title": "RrfParams",
+        "type": "object"
+      },
+      "SpanModel": {
+        "description": "1-based source span of a code symbol provenance record.",
+        "properties": {
+          "end_column": {
+            "title": "End Column",
+            "type": "integer"
+          },
+          "end_line": {
+            "title": "End Line",
+            "type": "integer"
+          },
+          "start_column": {
+            "title": "Start Column",
+            "type": "integer"
+          },
+          "start_line": {
+            "title": "Start Line",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start_line",
+          "start_column",
+          "end_line",
+          "end_column"
+        ],
+        "title": "SpanModel",
+        "type": "object"
+      },
       "SymbolKind": {
         "description": "Symbol kinds persisted in `code_symbols` (S5, D3).\n\n`project` and `file` are structural node kinds owned by the query layer;\nextractors emit `module` as the root symbol of every source file.",
         "enum": [
@@ -2495,6 +3629,32 @@
         "title": "SymbolKind",
         "type": "string"
       },
+      "UnavailableChannelModel": {
+        "description": "One retrieval channel that did not run and why.",
+        "properties": {
+          "channel": {
+            "title": "Channel",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "channel",
+          "reason"
+        ],
+        "title": "UnavailableChannelModel",
+        "type": "object"
+      },
       "UnresolvedReason": {
         "description": "Deterministic reason codes for references that are not definitive edges (S7, D9).",
         "enum": [
@@ -2508,6 +3668,172 @@
           "target_removed"
         ],
         "title": "UnresolvedReason",
+        "type": "string"
+      },
+      "VerdictListResponse": {
+        "description": "Paginated verdict listing for one project.",
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/VerdictResponseModel"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VerdictStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id",
+          "status",
+          "total",
+          "limit",
+          "offset",
+          "results"
+        ],
+        "title": "VerdictListResponse",
+        "type": "object"
+      },
+      "VerdictResponseModel": {
+        "description": "Persisted verdict representation for lookup and listing.",
+        "properties": {
+          "confidence": {
+            "$ref": "#/components/schemas/mnemora__advisor__enums__Confidence"
+          },
+          "context_hash": {
+            "title": "Context Hash",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "dictamen": {
+            "$ref": "#/components/schemas/DictamenModel"
+          },
+          "effective_config": {
+            "additionalProperties": true,
+            "title": "Effective Config",
+            "type": "object"
+          },
+          "generator_id": {
+            "title": "Generator Id",
+            "type": "string"
+          },
+          "generator_version": {
+            "title": "Generator Version",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "impact": {
+            "$ref": "#/components/schemas/Impact"
+          },
+          "intervention_level": {
+            "$ref": "#/components/schemas/InterventionLevel"
+          },
+          "output_hash": {
+            "title": "Output Hash",
+            "type": "string"
+          },
+          "pip_version": {
+            "title": "Pip Version",
+            "type": "integer"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VerdictStatus"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tenant_id",
+          "project_id",
+          "created_at",
+          "question",
+          "impact",
+          "status",
+          "confidence",
+          "intervention_level",
+          "dictamen",
+          "context_hash",
+          "pip_version",
+          "effective_config",
+          "generator_id",
+          "generator_version",
+          "output_hash"
+        ],
+        "title": "VerdictResponseModel",
+        "type": "object"
+      },
+      "VerdictStatus": {
+        "description": "Verdict lifecycle states (D6).",
+        "enum": [
+          "PROPOSED",
+          "ACCEPTED",
+          "REJECTED",
+          "SUPERSEDED"
+        ],
+        "title": "VerdictStatus",
+        "type": "string"
+      },
+      "mnemora__advisor__enums__Confidence": {
+        "description": "Advisor confidence levels; VERIFIED is impossible for the Advisor (D5).",
+        "enum": [
+          "LOW",
+          "MEDIUM",
+          "HIGH"
+        ],
+        "title": "Confidence",
+        "type": "string"
+      },
+      "mnemora__memory__enums__Confidence": {
+        "description": "Confidence level, a dimension separate from memory state.",
+        "enum": [
+          "LOW",
+          "MEDIUM",
+          "HIGH",
+          "VERIFIED"
+        ],
+        "title": "Confidence",
         "type": "string"
       }
     },
@@ -2566,6 +3892,786 @@
         "summary": "Read Health",
         "tags": [
           "system"
+        ]
+      }
+    },
+    "/v1/advisor/evaluate": {
+      "post": {
+        "description": "Evaluate one question into a deterministic, persisted dictamen.",
+        "operationId": "evaluate_advisor_question_v1_advisor_evaluate_post",
+        "parameters": [
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdvisorEvaluateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdvisorEvaluateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Verdict not found in scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Profile changed or verdict already decided"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input or domain rule"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Evaluate Advisor Question",
+        "tags": [
+          "advisor"
+        ]
+      }
+    },
+    "/v1/advisor/verdicts": {
+      "get": {
+        "description": "List persisted verdicts of one project with optional status filter.",
+        "operationId": "list_advisor_verdicts_v1_advisor_verdicts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/VerdictStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 10000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerdictListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Verdict not found in scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Profile changed or verdict already decided"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input or domain rule"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Advisor Verdicts",
+        "tags": [
+          "advisor"
+        ]
+      }
+    },
+    "/v1/advisor/verdicts/{verdict_id}": {
+      "get": {
+        "description": "Return one verdict scoped by tenant and project.",
+        "operationId": "get_advisor_verdict_v1_advisor_verdicts__verdict_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "verdict_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Verdict Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerdictResponseModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Verdict not found in scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Profile changed or verdict already decided"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input or domain rule"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Advisor Verdict",
+        "tags": [
+          "advisor"
+        ]
+      }
+    },
+    "/v1/advisor/verdicts/{verdict_id}/decision": {
+      "post": {
+        "description": "Record the human ACCEPT/REJECT decision on a PROPOSED verdict.",
+        "operationId": "record_advisor_decision_v1_advisor_verdicts__verdict_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "verdict_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Verdict Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Verdict not found in scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Profile changed or verdict already decided"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input or domain rule"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Record Advisor Decision",
+        "tags": [
+          "advisor"
+        ]
+      }
+    },
+    "/v1/context/build": {
+      "post": {
+        "description": "Provisional endpoint: the Phase 4 specification names no context endpoint. This route exposes the Context Engine package and build diagnostics for inspection and may change.",
+        "operationId": "build_context_v1_context_build_post",
+        "parameters": [
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContextBuildRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContextBuildResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid context request or bound"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Build Context",
+        "tags": [
+          "context"
         ]
       }
     },
@@ -5829,6 +7935,266 @@
         "summary": "Sync Code Project",
         "tags": [
           "code"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/profile": {
+      "get": {
+        "description": "Return the effective profile plus whether a stored profile exists.",
+        "operationId": "get_project_profile_v1_projects__project_id__profile_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid profile or unavailable phase guard"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Project Profile",
+        "tags": [
+          "profile"
+        ]
+      },
+      "put": {
+        "description": "Validate and persist the project profile, incrementing its version.",
+        "operationId": "update_project_profile_v1_projects__project_id__profile_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid profile or unavailable phase guard"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Project Profile",
+        "tags": [
+          "profile"
         ]
       }
     }

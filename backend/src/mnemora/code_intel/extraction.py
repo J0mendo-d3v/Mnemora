@@ -12,13 +12,31 @@ from mnemora.code_intel.kinds import (
 )
 from mnemora.code_intel.paths import validate_relative_path
 
+_BOM_BYTES = b"\xef\xbb\xbf"
+
+
+def code_point_column(line: bytes, byte_column: int, *, first_line: bool = False) -> int:
+    """Convert a 0-based UTF-8 byte offset on a line to a 1-based code-point column.
+
+    A UTF-8 BOM at the start of the first line is not counted, so the first
+    character after it is column 1; tabs count as one character.
+    """
+    if first_line and line.startswith(_BOM_BYTES):
+        if byte_column <= len(_BOM_BYTES):
+            return 1
+        byte_column -= len(_BOM_BYTES)
+        line = line[len(_BOM_BYTES) :]
+    prefix = line[: max(0, byte_column)]
+    return len(prefix.decode("utf-8", errors="ignore")) + 1
+
 
 @dataclass(frozen=True, slots=True)
 class SourceSpan:
     """Inclusive-exclusive source range with 1-based lines and 1-based columns.
 
-    Extractors convert tree-sitter's 0-based row/column positions into this
-    user-facing convention. The span must cover at least one character.
+    Columns are 1-based Unicode code points: extractors convert tree-sitter's
+    0-based UTF-8 byte positions, a leading BOM is not counted on line 1, and a
+    tab counts as one character. The span must cover at least one character.
     """
 
     start_line: int
