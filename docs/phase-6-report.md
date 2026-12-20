@@ -29,11 +29,12 @@ components against the backend, asserts real content, no token in rendered HTML,
 only the documented read-only explore POST as a non-GET request, degraded
 rendering when the backend is stopped and recovery on the same database after
 restart. When `backend/.venv/bin/python` (or the `MNEMORA_BACKEND_PYTHON`
-override) is missing, the suite prints one explicit message naming the missing
-path and how to create it (`cd backend && uv sync --frozen`) and skips locally;
-when `CI` is set or `MNEMORA_E2E_REQUIRE_BACKEND=1` it fails with a clear error
-instead of passing without running any test. It is excluded from the default
-`pnpm test`.
+override) is missing or not executable, the suite prints one explicit message
+naming the path and how to create it (`cd backend && uv sync --frozen`) and skips
+locally; when `MNEMORA_E2E_REQUIRE_BACKEND` is `1`/`true` (case-insensitive) or
+`CI` is truthy (defined, non-empty and not `0`/`false`, case-insensitive) it
+fails with a clear error instead of passing without running any test. It is
+excluded from the default `pnpm test`.
 
 ## How to run
 
@@ -61,9 +62,10 @@ console API in [`console.md`](console.md). Run the unit suite with
 `pnpm --filter @mnemora/web test`, the real e2e suite with
 `pnpm --filter @mnemora/web test:e2e` (or `make web-e2e`), and the whole workspace
 checks with `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm format:check`. Set
-`MNEMORA_BACKEND_PYTHON` to test against a Python interpreter outside
-`backend/.venv`, and `MNEMORA_E2E_REQUIRE_BACKEND=1` to make a missing interpreter
-fail the suite instead of skipping it.
+`MNEMORA_BACKEND_PYTHON` to test against an executable Python interpreter outside
+`backend/.venv`; a missing or non-executable interpreter skips locally unless
+`MNEMORA_E2E_REQUIRE_BACKEND=1` or a truthy `CI` is set, which makes the suite
+fail instead of skipping.
 
 ### Evaluation
 
