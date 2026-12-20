@@ -1,0 +1,43 @@
+{
+  "$defs": {
+    "AdvisorMode": {
+      "description": "Advisor authority modes (spec 3.4).",
+      "enum": [
+        "assisted_decision",
+        "autonomous_decision"
+      ],
+      "title": "AdvisorMode",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Minimal per-project profile; `tenant_id` and `project_id` are reserved keys.",
+  "properties": {
+    "advisor_mode": {
+      "$ref": "#/$defs/AdvisorMode",
+      "default": "assisted_decision"
+    },
+    "profile_version": {
+      "default": 1,
+      "minimum": 1,
+      "title": "Profile Version",
+      "type": "integer"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "tenant_id": {
+      "minLength": 1,
+      "title": "Tenant Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "tenant_id",
+    "project_id"
+  ],
+  "title": "ProjectProfile",
+  "type": "object"
+}

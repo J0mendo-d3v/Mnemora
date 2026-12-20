@@ -1,0 +1,137 @@
+"""Export deterministic OpenAPI and JSON Schema artifacts for the public contracts.
+
+Run with `uv run python -m mnemora.contracts.export` to refresh `contracts/`, or
+with `--check` to fail when the committed files drift from the generated output.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel
+
+from mnemora.api import create_app
+from mnemora.config.pip import ProjectProfile
+from mnemora.config.settings import Settings
+from mnemora.core.diagnostics import DiagnosticsResponse, MigrationsDiagnostics
+from mnemora.core.health import HealthResponse
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+CONTRACTS_DIR = REPO_ROOT / "contracts"
+
+SCHEMA_MODELS: dict[str, type[BaseModel]] = {
+    "diagnostics-response.json": DiagnosticsResponse,
+    "health-response.json": HealthResponse,
+    "migrations-diagnostics.json": MigrationsDiagnostics,
+    "project-profile.json": ProjectProfile,
+}
+
+
+def render_json(payload: Any) -> str:
+    """Serialize contract payloads deterministically (sorted keys, stable layout)."""
+    return json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+
+
+def build_openapi_document() -> dict[str, Any]:
+    """Build the OpenAPI document from the app factory using a throwaway database."""
+    with tempfile.TemporaryDirectory(prefix="mnemora-contracts-") as scratch:
+        settings = Settings(
+            database_path=Path(scratch) / "mnemora.db",
+            sqlite_busy_timeout_ms=1000,
+        )
+        app = create_app(settings)
+        document: dict[str, Any] = app.openapi()
+        return document
+
+
+def build_json_schemas() -> dict[str, dict[str, Any]]:
+    """Build JSON Schema artifacts for the public Pydantic contract models."""
+    return {name: model.model_json_schema() for name, model in SCHEMA_MODELS.items()}
+
+
+def rendered_contracts() -> dict[str, str]:
+    """Return every contract artifact keyed by its repository-relative path."""
+    artifacts: dict[str, str] = {"openapi.json": render_json(build_openapi_document())}
+    for name, schema in build_json_schemas().items():
+        artifacts[f"schemas/{name}"] = render_json(schema)
+    return artifacts
+
+
+def find_drift(contracts_dir: Path = CONTRACTS_DIR) -> list[str]:
+    """Return relative paths whose committed content differs from generated output."""
+    expected = rendered_contracts()
+    drift: list[str] = []
+
+    for relative_path, content in expected.items():
+        artifact = contracts_dir / relative_path
+        if not artifact.is_file():
+            drift.append(f"missing: {relative_path}")
+        elif artifact.read_text(encoding="utf-8") != content:
+            drift.append(f"outdated: {relative_path}")
+
+    schemas_dir = contracts_dir / "schemas"
+    if schemas_dir.is_dir():
+        expected_schemas = {
+            Path(relative_path).name
+            for relative_path in expected
+            if relative_path.startswith("schemas/")
+        }
+        for artifact in sorted(schemas_dir.glob("*.json")):
+            if artifact.name not in expected_schemas:
+                drift.append(f"unexpected: schemas/{artifact.name}")
+
+    return drift
+
+
+def export_contracts(contracts_dir: Path = CONTRACTS_DIR) -> list[Path]:
+    """Write every contract artifact under `contracts_dir` and return the paths."""
+    written: list[Path] = []
+    for relative_path, content in rendered_contracts().items():
+        artifact = contracts_dir / relative_path
+        artifact.parent.mkdir(parents=True, exist_ok=True)
+        artifact.write_text(content, encoding="utf-8")
+        written.append(artifact)
+    return written
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entry point for exporting or checking contract artifacts."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=CONTRACTS_DIR,
+        help="contracts directory to write or check (default: repository contracts/)",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="verify committed artifacts match generated output without writing",
+    )
+    args = parser.parse_args(argv)
+    output: Path = args.output
+
+    if args.check:
+        drift = find_drift(output)
+        if drift:
+            print("Contract drift detected:", file=sys.stderr)
+            for entry in drift:
+                print(f"  - {entry}", file=sys.stderr)
+            print("Run `uv run python -m mnemora.contracts.export`.", file=sys.stderr)
+            return 1
+        print(f"Contracts up to date in {output}")
+        return 0
+
+    written = export_contracts(output)
+    for artifact in written:
+        print(f"wrote {artifact}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
