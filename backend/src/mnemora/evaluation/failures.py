@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from mnemora.api.code_schemas import CodeExploreRequest
+from mnemora.api.dependencies import CodeServices
+from mnemora.api.routers.code import explore_code
 from mnemora.capture.errors import CaptureDomainError
 from mnemora.code_intel.explore import ExploreQuery
+from mnemora.code_intel.index_ports import SystemClock
 from mnemora.code_intel.indexer import IndexRunBusyError
 from mnemora.code_intel.query_ports import CodeQueryValidationError
 from mnemora.code_intel.registration import ProjectRootNotAllowedError
@@ -22,6 +28,7 @@ from mnemora.embeddings.profile import EmbeddingProfile
 from mnemora.embeddings.vectors import EmbeddingVector
 from mnemora.evaluation.isolation import FixedClock
 from mnemora.evaluation.support import (
+    CodeStack,
     build_code_stack,
     create_synthetic_code_project,
     ingest_memory,
@@ -35,6 +42,7 @@ from mnemora.infra.sqlite.code_queries import load_registered_project
 from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.context_channels import build_context_engine
 from mnemora.infra.sqlite.embedding_vectors import SqliteEmbeddingVectorStore
+from mnemora.infra.sqlite.fault_injection import hold_write_lock, is_busy_or_locked_error
 from mnemora.infra.sqlite.memory_uow import SqliteMemoryUnitOfWork
 from mnemora.ingestion.gateway import IngestionGateway
 from mnemora.ingestion.observation import Observation
@@ -72,6 +80,7 @@ def classify_exception(exc: BaseException) -> str:
         exc,
         (
             MemoryValidationError,
+            ValidationError,
             CodeQueryValidationError,
             CaptureDomainError,
             ProjectRootNotAllowedError,
@@ -82,6 +91,13 @@ def classify_exception(exc: BaseException) -> str:
     ):
         return REJECTED_CLEANLY
     return CRASHED
+
+
+def _classify_gateway_exception(exc: BaseException) -> str:
+    """Classify errors observed through the ingestion gateway under test."""
+    if is_busy_or_locked_error(exc):
+        return DEGRADED_GRACEFULLY
+    return classify_exception(exc)
 
 
 def _record(name: str, classification: str, observed: str) -> dict[str, str]:
@@ -117,14 +133,14 @@ def _embedding_provider_unavailable(connection: Any, settings: Any) -> dict[str,
         embedding_provider=_RaisingEmbeddingProvider(),
         vector_store=SqliteEmbeddingVectorStore(connection),
     )
-    request = ContextRequest(
-        tenant_id=_TENANT,
-        project_id=_PROJECT,
-        query="WAL mode durability checkpoint",
-        channels=ChannelSelection(lexical=True, semantic=True, code=False),
-        budget_bytes=32 * 1024,
-    )
     try:
+        request = ContextRequest(
+            tenant_id=_TENANT,
+            project_id=_PROJECT,
+            query="WAL mode durability checkpoint",
+            channels=ChannelSelection(lexical=True, semantic=True, code=False),
+            budget_bytes=32 * 1024,
+        )
         result = engine.build_detailed(request)
     except Exception as exc:
         return _record(
@@ -158,34 +174,36 @@ def _database_busy_locked(database_path: Path, clock: FixedClock) -> dict[str, s
     finally:
         setup_connection.close()
     application_connection = connect(busy_path, busy_timeout_ms=50)
-    lock_connection = connect(busy_path, busy_timeout_ms=50)
     try:
-        lock_connection.execute("BEGIN IMMEDIATE")
-        gateway = IngestionGateway(CuratorService(SqliteMemoryUnitOfWork(application_connection)))
-        observation = Observation(
-            tenant_id=_TENANT,
-            project_id=_PROJECT,
-            memory_type=MemoryType.PROJECT_MEMORY,
-            content="database busy fault injection write attempt",
-            actor="evaluation",
-            session_id="evaluation",
-            harness="evaluation",
-            timestamp=clock.now(),
-            event_type="observation",
-            confidence=Confidence.HIGH,
-            source_type="evaluation",
-            artifact_ref="evidence:busy-write",
-            idempotency_key="failure-busy-write",
-        )
-        try:
-            gateway.ingest(observation)
-        except Exception as exc:
-            return _record("database_busy_locked", classify_exception(exc), type(exc).__name__)
-        return _record("database_busy_locked", CRASHED, "unexpected_success")
+        with hold_write_lock(busy_path, busy_timeout_ms=50):
+            try:
+                gateway = IngestionGateway(
+                    CuratorService(SqliteMemoryUnitOfWork(application_connection))
+                )
+                observation = Observation(
+                    tenant_id=_TENANT,
+                    project_id=_PROJECT,
+                    memory_type=MemoryType.PROJECT_MEMORY,
+                    content="database busy fault injection write attempt",
+                    actor="evaluation",
+                    session_id="evaluation",
+                    harness="evaluation",
+                    timestamp=clock.now(),
+                    event_type="observation",
+                    confidence=Confidence.HIGH,
+                    source_type="evaluation",
+                    artifact_ref="evidence:busy-write",
+                    idempotency_key="failure-busy-write",
+                )
+                gateway.ingest(observation)
+            except Exception as exc:
+                return _record(
+                    "database_busy_locked",
+                    _classify_gateway_exception(exc),
+                    type(exc).__name__,
+                )
+            return _record("database_busy_locked", CRASHED, "unexpected_success")
     finally:
-        with suppress(Exception):
-            lock_connection.execute("ROLLBACK")
-        lock_connection.close()
         application_connection.close()
 
 
@@ -198,34 +216,62 @@ def _oversized_input(explore_service: Any, project: Any) -> dict[str, str]:
 
 
 def _malformed_input(connection: Any, clock: FixedClock) -> dict[str, str]:
-    gateway = IngestionGateway(CuratorService(SqliteMemoryUnitOfWork(connection)))
-    observation = Observation(
-        tenant_id=_TENANT,
-        project_id=_PROJECT,
-        memory_type=MemoryType.PROJECT_MEMORY,
-        content="   ",
-        actor="evaluation",
-        session_id="evaluation",
-        harness="evaluation",
-        timestamp=clock.now(),
-        event_type="observation",
-        confidence=Confidence.HIGH,
-        source_type="evaluation",
-        artifact_ref="evidence:malformed-input",
-        idempotency_key="failure-malformed-input",
-    )
     try:
+        gateway = IngestionGateway(CuratorService(SqliteMemoryUnitOfWork(connection)))
+        observation = Observation(
+            tenant_id=_TENANT,
+            project_id=_PROJECT,
+            memory_type=MemoryType.PROJECT_MEMORY,
+            content="   ",
+            actor="evaluation",
+            session_id="evaluation",
+            harness="evaluation",
+            timestamp=clock.now(),
+            event_type="observation",
+            confidence=Confidence.HIGH,
+            source_type="evaluation",
+            artifact_ref="evidence:malformed-input",
+            idempotency_key="failure-malformed-input",
+        )
         gateway.ingest(observation)
     except Exception as exc:
         return _record("malformed_input", classify_exception(exc), type(exc).__name__)
     return _record("malformed_input", CRASHED, "unexpected_success")
 
 
-def _missing_code_project(connection: Any) -> dict[str, str]:
-    project = load_registered_project(connection, _TENANT, "missing-code-project")
-    if project is None:
-        return _record("missing_code_project", REJECTED_CLEANLY, "project_not_found")
-    return _record("missing_code_project", CRASHED, "unexpected_project")
+def _missing_code_project(services: CodeServices) -> dict[str, str]:
+    try:
+        explore_code(
+            project_id="missing-code-project",
+            payload=CodeExploreRequest(query="build_user"),
+            services=services,
+            tenant_id=_TENANT,
+        )
+    except HTTPException as exc:
+        if exc.status_code == 404 and exc.detail == "project not found":
+            return _record("missing_code_project", REJECTED_CLEANLY, "project_not_found")
+        return _record("missing_code_project", CRASHED, f"HTTPException:{exc.status_code}")
+    except Exception as exc:
+        return _record("missing_code_project", classify_exception(exc), type(exc).__name__)
+    return _record("missing_code_project", CRASHED, "unexpected_success")
+
+
+def _code_services(code_stack: CodeStack, connection: Any) -> CodeServices:
+    def load_project(tenant_id: str, project_id: str) -> Any:
+        return load_registered_project(connection, tenant_id, project_id)
+
+    return CodeServices(
+        unit_of_work=code_stack.unit_of_work,
+        file_system=code_stack.file_system,
+        clock=SystemClock(),
+        freshness=code_stack.freshness,
+        registration=code_stack.registration,
+        read_port=code_stack.read_port,
+        query=code_stack.query,
+        explore=code_stack.explore,
+        indexer=code_stack.indexer,
+        project_loader=load_project,
+    )
 
 
 def run_failure_scenarios(
@@ -248,12 +294,13 @@ def run_failure_scenarios(
             root=code_root,
             clock=fixed_clock,
         )
+        services = _code_services(code_stack, connection)
         results = [
             _embedding_provider_unavailable(connection, settings),
             _database_busy_locked(database_path, fixed_clock),
             _oversized_input(code_stack.explore, project),
             _malformed_input(connection, fixed_clock),
-            _missing_code_project(connection),
+            _missing_code_project(services),
         ]
     finally:
         connection.close()

@@ -38,6 +38,22 @@ export type BackendErrorKind =
   | 'server'
   | 'http';
 
+export interface BackendFailureLog {
+  readonly level: 'error';
+  readonly event: 'backend_failure';
+  readonly endpoint: string;
+  readonly status: number | null;
+  readonly kind: BackendErrorKind;
+  readonly issue_paths: readonly string[];
+  readonly duration_ms: number;
+}
+
+export type BackendFailureLogger = (record: BackendFailureLog) => void;
+
+function defaultFailureLogger(record: BackendFailureLog): void {
+  console.error(JSON.stringify(record));
+}
+
 export class BackendError extends Error {
   readonly kind: BackendErrorKind;
   readonly status: number | null;
@@ -145,6 +161,18 @@ export interface BackendClientOptions {
   readonly fetchImpl?: typeof fetch;
   readonly timeoutMs?: number;
   readonly maxResponseBytes?: number;
+  readonly logger?: BackendFailureLogger;
+}
+
+interface ResponseSchema<T> {
+  safeParse(input: unknown):
+    | { readonly success: true; readonly data: T }
+    | {
+        readonly success: false;
+        readonly error: {
+          readonly issues: ReadonlyArray<{ readonly path: ReadonlyArray<PropertyKey> }>;
+        };
+      };
 }
 
 function mapStatus(status: number): BackendErrorKind {
@@ -177,12 +205,14 @@ export class BackendClient {
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
   private readonly maxResponseBytes: number;
+  private readonly logger: BackendFailureLogger;
 
   constructor(options: BackendClientOptions = {}) {
     this.env = options.env ?? process.env;
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
     this.maxResponseBytes = options.maxResponseBytes ?? MAX_RESPONSE_BYTES;
+    this.logger = options.logger ?? defaultFailureLogger;
   }
 
   getOverview(): Promise<ConsoleOverview> {
@@ -272,16 +302,36 @@ export class BackendClient {
     ) as Promise<CodeExploreResponse>;
   }
 
+  private logFailure(
+    path: string,
+    error: BackendError,
+    issuePaths: readonly string[],
+    startedAt: number,
+  ): void {
+    this.logger({
+      level: 'error',
+      event: 'backend_failure',
+      endpoint: path,
+      status: error.status,
+      kind: error.kind,
+      issue_paths: issuePaths,
+      duration_ms: Math.max(0, Date.now() - startedAt),
+    });
+  }
+
   private async request<T>(
     method: 'GET' | 'POST',
     path: string,
     query: Record<string, QueryValue>,
-    schema: { safeParse(input: unknown): { success: true; data: T } | { success: false } },
+    schema: ResponseSchema<T>,
     body?: unknown,
   ): Promise<T> {
+    const startedAt = Date.now();
     const configResult = loadBackendConfig(this.env);
     if (!configResult.ok) {
-      throw new BackendError('config');
+      const error = new BackendError('config');
+      this.logFailure(path, error, [], startedAt);
+      throw error;
     }
     const { baseUrl, token } = configResult.config;
     const url = buildUrl(baseUrl, path, query);
@@ -303,6 +353,7 @@ export class BackendClient {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     };
 
+    let issuePaths: string[] = [];
     try {
       const response = await this.fetchImpl(url, init);
       if (!response.ok) {
@@ -314,21 +365,28 @@ export class BackendClient {
       try {
         json = JSON.parse(text);
       } catch {
-        throw new BackendError('schema');
+        throw new BackendError('schema', response.status);
       }
       const parsed = schema.safeParse(json);
       if (!parsed.success) {
-        throw new BackendError('schema');
+        issuePaths = parsed.error.issues.map((issue) => issue.path.map(String).join('.'));
+        throw new BackendError('schema', response.status);
       }
       return parsed.data;
     } catch (error) {
+      let backendError: BackendError;
       if (error instanceof BackendError) {
-        throw error;
+        backendError = error;
+      } else if (
+        controller.signal.aborted ||
+        (error instanceof Error && error.name === 'AbortError')
+      ) {
+        backendError = new BackendError('timeout');
+      } else {
+        backendError = new BackendError('unavailable');
       }
-      if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
-        throw new BackendError('timeout');
-      }
-      throw new BackendError('unavailable');
+      this.logFailure(path, backendError, issuePaths, startedAt);
+      throw backendError;
     } finally {
       clearTimeout(timer);
     }

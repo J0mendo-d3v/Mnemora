@@ -12,6 +12,7 @@ EVALUATION_SCHEMA_VERSION = 1
 MAX_EVALUATION_REPORT_BYTES = 256 * 1024
 MAX_EVALUATION_SUMMARY_BYTES = 64 * 1024
 MAX_EVALUATION_GENERATED_AT_CHARS = 128
+MAX_EVALUATION_JSON_DEPTH = 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +73,19 @@ def _read_regular_file(directory_fd: int, name: str) -> bytes | None:
     return data
 
 
+def _within_json_depth(value: object, max_depth: int) -> bool:
+    stack: list[tuple[object, int]] = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth > max_depth:
+            return False
+        if isinstance(current, dict):
+            stack.extend((item, depth + 1) for item in current.values())
+        elif isinstance(current, list):
+            stack.extend((item, depth + 1) for item in current)
+    return True
+
+
 def _parse_report(data: bytes) -> EvaluationReportSummary | None:
     try:
         text = data.decode("utf-8")
@@ -79,7 +93,9 @@ def _parse_report(data: bytes) -> EvaluationReportSummary | None:
         return None
     try:
         payload = json.loads(text, parse_constant=_reject_json_constant)
-    except (json.JSONDecodeError, ValueError):
+    except (ValueError, TypeError, RecursionError):
+        return None
+    if not _within_json_depth(payload, MAX_EVALUATION_JSON_DEPTH):
         return None
     if not isinstance(payload, dict):
         return None
@@ -105,7 +121,7 @@ def _parse_report(data: bytes) -> EvaluationReportSummary | None:
             separators=(",", ":"),
             sort_keys=True,
         ).encode("utf-8")
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return None
     if len(encoded_summary) > MAX_EVALUATION_SUMMARY_BYTES:
         return None

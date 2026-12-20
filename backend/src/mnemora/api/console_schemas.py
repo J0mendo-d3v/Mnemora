@@ -14,6 +14,7 @@ from mnemora.console.evaluation import (
     MAX_EVALUATION_SUMMARY_BYTES,
 )
 from mnemora.console.limits import (
+    MAX_CONSOLE_FRESHNESS_REASON_CHARS,
     MAX_CONSOLE_FRESHNESS_REASONS,
     MAX_CONSOLE_ID_CHARS,
     MAX_CONSOLE_LANGUAGES,
@@ -28,7 +29,7 @@ from mnemora.memory.enums import Confidence, MemoryState, MemoryType
 
 NonNegativeInt = Annotated[int, Field(ge=0)]
 ProjectIdText = Annotated[str, Field(min_length=1, max_length=MAX_CONSOLE_PROJECT_ID_CHARS)]
-ReasonText = Annotated[str, Field(min_length=1, max_length=128)]
+ReasonText = Annotated[str, Field(min_length=1, max_length=MAX_CONSOLE_FRESHNESS_REASON_CHARS)]
 
 
 class ConsoleModel(BaseModel):
@@ -53,16 +54,10 @@ class ConsoleReadinessModel(ConsoleModel):
 
 
 class ConsoleDiagnosticsModel(ConsoleModel):
-    """Safe diagnostics summary with no filesystem paths or raw errors."""
+    """Cheap database and migration summary; heavy probes stay on `/diagnostics`."""
 
-    sqlite_version: str = Field(min_length=1, max_length=32)
-    journal_mode: str = Field(min_length=1, max_length=16)
-    foreign_keys: bool
-    integrity_ok: bool
+    database: Literal["reachable"]
     migrations_applied: NonNegativeInt
-    fts5_available: bool
-    vector_extension_available: bool
-    embedding_manifest_verified: bool
 
 
 class ConsoleEvaluationResponse(ConsoleModel):
@@ -75,12 +70,15 @@ class ConsoleEvaluationResponse(ConsoleModel):
     @field_validator("summary")
     @classmethod
     def _bound_summary(cls, value: dict[str, Any]) -> dict[str, Any]:
-        encoded = json.dumps(
-            value,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            sort_keys=True,
-        ).encode("utf-8")
+        try:
+            encoded = json.dumps(
+                value,
+                ensure_ascii=False,
+                separators=(",", ":"),
+                sort_keys=True,
+            ).encode("utf-8")
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise ValueError("summary is not serializable") from exc
         if len(encoded) > MAX_EVALUATION_SUMMARY_BYTES:
             raise ValueError("summary exceeds the evaluation summary size limit")
         return value

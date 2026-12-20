@@ -14,6 +14,8 @@ import { getBackendClient } from '@/server/backend';
 
 export const dynamic = 'force-dynamic';
 
+const MAX_MEMORY_LIMIT = 50;
+
 interface MemoriesPageProps {
   readonly searchParams?: Promise<SearchParams>;
 }
@@ -101,8 +103,10 @@ export default async function MemoriesPage({ searchParams }: MemoriesPageProps) 
   const q = firstParam(params.q)?.trim() || undefined;
   const state = parseMemoryState(params.state);
   const type = parseMemoryType(params.type);
-  const limit = boundedInt(firstParam(params.limit), 20, 1, 50);
+  const limit = boundedInt(firstParam(params.limit), 20, 1, MAX_MEMORY_LIMIT);
   const offset = parseOffset(params.offset);
+  // Ask for one extra row when the endpoint allows it so Next appears only when rows remain.
+  const fetchLimit = limit < MAX_MEMORY_LIMIT ? limit + 1 : limit;
 
   const form = <FilterForm project={project} q={q} state={state} type={type} />;
 
@@ -117,6 +121,7 @@ export default async function MemoriesPage({ searchParams }: MemoriesPageProps) 
   }
 
   let rows: MemoryRow[];
+  let hasMore: boolean;
   try {
     const client = getBackendClient();
     if (q && project) {
@@ -124,10 +129,16 @@ export default async function MemoriesPage({ searchParams }: MemoriesPageProps) 
         q,
         project,
         ...(state ? { states: [state] } : {}),
-        limit,
+        limit: fetchLimit,
         offset,
       });
-      rows = data.results.map((result) => ({
+      // The search endpoint has no type filter, so filter the returned hits server-side.
+      const matching = type
+        ? data.results.filter((result) => result.memory_type === type)
+        : data.results;
+      const pageResults = matching.slice(0, limit);
+      hasMore = fetchLimit > limit ? matching.length > limit : pageResults.length === limit;
+      rows = pageResults.map((result) => ({
         id: result.memory_id,
         projectId: result.project_id,
         type: result.memory_type,
@@ -141,10 +152,12 @@ export default async function MemoriesPage({ searchParams }: MemoriesPageProps) 
         ...(project ? { project } : {}),
         ...(state ? { state } : {}),
         ...(type ? { type } : {}),
-        limit,
+        limit: fetchLimit,
         offset,
       });
-      rows = data.results.map((result) => ({
+      const pageResults = data.results.slice(0, limit);
+      hasMore = fetchLimit > limit ? data.results.length > limit : pageResults.length === limit;
+      rows = pageResults.map((result) => ({
         id: result.id,
         projectId: result.project_id,
         type: result.type,
@@ -175,6 +188,11 @@ export default async function MemoriesPage({ searchParams }: MemoriesPageProps) 
     <main id="contenido">
       <h1>Memorias</h1>
       {form}
+      {q && type ? (
+        <p className="hint" role="note">
+          El filtro de tipo se aplica sobre los resultados devueltos por la búsqueda.
+        </p>
+      ) : null}
       {rows.length === 0 ? (
         <p>{emptyMessage}</p>
       ) : (
@@ -223,7 +241,7 @@ export default async function MemoriesPage({ searchParams }: MemoriesPageProps) 
         }}
         limit={limit}
         offset={offset}
-        count={rows.length}
+        hasMore={hasMore}
       />
     </main>
   );

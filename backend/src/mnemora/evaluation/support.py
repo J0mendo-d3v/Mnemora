@@ -52,8 +52,11 @@ class CodeStack:
     """Code intelligence services bound to one evaluation connection."""
 
     unit_of_work: SqliteCodeUnitOfWork
+    file_system: LocalFileSystem
+    clock: Clock
     freshness: FreshnessService
     registration: ProjectRegistration
+    read_port: SqliteCodeQueryReadPort
     query: CodeQueryService
     explore: CodeExploreService
     indexer: CodeIndexerService
@@ -134,8 +137,11 @@ def build_code_stack(
     )
     return CodeStack(
         unit_of_work=unit_of_work,
+        file_system=file_system,
+        clock=clock,
         freshness=freshness,
         registration=registration,
+        read_port=read_port,
         query=query,
         explore=explore,
         indexer=indexer,

@@ -2827,55 +2827,22 @@
         "type": "string"
       },
       "ConsoleDiagnosticsModel": {
-        "description": "Safe diagnostics summary with no filesystem paths or raw errors.",
+        "description": "Cheap database and migration summary; heavy probes stay on `/diagnostics`.",
         "properties": {
-          "embedding_manifest_verified": {
-            "title": "Embedding Manifest Verified",
-            "type": "boolean"
-          },
-          "foreign_keys": {
-            "title": "Foreign Keys",
-            "type": "boolean"
-          },
-          "fts5_available": {
-            "title": "Fts5 Available",
-            "type": "boolean"
-          },
-          "integrity_ok": {
-            "title": "Integrity Ok",
-            "type": "boolean"
-          },
-          "journal_mode": {
-            "maxLength": 16,
-            "minLength": 1,
-            "title": "Journal Mode",
+          "database": {
+            "const": "reachable",
+            "title": "Database",
             "type": "string"
           },
           "migrations_applied": {
             "minimum": 0.0,
             "title": "Migrations Applied",
             "type": "integer"
-          },
-          "sqlite_version": {
-            "maxLength": 32,
-            "minLength": 1,
-            "title": "Sqlite Version",
-            "type": "string"
-          },
-          "vector_extension_available": {
-            "title": "Vector Extension Available",
-            "type": "boolean"
           }
         },
         "required": [
-          "sqlite_version",
-          "journal_mode",
-          "foreign_keys",
-          "integrity_ok",
-          "migrations_applied",
-          "fts5_available",
-          "vector_extension_available",
-          "embedding_manifest_verified"
+          "database",
+          "migrations_applied"
         ],
         "title": "ConsoleDiagnosticsModel",
         "type": "object"

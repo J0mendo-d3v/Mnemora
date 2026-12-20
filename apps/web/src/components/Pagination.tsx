@@ -5,7 +5,7 @@ interface PaginationProps {
   readonly query: PaginationQuery;
   readonly limit: number;
   readonly offset: number;
-  readonly count: number;
+  readonly hasMore: boolean;
 }
 
 function buildHref(basePath: string, query: PaginationQuery, offset: number): string {
@@ -24,9 +24,9 @@ function buildHref(basePath: string, query: PaginationQuery, offset: number): st
   return queryString === '' ? basePath : `${basePath}?${queryString}`;
 }
 
-export function Pagination({ basePath, query, limit, offset, count }: PaginationProps) {
+export function Pagination({ basePath, query, limit, offset, hasMore }: PaginationProps) {
   const hasPrevious = offset > 0;
-  const hasNext = limit > 0 && count === limit;
+  const hasNext = hasMore;
   if (!hasPrevious && !hasNext) {
     return null;
   }

@@ -2,23 +2,14 @@
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 from mnemora.code_intel.kinds import Language
 from mnemora.console.limits import MAX_CONSOLE_SUMMARY_CHARS
-from mnemora.embeddings.manifest import (
-    DEFAULT_MANIFEST_PATH,
-    DEFAULT_MODEL_ROOT,
-    load_manifest,
-    manifest_model_dir,
-    verify_manifest_files_cached,
-)
 from mnemora.infra.sqlite.error_translation import translate_storage_errors
 from mnemora.infra.sqlite.migrations import read_migration_state
 from mnemora.infra.sqlite.repository import Repository
-from mnemora.infra.sqlite.sqlite_vector import load_vector_extension, vector_version
 from mnemora.memory.enums import Confidence, MemoryState, MemoryType
 
 
@@ -80,39 +71,10 @@ class MemorySummaryRow:
 
 @dataclass(frozen=True, slots=True)
 class ConsoleDiagnosticsData:
-    """Safe diagnostics summary with no paths, errors or side effects."""
+    """Cheap database and migration summary with no paths, errors or heavy probes."""
 
-    sqlite_version: str
-    journal_mode: str
-    foreign_keys: bool
-    integrity_ok: bool
+    database: Literal["reachable"]
     migrations_applied: int
-    fts5_available: bool
-    vector_extension_available: bool
-    embedding_manifest_verified: bool
-
-
-def _manifest_verified() -> bool:
-    try:
-        manifest = load_manifest(DEFAULT_MANIFEST_PATH)
-    except (OSError, ValueError):
-        return False
-    directory = manifest_model_dir(manifest, DEFAULT_MODEL_ROOT)
-    if not directory.is_dir():
-        return False
-    return not verify_manifest_files_cached(manifest, directory)
-
-
-def _vector_extension_available() -> bool:
-    connection = sqlite3.connect(":memory:")
-    try:
-        load_vector_extension(connection)
-        vector_version(connection)
-    except (sqlite3.Error, OSError, ModuleNotFoundError):
-        return False
-    finally:
-        connection.close()
-    return True
 
 
 class SqliteConsoleQueries(Repository):
@@ -130,25 +92,14 @@ class SqliteConsoleQueries(Repository):
         "advisor_verdicts",
     )
 
-    def diagnostics(self) -> ConsoleDiagnosticsData:
-        """Probe safe SQLite settings without mutating the application database."""
+    def overview_diagnostics(self) -> ConsoleDiagnosticsData:
+        """Report cheap database reachability and applied migration state."""
         with translate_storage_errors():
-            journal_row = self._connection.execute("PRAGMA journal_mode").fetchone()
-            foreign_keys_row = self._connection.execute("PRAGMA foreign_keys").fetchone()
-            integrity_rows = self._connection.execute("PRAGMA integrity_check").fetchall()
-            compile_rows = self._connection.execute("PRAGMA compile_options").fetchall()
+            self._connection.execute("SELECT 1").fetchone()
             migrations = read_migration_state(self._connection)
-        integrity_check = "\n".join(str(row[0]) for row in integrity_rows)
-        fts5_available = any(str(row[0]) == "ENABLE_FTS5" for row in compile_rows)
         return ConsoleDiagnosticsData(
-            sqlite_version=sqlite3.sqlite_version,
-            journal_mode="" if journal_row is None else str(journal_row[0]).lower(),
-            foreign_keys=bool(foreign_keys_row is not None and foreign_keys_row[0]),
-            integrity_ok=integrity_check == "ok",
+            database="reachable",
             migrations_applied=migrations.applied_count,
-            fts5_available=fts5_available,
-            vector_extension_available=_vector_extension_available(),
-            embedding_manifest_verified=_manifest_verified(),
         )
 
     def overview_counts(self, tenant_id: str) -> OverviewCounts:

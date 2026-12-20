@@ -1874,25 +1874,16 @@ export interface components {
     'Confidence-Input': 'LOW' | 'MEDIUM' | 'HIGH' | 'VERIFIED';
     /**
      * ConsoleDiagnosticsModel
-     * @description Safe diagnostics summary with no filesystem paths or raw errors.
+     * @description Cheap database and migration summary; heavy probes stay on `/diagnostics`.
      */
     ConsoleDiagnosticsModel: {
-      /** Embedding Manifest Verified */
-      embedding_manifest_verified: boolean;
-      /** Foreign Keys */
-      foreign_keys: boolean;
-      /** Fts5 Available */
-      fts5_available: boolean;
-      /** Integrity Ok */
-      integrity_ok: boolean;
-      /** Journal Mode */
-      journal_mode: string;
+      /**
+       * Database
+       * @constant
+       */
+      database: 'reachable';
       /** Migrations Applied */
       migrations_applied: number;
-      /** Sqlite Version */
-      sqlite_version: string;
-      /** Vector Extension Available */
-      vector_extension_available: boolean;
     };
     /**
      * ConsoleEvaluationResponse

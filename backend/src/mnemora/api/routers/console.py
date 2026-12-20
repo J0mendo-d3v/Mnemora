@@ -36,6 +36,7 @@ from mnemora.config.settings import Settings
 from mnemora.console.evaluation import load_latest_evaluation_report
 from mnemora.console.limits import (
     DEFAULT_CONSOLE_LIST_LIMIT,
+    MAX_CONSOLE_FRESHNESS_REASON_CHARS,
     MAX_CONSOLE_FRESHNESS_REASONS,
     MAX_CONSOLE_LIST_OFFSET,
     MAX_CONSOLE_MEMORIES_LIMIT,
@@ -133,18 +134,12 @@ def _readiness_summary(settings: Settings) -> ConsoleReadinessModel:
 
 def _diagnostics_summary(services: ConsoleServices) -> ConsoleDiagnosticsModel | None:
     try:
-        diagnostics = services.queries.diagnostics()
+        diagnostics = services.queries.overview_diagnostics()
     except Exception:
         return None
     return ConsoleDiagnosticsModel(
-        sqlite_version=diagnostics.sqlite_version,
-        journal_mode=diagnostics.journal_mode,
-        foreign_keys=diagnostics.foreign_keys,
-        integrity_ok=diagnostics.integrity_ok,
+        database=diagnostics.database,
         migrations_applied=diagnostics.migrations_applied,
-        fts5_available=diagnostics.fts5_available,
-        vector_extension_available=diagnostics.vector_extension_available,
-        embedding_manifest_verified=diagnostics.embedding_manifest_verified,
     )
 
 
@@ -247,7 +242,10 @@ def get_console_project_index(
             unchanged=info.unchanged,
             skipped=info.skipped,
             parse_errors=info.parse_errors,
-            reasons=list(info.reasons[:MAX_CONSOLE_FRESHNESS_REASONS]),
+            reasons=[
+                reason[:MAX_CONSOLE_FRESHNESS_REASON_CHARS]
+                for reason in info.reasons[:MAX_CONSOLE_FRESHNESS_REASONS]
+            ],
         )
     return ConsoleProjectIndexResponse(
         project_id=project_id,

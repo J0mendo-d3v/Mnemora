@@ -1,12 +1,29 @@
 import { z } from 'zod';
 
-const memoryStateSchema = z.enum(['CANDIDATE', 'ACTIVE', 'UNCERTAIN', 'DEPRECATED', 'DELETED']);
+// Backend enums may add values before the console updates. Responses accept any
+// string; known values document the current set and unknown values render as-is.
+// Input filters still validate against the known sets in `src/lib/params.ts`.
+function tolerantEnum(_known: readonly string[]) {
+  return z.string();
+}
 
-const memoryTypeSchema = z.enum(['PROJECT_MEMORY', 'PERSONAL_GLOBAL_KNOWLEDGE', 'USER_MEMORY']);
+const memoryStateSchema = tolerantEnum([
+  'CANDIDATE',
+  'ACTIVE',
+  'UNCERTAIN',
+  'DEPRECATED',
+  'DELETED',
+]);
 
-const memoryConfidenceSchema = z.enum(['LOW', 'MEDIUM', 'HIGH', 'VERIFIED']);
-const languageSchema = z.enum(['python', 'typescript', 'tsx', 'javascript', 'jsx']);
-const freshnessStatusSchema = z.enum(['SYNCED', 'PENDING', 'DEGRADED']);
+const memoryTypeSchema = tolerantEnum([
+  'PROJECT_MEMORY',
+  'PERSONAL_GLOBAL_KNOWLEDGE',
+  'USER_MEMORY',
+]);
+
+const memoryConfidenceSchema = tolerantEnum(['LOW', 'MEDIUM', 'HIGH', 'VERIFIED']);
+const languageSchema = tolerantEnum(['python', 'typescript', 'tsx', 'javascript', 'jsx']);
+const freshnessStatusSchema = tolerantEnum(['SYNCED', 'PENDING', 'DEGRADED']);
 
 export const evaluationSchema = z.object({
   schema_version: z.number().int(),
@@ -15,25 +32,19 @@ export const evaluationSchema = z.object({
 });
 
 export const diagnosticsSchema = z.object({
-  sqlite_version: z.string(),
-  journal_mode: z.string(),
-  foreign_keys: z.boolean(),
-  integrity_ok: z.boolean(),
+  database: tolerantEnum(['reachable']),
   migrations_applied: z.number().int(),
-  fts5_available: z.boolean(),
-  vector_extension_available: z.boolean(),
-  embedding_manifest_verified: z.boolean(),
 });
 
 export const overviewSchema = z.object({
   version: z.string(),
   health: z.object({
-    status: z.literal('ok'),
+    status: tolerantEnum(['ok']),
     uptime_seconds: z.number().nonnegative(),
   }),
   readiness: z.object({
-    status: z.enum(['ready', 'not_ready']),
-    reason: z.enum(['database', 'migrations']).nullable().optional(),
+    status: tolerantEnum(['ready', 'not_ready']),
+    reason: tolerantEnum(['database', 'migrations']).nullable().optional(),
     migrations: z.number().int().nullable().optional(),
   }),
   diagnostics: diagnosticsSchema.nullable().optional(),
@@ -132,7 +143,7 @@ export const memoryDetailSchema = z.object({
   content: z.string(),
 });
 
-const symbolKindSchema = z.enum([
+const symbolKindSchema = tolerantEnum([
   'project',
   'file',
   'module',
@@ -147,7 +158,7 @@ const symbolKindSchema = z.enum([
   'enum',
 ]);
 
-const resolutionConfidenceSchema = z.enum([
+const resolutionConfidenceSchema = tolerantEnum([
   'RESOLVED_EXACT',
   'RESOLVED_STATIC',
   'AMBIGUOUS',
@@ -155,7 +166,7 @@ const resolutionConfidenceSchema = z.enum([
   'UNSUPPORTED_DYNAMIC',
 ]);
 
-const resolutionStrategySchema = z.enum([
+const resolutionStrategySchema = tolerantEnum([
   'declaration',
   'local_definition',
   'import_resolution',
@@ -163,7 +174,7 @@ const resolutionStrategySchema = z.enum([
   'name_only',
 ]);
 
-const edgeKindSchema = z.enum([
+const edgeKindSchema = tolerantEnum([
   'CONTAINS',
   'IMPORTS',
   'EXPORTS',
@@ -177,7 +188,7 @@ const edgeKindSchema = z.enum([
   'OVERRIDES',
 ]);
 
-const referenceKindSchema = z.enum([
+const referenceKindSchema = tolerantEnum([
   'CALLS',
   'IMPORTS',
   'EXTENDS',
@@ -186,7 +197,7 @@ const referenceKindSchema = z.enum([
   'EXPORTS',
 ]);
 
-const unresolvedReasonSchema = z.enum([
+const unresolvedReasonSchema = tolerantEnum([
   'module_not_found',
   'no_definition',
   'multiple_candidates',

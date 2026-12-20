@@ -5,18 +5,22 @@ import { getBackendClient } from '@/server/backend';
 
 export const dynamic = 'force-dynamic';
 
+const MAX_PROJECTS_LIMIT = 100;
+
 interface ProjectsPageProps {
   readonly searchParams?: Promise<SearchParams>;
 }
 
 export default async function ProjectsPage({ searchParams }: ProjectsPageProps) {
   const params = (await searchParams) ?? {};
-  const limit = boundedInt(firstParam(params.limit), 20, 1, 100);
+  const limit = boundedInt(firstParam(params.limit), 20, 1, MAX_PROJECTS_LIMIT);
   const offset = parseOffset(params.offset);
+  // Ask for one extra row when the endpoint allows it so Next appears only when rows remain.
+  const fetchLimit = limit < MAX_PROJECTS_LIMIT ? limit + 1 : limit;
 
   let data;
   try {
-    data = await getBackendClient().listProjects({ limit, offset });
+    data = await getBackendClient().listProjects({ limit: fetchLimit, offset });
   } catch (error) {
     return (
       <main id="contenido">
@@ -26,10 +30,13 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
     );
   }
 
+  const projects = data.results.slice(0, limit);
+  const hasMore = fetchLimit > limit ? data.results.length > limit : projects.length === limit;
+
   return (
     <main id="contenido">
       <h1>Proyectos</h1>
-      {data.results.length === 0 ? (
+      {projects.length === 0 ? (
         <p>No hay proyectos registrados.</p>
       ) : (
         <table>
@@ -45,7 +52,7 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
             </tr>
           </thead>
           <tbody>
-            {data.results.map((project) => (
+            {projects.map((project) => (
               <tr key={project.project_id}>
                 <th scope="row">
                   <a href={`/projects/${encodeURIComponent(project.project_id)}`}>
@@ -67,7 +74,7 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
         query={{ limit: String(limit) }}
         limit={limit}
         offset={offset}
-        count={data.results.length}
+        hasMore={hasMore}
       />
     </main>
   );
