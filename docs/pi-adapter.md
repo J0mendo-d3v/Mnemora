@@ -490,10 +490,13 @@ mnemora_code explore failed: not_found — register the project root in the back
   file or install from the repository root, and grant project trust for a
   project-local `.pi/settings.json`. Local packages are not installed or
   modified by Pi; the package declares no runtime dependencies.
-- `test:e2e` is skipped with `requires backend/.venv/bin/python` when the
-  backend virtualenv is missing; run `cd backend && uv sync --frozen` first.
-  The suite starts its own uvicorn child on a random loopback port with a temp
-  database and always terminates it in `afterAll`.
+- `test:e2e` prints one explicit message naming the missing path and how to
+  create it (`cd backend && uv sync --frozen`) and skips locally when
+  `backend/.venv/bin/python` (or the `MNEMORA_BACKEND_PYTHON` override) is
+  missing. With `CI` set or `MNEMORA_E2E_REQUIRE_BACKEND=1` the suite fails with
+  a clear error instead, so CI cannot pass with every test skipped. The suite
+  starts its own uvicorn child on a random loopback port with a temp database
+  and always terminates it in `afterAll`.
 
 ## Manual real-session checklist
 
@@ -586,11 +589,13 @@ From the repository root:
 pnpm --filter @mnemora/pi-adapter typecheck
 pnpm --filter @mnemora/pi-adapter lint
 pnpm --filter @mnemora/pi-adapter test
-pnpm --filter @mnemora/pi-adapter test:e2e   # skipped without backend/.venv/bin/python
+pnpm --filter @mnemora/pi-adapter test:e2e   # skips locally without backend/.venv/bin/python; fails when CI or MNEMORA_E2E_REQUIRE_BACKEND=1
 ```
 
-The default `test` project excludes `test/e2e/`; the e2e project starts the real
-FastAPI app via `backend/.venv/bin/python -m uvicorn` on a random 127.0.0.1 port
+The default `test` project excludes `test/e2e/`; the e2e project runs with
+`MNEMORA_E2E_REQUIRE_BACKEND=1` in CI (a missing interpreter fails the suite
+instead of skipping), honors `MNEMORA_BACKEND_PYTHON` as an override of the
+interpreter path, and starts the real FastAPI app via `backend/.venv/bin/python -m uvicorn` on a random 127.0.0.1 port
 with a temporary database, drives the extension wiring with `FakeHost`, and
 always kills the child process (SIGTERM then SIGKILL) and removes its own temp
 directory. `make adapter-lint`, `make adapter-typecheck`, `make adapter-test`

@@ -28,8 +28,12 @@ endpoints, generates one evaluation report with the CLI, renders the real server
 components against the backend, asserts real content, no token in rendered HTML,
 only the documented read-only explore POST as a non-GET request, degraded
 rendering when the backend is stopped and recovery on the same database after
-restart. The suite skips with a clear message when `backend/.venv/bin/python` is
-missing and is excluded from the default `pnpm test`.
+restart. When `backend/.venv/bin/python` (or the `MNEMORA_BACKEND_PYTHON`
+override) is missing, the suite prints one explicit message naming the missing
+path and how to create it (`cd backend && uv sync --frozen`) and skips locally;
+when `CI` is set or `MNEMORA_E2E_REQUIRE_BACKEND=1` it fails with a clear error
+instead of passing without running any test. It is excluded from the default
+`pnpm test`.
 
 ## How to run
 
@@ -56,7 +60,10 @@ Pages are documented in [`web-console.md`](web-console.md) and the read-only
 console API in [`console.md`](console.md). Run the unit suite with
 `pnpm --filter @mnemora/web test`, the real e2e suite with
 `pnpm --filter @mnemora/web test:e2e` (or `make web-e2e`), and the whole workspace
-checks with `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm format:check`.
+checks with `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm format:check`. Set
+`MNEMORA_BACKEND_PYTHON` to test against a Python interpreter outside
+`backend/.venv`, and `MNEMORA_E2E_REQUIRE_BACKEND=1` to make a missing interpreter
+fail the suite instead of skipping it.
 
 ### Evaluation
 
@@ -75,7 +82,10 @@ details are in [`evaluation.md`](evaluation.md).
 ### CI
 
 `.github/workflows/ci.yml` adds a `web-console-e2e` job that needs `backend` and
-uses the same Python/Node setup as the adapter e2e job. The backend job also runs
+uses the same Python/Node setup as the adapter e2e job. Both e2e jobs set
+`MNEMORA_E2E_REQUIRE_BACKEND=1` on their test step so a missing backend virtual
+environment fails the job instead of skipping every test silently. The backend
+job also runs
 `uv run python -m mnemora.evaluation run --quick --out $RUNNER_TEMP/eval` only as
 a CLI smoke check; evaluation is not a CI gate because timings and RSS are
 hardware-dependent and `--check` is deliberately not run in CI.

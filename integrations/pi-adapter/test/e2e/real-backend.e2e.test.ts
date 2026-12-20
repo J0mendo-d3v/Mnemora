@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,11 +10,22 @@ import type { CaptureEventsRequest, CaptureSnapshot } from '../../src/contracts'
 import type { FetchLike } from '../../src/client';
 import type { ToolResult } from '../../src/host';
 import { installExtension } from '../../src/wiring';
+import {
+  backendPythonMissingError,
+  backendPythonSkipMessage,
+  resolveBackendPython,
+} from '../support/backend-python';
 import { FakeContext, FakeHost } from '../support/fake-host';
 
 const backendDir = fileURLToPath(new URL('../../../../backend', import.meta.url));
-const pythonPath = join(backendDir, '.venv', 'bin', 'python');
-const pythonAvailable = existsSync(pythonPath);
+const backendPython = resolveBackendPython(backendDir);
+const pythonPath = backendPython.path;
+const pythonAvailable = backendPython.available;
+const requireBackend = backendPython.required;
+
+if (!pythonAvailable && !requireBackend) {
+  process.stderr.write(`${backendPythonSkipMessage(backendPython)}\n`);
+}
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -40,9 +51,16 @@ function runId(): string {
   return randomBytes(4).toString('hex');
 }
 
-describe.skipIf(!pythonAvailable)(
+describe.skipIf(!pythonAvailable && !requireBackend)(
   'pi-adapter real backend e2e (requires backend/.venv/bin/python)',
   () => {
+    if (!pythonAvailable) {
+      it('requires backend/.venv/bin/python', () => {
+        throw new Error(backendPythonMissingError(backendPython));
+      });
+      return;
+    }
+
     let port = 0;
     let baseUrl = '';
     let tempDir = '';

@@ -1,14 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,11 +12,27 @@ import MemoriesPage from '@/app/memories/page';
 import ProjectDetailPage from '@/app/projects/[id]/page';
 import ProjectsPage from '@/app/projects/page';
 import { BackendClient } from '@/server/backend';
-import { delay, freePort, htmlText, renderServerElement, runId, waitFor } from '@/test/e2e-support';
+import {
+  backendPythonMissingError,
+  backendPythonSkipMessage,
+  delay,
+  freePort,
+  htmlText,
+  renderServerElement,
+  resolveBackendPython,
+  runId,
+  waitFor,
+} from '@/test/e2e-support';
 
 const backendDir = fileURLToPath(new URL('../../../../backend', import.meta.url));
-const pythonPath = join(backendDir, '.venv', 'bin', 'python');
-const pythonAvailable = existsSync(pythonPath);
+const backendPython = resolveBackendPython(backendDir);
+const pythonPath = backendPython.path;
+const pythonAvailable = backendPython.available;
+const requireBackend = backendPython.required;
+
+if (!pythonAvailable && !requireBackend) {
+  process.stderr.write(`${backendPythonSkipMessage(backendPython)}\n`);
+}
 
 interface EvaluationReportFile {
   schema_version: number;
@@ -42,9 +50,16 @@ interface RecordedRequest {
   authorization: string | null;
 }
 
-describe.skipIf(!pythonAvailable)(
+describe.skipIf(!pythonAvailable && !requireBackend)(
   'web console e2e against the real backend (requires backend/.venv/bin/python)',
   () => {
+    if (!pythonAvailable) {
+      it('requires backend/.venv/bin/python', () => {
+        throw new Error(backendPythonMissingError(backendPython));
+      });
+      return;
+    }
+
     const projectId = 'proj-e2e';
     const memoryIds: string[] = [];
     let memoryToken = '';
