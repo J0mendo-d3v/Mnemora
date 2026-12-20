@@ -1,0 +1,86 @@
+[
+  {
+    "id": "q-en-01",
+    "lang": "en",
+    "text": "How does HTTP ETag conditional caching avoid downloading unchanged responses?",
+    "relevance": { "en-01": 2 }
+  },
+  {
+    "id": "q-en-02",
+    "lang": "en",
+    "text": "speed up SQL SELECT queries by adding a B-tree index",
+    "relevance": { "en-02": 2, "en-17": 1 }
+  },
+  {
+    "id": "q-en-03",
+    "lang": "en",
+    "text": "difference between Docker containers and virtual machines",
+    "relevance": { "en-03": 2 }
+  },
+  {
+    "id": "q-en-04",
+    "lang": "en",
+    "text": "Kubernetes readiness probe versus liveness probe",
+    "relevance": { "en-04": 2 }
+  },
+  {
+    "id": "q-en-05",
+    "lang": "en",
+    "text": "TLS handshake certificate validation and cipher negotiation",
+    "relevance": { "en-05": 2, "en-06": 1 }
+  },
+  {
+    "id": "q-en-06",
+    "lang": "en",
+    "text": "DNS resolver caching and record TTL",
+    "relevance": { "en-06": 2, "en-01": 1 }
+  },
+  {
+    "id": "q-en-07",
+    "lang": "en",
+    "text": "database transaction ACID guarantees commit rollback",
+    "relevance": { "en-08": 2, "en-02": 1 }
+  },
+  {
+    "id": "q-en-08",
+    "lang": "en",
+    "text": "idempotent message queue consumer retries deduplication",
+    "relevance": { "en-09": 2 }
+  },
+  {
+    "id": "q-en-09",
+    "lang": "en",
+    "text": "REST API cursor pagination instead of offset",
+    "relevance": { "en-10": 2 }
+  },
+  {
+    "id": "q-en-10",
+    "lang": "en",
+    "text": "Python asyncio event loop gather coroutines concurrently",
+    "relevance": { "en-11": 2 }
+  },
+  {
+    "id": "q-en-11",
+    "lang": "en",
+    "text": "OAuth2 authorization code flow with PKCE for public clients",
+    "relevance": { "en-13": 2, "en-07": 1 }
+  },
+  {
+    "id": "q-en-12",
+    "lang": "en",
+    "text": "SQLite WAL mode readers while writer appends",
+    "relevance": { "en-17": 2, "en-08": 1 }
+  },
+  {
+    "id": "q-en-13",
+    "lang": "en",
+    "text": "vector embeddings cosine similarity semantic search",
+    "relevance": { "en-18": 2 }
+  },
+  {
+    "id": "q-en-14",
+    "lang": "en",
+    "text": "gRPC Protocol Buffers streaming RPC over HTTP/2",
+    "relevance": { "en-20": 2 }
+  }
+]

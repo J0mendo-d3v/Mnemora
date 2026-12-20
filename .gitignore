@@ -51,6 +51,13 @@ dist/
 # Local data
 *.sqlite*
 
+# Embedding model artifacts and caches (model files live outside the repo)
+*.onnx
+*.safetensors
+.hf_cache/
+backend/benchmarks/.cache/
+backend/benchmarks/results/
+
 # Next.js / TypeScript generated
 next-env.d.ts
 *.tsbuildinfo

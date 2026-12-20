@@ -5,6 +5,7 @@ import sqlite3
 from datetime import datetime
 from typing import ClassVar, cast
 
+from mnemora.embeddings.normalization import embedding_content_hash
 from mnemora.infra.sqlite.repository import Repository
 from mnemora.memory.entities import (
     MemoryEvent,
@@ -139,8 +140,8 @@ class SqliteMemoryVersionRepository(Repository):
         _require_memory(self.connection, version.memory_id)
         self.connection.execute(
             f"""
-            INSERT INTO memory_versions ({_VERSION_COLUMNS})
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO memory_versions ({_VERSION_COLUMNS}, embedding_content_hash)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 version.id,
@@ -152,6 +153,7 @@ class SqliteMemoryVersionRepository(Repository):
                 version.content_hash,
                 version.actor,
                 _to_text(version.created_at),
+                embedding_content_hash(version.content),
             ),
         )
 

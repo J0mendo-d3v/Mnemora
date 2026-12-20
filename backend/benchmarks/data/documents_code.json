@@ -1,0 +1,102 @@
+[
+  {
+    "id": "code-01",
+    "lang": "code",
+    "text": "Python example: open a SQLite database and run a parameterized SELECT query.\n```python\nimport sqlite3\nconn = sqlite3.connect(\"app.db\")\nrows = conn.execute(\"SELECT id, name FROM users WHERE active = ?\", (1,)).fetchall()\nconn.close()\n```"
+  },
+  {
+    "id": "code-02",
+    "lang": "code",
+    "text": "Python example: make an async HTTP GET request with httpx.\n```python\nimport httpx\nasync def fetch(url):\n    async with httpx.AsyncClient() as client:\n        response = await client.get(url)\n        response.raise_for_status()\n        return response.json()\n```"
+  },
+  {
+    "id": "code-03",
+    "lang": "code",
+    "text": "Python example: define an immutable dataclass with type annotations.\n```python\nfrom dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass Profile:\n    model: str\n    dimensions: int = 384\n```"
+  },
+  {
+    "id": "code-04",
+    "lang": "code",
+    "text": "Python example: run multiple coroutines concurrently using asyncio.gather.\n```python\nimport asyncio\n\nasync def main():\n    results = await asyncio.gather(fetch(a), fetch(b), fetch(c))\n    return results\n```"
+  },
+  {
+    "id": "code-05",
+    "lang": "code",
+    "text": "Python example: a pytest fixture creates a temporary resource for a test.\n```python\nimport pytest\n\n@pytest.fixture\ndef client():\n    return TestClient(app)\n\ndef test_health(client):\n    assert client.get(\"/health\").status_code == 200\n```"
+  },
+  {
+    "id": "code-06",
+    "lang": "code",
+    "text": "Python example: a FastAPI GET endpoint returning JSON.\n```python\nfrom fastapi import FastAPI\n\napp = FastAPI()\n\n@app.get(\"/items/{item_id}\")\ndef read_item(item_id: int):\n    return {\"item_id\": item_id}\n```"
+  },
+  {
+    "id": "code-07",
+    "lang": "code",
+    "text": "JavaScript example: async fetch with await and error handling.\n```javascript\nasync function loadUser(id) {\n  const response = await fetch(`/api/users/${id}`);\n  if (!response.ok) throw new Error(\"request failed\");\n  return await response.json();\n}\n```"
+  },
+  {
+    "id": "code-08",
+    "lang": "code",
+    "text": "JavaScript example: transform and filter an array using map and filter.\n```javascript\nconst activeNames = users\n  .filter((user) => user.active)\n  .map((user) => user.name);\n```"
+  },
+  {
+    "id": "code-09",
+    "lang": "code",
+    "text": "TypeScript example: declare an interface for a search result.\n```typescript\ninterface SearchResult {\n  docId: string;\n  score: number;\n  text: string;\n}\n```"
+  },
+  {
+    "id": "code-10",
+    "lang": "code",
+    "text": "SQL example: create a table and add an index on a lookup column.\n```sql\nCREATE TABLE memories (id INTEGER PRIMARY KEY, content TEXT);\nCREATE INDEX idx_memories_created_at ON memories (created_at);\n```"
+  },
+  {
+    "id": "code-11",
+    "lang": "code",
+    "text": "SQL example: join two tables and count rows per group.\n```sql\nSELECT p.name, COUNT(*)\nFROM projects p\nJOIN tasks t ON t.project_id = p.id\nGROUP BY p.name\nORDER BY COUNT(*) DESC;\n```"
+  },
+  {
+    "id": "code-12",
+    "lang": "code",
+    "text": "SQL example: wrap statements in a transaction with commit and rollback.\n```sql\nBEGIN TRANSACTION;\nUPDATE accounts SET balance = balance - 100 WHERE id = 1;\nUPDATE accounts SET balance = balance + 100 WHERE id = 2;\nCOMMIT;\n```"
+  },
+  {
+    "id": "code-13",
+    "lang": "code",
+    "text": "Go example: an HTTP handler that writes a JSON response.\n```go\nfunc handler(w http.ResponseWriter, r *http.Request) {\n    w.Header().Set(\"Content-Type\", \"application/json\")\n    json.NewEncoder(w).Encode(map[string]string{\"status\": \"ok\"})\n}\n```"
+  },
+  {
+    "id": "code-14",
+    "lang": "code",
+    "text": "Go example: start a goroutine and send a value through a channel.\n```go\nch := make(chan int, 1)\ngo func() {\n    ch <- 42\n}()\nvalue := <-ch\n```"
+  },
+  {
+    "id": "code-15",
+    "lang": "code",
+    "text": "Bash example: loop over files in a directory and print their line counts.\n```bash\nfor file in logs/*.log; do\n  echo \"$(wc -l < \"$file\") $file\"\ndone\n```"
+  },
+  {
+    "id": "code-16",
+    "lang": "code",
+    "text": "Bash example: call an API with curl and parse a field using jq.\n```bash\ncurl -s https://api.example.com/items | jq -r '.items[].id'\n```"
+  },
+  {
+    "id": "code-17",
+    "lang": "code",
+    "text": "Rust example: return a Result and handle an error with the question mark operator.\n```rust\nfn read_config(path: &str) -> Result<String, std::io::Error> {\n    let text = std::fs::read_to_string(path)?;\n    Ok(text)\n}\n```"
+  },
+  {
+    "id": "code-18",
+    "lang": "code",
+    "text": "React example: manage state and run an effect when a value changes.\n```tsx\nconst [count, setCount] = useState(0);\nuseEffect(() => {\n  document.title = `Count: ${count}`;\n}, [count]);\n```"
+  },
+  {
+    "id": "code-19",
+    "lang": "code",
+    "text": "Dockerfile example: build and run a Python application with uvicorn.\n```dockerfile\nFROM python:3.12-slim\nWORKDIR /app\nCOPY pyproject.toml uv.lock ./\nRUN pip install uv && uv sync --frozen\nCOPY . .\nCMD [\"uv\", \"run\", \"uvicorn\", \"app:app\", \"--host\", \"0.0.0.0\"]\n```"
+  },
+  {
+    "id": "code-20",
+    "lang": "code",
+    "text": "Kubernetes YAML example: a Deployment with two replicas running a container image.\n```yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\nspec:\n  replicas: 2\n  template:\n    spec:\n      containers:\n        - name: api\n          image: mnemora/api:latest\n```"
+  }
+]

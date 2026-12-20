@@ -121,6 +121,7 @@ export interface components {
     DiagnosticsResponse: {
       /** Busy Timeout Ms */
       busy_timeout_ms: number;
+      embeddings: components['schemas']['EmbeddingDiagnostics'];
       /** Foreign Keys */
       foreign_keys: boolean;
       /** Fts5 Available */
@@ -136,6 +137,28 @@ export interface components {
       vector_extension_available: boolean;
       /** Vector Version */
       vector_version?: string | null;
+    };
+    /**
+     * EmbeddingDiagnostics
+     * @description Non-sensitive embedding index, cache and model manifest status.
+     */
+    EmbeddingDiagnostics: {
+      /** Active Precision */
+      active_precision?: string | null;
+      /** Active Runtime */
+      active_runtime?: string | null;
+      /** Cache Entries */
+      cache_entries: number;
+      /** Manifest Verified */
+      manifest_verified: boolean;
+      /** Model Directory */
+      model_directory?: string | null;
+      /** Profile Count */
+      profile_count: number;
+      /** Tables Present */
+      tables_present: boolean;
+      /** Vector Count */
+      vector_count: number;
     };
     /**
      * ErrorResponse

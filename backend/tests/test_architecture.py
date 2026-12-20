@@ -20,9 +20,18 @@ DOMAIN_CONTEXTS = (
     "audit",
 )
 
-FORBIDDEN_ROOTS = ("fastapi", "starlette", "uvicorn", "sqlite3", "sqlite_vector")
+ML_ROOTS = ("onnxruntime", "openvino", "huggingface_hub", "tokenizers")
+FORBIDDEN_ROOTS = (
+    "fastapi",
+    "starlette",
+    "uvicorn",
+    "sqlite3",
+    "sqlite_vector",
+    *ML_ROOTS,
+)
 SQLITE_ROOTS = ("sqlite3", "sqlite_vector")
 SQLITE_ADAPTER = SRC / "infra" / "sqlite"
+EMBEDDINGS_ADAPTER = SRC / "infra" / "embeddings"
 
 
 def _imported_roots(path: Path) -> set[str]:
@@ -58,6 +67,35 @@ def test_sqlite_imports_are_confined_to_the_sqlite_adapter() -> None:
         if SQLITE_ADAPTER in path.parents:
             continue
         forbidden = sorted(_imported_roots(path) & set(SQLITE_ROOTS))
+        if forbidden:
+            violations.append(f"{path.relative_to(SRC)}:{forbidden}")
+
+    assert violations == []
+
+
+def test_ml_imports_are_confined_to_the_embeddings_adapter() -> None:
+    violations: list[str] = []
+    for path in sorted(SRC.rglob("*.py")):
+        if EMBEDDINGS_ADAPTER in path.parents:
+            continue
+        forbidden = sorted(_imported_roots(path) & set(ML_ROOTS))
+        if forbidden:
+            violations.append(f"{path.relative_to(SRC)}:{forbidden}")
+
+    assert violations == []
+
+
+def test_ml_runtime_imports_are_lazy_so_the_base_install_works() -> None:
+    violations: list[str] = []
+    for path in sorted(SRC.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        top_level: set[str] = set()
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                top_level.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                top_level.add(node.module.split(".")[0])
+        forbidden = sorted(top_level & set(ML_ROOTS))
         if forbidden:
             violations.append(f"{path.relative_to(SRC)}:{forbidden}")
 
