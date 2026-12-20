@@ -9,6 +9,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:e2e": "vitest run --config vitest.e2e.config.ts",
     "contracts:generate": "node src/contracts/sync-types.mjs generate",
     "contracts:check": "node src/contracts/sync-types.mjs check"
   },

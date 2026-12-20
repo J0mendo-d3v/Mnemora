@@ -17,7 +17,9 @@ tools, audit and traceability.
   [`docs/pi-adapter.md`](docs/pi-adapter.md).
 - `odd/` — ODD task specifications and logs.
 
-Documentation index: [`docs/README.md`](docs/README.md).
+Documentation index: [`docs/README.md`](docs/README.md). Phase 6 results,
+measured evaluation numbers, security model and remaining limits are summarized in
+[`docs/phase-6-report.md`](docs/phase-6-report.md).
 
 ## Development
 

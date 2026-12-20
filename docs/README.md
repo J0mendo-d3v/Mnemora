@@ -1,5 +1,8 @@
 # Mnemora Documentation
 
+- [`phase-6-report.md`](phase-6-report.md) — Phase 6 minimal UI and integral
+  evaluation report: deliverables, run commands, measured numbers, security
+  model, limits and next steps.
 - [`pi-adapter.md`](pi-adapter.md) — Pi extension: install, configuration,
   threat model, troubleshooting and manual real-session checklist.
 - [`console.md`](console.md) — read-only console API: overview, projects,
