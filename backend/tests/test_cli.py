@@ -15,6 +15,7 @@ import mnemora
 from mnemora import cli
 
 DEFAULT_SOURCE = "git:github.com/J0mendo-d3v/Mnemora"
+CUSTOM_SOURCE = "git:gitlab.com/Acme/Mnemora-Fork"
 
 
 def _streams() -> tuple[io.StringIO, io.StringIO]:
@@ -165,6 +166,107 @@ def test_setup_pi_skips_when_already_registered(
     assert "already registered" in out.getvalue()
     assert err.getvalue() == ""
     assert "SECRET-SETTINGS-CONTENT" not in out.getvalue() + err.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("extra_args", "settings_payload", "expected_source"),
+    [
+        (["--source", CUSTOM_SOURCE], {"packages": ["./integrations/pi-adapter"]}, CUSTOM_SOURCE),
+        ([], None, DEFAULT_SOURCE),
+    ],
+)
+def test_setup_pi_installs_requested_source(
+    tmp_path: Path,
+    extra_args: list[str],
+    settings_payload: dict[str, object] | None,
+    expected_source: str,
+) -> None:
+    settings_path = (
+        _write_settings(tmp_path / "settings.json", settings_payload)
+        if settings_payload is not None
+        else tmp_path / "missing-settings.json"
+    )
+    calls: list[list[str]] = []
+
+    def fake_run(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    out, err = _streams()
+    code = cli.main(
+        ["setup", "pi", *extra_args],
+        stdout=out,
+        stderr=err,
+        which=lambda _name: "/usr/bin/pi",
+        run_command=fake_run,
+        settings_path=settings_path,
+    )
+
+    assert code == 0
+    assert calls == [["pi", "install", expected_source]]
+    assert out.getvalue() == ""
+    assert err.getvalue() == ""
+
+
+def test_setup_pi_default_source_with_local_checkout_prints_note(tmp_path: Path) -> None:
+    settings_path = _write_settings(
+        tmp_path / "settings.json",
+        {"packages": ["./integrations/pi-adapter"]},
+    )
+    out, err = _streams()
+
+    code = cli.main(
+        ["setup", "pi", "--source", DEFAULT_SOURCE],
+        stdout=out,
+        stderr=err,
+        which=lambda _name: "/usr/bin/pi",
+        run_command=_no_run,
+        settings_path=settings_path,
+    )
+
+    assert code == 0
+    assert out.getvalue().count("\n") == 1
+    assert "already registered" in out.getvalue()
+    assert "local checkout" in out.getvalue().lower()
+    assert err.getvalue() == ""
+
+
+@pytest.mark.parametrize(
+    ("registered_entry", "requested_source"),
+    [
+        (CUSTOM_SOURCE, CUSTOM_SOURCE),
+        ({"source": CUSTOM_SOURCE}, CUSTOM_SOURCE),
+        ("https://gitlab.com/Acme/Mnemora-Fork.git", CUSTOM_SOURCE),
+        (CUSTOM_SOURCE, "https://gitlab.com/Acme/Mnemora-Fork.git"),
+        ("ssh://git@gitlab.com/Acme/Mnemora-Fork", CUSTOM_SOURCE),
+        ("git@gitlab.com:Acme/Mnemora-Fork.git", CUSTOM_SOURCE),
+    ],
+)
+def test_setup_pi_custom_source_matches_equivalent_registration_forms(
+    tmp_path: Path,
+    registered_entry: object,
+    requested_source: str,
+) -> None:
+    settings_path = _write_settings(
+        tmp_path / "settings.json",
+        {"packages": [registered_entry], "otherSetting": "SECRET-CUSTOM-SOURCE"},
+    )
+    out, err = _streams()
+
+    code = cli.main(
+        ["setup", "pi", "--source", requested_source],
+        stdout=out,
+        stderr=err,
+        which=lambda _name: "/usr/bin/pi",
+        run_command=_no_run,
+        settings_path=settings_path,
+    )
+
+    combined = out.getvalue() + err.getvalue()
+    assert code == 0
+    assert "already registered" in out.getvalue()
+    assert err.getvalue() == ""
+    assert "SECRET-CUSTOM-SOURCE" not in combined
 
 
 def test_setup_pi_missing_pi_exits_1_with_actionable_message(tmp_path: Path) -> None:

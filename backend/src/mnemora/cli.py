@@ -79,24 +79,74 @@ def _matching_package_source(entry: object) -> str | None:
     return None
 
 
+def _canonical_local_path(value: str) -> str | None:
+    raw = value.strip()
+    if not raw or raw.startswith("git:") or "://" in raw or raw.startswith("git@"):
+        return None
+    normalized = raw.replace("\\", "/").rstrip("/")
+    first = normalized.split("/", 1)[0]
+    is_path_prefix = normalized.startswith(("/", "./", "../", "~")) or first in {".", ".."}
+    if not (is_path_prefix or "." not in first):
+        return None
+    return str(Path(raw).expanduser().resolve()).replace("\\", "/")
+
+
+def _normalize_source(value: str) -> str:
+    local = _canonical_local_path(value)
+    if local is not None:
+        return local
+    ref = value.strip().replace("\\", "/")
+    if ref.startswith("git:"):
+        ref = ref[len("git:") :]
+    lowered = ref.lower()
+    for prefix in ("https://", "ssh://git@"):
+        if lowered.startswith(prefix):
+            ref = ref[len(prefix) :]
+            break
+    else:
+        if ref.startswith("git@"):
+            host, sep, path = ref[len("git@") :].partition(":")
+            ref = f"{host}/{path}" if sep else host
+    ref = ref.rstrip("/")
+    if ref.lower().endswith(".git"):
+        ref = ref[: -len(".git")]
+    return ref.rstrip("/").lower()
+
+
 def _matches_registration(entry: str, source: str) -> bool:
-    if entry == source:
-        return True
-    normalized = entry.replace("\\", "/").rstrip("/")
-    return normalized.endswith("integrations/pi-adapter")
+    return _normalize_source(entry) == _normalize_source(source)
+
+
+def _is_local_checkout(entry: str) -> bool:
+    local = _canonical_local_path(entry)
+    if local is None:
+        return False
+    return local.rstrip("/").lower().endswith("integrations/pi-adapter")
+
+
+def _registration_state(settings: Mapping[str, object] | None, source: str) -> str:
+    """Return 'registered', 'local-checkout' or 'none' for the requested source."""
+    if settings is None:
+        return "none"
+    packages = settings.get("packages")
+    if not isinstance(packages, list):
+        return "none"
+    candidates: list[str] = []
+    for entry in cast(list[object], packages):
+        candidate = _matching_package_source(entry)
+        if candidate is not None:
+            candidates.append(candidate)
+    if any(_matches_registration(candidate, source) for candidate in candidates):
+        return "registered"
+    if _matches_registration(DEFAULT_PI_SOURCE, source) and any(
+        _is_local_checkout(candidate) for candidate in candidates
+    ):
+        return "local-checkout"
+    return "none"
 
 
 def _is_adapter_registered(settings: Mapping[str, object] | None, source: str) -> bool:
-    if settings is None:
-        return False
-    packages = settings.get("packages")
-    if not isinstance(packages, list):
-        return False
-    for entry in cast(list[object], packages):
-        candidate = _matching_package_source(entry)
-        if candidate is not None and _matches_registration(candidate, source):
-            return True
-    return False
+    return _registration_state(settings, source) != "none"
 
 
 def _run_subprocess(argv: Sequence[str]) -> int:
@@ -232,8 +282,15 @@ def _cmd_setup_pi(
     except PiSettingsError as exc:
         print(f"mnemora setup pi: {exc}", file=stderr)
         return _EXIT_FAILURE
-    if _is_adapter_registered(settings, source):
-        print("already registered", file=stdout)
+    state = _registration_state(settings, source)
+    if state != "none":
+        if state == "local-checkout":
+            print(
+                "already registered: local checkout integrations/pi-adapter is registered",
+                file=stdout,
+            )
+        else:
+            print("already registered", file=stdout)
         return _EXIT_OK
 
     if which(_PI_EXECUTABLE) is None:
