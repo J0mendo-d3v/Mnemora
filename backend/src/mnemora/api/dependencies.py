@@ -1,6 +1,6 @@
 """Per-request composition of SQLite connections and memory services (S7)."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -19,13 +19,21 @@ from mnemora.code_intel.indexer import CodeIndexerService
 from mnemora.code_intel.queries import CodeQueryService
 from mnemora.code_intel.registration import ProjectRegistration, RegisteredProject
 from mnemora.config.pip import ProjectProfile
+from mnemora.context_engine.errors import SemanticChannelUnavailableError
 from mnemora.context_engine.models import ContextPackage, ContextRequest
 from mnemora.context_engine.service import ContextBuildResult, ContextEngineService
 from mnemora.curator.service import CuratorService
 from mnemora.embeddings.indexing import EmbeddingIndexService, build_embedding_index_service
+from mnemora.embeddings.profile import EmbeddingProfile
 from mnemora.embeddings.service import CachedEmbeddingService
+from mnemora.embeddings.vector_store import VectorSearchHit
+from mnemora.embeddings.vectors import EmbeddingVector
 from mnemora.infra.codeintel.registry import DefaultCodeLanguageRegistry
 from mnemora.infra.embeddings.runtime import EmbeddingProviderRuntime
+from mnemora.infra.embeddings.vector_store_health import (
+    VECTOR_STORE_UNAVAILABLE_CHANNEL_REASON,
+    VectorStoreAvailability,
+)
 from mnemora.infra.sqlite.advisor_uow import SqliteAdvisorUnitOfWork
 from mnemora.infra.sqlite.capture_uow import SqliteCaptureUnitOfWork
 from mnemora.infra.sqlite.code_queries import (
@@ -40,7 +48,12 @@ from mnemora.infra.sqlite.embedding_vectors import SqliteEmbeddingVectorStore
 from mnemora.infra.sqlite.memory_retrieval import SqliteMemoryRetrievalRepository
 from mnemora.infra.sqlite.memory_uow import SqliteMemoryUnitOfWork
 from mnemora.ingestion.gateway import IngestionGateway
+from mnemora.memory.entities import MemoryVersion
+from mnemora.memory.enums import MemoryState
+from mnemora.memory.ports import MemoryVersionIndexer
 from mnemora.retrieval.service import RetrievalService
+
+PROVIDER_UNAVAILABLE_REASON = "provider_unavailable"
 
 
 @dataclass(frozen=True)
@@ -52,26 +65,138 @@ class RequestEmbeddingServices:
     indexer: EmbeddingIndexService | None
 
 
-def _request_embedding_services(
-    request: Request, connection: Any
-) -> RequestEmbeddingServices | None:
-    """Bind the shared provider to request-scoped cache and vector adapters."""
-    runtime: EmbeddingProviderRuntime = request.app.state.embedding_runtime
-    provider = runtime.get_provider()
-    if provider is None:
-        return None
-    settings = request.app.state.settings
-    try:
-        vectors = SqliteEmbeddingVectorStore(connection)
-    except Exception:
-        return None
-    embeddings = CachedEmbeddingService(provider, SqliteEmbeddingCacheRepository(connection))
-    indexer = build_embedding_index_service(settings, embeddings=embeddings, vectors=vectors)
-    return RequestEmbeddingServices(
-        embeddings=embeddings,
-        vectors=vectors,
-        indexer=indexer,
-    )
+class RequestEmbeddingResolver:
+    """Resolve the shared provider and request adapters only on real use.
+
+    Construction never touches the provider runtime, so lexical-only or
+    code-only context builds, semantic-disabled advisor evaluations, profile
+    reads and diagnostics never trigger the one-time model load. The first
+    semantic channel search or indexed ingest resolves the provider once and
+    opens the request-scoped SQLite vector store; a degraded resolution keeps
+    its sanitized reason for the semantic channel.
+    """
+
+    def __init__(self, request: Request, connection: Any) -> None:
+        self._request = request
+        self._connection = connection
+        self._resolved = False
+        self._services: RequestEmbeddingServices | None = None
+        self._failure: SemanticChannelUnavailableError | None = None
+
+    def resolve(self) -> RequestEmbeddingServices | None:
+        """Return resolved services, or None when embedding wiring is degraded."""
+        if not self._resolved:
+            self._resolved = True
+            self._services = self._build()
+        return self._services
+
+    def require_semantic(self) -> RequestEmbeddingServices:
+        """Return services or raise the sanitized semantic degradation reason."""
+        services = self.resolve()
+        if services is None:
+            raise self._failure or SemanticChannelUnavailableError(PROVIDER_UNAVAILABLE_REASON)
+        return services
+
+    def _build(self) -> RequestEmbeddingServices | None:
+        runtime: EmbeddingProviderRuntime = self._request.app.state.embedding_runtime
+        provider = runtime.get_provider()
+        if provider is None:
+            self._failure = SemanticChannelUnavailableError(PROVIDER_UNAVAILABLE_REASON)
+            return None
+        availability: VectorStoreAvailability = self._request.app.state.vector_store_availability
+        if not availability.available():
+            self._failure = SemanticChannelUnavailableError(VECTOR_STORE_UNAVAILABLE_CHANNEL_REASON)
+            return None
+        try:
+            vectors = SqliteEmbeddingVectorStore(self._connection)
+        except Exception as exc:
+            availability.record_failure(exc)
+            self._failure = SemanticChannelUnavailableError(VECTOR_STORE_UNAVAILABLE_CHANNEL_REASON)
+            return None
+        settings = self._request.app.state.settings
+        embeddings = CachedEmbeddingService(
+            provider, SqliteEmbeddingCacheRepository(self._connection)
+        )
+        indexer = build_embedding_index_service(settings, embeddings=embeddings, vectors=vectors)
+        return RequestEmbeddingServices(
+            embeddings=embeddings,
+            vectors=vectors,
+            indexer=indexer,
+        )
+
+
+class _LazyEmbeddingQueries:
+    """`EmbeddingQueryService` facade resolving the provider on first semantic use."""
+
+    def __init__(self, resolver: RequestEmbeddingResolver) -> None:
+        self._resolver = resolver
+
+    def get_profile(self) -> EmbeddingProfile | None:
+        return self._resolver.require_semantic().embeddings.get_profile()
+
+    def embed_query(self, query: str, profile: EmbeddingProfile) -> EmbeddingVector:
+        return self._resolver.require_semantic().embeddings.embed_query(query, profile)
+
+
+class _LazyVectorStore:
+    """`VectorStore` facade resolving the request vector store on first use."""
+
+    def __init__(self, resolver: RequestEmbeddingResolver) -> None:
+        self._resolver = resolver
+
+    def upsert(
+        self,
+        *,
+        memory_version_id: str,
+        vector: EmbeddingVector,
+        profile: EmbeddingProfile,
+    ) -> None:
+        self._resolver.require_semantic().vectors.upsert(
+            memory_version_id=memory_version_id,
+            vector=vector,
+            profile=profile,
+        )
+
+    def get(self, *, memory_version_id: str, profile: EmbeddingProfile) -> EmbeddingVector | None:
+        return self._resolver.require_semantic().vectors.get(
+            memory_version_id=memory_version_id,
+            profile=profile,
+        )
+
+    def delete_by_memory(self, memory_id: str) -> int:
+        return self._resolver.require_semantic().vectors.delete_by_memory(memory_id)
+
+    def search(
+        self,
+        *,
+        query_vector: EmbeddingVector,
+        profile: EmbeddingProfile,
+        tenant_id: str = "default",
+        project_id: str,
+        states: Sequence[MemoryState] = (MemoryState.ACTIVE,),
+        limit: int = 10,
+    ) -> list[VectorSearchHit]:
+        return self._resolver.require_semantic().vectors.search(
+            query_vector=query_vector,
+            profile=profile,
+            tenant_id=tenant_id,
+            project_id=project_id,
+            states=states,
+            limit=limit,
+        )
+
+
+class LazyEmbeddingIndexer:
+    """Ingest indexer that resolves provider and adapters when a version is indexed."""
+
+    def __init__(self, resolver: RequestEmbeddingResolver) -> None:
+        self._resolver = resolver
+
+    def index_version(self, version: MemoryVersion) -> object:
+        services = self._resolver.resolve()
+        if services is None or services.indexer is None:
+            return None
+        return services.indexer.index_version(version)
 
 
 @dataclass(frozen=True)
@@ -92,11 +217,9 @@ def get_memory_services(request: Request) -> Iterator[MemoryServices]:
     )
     try:
         unit_of_work = SqliteMemoryUnitOfWork(connection)
-        embedding_index: EmbeddingIndexService | None = None
+        embedding_index: MemoryVersionIndexer | None = None
         if settings.embedding_indexing_enabled:
-            wiring = _request_embedding_services(request, connection)
-            if wiring is not None:
-                embedding_index = wiring.indexer
+            embedding_index = LazyEmbeddingIndexer(RequestEmbeddingResolver(request, connection))
         yield MemoryServices(
             gateway=IngestionGateway(CuratorService(unit_of_work, embedding_index=embedding_index)),
             retrieval=RetrievalService(SqliteMemoryRetrievalRepository(connection)),
@@ -232,12 +355,12 @@ class LazyContextEngine:
 
 def _build_request_context_engine(request: Request, connection: Any) -> ContextEngineService:
     settings = request.app.state.settings
-    wiring = _request_embedding_services(request, connection)
+    resolver = RequestEmbeddingResolver(request, connection)
     return build_context_engine(
         connection,
         settings,
-        embedding_provider=wiring.embeddings if wiring is not None else None,
-        vector_store=wiring.vectors if wiring is not None else None,
+        embedding_provider=_LazyEmbeddingQueries(resolver),
+        vector_store=_LazyVectorStore(resolver),
     )
 
 

@@ -3878,6 +3878,7 @@
             "default": "not_loaded",
             "enum": [
               "not_loaded",
+              "loading",
               "available",
               "unavailable",
               "disabled"

@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-EmbeddingProviderStatus = Literal["not_loaded", "available", "unavailable", "disabled"]
+EmbeddingProviderStatus = Literal["not_loaded", "loading", "available", "unavailable", "disabled"]
 
 
 class MigrationsDiagnostics(BaseModel):

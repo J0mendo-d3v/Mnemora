@@ -37,6 +37,7 @@ from mnemora.capture.models import MAX_BATCH_BYTES
 from mnemora.config.settings import Settings, get_settings
 from mnemora.embeddings.ports import EmbeddingProvider
 from mnemora.infra.embeddings.runtime import EmbeddingProviderRuntime
+from mnemora.infra.embeddings.vector_store_health import VectorStoreAvailability
 from mnemora.infra.sqlite.migrations import initialize_database
 from mnemora.logging import configure_logging
 from mnemora.memory.errors import MemoryStorageUnavailableError
@@ -114,6 +115,7 @@ def create_app(
     app.add_exception_handler(Exception, unexpected_exception_handler)
     app.state.settings = config
     app.state.embedding_runtime = EmbeddingProviderRuntime(factory=embedding_provider_factory)
+    app.state.vector_store_availability = VectorStoreAvailability()
     app.state.version = config.version
     app.state.started_at = time.monotonic()
     app.state.ready_clock = time.monotonic

@@ -2290,7 +2290,7 @@ export interface components {
        * @default not_loaded
        * @enum {string}
        */
-      provider_status: 'not_loaded' | 'available' | 'unavailable' | 'disabled';
+      provider_status: 'not_loaded' | 'loading' | 'available' | 'unavailable' | 'disabled';
       /** Tables Present */
       tables_present: boolean;
       /** Vector Count */

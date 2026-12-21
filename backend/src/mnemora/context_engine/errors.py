@@ -11,3 +11,18 @@ class ContextValidationError(ValueError, ContextEngineError):
 
 class ContextBuildError(ContextEngineError):
     """Raised when every enabled retrieval channel fails in one context build."""
+
+
+class SemanticChannelUnavailableError(ContextEngineError):
+    """Semantic channel is configured but its adapter cannot run for this build.
+
+    `reason` is the stable, sanitized channel reason reported in diagnostics;
+    it never carries an exception message. The channel is reported as
+    `used=false` with that reason, no per-build warning is logged and the
+    build is not failed when other channels are disabled, matching the
+    degradation of a missing semantic adapter.
+    """
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(reason)

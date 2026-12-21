@@ -13,12 +13,20 @@ The engine reads through pure ports and fuses up to three ranked channels:
   filter (tenant, project, states, source kinds, inclusive `created_at` date
   range) is pushed into the SQL query before ranking.
 - Semantic (`semantic`): SQLite-Vector search, wired on the HTTP request path
-  when an embedding provider is available and the request/profile enables the
-  channel. The provider is loaded lazily once at application scope and reused
-  across requests; when the optional runtime/model is absent it degrades to
-  `provider_unavailable`, and encoding/load failures degrade to the sanitized
-  unavailable reason without failing the request. `GET /diagnostics` reports
-  the provider state under `embeddings`.
+  when the request and profile enable the channel. The embedding provider is
+  resolved lazily only when the channel actually runs (or when an ingest indexes
+  a new version) and loaded once at application scope, so lexical-only or
+  code-only builds, semantic-disabled advisor evaluations, profile reads and
+  diagnostics never trigger the model load. While the one-time load runs,
+  `GET /diagnostics` reports `embeddings.provider_status=loading` without
+  blocking; a failed load is cached until restart and logged once. When the
+  optional runtime/model is absent the channel degrades to `provider_unavailable`,
+  when the SQLite vector store cannot be opened it degrades to
+  `unavailable:EmbeddingVectorStoreUnavailableError` (with
+  `embeddings.provider_reason=vector_store_unavailable` in diagnostics), and
+  encoding/load failures degrade to the sanitized unavailable reason without
+  failing the request. `GET /diagnostics` reports the provider state under
+  `embeddings`.
 - Code symbols (`code`): structural search over the indexed code graph, honoring
   `focus_symbols`, `focus_paths` prefixes and `languages`, and marking stale
   symbols when file content no longer matches the indexed hash.

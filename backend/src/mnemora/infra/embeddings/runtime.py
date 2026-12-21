@@ -16,7 +16,7 @@ from mnemora.embeddings.errors import (
 from mnemora.embeddings.ports import EmbeddingProvider
 from mnemora.infra.embeddings.onnx_provider import DEFAULT_THREADS, OnnxEmbeddingProvider
 
-ProviderStatus = Literal["not_loaded", "available", "unavailable", "disabled"]
+ProviderStatus = Literal["not_loaded", "loading", "available", "unavailable", "disabled"]
 ProviderFactory = Callable[[], EmbeddingProvider | None]
 PROVIDER_UNAVAILABLE_EVENT = "embeddings.provider_unavailable"
 PROVIDER_CLOSE_FAILED_EVENT = "embeddings.provider_close_failed"
@@ -50,8 +50,13 @@ class EmbeddingProviderRuntime:
 
     The provider is optional: a factory may return None (disabled) or raise
     because the pinned model files or the optional runtime packages are
-    missing. Both cases are cached with a sanitized reason, logged once, and
-    never retried or propagated per request.
+    missing. Both cases are cached for the process lifetime with a sanitized
+    reason, logged once, and never retried or propagated per request.
+
+    The factory runs outside the state lock behind a one-shot guard so the
+    multi-second ONNX load never blocks `state()`: while it runs, `state()`
+    reads `loading`, and concurrent `get_provider()` callers wait for the same
+    load result with exactly one factory call.
     """
 
     def __init__(self, *, factory: ProviderFactory | None = None) -> None:
@@ -61,28 +66,80 @@ class EmbeddingProviderRuntime:
         self._state = EmbeddingProviderState(status="not_loaded")
         self._attempted = False
         self._closed = False
+        self._load_done = threading.Event()
 
     def get_provider(self) -> EmbeddingProvider | None:
         """Return the shared provider, attempting the one lazy load if needed."""
         with self._lock:
             if not self._attempted:
                 self._attempted = True
-                self._load_locked()
+                self._load_done = threading.Event()
+                self._state = EmbeddingProviderState(status="loading")
+                loader = True
+            else:
+                loader = False
+            done = self._load_done
+        if not loader:
+            done.wait()
+            with self._lock:
+                return self._provider
+        self._load(done)
+        with self._lock:
             return self._provider
 
     def state(self) -> EmbeddingProviderState:
-        """Return the current state without triggering a provider load."""
+        """Return the current state without blocking on a provider load."""
         with self._lock:
             return self._state
 
     def close(self) -> None:
-        """Release the loaded provider once during application shutdown."""
+        """Release the loaded provider once, or after an in-flight load finishes.
+
+        Calling `close()` while the factory is still running does not block:
+        the in-flight loader closes the provider it built instead of storing
+        it, so the provider is never leaked and `close()` stays idempotent.
+        """
         with self._lock:
             if self._closed:
                 return
             self._closed = True
             provider = self._provider
             self._provider = None
+        self._close_provider(provider)
+
+    def _load(self, done: threading.Event) -> None:
+        provider: EmbeddingProvider | None = None
+        failure: Exception | None = None
+        try:
+            provider = self._factory()
+        except Exception as exc:
+            failure = exc
+        stale_provider: EmbeddingProvider | None = None
+        with self._lock:
+            if failure is not None:
+                reason = _load_failure_reason(failure)
+                self._state = EmbeddingProviderState(status="unavailable", reason=reason)
+            elif provider is None:
+                self._state = EmbeddingProviderState(status="disabled", reason="disabled")
+            elif self._closed:
+                self._state = EmbeddingProviderState(status="available")
+                stale_provider = provider
+            else:
+                self._provider = provider
+                self._state = EmbeddingProviderState(status="available")
+            done.set()
+        if failure is not None:
+            self._log_unavailable(
+                status="unavailable",
+                reason=_load_failure_reason(failure),
+                error_class=type(failure).__name__,
+            )
+        elif provider is None:
+            self._log_unavailable(status="disabled", reason="disabled", error_class=None)
+        if stale_provider is not None:
+            self._close_provider(stale_provider)
+
+    def _close_provider(self, provider: EmbeddingProvider | None) -> None:
         if provider is None:
             return
         close = getattr(provider, "close", None)
@@ -98,25 +155,6 @@ class EmbeddingProviderRuntime:
                 )
             except Exception:
                 return
-
-    def _load_locked(self) -> None:
-        try:
-            provider = self._factory()
-        except Exception as exc:
-            reason = _load_failure_reason(exc)
-            self._state = EmbeddingProviderState(status="unavailable", reason=reason)
-            self._log_unavailable(
-                status="unavailable",
-                reason=reason,
-                error_class=type(exc).__name__,
-            )
-            return
-        if provider is None:
-            self._state = EmbeddingProviderState(status="disabled", reason="disabled")
-            self._log_unavailable(status="disabled", reason="disabled", error_class=None)
-            return
-        self._provider = provider
-        self._state = EmbeddingProviderState(status="available")
 
     @staticmethod
     def _log_unavailable(*, status: str, reason: str, error_class: str | None) -> None:

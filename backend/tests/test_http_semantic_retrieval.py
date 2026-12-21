@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from structlog.testing import capture_logs
 
+import mnemora.api.dependencies as dependencies_module
 from advisor_api_support import context_payload, evaluate_payload
 from context_engine_support import add_memory as seed_memory
 from context_engine_support import open_database
@@ -32,7 +33,7 @@ from mnemora.embeddings.profile import EmbeddingProfile
 from mnemora.embeddings.service import CachedEmbeddingService
 from mnemora.embeddings.vectors import EmbeddingVector
 from mnemora.infra.embeddings.onnx_provider import OnnxEmbeddingProvider
-from mnemora.infra.embeddings.runtime import EmbeddingProviderRuntime
+from mnemora.infra.embeddings.runtime import EmbeddingProviderRuntime, EmbeddingProviderState
 from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.embedding_cache import SqliteEmbeddingCacheRepository
 from mnemora.infra.sqlite.embedding_vectors import SqliteEmbeddingVectorStore
@@ -483,6 +484,215 @@ def test_semantic_results_keep_tenant_and_project_filtering(tmp_path: Path) -> N
     assert "other project semantic memory" not in response.text
     assert "other tenant semantic memory" not in response.text
     assert body["diagnostics"]["scope_violations_dropped"] == 0
+
+
+def test_provider_is_not_loaded_for_lexical_code_profile_advisor_or_diagnostics(
+    tmp_path: Path,
+) -> None:
+    settings = _settings(tmp_path)
+    factory = CountingFactory()
+    app = create_app(settings, embedding_provider_factory=factory)
+    with TestClient(app) as client:
+        _set_channels(client, {"lexical": True, "semantic": False, "code": True})
+        profile = client.get(f"/v1/projects/{PROJECT}/profile")
+        assert profile.status_code == 200, profile.text
+        assert factory.calls == 0
+
+        lexical_only = client.post(
+            "/v1/context/build",
+            json=context_payload(
+                query="wal mode",
+                channels={"lexical": True, "semantic": False, "code": False},
+            ),
+        )
+        assert lexical_only.status_code == 200, lexical_only.text
+        assert factory.calls == 0
+
+        code_only = client.post(
+            "/v1/context/build",
+            json=context_payload(
+                query="wal mode",
+                channels={"lexical": False, "semantic": False, "code": True},
+            ),
+        )
+        assert code_only.status_code == 200, code_only.text
+        assert factory.calls == 0
+
+        advisor = client.post("/v1/advisor/evaluate", json=evaluate_payload())
+        assert advisor.status_code == 200, advisor.text
+        assert factory.calls == 0
+
+        diagnostics = client.get("/diagnostics")
+        assert diagnostics.status_code == 200, diagnostics.text
+        assert diagnostics.json()["embeddings"]["provider_status"] == "not_loaded"
+        assert diagnostics.json()["embeddings"]["provider_reason"] is None
+        assert factory.calls == 0
+
+        _set_channels(client, SEMANTIC_ONLY)
+        semantic = client.post(
+            "/v1/context/build",
+            json=context_payload(query="wal mode", channels=SEMANTIC_ONLY),
+        )
+        assert semantic.status_code == 200, semantic.text
+        assert factory.calls == 1
+
+        loaded = client.get("/diagnostics")
+        assert loaded.status_code == 200, loaded.text
+        assert loaded.json()["embeddings"]["provider_status"] == "available"
+        assert factory.calls == 1
+
+
+def test_vector_store_open_failure_logs_once_and_reports_degraded_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path, indexing=True)
+    factory = CountingFactory()
+    app = create_app(settings, embedding_provider_factory=factory)
+
+    def failing_vector_store(connection: Any) -> Any:
+        del connection
+        raise sqlite3.OperationalError("no such module: vector0")
+
+    monkeypatch.setattr(dependencies_module, "SqliteEmbeddingVectorStore", failing_vector_store)
+    with TestClient(app) as client:
+        _set_channels(client, SEMANTIC_AND_LEXICAL)
+        with capture_logs() as logs:
+            memory_id = _ingest(client, "wal mode keeps writes durable", key="vec-fail")
+            _promote(settings, memory_id)
+            first = client.post(
+                "/v1/context/build",
+                json=context_payload(query="wal mode", channels=SEMANTIC_AND_LEXICAL),
+            )
+            second = client.post(
+                "/v1/context/build",
+                json=context_payload(query="wal mode again", channels=SEMANTIC_AND_LEXICAL),
+            )
+            diagnostics = client.get("/diagnostics")
+
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    first_semantic = _channel(first.json(), "semantic")
+    assert first_semantic["used"] is False
+    assert first_semantic["reason"] == "unavailable:EmbeddingVectorStoreUnavailableError"
+    assert _channel(first.json(), "lexical")["used"] is True
+    assert diagnostics.status_code == 200, diagnostics.text
+    embeddings = diagnostics.json()["embeddings"]
+    assert embeddings["provider_status"] == "available"
+    assert embeddings["provider_reason"] == "vector_store_unavailable"
+    assert _table_count(settings, "memory_items") == 1
+    assert _table_count(settings, "embedding_vectors") == 0
+    failures = [
+        entry for entry in logs if entry.get("event") == "embeddings.vector_store_unavailable"
+    ]
+    assert len(failures) == 1
+    assert failures[0]["error_class"] == "OperationalError"
+    assert "no such module" not in str(logs)
+    assert factory.calls == 1
+
+
+def test_state_reports_loading_without_blocking_during_slow_load() -> None:
+    provider = TrackingProvider()
+    started = threading.Event()
+    release = threading.Event()
+
+    def factory() -> TrackingProvider:
+        started.set()
+        assert release.wait(timeout=10)
+        return provider
+
+    runtime = EmbeddingProviderRuntime(factory=factory)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        loading = pool.submit(runtime.get_provider)
+        assert started.wait(timeout=5)
+        reader = pool.submit(runtime.state)
+        try:
+            observed = reader.result(timeout=2)
+        except TimeoutError:
+            release.set()
+            loading.result(timeout=10)
+            reader.result(timeout=10)
+            pytest.fail("state() blocked while the provider factory was running")
+        assert observed == EmbeddingProviderState(status="loading")
+        release.set()
+        assert loading.result(timeout=10) is provider
+        assert runtime.state() == EmbeddingProviderState(status="available")
+    runtime.close()
+    assert provider.close_calls == 1
+
+
+def test_concurrent_get_provider_waits_for_single_load() -> None:
+    provider = TrackingProvider()
+    calls = 0
+    lock = threading.Lock()
+    started = threading.Event()
+    release = threading.Event()
+
+    def factory() -> TrackingProvider:
+        nonlocal calls
+        with lock:
+            calls += 1
+        started.set()
+        assert release.wait(timeout=10)
+        return provider
+
+    runtime = EmbeddingProviderRuntime(factory=factory)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        first = pool.submit(runtime.get_provider)
+        assert started.wait(timeout=5)
+        others = [pool.submit(runtime.get_provider) for _ in range(7)]
+        release.set()
+        results = [first.result(timeout=10)] + [item.result(timeout=10) for item in others]
+
+    assert calls == 1
+    assert results == [provider] * 8
+    runtime.close()
+    assert provider.close_calls == 1
+
+
+def test_provider_load_failure_is_cached_and_logged_once() -> None:
+    factory = CountingFactory(error=EmbeddingModelUnavailableError("missing model files"))
+    runtime = EmbeddingProviderRuntime(factory=factory)
+    with capture_logs() as logs:
+        assert runtime.get_provider() is None
+        assert runtime.get_provider() is None
+        state = runtime.state()
+
+    assert factory.calls == 1
+    assert state == EmbeddingProviderState(status="unavailable", reason="model_unavailable")
+    failures = [entry for entry in logs if entry.get("event") == "embeddings.provider_unavailable"]
+    assert len(failures) == 1
+    assert "missing model files" not in str(logs)
+
+
+def test_close_during_load_releases_provider_after_load() -> None:
+    provider = TrackingProvider()
+    started = threading.Event()
+    release = threading.Event()
+
+    def factory() -> TrackingProvider:
+        started.set()
+        assert release.wait(timeout=10)
+        return provider
+
+    runtime = EmbeddingProviderRuntime(factory=factory)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        loading = pool.submit(runtime.get_provider)
+        assert started.wait(timeout=5)
+        closed = pool.submit(runtime.close)
+        try:
+            closed.result(timeout=2)
+        except TimeoutError:
+            release.set()
+            loading.result(timeout=10)
+            closed.result(timeout=10)
+            pytest.fail("close() blocked while the provider factory was running")
+        release.set()
+        assert loading.result(timeout=10) is None
+
+    assert provider.close_calls == 1
+    runtime.close()
+    assert provider.close_calls == 1
+    assert runtime.get_provider() is None
 
 
 def test_embedding_provider_runtime_loads_once_under_concurrency() -> None:
