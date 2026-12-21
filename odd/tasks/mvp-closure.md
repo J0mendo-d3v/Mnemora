@@ -15,15 +15,23 @@ Branch: feat/mvp-closure (from main 191dc17). Plan: /home/j0mendo-d3v/Descargas/
 - S10 (plan, principios): Gentle Shell keeps execution authority; Curator is the only memory writer; Quipu Core enforces governance; one initial database; do not duplicate capabilities; evidence before claims; controlled scope.
 
 ## Tasks
-- [ ] T1 (S2,S4,S10) explore: requirement matrix vs spec 17.2 and the plan's fields (ID, requirement, module, state, evidence path:line, gap, corrective action, acceptance test)
-- [ ] T2 (S4) decision: graphs scope (needs user confirmation after T1)
+- [x] T1 (S2,S4,S10) requirement matrix: docs/mvp-closure-matrix.md (51 rows)
+- [x] T2 (S4) decision (user): Knowledge/Document Graph out of the MVP, documented; remove or label the empty packages in T8
 - [ ] T3 (S3) semantic channel on the HTTP Context Engine path
-- [ ] T4 (S5) memory deletion / authorization / audit verification and fixes
+- [ ] T4a (S5,S10; R-B8,R-B7,R-B6) fix reappearance after DELETED (new memory, new lineage), add a technical authorizer so only the Curator path can write memory plus a negative test; expose controlled maintenance operations through the API
+- [ ] T4b (S5; R-X3,R-X4) consent/approval record for destructive operations, audited delete, physical purge of content, versions, sources, evidence, embeddings, FTS and cache; retention and backup policy documented; migration 0012; Risk item 1 (irreversible data): native review required
 - [ ] T5 (S9) security review (dependency audit, secrets, secure defaults)
 - [ ] T6 (S6) real Pi session validation (user-run, evidence recorded)
-- [ ] T7 (S7) reproduce benchmarks, record evidence
+- [ ] T7 (S7) re-run benchmarks, evaluation, real-model tests (-m model), e2e suites and migration suites on the release candidate; record environment, commands and results (decision: re-run, do not accept historical reports)
 - [ ] T8 (S8) docs alignment, release notes, tag
+
+## Decisions
+- D1 (user, 2026-12-21): Knowledge Graph and Document Graph are out of the MVP (spec 17.2-D lists only the Code Graph; 10.3 defers document extractors). Documented, not built.
+- D2 (user): deletion is logical DELETED plus physical purge with consent and audit; fix the reappearance bug (spec 7.6).
+- D3 (user): benchmarks and evaluation are re-run on the final candidate; the 2026-12-18/20 reports stay as historical.
+- D4: work order T3, T4a, T4b, T5, T7, T8; T6 (real Pi session) is run by the user in parallel and recorded separately from simulated results.
 
 ## Log
 - L1: "si vamos y concluyamos el MVP dejemoslo 100% funcional"
 - L2: user agreed to start with the requirement matrix (plan step 1): "si vamos"
+- L3: user decisions: graphs "Fuera del MVP, documentado"; deletion "Lógica + purga física con consentimiento"; evidence "Reejecutar en la versión final".
