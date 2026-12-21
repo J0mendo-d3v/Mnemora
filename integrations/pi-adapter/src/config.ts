@@ -5,6 +5,7 @@ export const CONFIG_DEFAULTS = {
   flushIntervalMs: 2000,
   requestTimeoutMs: 2000,
   shutdownDeadlineMs: 1500,
+  autostartIdleSeconds: 300,
 } as const;
 
 export type AdapterMode = 'observer' | 'off';
@@ -28,6 +29,11 @@ export interface AdapterLimits {
   readonly shutdownDeadlineMs: number;
 }
 
+export interface AutostartConfig {
+  readonly enabled: boolean;
+  readonly idleSeconds: number;
+}
+
 export interface AdapterConfig {
   readonly url: string | null;
   readonly token: string | null;
@@ -36,6 +42,7 @@ export interface AdapterConfig {
   readonly canSend: boolean;
   readonly disabledReason: ConfigDisabledReason | null;
   readonly limits: AdapterLimits;
+  readonly autostart: AutostartConfig;
 }
 
 const TOKEN_MIN_LENGTH = 16;
@@ -167,6 +174,16 @@ export function loadConfig(env: Record<string, string | undefined>, cwd: string)
     ),
   });
 
+  const autostart: AutostartConfig = Object.freeze({
+    enabled: (env.MNEMORA_AUTOSTART ?? '').trim() !== '0',
+    idleSeconds: boundedInt(
+      env.MNEMORA_AUTOSTART_IDLE_SECONDS,
+      CONFIG_DEFAULTS.autostartIdleSeconds,
+      10,
+      86400,
+    ),
+  });
+
   return Object.freeze({
     url: parsedUrl.url,
     token,
@@ -175,6 +192,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd: string)
     canSend: disabledReason === null,
     disabledReason,
     limits,
+    autostart,
   });
 }
 
@@ -191,5 +209,7 @@ export function describeConfig(config: AdapterConfig): string {
     `flush_interval_ms: ${config.limits.flushIntervalMs}`,
     `request_timeout_ms: ${config.limits.requestTimeoutMs}`,
     `shutdown_deadline_ms: ${config.limits.shutdownDeadlineMs}`,
+    `autostart: ${config.autostart.enabled ? 'enabled' : 'disabled'}`,
+    `autostart_idle_seconds: ${config.autostart.idleSeconds}`,
   ].join('\n');
 }

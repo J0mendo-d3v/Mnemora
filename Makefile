@@ -1,4 +1,4 @@
-.PHONY: backend-test web-test web-e2e evaluation adapter-lint adapter-typecheck adapter-test adapter-e2e contracts check
+.PHONY: backend-test web-test web-e2e evaluation adapter-lint adapter-typecheck adapter-test adapter-e2e contracts check install doctor install-test
 
 backend-test:
 	cd backend && uv run pytest
@@ -27,6 +27,15 @@ adapter-e2e:
 contracts:
 	cd backend && uv run python -m mnemora.contracts.export
 	pnpm contracts:generate
+
+install:
+	./tools/install.sh
+
+doctor:
+	./tools/install.sh doctor
+
+install-test:
+	./tools/test_install.sh
 
 check:
 	cd backend && uv run ruff check

@@ -13,13 +13,103 @@ tools, audit and traceability.
   validators.
 - `contracts/` — generated OpenAPI document (`openapi.json`) and JSON Schema artifacts
   (`schemas/`), committed as the shared machine-readable contract.
-- `integrations/pi-adapter/` — experimental Pi extension (`@mnemora/pi-adapter`); see
-  [`docs/pi-adapter.md`](docs/pi-adapter.md).
+- `integrations/pi-adapter/` — experimental Pi extension (`@mnemora/pi-adapter`); it can
+  autostart a loopback Mnemora backend when `/health` is down, and the spawned backend
+  self-stops after its idle timeout while a manually started backend is never
+  self-stopped (`MNEMORA_AUTOSTART=0` disables). Spawned backend stdout/stderr go to
+  `${XDG_STATE_HOME:-~/.local/state}/mnemora/mnemora-backend.log` (appended;
+  truncated once before a spawn when larger than 1 MiB);
+  see [`docs/pi-adapter.md`](docs/pi-adapter.md).
 - `odd/` — ODD task specifications and logs.
 
 Documentation index: [`docs/README.md`](docs/README.md). Phase 6 results,
 measured evaluation numbers, security model and remaining limits are summarized in
 [`docs/phase-6-report.md`](docs/phase-6-report.md).
+
+## Install
+
+Prerequisites: `uv` with Python 3.12 and Pi (`pi`).
+
+```bash
+uv tool install "git+https://github.com/J0mendo-d3v/Mnemora#subdirectory=backend"
+mnemora setup pi
+mnemora doctor
+```
+
+No clone is required. The first command installs the backend as the `mnemora` CLI
+on your `PATH`; `mnemora setup pi` registers the Pi adapter package from
+`git:github.com/J0mendo-d3v/Mnemora` (skipping when it is already registered and
+never printing your Pi settings); `mnemora doctor` prints the installed version
+and runs read-only checks for `pi` on `PATH`, adapter registration, port 8000
+free or already serving Mnemora `/health`, and a writable data directory
+(`~/.local/share/mnemora`). Export `MNEMORA_URL` (default
+`http://127.0.0.1:8000`) and `MNEMORA_API_TOKEN` only if your backend uses one,
+then run `/mnemora:status` inside Pi.
+
+For a loopback `MNEMORA_URL` the adapter starts the backend on demand by
+resolving, in order: an explicit `MNEMORA_BACKEND_PYTHON` override, an executable
+`mnemora` found on `PATH` (`mnemora serve --host <host> --port <port>`, as
+installed above), or a repository checkout's `backend/.venv/bin/python -m
+mnemora.serve`. If none is found the adapter does not spawn and degrades with
+`Mnemora backend not found. Install it with: uv tool install "git+https://github.com/J0mendo-d3v/Mnemora#subdirectory=backend"`.
+The spawned backend receives `MNEMORA_IDLE_SHUTDOWN_SECONDS` (from
+`MNEMORA_AUTOSTART_IDLE_SECONDS`, default 300 s) and self-stops after that many
+seconds without requests; while a session is active the adapter heartbeats
+`GET /health` every `max(1 s, idle/3)` seconds so an idle-but-open session keeps
+it alive, and a manually started backend is never self-stopped.
+`MNEMORA_AUTOSTART=0` disables autostart; `MNEMORA_ADAPTER_MODE=off` disables
+capture and tool/command network calls while still registering the disabled
+responses. Spawned backend stdout/stderr go to
+`${XDG_STATE_HOME:-~/.local/state}/mnemora/mnemora-backend.log` (appended;
+truncated once before a spawn when larger than 1 MiB), and the degraded warning
+names that log path. Configuration and troubleshooting are in
+[`docs/pi-adapter.md`](docs/pi-adapter.md).
+
+Upgrade and uninstall:
+
+```bash
+uv tool upgrade mnemora-backend
+pi remove git:github.com/J0mendo-d3v/Mnemora
+uv tool uninstall mnemora-backend
+```
+
+### From a clone (contributors)
+
+Prerequisites: `uv` with Python 3.12, Node.js 22, pnpm and, optionally, Pi.
+
+```bash
+make install   # backend venv, workspace dependencies and Pi adapter registration
+make doctor    # read-only verification of the installation
+```
+
+`make install` wraps `tools/install.sh`: it checks the prerequisites with
+actionable messages, then runs `uv sync --frozen` in `backend/`, `pnpm install
+--frozen-lockfile` at the repository root and `pi install
+./integrations/pi-adapter`. It is idempotent, never uses `sudo`, never writes
+secrets and never downloads the optional embedding model (`--extra embeddings`
+stays manual; see [Embeddings](#embeddings-phase-2)). When `pi` is not on `PATH`
+the Pi step is skipped with a notice; `tools/install.sh --no-pi` skips it
+explicitly. A successful install prints the next steps: export `MNEMORA_URL`
+(default `http://127.0.0.1:8000`) and `MNEMORA_API_TOKEN` only if your backend
+uses one, then run `/mnemora:status` inside Pi.
+
+Pi picks up the extension from the local package that `pi install
+./integrations/pi-adapter` registers in `~/.pi/agent/settings.json` (`pi list`
+shows it). Autostart resolves the backend command as documented above; in a
+checkout without the `mnemora` CLI on `PATH` it uses `backend/.venv/bin/python`
+(provided by `make install`).
+
+`make doctor` runs `tools/install.sh doctor` read-only and prints one `OK`/`FAIL`
+line per check: `backend/.venv/bin/python -m mnemora.serve --help` runs, the
+adapter entry and its relative imports resolve, the adapter is registered in
+`~/.pi/agent/settings.json` (other settings are never printed), and the loopback
+port is free or already serving Mnemora `/health`. It exits non-zero on any
+`FAIL`.
+
+Uninstall the local Pi extension with `pi remove ./integrations/pi-adapter` (Pi
+1.10 provides `pi remove`; `pi uninstall` is an alias). `make install-test` runs
+the shell-level install tests with a temporary `HOME` and fake `uv`/`pnpm`/`pi`
+shims.
 
 ## Development
 

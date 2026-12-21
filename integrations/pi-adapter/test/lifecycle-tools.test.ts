@@ -259,5 +259,8 @@ describe('lifecycle tool events', () => {
       ctx,
     );
     expect(sink.events.length).toBe(before);
-  });
+    // CPU-heavy test (~600 ms alone); exceeds vitest's default 5 s only under CPU
+    // contention. The explicit assertions above (including p99 < 50 ms) remain the
+    // regression guard; this timeout only prevents false failures under contention.
+  }, 30_000);
 });

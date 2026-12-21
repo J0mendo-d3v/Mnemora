@@ -186,6 +186,7 @@ describe.skipIf(!pythonAvailable && !requireBackend)(
         MNEMORA_API_TOKEN: token,
         MNEMORA_PROJECT_ID: projectId,
         MNEMORA_ADAPTER_MODE: 'observer',
+        MNEMORA_AUTOSTART: '0',
         ...overrides,
       };
     }

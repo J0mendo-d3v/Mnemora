@@ -1,6 +1,9 @@
 """FastAPI application factory."""
 
+import asyncio
 import time
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, suppress
 
 import structlog
 from fastapi import FastAPI
@@ -11,6 +14,12 @@ from mnemora.api.errors import (
     storage_unavailable_exception_handler,
     unexpected_exception_handler,
     validation_exception_handler,
+)
+from mnemora.api.idle_shutdown import (
+    IdleActivityMiddleware,
+    IdleTracker,
+    default_idle_shutdown,
+    monitor_idle,
 )
 from mnemora.api.routers import (
     advisor,
@@ -34,7 +43,36 @@ logger = structlog.get_logger("mnemora.api.app")
 BODY_LIMITS: dict[str, int] = {"/v1/capture/events": MAX_BATCH_BYTES}
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Run the idle shutdown monitor for the lifetime of the application."""
+    tracker: IdleTracker | None = app.state.idle_tracker
+    task: asyncio.Task[None] | None = None
+    if tracker is not None:
+        task = asyncio.create_task(
+            monitor_idle(
+                tracker,
+                timeout_seconds=app.state.settings.idle_shutdown_seconds,
+                shutdown=app.state.idle_shutdown,
+            )
+        )
+        app.state.idle_task = task
+    try:
+        yield
+    finally:
+        if task is not None:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+            app.state.idle_task = None
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    idle_clock: Callable[[], float] | None = None,
+    idle_shutdown: Callable[[], None] | None = None,
+) -> FastAPI:
     """Build the FastAPI application, migrate the database and wire routers."""
     config = settings or get_settings()
     configure_logging(config.log_level)
@@ -58,8 +96,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ),
         )
 
-    app = FastAPI(title=config.app_name, version=config.version)
+    app = FastAPI(title=config.app_name, version=config.version, lifespan=_lifespan)
     app.add_middleware(BodyLimitMiddleware, limits=BODY_LIMITS)
+    app.state.idle_task = None
+    app.state.idle_tracker = None
+    if config.idle_shutdown_seconds > 0:
+        tracker = IdleTracker(clock=idle_clock or time.monotonic)
+        app.state.idle_tracker = tracker
+        app.state.idle_shutdown = idle_shutdown or default_idle_shutdown
+        app.add_middleware(IdleActivityMiddleware, tracker=tracker)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(MemoryStorageUnavailableError, storage_unavailable_exception_handler)
     app.add_exception_handler(Exception, unexpected_exception_handler)

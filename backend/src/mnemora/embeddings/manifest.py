@@ -10,7 +10,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-DEFAULT_MANIFEST_PATH = Path(__file__).resolve().parents[3] / "embedding-manifest.json"
+
+def resolve_manifest_path(module_file: Path = Path(__file__)) -> Path:
+    """Resolve the manifest from an embeddings/manifest.py location.
+
+    Prefer the copy packaged inside the wheel (`mnemora/embedding-manifest.json`);
+    otherwise fall back to the repo-root copy in a development checkout.
+    """
+    resolved = module_file.resolve()
+    packaged = resolved.parents[1] / "embedding-manifest.json"
+    if packaged.is_file():
+        return packaged
+    return resolved.parents[3] / "embedding-manifest.json"
+
+
+DEFAULT_MANIFEST_PATH = resolve_manifest_path()
 DEFAULT_MODEL_ROOT = Path.home() / ".local" / "share" / "mnemora" / "models"
 _SHA256_LENGTH = 64
 _VerificationKey = tuple[str, str, tuple[tuple[str, int, int], ...]]

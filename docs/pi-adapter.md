@@ -15,8 +15,26 @@ subset documented in `src/host.ts` (D1).
 
 ## Install
 
-The extension is local to this repository (`integrations/pi-adapter`). Use any
-documented Pi mechanism:
+Without cloning, install the backend CLI and register the Pi package from the
+repository root package (whose `package.json` declares
+`pi.extensions: ["./integrations/pi-adapter/src/index.ts"]`):
+
+```bash
+uv tool install "git+https://github.com/J0mendo-d3v/Mnemora#subdirectory=backend"
+mnemora setup pi
+mnemora doctor
+```
+
+`mnemora setup pi` registers `git:github.com/J0mendo-d3v/Mnemora` in
+`~/.pi/agent/settings.json` via `pi install`, skipping when already registered
+and never printing your Pi settings; `mnemora doctor` prints the installed
+version and runs read-only checks (`pi` on `PATH`, adapter registration, port
+8000 free or serving Mnemora `/health`, writable data directory). Upgrade with
+`uv tool upgrade mnemora-backend`. Uninstall with
+`pi remove git:github.com/J0mendo-d3v/Mnemora` and
+`uv tool uninstall mnemora-backend`.
+
+From a repository checkout (contributors), use any documented Pi mechanism:
 
 - From the repository root, install the local package into your user settings:
   `pi install ./integrations/pi-adapter` (writes `~/.pi/agent/settings.json`).
@@ -40,12 +58,15 @@ Or point `extensions` directly at the source entry:
 }
 ```
 
-Relative paths resolve from the settings file that contains them. Start the
-Mnemora backend first (`cd backend && uv run uvicorn mnemora.api.app:create_app
---factory --host 127.0.0.1 --port 8000`), export the adapter environment
-variables below before launching `pi`, and check `/mnemora:status` inside the
-session. `MNEMORA_ADAPTER_MODE=off` disables capture and tool/command network
-calls while still registering the disabled command/tool responses.
+Relative paths resolve from the settings file that contains them. Export the
+adapter environment variables below before launching `pi`, and check
+`/mnemora:status` inside the session. For a loopback `MNEMORA_URL` the adapter
+starts the backend itself on demand (see "Backend autostart" below); to run it
+manually instead use `mnemora serve --host 127.0.0.1 --port 8000` (or
+`cd backend && uv run python -m mnemora.serve --host 127.0.0.1 --port 8000` from
+a checkout) and set `MNEMORA_AUTOSTART=0`.
+`MNEMORA_ADAPTER_MODE=off` disables capture and tool/command network calls while
+still registering the disabled command/tool responses.
 
 ## Modules
 
@@ -110,7 +131,32 @@ calls while still registering the disabled command/tool responses.
   observer-only hook handlers, footer status transitions derived from the
   sink health snapshot, readiness probe and pending verdict count, duplicate
   and bounded table handling and the shutdown flush. It exposes the per-run
-  adapter source (`source()`).
+  adapter source (`source()`). When autostart is wired it launches the backend
+  start without blocking `session_start`, derives degraded status from it and
+  stops the heartbeat at `session_shutdown` without throwing.
+- `src/backend-command.ts`: backend command resolution shared with autostart.
+  In order: an explicit `MNEMORA_BACKEND_PYTHON` override, an executable
+  `mnemora` found by scanning `PATH` entries (executable bit required; a
+  non-executable file is ignored), then a repository checkout's
+  `backend/.venv/bin/python`; otherwise no command is resolved and the
+  actionable not-found notice is used.
+- `src/autostart.ts`: backend autostart. Probes `/health` and spawns a detached
+  backend (`mnemora serve --host <host> --port <port>` for a `PATH` hit, or
+  `-m mnemora.serve` for the override/repo interpreter) only when `/health` is
+  down, passing `MNEMORA_IDLE_SHUTDOWN_SECONDS` (from
+  `MNEMORA_AUTOSTART_IDLE_SECONDS`). It
+  runs the active-session `/health` heartbeat, coalesces unavailable-notification
+  probes (one in-flight probe, 30 s minimum interval after a failed probe) and
+  runs one single-flight recovery path (30 s cooldown, at most 3 consecutive
+  failed attempts; the budget resets once `/health` confirms a healthy
+  recovery). The spawned backend's stdout/stderr go to
+  `${XDG_STATE_HOME:-~/.local/state}/mnemora/mnemora-backend.log` in append
+  mode, truncated once before opening when the existing file is larger than
+  1 MiB; if creating the directory or opening the file fails, the backend is
+  still spawned with ignored stdio and the degraded notice omits the log path.
+  The adapter itself writes no env or token values there. It never signals or
+  stops a process and writes no coordination state files. Eligibility is
+  loopback `MNEMORA_URL`, enabled adapter and `MNEMORA_AUTOSTART` not `0`.
 - `src/format.ts`: output truncation (`truncateText`, 16 KiB UTF-8 on a
   character boundary plus the `[truncated: N bytes omitted; narrow the request]`
   pointer line), `clipText`, concise failure text, verdict and snapshot
@@ -133,14 +179,14 @@ calls while still registering the disabled command/tool responses.
 
 Hooks used (all observer-only, notification handlers):
 
-| Pi hook                  | Adapter behavior                                                                                                                                                                                       |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `session_start`          | Emits `SESSION_STARTED`, sets footer `mnemora: ok` when no status exists yet, starts the periodic flush timer, launches a non-blocking `client.ready()` probe (result flips status to `ok`/`degraded`) |
-| `tool_execution_start`   | Records start time and the sanitized project-relative path arg (`read`, `write`, `edit`) in a bounded 10k table keyed by `toolCallId`                                                                  |
-| `tool_execution_end`     | Single writer for tool events: `TOOL_EXECUTED` (`isError !== true`) or `TOOL_FAILED` (`isError === true`), plus `FILE_CHANGED` after a successful `write`/`edit` (observation only)                    |
-| `session_before_compact` | Arms compaction de-duplication; emits nothing                                                                                                                                                          |
-| `session_compact`        | Emits `SESSION_COMPACTED` once per compaction; repeated events without a new `session_before_compact` are ignored                                                                                      |
-| `session_shutdown`       | Emits `SESSION_ENDED`, clears the periodic flush timer, flushes within `MNEMORA_SHUTDOWN_DEADLINE_MS` (hard deadline, never throws) and clears the footer status                                       |
+| Pi hook                  | Adapter behavior                                                                                                                                                                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session_start`          | Emits `SESSION_STARTED`, sets footer `mnemora: ok` when no status exists yet, starts the periodic flush timer, launches a non-blocking `client.ready()` probe (result flips status to `ok`/`degraded`) and a non-blocking backend autostart start |
+| `tool_execution_start`   | Records start time and the sanitized project-relative path arg (`read`, `write`, `edit`) in a bounded 10k table keyed by `toolCallId`                                                                                                             |
+| `tool_execution_end`     | Single writer for tool events: `TOOL_EXECUTED` (`isError !== true`) or `TOOL_FAILED` (`isError === true`), plus `FILE_CHANGED` after a successful `write`/`edit` (observation only)                                                               |
+| `session_before_compact` | Arms compaction de-duplication; emits nothing                                                                                                                                                                                                     |
+| `session_compact`        | Emits `SESSION_COMPACTED` once per compaction; repeated events without a new `session_before_compact` are ignored                                                                                                                                 |
+| `session_shutdown`       | Emits `SESSION_ENDED`, clears the periodic flush timer, stops the backend autostart heartbeat and flushes within `MNEMORA_SHUTDOWN_DEADLINE_MS` (hard deadline, never throws) and clears the footer status                                        |
 
 Hooks NOT registered (observer mode, S5/D2): `before_agent_start`, `context`,
 `context_with_system`, `tool_call`, `tool_result`, `message_*`, `turn_*`,
@@ -250,6 +296,68 @@ Documented API gaps:
 - The docs do not list `path` arguments for `grep`, `find` or `ls`; only the
   documented `read`/`write`/`edit` path argument contributes `path_refs`.
 
+## Backend autostart
+
+When the adapter is enabled (`MNEMORA_ADAPTER_MODE=observer` and sending is not
+disabled), `MNEMORA_URL` is a loopback URL and `MNEMORA_AUTOSTART` is not `0`,
+the extension starts the Mnemora backend on demand (S12). Remote URLs never
+spawn a process, configuration validation (`MNEMORA_API_TOKEN`, URL policy) is
+unchanged, and the adapter never signals or stops any process and never writes
+state files.
+
+- **Spawn only when `/health` is down.** At `session_start` the adapter probes
+  `GET /health` asynchronously without blocking Pi startup. If `/health` already
+  answers, no process is spawned: a manually started backend is never treated as
+  owned or stopped. If `/health` is down, the adapter resolves the backend
+  command in this order: (1) an explicit `MNEMORA_BACKEND_PYTHON` override
+  (wins over `PATH` discovery), (2) an executable `mnemora` found by scanning
+  `PATH` entries, spawning `mnemora serve --host 127.0.0.1 --port <port>`, or
+  (3) the repository checkout's `backend/.venv/bin/python` (executable check),
+  spawning `backend/.venv/bin/python -m mnemora.serve --host 127.0.0.1 --port <port>`.
+  The process is spawned detached with
+  `MNEMORA_IDLE_SHUTDOWN_SECONDS=<MNEMORA_AUTOSTART_IDLE_SECONDS>` in its
+  environment, then the adapter waits for `/health` with a bounded 10 s timeout.
+  When none of the three exists the adapter spawns nothing and degrades with the
+  actionable notice below. The spawned
+  process's stdout and stderr are both redirected to
+  `${XDG_STATE_HOME:-~/.local/state}/mnemora/mnemora-backend.log` (the directory
+  is created if needed; the file is appended to and truncated once before
+  opening when it is larger than 1 MiB; if the directory or file cannot be
+  created the backend is still spawned with stdio ignored and the notice omits
+  the log path); the adapter never writes environment variables or tokens to
+  it. Concurrent spawns are harmless: `mnemora.serve` binds the port atomically
+  first and exits with a distinct code when the port is busy.
+- **Backend self-stops when idle.** A spawned backend shuts itself down after
+  `MNEMORA_IDLE_SHUTDOWN_SECONDS` seconds without requests; a backend started
+  manually without that variable is never self-stopped. While a session is
+  active the adapter sends a `GET /health` heartbeat every
+  `max(1 s, idle/3)` seconds so an idle-but-open session keeps its backend
+  alive; the heartbeat is cleared at `session_shutdown`, never throws and stays
+  within `MNEMORA_SHUTDOWN_DEADLINE_MS`.
+- **One bounded recovery path.** If a heartbeat or a normal request (client
+  unavailable result) finds the backend down mid-session, the adapter verifies
+  `/health` is down and tries a single-flight respawn on the same command, with
+  a 30 s cooldown between attempts and at most 3 consecutive failed spawn
+  attempts. The budget resets after a recovery is confirmed healthy by `/health`,
+  so a long session with repeated idle or suspend deaths keeps recovering. It
+  never spawns when `/health` is up.
+- **Unavailable probes are coalesced.** Client unavailable notifications do not
+  each start a `/health` probe: at most one probe is in flight and no new probe
+  starts until the 30 s cooldown/probe interval has elapsed since the previous
+  failed probe. A burst of notifications during an outage therefore produces one
+  `/health` request, and probing resumes after the interval.
+- **Failures degrade visibly.** Spawn or health failures never throw into Pi and
+  never block `session_start`; the footer falls back to the existing
+  `degraded`/`off` behavior with the single
+  `Mnemora backend unavailable (backend log: <path>)` notice (plain
+  `Mnemora backend unavailable` when autostart is not configured or the log
+  path could not be opened; when no backend command exists the notice is
+  `Mnemora backend not found. Install it with: uv tool install "git+https://github.com/J0mendo-d3v/Mnemora#subdirectory=backend"`),
+  and queued
+  capture events continue through the normal retry/re-probe path. Every recovery
+  failure uses that same status/notice path; nothing is silent and no secrets
+  are logged.
+
 ## Tools
 
 `registerTools(host, deps)` registers exactly four grouped tools (S8, D5). Each
@@ -350,18 +458,18 @@ verdicts, and no ODD confirmation or workflow is changed (S2, S9, D5).
 
 ### UX messages
 
-| Situation                               | Message                                                                                                                                                                                                                                                                                           |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Footer healthy, no pending verdicts     | `mnemora: ok`                                                                                                                                                                                                                                                                                     |
-| Footer healthy, pending verdicts        | `mnemora: pending N` (`N` = `99+` when capped)                                                                                                                                                                                                                                                    |
-| Footer degraded / disabled              | `mnemora: degraded` / `mnemora: off` (unchanged)                                                                                                                                                                                                                                                  |
-| Extension wiring disabled at startup    | `mnemora: off (<reason>)` (one notification, first `session_start`)                                                                                                                                                                                                                               |
-| Pending verdicts found at session start | `N pending verdict(s): /mnemora:pending` (once per session start)                                                                                                                                                                                                                                 |
-| Advisor evaluate created a verdict      | `advisor verdict created: <id> (<impact>, <intervention>)`                                                                                                                                                                                                                                        |
-| Memory candidate saved                  | `memory candidate saved: <id>` (once per newly saved candidate, no content)                                                                                                                                                                                                                       |
-| Transition to/from `degraded`           | `Mnemora backend unavailable` / `Mnemora backend recovered` (once each)                                                                                                                                                                                                                           |
-| Decision on an already decided verdict  | First attempt: `verdict <id>: already decided` on `409`; after the post-decision forced refresh drops the verdict from the cached `PROPOSED` list, a later attempt reports `verdict summary unavailable for <id>; decision cancelled` without confirm or request. Neither changes decision state. |
-| Decision summary cannot be fetched      | `verdict summary unavailable for <id>; decision cancelled` (no confirm/send, no state change)                                                                                                                                                                                                     |
+| Situation                               | Message                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Footer healthy, no pending verdicts     | `mnemora: ok`                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Footer healthy, pending verdicts        | `mnemora: pending N` (`N` = `99+` when capped)                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Footer degraded / disabled              | `mnemora: degraded` / `mnemora: off` (unchanged)                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Extension wiring disabled at startup    | `mnemora: off (<reason>)` (one notification, first `session_start`)                                                                                                                                                                                                                                                                                                                                                                                         |
+| Pending verdicts found at session start | `N pending verdict(s): /mnemora:pending` (once per session start)                                                                                                                                                                                                                                                                                                                                                                                           |
+| Advisor evaluate created a verdict      | `advisor verdict created: <id> (<impact>, <intervention>)`                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Memory candidate saved                  | `memory candidate saved: <id>` (once per newly saved candidate, no content)                                                                                                                                                                                                                                                                                                                                                                                 |
+| Transition to/from `degraded`           | `Mnemora backend unavailable (backend log: <path>)` / `Mnemora backend recovered` (once each); a spawn, health or recovery failure uses this same unavailable warning instead of failing silently. Without autostart the warning is the plain `Mnemora backend unavailable`. When no backend command exists the warning is `Mnemora backend not found. Install it with: uv tool install "git+https://github.com/J0mendo-d3v/Mnemora#subdirectory=backend"`. |
+| Decision on an already decided verdict  | First attempt: `verdict <id>: already decided` on `409`; after the post-decision forced refresh drops the verdict from the cached `PROPOSED` list, a later attempt reports `verdict summary unavailable for <id>; decision cancelled` without confirm or request. Neither changes decision state.                                                                                                                                                           |
+| Decision summary cannot be fetched      | `verdict summary unavailable for <id>; decision cancelled` (no confirm/send, no state change)                                                                                                                                                                                                                                                                                                                                                               |
 
 ### Examples
 
@@ -470,7 +578,42 @@ mnemora_code explore failed: not_found — register the project root in the back
   and port, and whether `MNEMORA_URL` matches. The adapter retries with backoff,
   keeps queued events until the deadline, and re-probes every 30 s; queued
   events are retried after recovery, and status flips back to `mnemora: ok` with
-  one recovery notification.
+  one recovery notification. When autostart is configured the warning names the
+  backend log path (`${XDG_STATE_HOME:-~/.local/state}/mnemora/mnemora-backend.log`),
+  omitted when the log could not be created or opened; inspect it for backend
+  startup/request errors. It is appended to, truncated once before a spawn
+  when larger than 1 MiB, and holds only the child process's stdout/stderr,
+  never adapter environment variables or tokens.
+- Backend not started automatically: autostart only applies to an enabled adapter
+  with a loopback `MNEMORA_URL`, and is disabled by `MNEMORA_AUTOSTART=0`.
+  Command resolution order is (1) explicit `MNEMORA_BACKEND_PYTHON`, (2)
+  executable `mnemora` on `PATH` (installed by
+  `uv tool install "git+https://github.com/J0mendo-d3v/Mnemora#subdirectory=backend"`),
+  then (3) the repository checkout's `backend/.venv/bin/python` (`make install`
+  or `cd backend && uv sync --frozen`). A non-executable `mnemora` on `PATH` is
+  ignored. When none is found the adapter spawns nothing and shows
+  `Mnemora backend not found. Install it with: uv tool install "git+https://github.com/J0mendo-d3v/Mnemora#subdirectory=backend"`
+  in the normal `mnemora: degraded` state. A spawn failure usually means the
+  resolved command cannot start (`mnemora serve` or `mnemora.serve`); failures
+  still leave the footer degraded with one
+  `Mnemora backend unavailable (backend log: <path>)` warning; inspect that log
+  for the underlying spawn error.
+- Backend keeps running after Pi exits: expected for a backend started manually
+  (the adapter only passes `MNEMORA_IDLE_SHUTDOWN_SECONDS` to backends it
+  spawns) or for a URL that is not loopback. An adapter-spawned backend sets
+  `MNEMORA_IDLE_SHUTDOWN_SECONDS` from `MNEMORA_AUTOSTART_IDLE_SECONDS` (default
+  300 s, clamped 10..86400) and shuts itself down after that many seconds without
+  requests. While a session is open the adapter heartbeats `GET /health` every
+  `max(1 s, idle/3)` seconds, so an idle-but-open session keeps the backend
+  alive and it self-stops shortly after the last session exits. A manually
+  started backend is never self-stopped unless it was started with that
+  environment variable. If the backend becomes unreachable mid-session the
+  adapter verifies `/health` is down and tries one single-flight respawn with a
+  30 s cooldown and at most 3 consecutive failed attempts (the budget resets
+  after `/health` confirms a healthy recovery; unavailable notifications are
+  coalesced into at most one probe per 30 s interval); a failed recovery shows
+  `mnemora: degraded` with one
+  `Mnemora backend unavailable (backend log: <path>)` warning.
 - `401 unauthorized`: the token configured in Pi differs from the backend's
   `MNEMORA_API_TOKEN` (or is missing on one side). `403 forbidden`: the request
   named a foreign tenant (the adapter never does; check custom clients).
@@ -532,9 +675,9 @@ verify the following in a real Pi session:
    `verdict summary unavailable for <id>; decision cancelled` once the
    post-decision forced refresh has dropped it, with no second confirm or send.
 7. Stop the backend mid-session and confirm the footer becomes
-   `mnemora: degraded` with one `Mnemora backend unavailable` notification and
-   no Pi error; restart it on the same database and confirm `Mnemora backend
-recovered` and queued events arrive without loss or duplicates.
+   `mnemora: degraded` with one `Mnemora backend unavailable (backend log: <path>)`
+   notification and no Pi error; restart it on the same database and confirm
+   `Mnemora backend recovered` and queued events arrive without loss or duplicates.
 8. Quit the session and confirm `SESSION_ENDED` is flushed within the shutdown
    deadline and the footer status clears; reload/resume the same session id and
    confirm new events use a fresh source and the snapshot shows all prior events
@@ -545,20 +688,27 @@ recovered` and queued events arrive without loss or duplicates.
 
 ## Configuration
 
-All configuration is read from the environment; nothing is stored.
+All configuration is read from the environment. The adapter stores no
+configuration or coordination state; the only file it creates is the spawned
+backend's stdout/stderr log
+`${XDG_STATE_HOME:-~/.local/state}/mnemora/mnemora-backend.log` (created if
+needed, appended to, and truncated once before a spawn when larger than 1 MiB).
 
-| Variable                       | Default                 | Notes                                                     |
-| ------------------------------ | ----------------------- | --------------------------------------------------------- |
-| `MNEMORA_URL`                  | `http://127.0.0.1:8000` | Loopback or HTTPS remote; plain `http:` remote refused    |
-| `MNEMORA_API_TOKEN`            | unset                   | At least 16 chars, no whitespace/control chars            |
-| `MNEMORA_PROJECT_ID`           | sanitized cwd basename  | Lowercase `[a-z0-9._-]`, max 64 chars, fallback `project` |
-| `MNEMORA_ADAPTER_MODE`         | `observer`              | `observer` or `off`; other values become `off`            |
-| `MNEMORA_ALLOW_REMOTE`         | unset                   | `1` requires a valid token                                |
-| `MNEMORA_BATCH_SIZE`           | `20`                    | Clamped to 1..100                                         |
-| `MNEMORA_QUEUE_SIZE`           | `500`                   | Clamped to 50..5000                                       |
-| `MNEMORA_FLUSH_INTERVAL_MS`    | `2000`                  | Periodic flush interval; clamped to 250..30000            |
-| `MNEMORA_REQUEST_TIMEOUT_MS`   | `2000`                  | Clamped to 200..30000                                     |
-| `MNEMORA_SHUTDOWN_DEADLINE_MS` | `1500`                  | Clamped to 100..5000                                      |
+| Variable                         | Default                 | Notes                                                                        |
+| -------------------------------- | ----------------------- | ---------------------------------------------------------------------------- |
+| `MNEMORA_URL`                    | `http://127.0.0.1:8000` | Loopback or HTTPS remote; plain `http:` remote refused                       |
+| `MNEMORA_API_TOKEN`              | unset                   | At least 16 chars, no whitespace/control chars                               |
+| `MNEMORA_PROJECT_ID`             | sanitized cwd basename  | Lowercase `[a-z0-9._-]`, max 64 chars, fallback `project`                    |
+| `MNEMORA_ADAPTER_MODE`           | `observer`              | `observer` or `off`; other values become `off`                               |
+| `MNEMORA_ALLOW_REMOTE`           | unset                   | `1` requires a valid token                                                   |
+| `MNEMORA_BATCH_SIZE`             | `20`                    | Clamped to 1..100                                                            |
+| `MNEMORA_QUEUE_SIZE`             | `500`                   | Clamped to 50..5000                                                          |
+| `MNEMORA_FLUSH_INTERVAL_MS`      | `2000`                  | Periodic flush interval; clamped to 250..30000                               |
+| `MNEMORA_REQUEST_TIMEOUT_MS`     | `2000`                  | Clamped to 200..30000                                                        |
+| `MNEMORA_SHUTDOWN_DEADLINE_MS`   | `1500`                  | Clamped to 100..5000                                                         |
+| `MNEMORA_AUTOSTART`              | `1`                     | `0` disables backend autostart                                               |
+| `MNEMORA_AUTOSTART_IDLE_SECONDS` | `300`                   | Idle timeout passed to spawned backend; clamped 10..86400                    |
+| `MNEMORA_BACKEND_PYTHON`         | unset                   | Autostart interpreter override; wins over `PATH` discovery and the repo venv |
 
 The token is only ever sent in the `Authorization: Bearer` header. Invalid
 configuration disables sending with a typed `disabledReason` and never echoes

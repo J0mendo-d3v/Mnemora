@@ -101,6 +101,7 @@ describe('extension load bounds', () => {
     const handle = installExtension(host, {
       env: {
         MNEMORA_PROJECT_ID: 'proj',
+        MNEMORA_AUTOSTART: '0',
         MNEMORA_QUEUE_SIZE: '100',
         MNEMORA_BATCH_SIZE: '20',
         MNEMORA_FLUSH_INTERVAL_MS: '250',
@@ -149,7 +150,7 @@ describe('extension load bounds', () => {
     const sink = new CountingSink();
     const fastHost = new FakeHost();
     const fastHandle = installExtension(fastHost, {
-      env: { MNEMORA_PROJECT_ID: 'proj' },
+      env: { MNEMORA_PROJECT_ID: 'proj', MNEMORA_AUTOSTART: '0' },
       cwd: '/tmp/proj',
       clock: time,
       timer: time,
@@ -182,5 +183,8 @@ describe('extension load bounds', () => {
     expect(fastHost.handlerErrors).toEqual([]);
     await fastHost.emit('session_shutdown', { reason: 'quit' }, fastCtx);
     await time.flush();
-  });
+    // CPU-heavy test (~600 ms alone); exceeds vitest's default 5 s only under CPU
+    // contention. The explicit assertions above (including p99 < 50 ms) remain the
+    // regression guard; this timeout only prevents false failures under contention.
+  }, 30_000);
 });

@@ -1,4 +1,5 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path';
+import type { BackendAutostart } from './autostart';
 import type { Result } from './client';
 import type { AdapterConfig } from './config';
 import type { CaptureEvent, ReadyResponse } from './contracts';
@@ -61,6 +62,8 @@ export interface LifecycleDeps {
   readonly idSource: IdSource;
   readonly reprobeIntervalMs?: number;
   readonly pending?: PendingHandle | undefined;
+  // Backend autostart; absent keeps capture-only installs quiet.
+  readonly autostart?: BackendAutostart | undefined;
   // Wiring enables the periodic flush and a single disabled notice; the
   // defaults keep direct lifecycle installs quiet.
   readonly periodicFlush?: boolean | undefined;
@@ -228,7 +231,7 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
       safeUi(() => ctx.ui.setStatus(STATUS_KEY, text));
     }
     if (previous === 'ok' && next === 'degraded') {
-      safeUi(() => ctx.ui.notify('Mnemora backend unavailable', 'warning'));
+      safeUi(() => ctx.ui.notify(unavailableNotice(), 'warning'));
     } else if (previous === 'degraded' && next === 'ok') {
       safeUi(() => ctx.ui.notify('Mnemora backend recovered', 'info'));
     }
@@ -244,10 +247,37 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     }
   }
 
+  function autostartDegraded(): boolean {
+    const autostart = deps.autostart;
+    if (autostart === undefined) return false;
+    try {
+      return autostart.degraded?.() === true;
+    } catch {
+      errors += 1;
+      return false;
+    }
+  }
+
+  function unavailableNotice(): string {
+    const autostart = deps.autostart;
+    if (autostart === undefined) return 'Mnemora backend unavailable';
+    try {
+      const custom = autostart.unavailableMessage?.() ?? null;
+      if (custom !== null) return custom;
+      const logPath = autostart.logPath?.() ?? null;
+      return logPath === null
+        ? 'Mnemora backend unavailable'
+        : `Mnemora backend unavailable (backend log: ${logPath})`;
+    } catch {
+      errors += 1;
+      return 'Mnemora backend unavailable';
+    }
+  }
+
   function derivedStatus(): StatusState {
     const health = sinkHealth();
     if (health === 'off') return 'off';
-    if (health === 'degraded' || probeDegraded) return 'degraded';
+    if (health === 'degraded' || probeDegraded || autostartDegraded()) return 'degraded';
     return 'ok';
   }
 
@@ -352,6 +382,32 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     return true;
   }
 
+  function launchAutostart(ctx: PiContext, atGeneration: number): void {
+    const autostart = deps.autostart;
+    if (autostart === undefined) return;
+    Promise.resolve()
+      .then(() => autostart.start())
+      .then(
+        () => {
+          if (!enabled || generation !== atGeneration || sessionId === null) return;
+          refreshStatus(ctx);
+        },
+        () => {
+          errors += 1;
+        },
+      );
+  }
+
+  function stopAutostart(): void {
+    const autostart = deps.autostart;
+    if (autostart === undefined) return;
+    try {
+      autostart.stop();
+    } catch {
+      errors += 1;
+    }
+  }
+
   function launchProbe(ctx: PiContext, atGeneration: number): void {
     const isCurrent = (): boolean => generation === atGeneration && enabled;
     Promise.resolve()
@@ -415,6 +471,7 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     record(ctx, buildSessionStarted);
     if (status === null) refreshStatus(ctx);
     schedulePeriodicFlush(ctx);
+    launchAutostart(ctx, current);
     launchProbe(ctx, current);
     launchPendingRefresh(ctx, current);
   }
@@ -542,7 +599,10 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     lastCtx = null;
     clearReprobe();
     clearPeriodicFlush();
-    if (enabled) await boundedFlush(ctx);
+    if (enabled) {
+      stopAutostart();
+      await boundedFlush(ctx);
+    }
     clearReprobe();
     clearPeriodicFlush();
     status = null;
