@@ -117,10 +117,10 @@ class _FailingUnitOfWork:
     def __init__(self, inner: SqliteMemoryUnitOfWork) -> None:
         self._inner = inner
 
-    def transaction(self) -> AbstractContextManager[MemoryRepositories]:
+    def transaction(self, capability: object = None) -> AbstractContextManager[MemoryRepositories]:
         @contextmanager
         def _tx() -> Iterator[MemoryRepositories]:
-            with self._inner.transaction() as repos:
+            with self._inner.transaction(capability) as repos:  # type: ignore[arg-type]
                 yield replace(repos, events=_FailingEvents())
 
         return _tx()

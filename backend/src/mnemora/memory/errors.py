@@ -35,3 +35,7 @@ class DuplicateMemoryError(MemoryConstraintError):
 
 class InvalidMemoryTransitionError(MemoryDomainError):
     """Raised when a memory state transition is not allowed."""
+
+
+class MemoryWriteNotAuthorized(MemoryDomainError):
+    """Raised when a memory write lacks the Curator write capability."""

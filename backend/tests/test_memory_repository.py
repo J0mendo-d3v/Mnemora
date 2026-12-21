@@ -17,6 +17,7 @@ from mnemora.infra.sqlite.memory_repository import (
 )
 from mnemora.infra.sqlite.migrations import apply_migrations
 from mnemora.infra.sqlite.repository import Repository
+from mnemora.memory.authorization import issue_memory_write_capability
 from mnemora.memory.entities import (
     MemoryEvent,
     MemoryEvidence,
@@ -28,6 +29,7 @@ from mnemora.memory.enums import Confidence, MemoryState, MemoryType
 from mnemora.memory.errors import DuplicateMemoryError, MemoryNotFoundError
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
+CAPABILITY = issue_memory_write_capability()
 
 
 @pytest.fixture
@@ -74,11 +76,11 @@ def test_repositories_subclass_repository_and_own_their_tables() -> None:
 
 
 def test_lineage_round_trip_and_item_update(connection: sqlite3.Connection) -> None:
-    items = SqliteMemoryItemRepository(connection)
-    versions = SqliteMemoryVersionRepository(connection)
-    sources = SqliteMemorySourceRepository(connection)
-    evidence = SqliteMemoryEvidenceRepository(connection)
-    events = SqliteMemoryEventRepository(connection)
+    items = SqliteMemoryItemRepository(connection, capability=CAPABILITY)
+    versions = SqliteMemoryVersionRepository(connection, capability=CAPABILITY)
+    sources = SqliteMemorySourceRepository(connection, capability=CAPABILITY)
+    evidence = SqliteMemoryEvidenceRepository(connection, capability=CAPABILITY)
+    events = SqliteMemoryEventRepository(connection, capability=CAPABILITY)
 
     item = _item()
     items.add(item)
@@ -165,8 +167,8 @@ def test_lineage_round_trip_and_item_update(connection: sqlite3.Connection) -> N
 
 
 def test_duplicate_item_leaves_existing_data_unchanged(connection: sqlite3.Connection) -> None:
-    items = SqliteMemoryItemRepository(connection)
-    versions = SqliteMemoryVersionRepository(connection)
+    items = SqliteMemoryItemRepository(connection, capability=CAPABILITY)
+    versions = SqliteMemoryVersionRepository(connection, capability=CAPABILITY)
     original = _item()
     items.add(original)
     versions.add(
@@ -195,7 +197,7 @@ def test_duplicate_item_leaves_existing_data_unchanged(connection: sqlite3.Conne
 def test_uniqueness_is_scoped_by_tenant_project_type_and_hash(
     connection: sqlite3.Connection,
 ) -> None:
-    items = SqliteMemoryItemRepository(connection)
+    items = SqliteMemoryItemRepository(connection, capability=CAPABILITY)
     items.add(_item(item_id="memory-1", tenant_id="tenant-a"))
     items.add(_item(item_id="memory-2", tenant_id="tenant-b"))
     items.add(_item(item_id="memory-3", project_id="proj-2", content_hash="hash-1"))
@@ -267,10 +269,26 @@ def test_missing_referenced_memory_raises_typed_error_and_changes_nothing(
     make_entity: Callable[[], object],
 ) -> None:
     repositories = {
-        "version": (SqliteMemoryVersionRepository(connection), "memory_versions", "add"),
-        "source": (SqliteMemorySourceRepository(connection), "memory_sources", "add"),
-        "evidence": (SqliteMemoryEvidenceRepository(connection), "memory_evidence", "add"),
-        "event": (SqliteMemoryEventRepository(connection), "memory_events", "append"),
+        "version": (
+            SqliteMemoryVersionRepository(connection, capability=CAPABILITY),
+            "memory_versions",
+            "add",
+        ),
+        "source": (
+            SqliteMemorySourceRepository(connection, capability=CAPABILITY),
+            "memory_sources",
+            "add",
+        ),
+        "evidence": (
+            SqliteMemoryEvidenceRepository(connection, capability=CAPABILITY),
+            "memory_evidence",
+            "add",
+        ),
+        "event": (
+            SqliteMemoryEventRepository(connection, capability=CAPABILITY),
+            "memory_events",
+            "append",
+        ),
     }
     repository, table, method = repositories[repository_kind]
 
@@ -282,7 +300,7 @@ def test_missing_referenced_memory_raises_typed_error_and_changes_nothing(
 
 
 def test_update_unknown_item_raises_not_found(connection: sqlite3.Connection) -> None:
-    items = SqliteMemoryItemRepository(connection)
+    items = SqliteMemoryItemRepository(connection, capability=CAPABILITY)
 
     with pytest.raises(MemoryNotFoundError):
         items.update(_item(item_id="missing"))
@@ -294,8 +312,8 @@ def test_update_unknown_item_raises_not_found(connection: sqlite3.Connection) ->
 def test_events_stay_append_only_after_repository_append(
     connection: sqlite3.Connection,
 ) -> None:
-    items = SqliteMemoryItemRepository(connection)
-    events = SqliteMemoryEventRepository(connection)
+    items = SqliteMemoryItemRepository(connection, capability=CAPABILITY)
+    events = SqliteMemoryEventRepository(connection, capability=CAPABILITY)
     item = _item()
     items.add(item)
     event = MemoryEvent(

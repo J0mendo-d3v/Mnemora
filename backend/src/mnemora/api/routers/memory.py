@@ -1,5 +1,6 @@
-"""HTTP adapters for `/v1/memory` ingest, search and lookup (S7, D7)."""
+"""HTTP adapters for `/v1/memory` ingest, search, lookup and maintenance (S7, D7)."""
 
+from collections.abc import Callable
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
@@ -21,10 +22,17 @@ from mnemora.api.schemas import (
     MemoryDetailResponse,
     MemoryIngestRequest,
     MemoryIngestResponse,
+    MemoryMaintenanceRequest,
+    MemoryMaintenanceResponse,
     MemorySearchResponse,
 )
+from mnemora.memory.entities import MemoryItem
 from mnemora.memory.enums import MemoryState
-from mnemora.memory.errors import MemoryValidationError
+from mnemora.memory.errors import (
+    InvalidMemoryTransitionError,
+    MemoryNotFoundError,
+    MemoryValidationError,
+)
 from mnemora.retrieval.models import MAX_SEARCH_QUERY_LENGTH, SearchQuery
 
 router = APIRouter(
@@ -49,6 +57,44 @@ def _storage_unavailable_response() -> dict[str, Any]:
             }
         },
     }
+
+
+MAINTENANCE_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **AUTH_ERROR_RESPONSES,
+    404: {"model": ErrorResponse, "description": "Memory not found in scope"},
+    409: {"model": ErrorResponse, "description": "Invalid memory state transition"},
+    422: {"model": ErrorResponse, "description": "Invalid maintenance input"},
+    503: _storage_unavailable_response(),
+}
+
+
+def _maintain(
+    operation: Callable[..., MemoryItem],
+    *,
+    memory_id: str,
+    payload: MemoryMaintenanceRequest,
+    tenant_id: str,
+    project_id: str,
+) -> MemoryMaintenanceResponse:
+    try:
+        updated = operation(
+            memory_id,
+            actor=payload.actor,
+            tenant_id=tenant_id,
+            project_id=project_id,
+            reason=payload.reason,
+            evidence_ref=payload.evidence_ref,
+        )
+    except MemoryNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="memory not found") from exc
+    except InvalidMemoryTransitionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return MemoryMaintenanceResponse(
+        memory_id=updated.id,
+        tenant_id=updated.tenant_id,
+        project_id=updated.project_id,
+        state=updated.state,
+    )
 
 
 @router.post(
@@ -91,6 +137,72 @@ def ingest_memory(
         memory_id=result.memory_id,
         state=result.state,
         duplicate=not is_new,
+    )
+
+
+@router.post(
+    "/{memory_id}/promote",
+    response_model=MemoryMaintenanceResponse,
+    responses=MAINTENANCE_ERROR_RESPONSES,
+)
+def promote_memory(
+    memory_id: Annotated[str, Path(min_length=1)],
+    payload: MemoryMaintenanceRequest,
+    tenant_id: EffectiveTenant,
+    project_id: Annotated[str, Query(min_length=1)],
+    services: MemoryServicesDep,
+) -> MemoryMaintenanceResponse:
+    """Promote a memory to ACTIVE with an audited reason."""
+    return _maintain(
+        services.curator.promote,
+        memory_id=memory_id,
+        payload=payload,
+        tenant_id=tenant_id,
+        project_id=project_id,
+    )
+
+
+@router.post(
+    "/{memory_id}/mark-uncertain",
+    response_model=MemoryMaintenanceResponse,
+    responses=MAINTENANCE_ERROR_RESPONSES,
+)
+def mark_memory_uncertain(
+    memory_id: Annotated[str, Path(min_length=1)],
+    payload: MemoryMaintenanceRequest,
+    tenant_id: EffectiveTenant,
+    project_id: Annotated[str, Query(min_length=1)],
+    services: MemoryServicesDep,
+) -> MemoryMaintenanceResponse:
+    """Mark a memory UNCERTAIN with an audited reason."""
+    return _maintain(
+        services.curator.mark_uncertain,
+        memory_id=memory_id,
+        payload=payload,
+        tenant_id=tenant_id,
+        project_id=project_id,
+    )
+
+
+@router.post(
+    "/{memory_id}/deprecate",
+    response_model=MemoryMaintenanceResponse,
+    responses=MAINTENANCE_ERROR_RESPONSES,
+)
+def deprecate_memory(
+    memory_id: Annotated[str, Path(min_length=1)],
+    payload: MemoryMaintenanceRequest,
+    tenant_id: EffectiveTenant,
+    project_id: Annotated[str, Query(min_length=1)],
+    services: MemoryServicesDep,
+) -> MemoryMaintenanceResponse:
+    """Deprecate a memory with an audited reason."""
+    return _maintain(
+        services.curator.deprecate,
+        memory_id=memory_id,
+        payload=payload,
+        tenant_id=tenant_id,
+        project_id=project_id,
     )
 
 

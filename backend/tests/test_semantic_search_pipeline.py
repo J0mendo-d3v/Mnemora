@@ -32,6 +32,7 @@ from mnemora.infra.sqlite.memory_repository import (
 )
 from mnemora.infra.sqlite.memory_uow import SqliteMemoryUnitOfWork
 from mnemora.infra.sqlite.migrations import apply_migrations
+from mnemora.memory.authorization import issue_memory_write_capability
 from mnemora.memory.entities import MemoryVersion
 from mnemora.memory.enums import Confidence, MemoryType
 from mnemora.memory.ingest import IngestRequest
@@ -42,6 +43,7 @@ from mnemora.retrieval.semantic import SemanticSearchService
 
 PROJECT_ID = "corpus"
 NOW = datetime(2026, 2, 3, 4, 5, 6, tzinfo=UTC)
+CAPABILITY = issue_memory_write_capability()
 TOLERANCE = 0.02
 DATA_DIR = Path(__file__).resolve().parents[1] / "benchmarks" / "data"
 
@@ -199,7 +201,9 @@ def _index_document(
     result = curator.ingest(_request(doc))
     assert result.version_id is not None
     curator.promote(result.memory_id, actor="reviewer")
-    version = SqliteMemoryVersionRepository(connection).get(result.version_id)
+    version = SqliteMemoryVersionRepository(connection, capability=CAPABILITY).get(
+        result.version_id
+    )
     assert version is not None
     indexer.index_version(version)
     return version
@@ -242,8 +246,8 @@ def _replace_version(
         actor="developer",
         created_at=NOW,
     )
-    SqliteMemoryVersionRepository(connection).add(new_version)
-    items = SqliteMemoryItemRepository(connection)
+    SqliteMemoryVersionRepository(connection, capability=CAPABILITY).add(new_version)
+    items = SqliteMemoryItemRepository(connection, capability=CAPABILITY)
     item = items.get(memory_id)
     assert item is not None
     items.update(item.model_copy(update={"current_version_id": new_version.id}))

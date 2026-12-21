@@ -767,9 +767,9 @@ def test_provider_loads_before_ingest_write_transaction_and_does_not_block_write
 
     original_transaction = SqliteMemoryUnitOfWork.transaction
 
-    def recording_transaction(self: SqliteMemoryUnitOfWork) -> Any:
+    def recording_transaction(self: SqliteMemoryUnitOfWork, *args: Any, **kwargs: Any) -> Any:
         events.append("transaction")
-        return original_transaction(self)
+        return original_transaction(self, *args, **kwargs)
 
     monkeypatch.setattr(SqliteMemoryUnitOfWork, "transaction", recording_transaction)
     app = create_app(settings, embedding_provider_factory=factory)

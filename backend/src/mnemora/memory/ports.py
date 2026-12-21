@@ -4,6 +4,8 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol
 
+from mnemora.audit.ports import AuditEventRepository
+from mnemora.memory.authorization import MemoryWriteCapability
 from mnemora.memory.entities import (
     MemoryEvent,
     MemoryEvidence,
@@ -121,12 +123,15 @@ class MemoryRepositories:
     idempotency: IdempotencyRepository
     search_index: MemoryIndexRepository
     embeddings: MemoryEmbeddingCleanupRepository
+    audit: AuditEventRepository
 
 
 class MemoryUnitOfWork(Protocol):
     """Transactional boundary the Curator writes through (S6)."""
 
-    def transaction(self) -> AbstractContextManager[MemoryRepositories]: ...
+    def transaction(
+        self, capability: MemoryWriteCapability | None = None
+    ) -> AbstractContextManager[MemoryRepositories]: ...
 
 
 class CuratorPort(Protocol):

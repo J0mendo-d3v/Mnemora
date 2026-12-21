@@ -24,10 +24,12 @@ from mnemora.infra.sqlite.memory_repository import (
     SqliteMemoryVersionRepository,
 )
 from mnemora.infra.sqlite.migrations import apply_migrations
+from mnemora.memory.authorization import issue_memory_write_capability
 from mnemora.memory.entities import MemoryItem, MemoryVersion
 from mnemora.memory.enums import MemoryState, MemoryType
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
+CAPABILITY = issue_memory_write_capability()
 _IDS = itertools.count(1)
 
 
@@ -75,7 +77,7 @@ def _add_version(
     version_number: int = 1,
 ) -> str:
     version_id = f"{memory_id}-version-{version_number}"
-    SqliteMemoryVersionRepository(connection).add(
+    SqliteMemoryVersionRepository(connection, capability=CAPABILITY).add(
         MemoryVersion(
             id=version_id,
             tenant_id=tenant_id,
@@ -88,7 +90,7 @@ def _add_version(
             created_at=NOW,
         )
     )
-    items = SqliteMemoryItemRepository(connection)
+    items = SqliteMemoryItemRepository(connection, capability=CAPABILITY)
     item = items.get(memory_id)
     assert item is not None
     items.update(item.model_copy(update={"current_version_id": version_id}))
@@ -105,7 +107,7 @@ def _add_memory(
 ) -> tuple[str, str]:
     if memory_id is None:
         memory_id = f"memory-{next(_IDS)}"
-    SqliteMemoryItemRepository(connection).add(
+    SqliteMemoryItemRepository(connection, capability=CAPABILITY).add(
         MemoryItem(
             id=memory_id,
             tenant_id=tenant_id,

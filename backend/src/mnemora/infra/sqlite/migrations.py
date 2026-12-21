@@ -116,6 +116,10 @@ _POST_MIGRATION_STEPS: dict[tuple[int, str], Callable[[sqlite3.Connection], None
     (8, "memory_version_embedding_hash"): _backfill_memory_version_embedding_hashes,
 }
 
+# Table rebuilds must run with foreign_keys disabled outside the transaction;
+# the runner re-enables enforcement and checks integrity before committing.
+_FOREIGN_KEYS_OFF_MIGRATIONS: frozenset[tuple[int, str]] = frozenset({(12, "memory_reappearance")})
+
 
 def _read_applied(connection: sqlite3.Connection) -> dict[int, tuple[str, str]]:
     rows = connection.execute("SELECT version, name, checksum FROM schema_migrations")
@@ -180,6 +184,9 @@ def apply_migrations(
             statements = _split_statements(migration.sql)
         except MigrationError as exc:
             raise MigrationError(f"migration {migration.path.name}: {exc}") from exc
+        foreign_keys_off = (migration.version, migration.name) in _FOREIGN_KEYS_OFF_MIGRATIONS
+        if foreign_keys_off:
+            connection.execute("PRAGMA foreign_keys = OFF")
         try:
             with transaction(connection):
                 for statement in statements:
@@ -187,6 +194,10 @@ def apply_migrations(
                 step = _POST_MIGRATION_STEPS.get((migration.version, migration.name))
                 if step is not None:
                     step(connection)
+                if foreign_keys_off and connection.execute("PRAGMA foreign_key_check").fetchall():
+                    raise MigrationError(
+                        f"migration {migration.path.name} left foreign key violations"
+                    )
                 connection.execute(
                     """
                     INSERT INTO schema_migrations (version, name, checksum, applied_at)
@@ -196,6 +207,9 @@ def apply_migrations(
                 )
         except sqlite3.Error as exc:
             raise MigrationError(f"migration {migration.path.name} failed: {exc}") from exc
+        finally:
+            if foreign_keys_off:
+                connection.execute("PRAGMA foreign_keys = ON")
 
     return read_migration_state(connection)
 

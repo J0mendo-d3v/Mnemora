@@ -29,6 +29,7 @@ from mnemora.infra.sqlite.memory_repository import (
 )
 from mnemora.infra.sqlite.memory_uow import SqliteMemoryUnitOfWork
 from mnemora.infra.sqlite.migrations import apply_migrations
+from mnemora.memory.authorization import issue_memory_write_capability
 from mnemora.memory.entities import MemoryVersion
 from mnemora.memory.enums import Confidence, MemoryState, MemoryType
 from mnemora.memory.errors import InvalidMemoryTransitionError
@@ -36,6 +37,7 @@ from mnemora.memory.ingest import IngestRequest
 from mnemora.memory.normalization import content_hash
 
 NOW = datetime(2026, 2, 3, 4, 5, 6, tzinfo=UTC)
+CAPABILITY = issue_memory_write_capability()
 OBSERVED_TABLES = (
     "embedding_vectors",
     "embedding_cache",
@@ -126,7 +128,9 @@ def _ingest_and_index(
 ) -> tuple[str, str]:
     result = curator.ingest(_request(project_id=project_id, tenant_id=tenant_id, content=content))
     assert result.version_id is not None
-    version = SqliteMemoryVersionRepository(connection).get(result.version_id)
+    version = SqliteMemoryVersionRepository(connection, capability=CAPABILITY).get(
+        result.version_id
+    )
     assert version is not None
     _indexer(connection).index_version(version)
     return result.memory_id, result.version_id
@@ -202,8 +206,8 @@ def test_delete_removes_vectors_for_all_versions_and_all_profiles(
     memory, version_one = _ingest_and_index(connection, curator, content="version one")
     profile_one = FAKE_PROFILE
     profile_two = _make_profile(precision="int8")
-    version_repository = SqliteMemoryVersionRepository(connection)
-    item_repository = SqliteMemoryItemRepository(connection)
+    version_repository = SqliteMemoryVersionRepository(connection, capability=CAPABILITY)
+    item_repository = SqliteMemoryItemRepository(connection, capability=CAPABILITY)
     version_two = "version-two-id"
     version_repository.add(
         MemoryVersion(

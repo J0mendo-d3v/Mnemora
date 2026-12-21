@@ -59,6 +59,8 @@ from mnemora.api.schemas import (
     MemoryDetailResponse,
     MemoryIngestRequest,
     MemoryIngestResponse,
+    MemoryMaintenanceRequest,
+    MemoryMaintenanceResponse,
     MemorySearchResponse,
 )
 from mnemora.config.pip import ProjectProfile
@@ -108,6 +110,8 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "memory-detail-response.json": MemoryDetailResponse,
     "memory-ingest-request.json": MemoryIngestRequest,
     "memory-ingest-response.json": MemoryIngestResponse,
+    "memory-maintenance-request.json": MemoryMaintenanceRequest,
+    "memory-maintenance-response.json": MemoryMaintenanceResponse,
     "memory-search-response.json": MemorySearchResponse,
     "migrations-diagnostics.json": MigrationsDiagnostics,
     "project-profile.json": ProjectProfile,

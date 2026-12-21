@@ -6,8 +6,10 @@ from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime
 from typing import ClassVar
 
+from mnemora.infra.sqlite.audit_events import SqliteAuditEventRepository
 from mnemora.infra.sqlite.connection import transaction
 from mnemora.infra.sqlite.error_translation import translate_storage_errors
+from mnemora.infra.sqlite.memory_authorization import MemoryWriteRepository
 from mnemora.infra.sqlite.memory_embeddings import SqliteMemoryEmbeddingCleanup
 from mnemora.infra.sqlite.memory_index import SqliteMemoryIndexRepository
 from mnemora.infra.sqlite.memory_repository import (
@@ -17,7 +19,10 @@ from mnemora.infra.sqlite.memory_repository import (
     SqliteMemorySourceRepository,
     SqliteMemoryVersionRepository,
 )
-from mnemora.infra.sqlite.repository import Repository
+from mnemora.memory.authorization import (
+    MemoryWriteCapability,
+    require_memory_write_capability,
+)
 from mnemora.memory.entities import MemoryIdempotencyRecord
 from mnemora.memory.enums import MemoryState
 from mnemora.memory.ports import MemoryRepositories
@@ -39,7 +44,7 @@ def _optional_text(value: object) -> str | None:
     return None if value is None else str(value)
 
 
-class SqliteIdempotencyRepository(Repository):
+class SqliteIdempotencyRepository(MemoryWriteRepository):
     """SQLite persistence for `memory_idempotency` rows."""
 
     tables: ClassVar[tuple[str, ...]] = ("memory_idempotency",)
@@ -57,6 +62,7 @@ class SqliteIdempotencyRepository(Repository):
         return None if row is None else _record_from_row(row)
 
     def add(self, record: MemoryIdempotencyRecord) -> None:
+        self._require_write()
         self.connection.execute(
             f"""
             INSERT INTO memory_idempotency ({_IDEMPOTENCY_COLUMNS})
@@ -97,18 +103,22 @@ class SqliteMemoryUnitOfWork:
         self._connection = connection
 
     @contextmanager
-    def _transaction(self) -> Iterator[MemoryRepositories]:
+    def _transaction(self, capability: MemoryWriteCapability) -> Iterator[MemoryRepositories]:
         with translate_storage_errors(), transaction(self._connection):
             yield MemoryRepositories(
-                items=SqliteMemoryItemRepository(self._connection),
-                versions=SqliteMemoryVersionRepository(self._connection),
-                sources=SqliteMemorySourceRepository(self._connection),
-                evidence=SqliteMemoryEvidenceRepository(self._connection),
-                events=SqliteMemoryEventRepository(self._connection),
-                idempotency=SqliteIdempotencyRepository(self._connection),
-                search_index=SqliteMemoryIndexRepository(self._connection),
-                embeddings=SqliteMemoryEmbeddingCleanup(self._connection),
+                items=SqliteMemoryItemRepository(self._connection, capability=capability),
+                versions=SqliteMemoryVersionRepository(self._connection, capability=capability),
+                sources=SqliteMemorySourceRepository(self._connection, capability=capability),
+                evidence=SqliteMemoryEvidenceRepository(self._connection, capability=capability),
+                events=SqliteMemoryEventRepository(self._connection, capability=capability),
+                idempotency=SqliteIdempotencyRepository(self._connection, capability=capability),
+                search_index=SqliteMemoryIndexRepository(self._connection, capability=capability),
+                embeddings=SqliteMemoryEmbeddingCleanup(self._connection, capability=capability),
+                audit=SqliteAuditEventRepository(self._connection),
             )
 
-    def transaction(self) -> AbstractContextManager[MemoryRepositories]:
-        return self._transaction()
+    def transaction(
+        self, capability: MemoryWriteCapability | None = None
+    ) -> AbstractContextManager[MemoryRepositories]:
+        validated = require_memory_write_capability(capability)
+        return self._transaction(validated)

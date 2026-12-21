@@ -1,0 +1,45 @@
+{
+  "$defs": {
+    "MemoryState": {
+      "description": "Memory lifecycle states; DELETED is terminal.",
+      "enum": [
+        "CANDIDATE",
+        "ACTIVE",
+        "UNCERTAIN",
+        "DEPRECATED",
+        "DELETED"
+      ],
+      "title": "MemoryState",
+      "type": "string"
+    }
+  },
+  "description": "Response body for a successful Curator maintenance transition.",
+  "properties": {
+    "memory_id": {
+      "minLength": 1,
+      "title": "Memory Id",
+      "type": "string"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "state": {
+      "$ref": "#/$defs/MemoryState"
+    },
+    "tenant_id": {
+      "minLength": 1,
+      "title": "Tenant Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "memory_id",
+    "tenant_id",
+    "project_id",
+    "state"
+  ],
+  "title": "MemoryMaintenanceResponse",
+  "type": "object"
+}

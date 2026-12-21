@@ -2,11 +2,11 @@
 
 from typing import ClassVar
 
-from mnemora.infra.sqlite.repository import Repository
+from mnemora.infra.sqlite.memory_authorization import MemoryWriteRepository
 from mnemora.memory.enums import MemoryState
 
 
-class SqliteMemoryIndexRepository(Repository):
+class SqliteMemoryIndexRepository(MemoryWriteRepository):
     """Writes the FTS index row for one memory inside the active transaction."""
 
     tables: ClassVar[tuple[str, ...]] = ("memory_fts",)
@@ -20,6 +20,7 @@ class SqliteMemoryIndexRepository(Repository):
         state: MemoryState,
         content: str,
     ) -> None:
+        self._require_write()
         self.remove(memory_id)
         self.connection.execute(
             """
@@ -30,10 +31,12 @@ class SqliteMemoryIndexRepository(Repository):
         )
 
     def update_state(self, memory_id: str, state: MemoryState) -> None:
+        self._require_write()
         self.connection.execute(
             "UPDATE memory_fts SET state = ? WHERE memory_id = ?",
             (state.value, memory_id),
         )
 
     def remove(self, memory_id: str) -> None:
+        self._require_write()
         self.connection.execute("DELETE FROM memory_fts WHERE memory_id = ?", (memory_id,))

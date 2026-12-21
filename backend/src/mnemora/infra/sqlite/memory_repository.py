@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import ClassVar, cast
 
 from mnemora.embeddings.normalization import embedding_content_hash
-from mnemora.infra.sqlite.repository import Repository
+from mnemora.infra.sqlite.memory_authorization import MemoryWriteRepository
 from mnemora.memory.entities import (
     MemoryEvent,
     MemoryEvidence,
@@ -55,12 +55,13 @@ def _require_memory(connection: sqlite3.Connection, memory_id: str) -> None:
         raise MemoryNotFoundError(f"memory {memory_id!r} does not exist")
 
 
-class SqliteMemoryItemRepository(Repository):
+class SqliteMemoryItemRepository(MemoryWriteRepository):
     """SQLite persistence for `memory_items` rows."""
 
     tables: ClassVar[tuple[str, ...]] = ("memory_items",)
 
     def add(self, item: MemoryItem) -> None:
+        self._require_write()
         try:
             self.connection.execute(
                 f"""
@@ -107,12 +108,14 @@ class SqliteMemoryItemRepository(Repository):
             SELECT {_ITEM_COLUMNS} FROM memory_items
             WHERE tenant_id = ? AND project_id = ?
               AND memory_type = ? AND content_hash = ?
+              AND state <> 'DELETED'
             """,
             (tenant_id, project_id, memory_type.value, content_hash),
         ).fetchone()
         return None if row is None else _item_from_row(row)
 
     def update(self, item: MemoryItem) -> None:
+        self._require_write()
         cursor = self.connection.execute(
             """
             UPDATE memory_items
@@ -131,12 +134,13 @@ class SqliteMemoryItemRepository(Repository):
             raise MemoryNotFoundError(f"memory {item.id!r} does not exist")
 
 
-class SqliteMemoryVersionRepository(Repository):
+class SqliteMemoryVersionRepository(MemoryWriteRepository):
     """SQLite persistence for `memory_versions` rows."""
 
     tables: ClassVar[tuple[str, ...]] = ("memory_versions",)
 
     def add(self, version: MemoryVersion) -> None:
+        self._require_write()
         _require_memory(self.connection, version.memory_id)
         self.connection.execute(
             f"""
@@ -175,12 +179,13 @@ class SqliteMemoryVersionRepository(Repository):
         return [_version_from_row(row) for row in rows]
 
 
-class SqliteMemorySourceRepository(Repository):
+class SqliteMemorySourceRepository(MemoryWriteRepository):
     """SQLite persistence for `memory_sources` rows."""
 
     tables: ClassVar[tuple[str, ...]] = ("memory_sources",)
 
     def add(self, source: MemorySource) -> None:
+        self._require_write()
         _require_memory(self.connection, source.memory_id)
         self.connection.execute(
             f"""
@@ -241,12 +246,13 @@ def _source_from_row(row: sqlite3.Row) -> MemorySource:
     )
 
 
-class SqliteMemoryEvidenceRepository(Repository):
+class SqliteMemoryEvidenceRepository(MemoryWriteRepository):
     """SQLite persistence for `memory_evidence` rows."""
 
     tables: ClassVar[tuple[str, ...]] = ("memory_evidence",)
 
     def add(self, evidence: MemoryEvidence) -> None:
+        self._require_write()
         _require_memory(self.connection, evidence.memory_id)
         self.connection.execute(
             f"""
@@ -277,12 +283,13 @@ class SqliteMemoryEvidenceRepository(Repository):
         return [_evidence_from_row(row) for row in rows]
 
 
-class SqliteMemoryEventRepository(Repository):
+class SqliteMemoryEventRepository(MemoryWriteRepository):
     """Append-only SQLite persistence for `memory_events` rows."""
 
     tables: ClassVar[tuple[str, ...]] = ("memory_events",)
 
     def append(self, event: MemoryEvent) -> None:
+        self._require_write()
         _require_memory(self.connection, event.memory_id)
         self.connection.execute(
             f"""

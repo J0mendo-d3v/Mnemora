@@ -1,5 +1,7 @@
 # Mnemora Documentation
 
+- [`memory.md`](memory.md) — memory states, reappearance after `DELETED`, the
+  Curator-only write capability, maintenance routes and audit.
 - [`phase-6-report.md`](phase-6-report.md) — Phase 6 minimal UI and integral
   evaluation report: deliverables, run commands, measured numbers, security
   model, limits and next steps.

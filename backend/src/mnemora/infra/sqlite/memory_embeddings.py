@@ -7,10 +7,10 @@ from mnemora.embeddings.normalization import embedding_content_hash
 from mnemora.infra.sqlite.embedding_cache import SqliteEmbeddingCacheRepository
 from mnemora.infra.sqlite.embedding_profiles import SqliteEmbeddingProfileRepository
 from mnemora.infra.sqlite.embedding_vectors import SqliteEmbeddingVectorStore
-from mnemora.infra.sqlite.repository import Repository
+from mnemora.infra.sqlite.memory_authorization import MemoryWriteRepository
 
 
-class SqliteMemoryEmbeddingCleanup(Repository):
+class SqliteMemoryEmbeddingCleanup(MemoryWriteRepository):
     """Removes a deleted memory's vectors and its unshared cache entries in place."""
 
     tables: ClassVar[tuple[str, ...]] = (
@@ -21,6 +21,7 @@ class SqliteMemoryEmbeddingCleanup(Repository):
 
     def remove_for_memory(self, memory_id: str) -> None:
         """Delete all versions/profiles vectors and cache keys only this memory reaches."""
+        self._require_write()
         SqliteEmbeddingVectorStore(self.connection).delete_by_memory(memory_id)
         versions = self.connection.execute(
             """

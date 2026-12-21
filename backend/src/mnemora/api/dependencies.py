@@ -45,12 +45,11 @@ from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.context_channels import build_context_engine
 from mnemora.infra.sqlite.embedding_cache import SqliteEmbeddingCacheRepository
 from mnemora.infra.sqlite.embedding_vectors import SqliteEmbeddingVectorStore
+from mnemora.infra.sqlite.memory_curator import build_memory_curator
 from mnemora.infra.sqlite.memory_retrieval import SqliteMemoryRetrievalRepository
-from mnemora.infra.sqlite.memory_uow import SqliteMemoryUnitOfWork
 from mnemora.ingestion.gateway import IngestionGateway
 from mnemora.memory.entities import MemoryVersion
 from mnemora.memory.enums import MemoryState
-from mnemora.memory.ports import MemoryVersionIndexer
 from mnemora.retrieval.service import RetrievalService
 
 PROVIDER_UNAVAILABLE_REASON = "provider_unavailable"
@@ -206,6 +205,7 @@ class MemoryServices:
 
     gateway: IngestionGateway
     retrieval: RetrievalService
+    curator: CuratorService
 
 
 def _open_memory_services(request: Request, *, resolve_indexing: bool) -> Iterator[MemoryServices]:
@@ -216,8 +216,7 @@ def _open_memory_services(request: Request, *, resolve_indexing: bool) -> Iterat
         check_same_thread=False,
     )
     try:
-        unit_of_work = SqliteMemoryUnitOfWork(connection)
-        embedding_index: MemoryVersionIndexer | None = None
+        embedding_index: LazyEmbeddingIndexer | None = None
         if settings.embedding_indexing_enabled:
             resolver = RequestEmbeddingResolver(request, connection)
             if resolve_indexing:
@@ -225,9 +224,11 @@ def _open_memory_services(request: Request, *, resolve_indexing: bool) -> Iterat
                 # write transaction so the model load never holds the DB lock.
                 resolver.resolve()
             embedding_index = LazyEmbeddingIndexer(resolver)
+        curator = build_memory_curator(connection, embedding_index=embedding_index)
         yield MemoryServices(
-            gateway=IngestionGateway(CuratorService(unit_of_work, embedding_index=embedding_index)),
+            gateway=IngestionGateway(curator),
             retrieval=RetrievalService(SqliteMemoryRetrievalRepository(connection)),
+            curator=curator,
         )
     finally:
         connection.close()
