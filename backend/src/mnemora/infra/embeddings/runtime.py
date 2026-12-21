@@ -37,7 +37,7 @@ def default_embedding_provider_factory() -> EmbeddingProvider:
     return OnnxEmbeddingProvider(threads=DEFAULT_THREADS)
 
 
-def _load_failure_reason(exc: Exception) -> str:
+def _load_failure_reason(exc: BaseException) -> str:
     if isinstance(exc, EmbeddingModelUnavailableError):
         return "model_unavailable"
     if isinstance(exc, EmbeddingRuntimeUnavailableError):
@@ -98,6 +98,8 @@ class EmbeddingProviderRuntime:
         Calling `close()` while the factory is still running does not block:
         the in-flight loader closes the provider it built instead of storing
         it, so the provider is never leaked and `close()` stays idempotent.
+        Closing after a load publishes `unavailable` with reason `closed` so
+        `state()` and `get_provider()` agree.
         """
         with self._lock:
             if self._closed:
@@ -105,39 +107,54 @@ class EmbeddingProviderRuntime:
             self._closed = True
             provider = self._provider
             self._provider = None
+            if self._state.status in ("available", "loading"):
+                self._state = EmbeddingProviderState(status="unavailable", reason="closed")
         self._close_provider(provider)
 
     def _load(self, done: threading.Event) -> None:
         provider: EmbeddingProvider | None = None
-        failure: Exception | None = None
+        failure: BaseException | None = None
         try:
-            provider = self._factory()
-        except Exception as exc:
-            failure = exc
+            try:
+                provider = self._factory()
+            except BaseException as exc:
+                failure = exc
+            stale_provider = self._publish_result(provider, failure)
+            if failure is not None:
+                self._log_unavailable(
+                    status="unavailable",
+                    reason=_load_failure_reason(failure),
+                    error_class=type(failure).__name__,
+                )
+            elif provider is None:
+                self._log_unavailable(status="disabled", reason="disabled", error_class=None)
+            if stale_provider is not None:
+                self._close_provider(stale_provider)
+        finally:
+            done.set()
+        if failure is not None and not isinstance(failure, Exception):
+            raise failure
+
+    def _publish_result(
+        self,
+        provider: EmbeddingProvider | None,
+        failure: BaseException | None,
+    ) -> EmbeddingProvider | None:
         stale_provider: EmbeddingProvider | None = None
         with self._lock:
             if failure is not None:
-                reason = _load_failure_reason(failure)
-                self._state = EmbeddingProviderState(status="unavailable", reason=reason)
+                self._state = EmbeddingProviderState(
+                    status="unavailable", reason=_load_failure_reason(failure)
+                )
             elif provider is None:
                 self._state = EmbeddingProviderState(status="disabled", reason="disabled")
             elif self._closed:
-                self._state = EmbeddingProviderState(status="available")
+                self._state = EmbeddingProviderState(status="unavailable", reason="closed")
                 stale_provider = provider
             else:
                 self._provider = provider
                 self._state = EmbeddingProviderState(status="available")
-            done.set()
-        if failure is not None:
-            self._log_unavailable(
-                status="unavailable",
-                reason=_load_failure_reason(failure),
-                error_class=type(failure).__name__,
-            )
-        elif provider is None:
-            self._log_unavailable(status="disabled", reason="disabled", error_class=None)
-        if stale_provider is not None:
-            self._close_provider(stale_provider)
+        return stale_provider
 
     def _close_provider(self, provider: EmbeddingProvider | None) -> None:
         if provider is None:

@@ -65,10 +65,10 @@ count, vector count, cache entries, model manifest verification (file size/sha25
 without loading the model), the model directory name, the active runtime/precision
 when the manifest verifies, and the application provider state (`provider_status`:
 `not_loaded`, `loading`, `available`, `unavailable` or `disabled`; `provider_reason`:
-`model_unavailable`, `runtime_unavailable`, `disabled`, `vector_store_unavailable`, a
-load error class or null). `loading` is readable while the one-time model load runs
-and never blocks the response. It exposes no memory content and no private filesystem
-path.
+`model_unavailable`, `runtime_unavailable`, `disabled`, `closed`,
+`vector_store_unavailable`, a load error class or null). `loading` is readable while
+the one-time model load runs and never blocks the response. It exposes no memory
+content and no private filesystem path.
 
 ## HTTP semantic retrieval and ingest indexing (T3)
 
@@ -79,13 +79,16 @@ code-only context builds, semantic-disabled advisor evaluations, profile reads a
 `GET /diagnostics` never call the provider factory. The first semantic use loads the
 provider once per process, reusing it for every later request, and closes it during
 application shutdown (a close issued while the load is still running closes the
-provider as soon as the load completes, never leaking it). The factory runs outside
-the runtime state lock behind a one-shot guard: concurrent callers wait for the same
-load result and `GET /diagnostics` keeps answering immediately with
-`provider_status=loading`. Each request only binds that shared provider to
-request-scoped `embedding_cache` and `embedding_vectors` SQLite adapters through
-`CachedEmbeddingService`. The provider is optional: without the `embeddings` extra or
-the pinned model files, application startup and all HTTP routes still work.
+provider as soon as the load completes, never leaking it, and publishes
+`provider_status=unavailable` with `provider_reason=closed` so state and
+`get_provider()` agree). The factory runs outside the runtime state lock behind a
+one-shot guard: concurrent callers wait for the same load result, any load failure
+including a `BaseException` always signals completion so waiters never block forever,
+and `GET /diagnostics` keeps answering immediately with `provider_status=loading`.
+Each request only binds that shared provider to request-scoped `embedding_cache` and
+`embedding_vectors` SQLite adapters through `CachedEmbeddingService`. The provider is
+optional: without the `embeddings` extra or the pinned model files, application
+startup and all HTTP routes still work.
 
 `POST /v1/context/build` and `POST /v1/advisor/evaluate` compose the Context Engine
 with the semantic channel when the request/profile enables `semantic`; lexical and
@@ -99,10 +102,15 @@ failed load is cached for the process lifetime until restart (never retried), an
 same state is visible in `GET /diagnostics` under
 `embeddings.provider_status`/`provider_reason`.
 
-If `SqliteEmbeddingVectorStore` cannot be opened for a request (for example when the
-optional SQLite-Vector extension is missing), the first failure logs one sanitized
-`embeddings.vector_store_unavailable` warning carrying only the error class and the
-degraded state is kept for the process. Semantic builds report `used=false` with
+If `SqliteEmbeddingVectorStore` cannot be opened for a request, the failure is
+classified as permanent or transient. A missing or unloadable SQLite-Vector extension
+(for example `sqlite3.OperationalError: no such module: vector0`) is permanent and
+stays latched for the process after the first detection. Any other open failure is
+transient: it degrades the request paths until a retry after a 30 s cooldown (using an
+injectable clock) opens the store successfully, and recovery clears the diagnostics
+reason. Each transition into the degraded state logs one sanitized
+`embeddings.vector_store_unavailable` warning carrying only the error class, never
+once per retry. While degraded, semantic builds report `used=false` with
 `reason=unavailable:EmbeddingVectorStoreUnavailableError` (distinct from
 `provider_unavailable`), ingest keeps the memory durable and skips indexing, and
 `GET /diagnostics` reports `embeddings.provider_reason=vector_store_unavailable` while
@@ -111,11 +119,15 @@ report the SQLite probe.
 
 `POST /v1/memory/ingest` honors `MNEMORA_EMBEDDING_INDEXING_ENABLED` (default `false`):
 when enabled, new memory versions are indexed through the Curator's existing
-`MemoryVersionIndexer` port so semantic retrieval has vectors; the provider is
-resolved only when a new version is actually indexed (idempotent replays and reads
-never load it), and no provider is loaded and no vectors/cache entries are written
-when disabled. An embedding or vector failure never fails or loses the ingest: the
-memory remains durable, the partial vector/cache work rolls back in the Curator
+`MemoryVersionIndexer` port so semantic retrieval has vectors. In that mode the
+ingest dependency resolves the provider and opens the request vector store before the
+Curator's SQLite write transaction starts, so the multi-second model load never runs
+inside a write transaction and does not block a concurrent writer; a failed resolution
+still lets the ingest commit durably with indexing skipped and the failure observable
+through the provider or vector-store diagnostics. Reads and search lookups never load
+the provider, and no provider is loaded and no vectors/cache entries are written when
+indexing is disabled. An embedding or vector failure never fails or loses the ingest:
+the memory remains durable, the partial vector/cache work rolls back in the Curator
 transaction, and one `embedding.index_failed` warning records the failure for later
 re-indexing. Deletion continues to remove vectors and unshared cache entries in the
 Curator transaction.
@@ -123,8 +135,9 @@ Curator transaction.
 ### Resource expectations
 
 The local Granite 97M ONNX runtime is loaded once per backend process on first
-semantic channel use or indexed ingest, not per request; a process that never runs
-those paths does not load it. The measured in-process RSS delta is about 320 MiB
+semantic channel use or enabled indexed ingest, before the ingest write transaction
+starts, not per request; a process that never runs those paths (or runs ingest with
+indexing disabled) does not load it. The measured in-process RSS delta is about 320 MiB
 (`docs/benchmarks/evaluation-phase6.md`)
 and ONNX Runtime CPU encoding uses `DEFAULT_THREADS = 2` intra-op threads, encoding one
 text at a time to keep vectors batch-invariant. Semantic query cost adds one cached

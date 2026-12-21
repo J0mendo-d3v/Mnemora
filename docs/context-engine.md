@@ -14,14 +14,21 @@ The engine reads through pure ports and fuses up to three ranked channels:
   range) is pushed into the SQL query before ranking.
 - Semantic (`semantic`): SQLite-Vector search, wired on the HTTP request path
   when the request and profile enable the channel. The embedding provider is
-  resolved lazily only when the channel actually runs (or when an ingest indexes
-  a new version) and loaded once at application scope, so lexical-only or
-  code-only builds, semantic-disabled advisor evaluations, profile reads and
-  diagnostics never trigger the model load. While the one-time load runs,
-  `GET /diagnostics` reports `embeddings.provider_status=loading` without
-  blocking; a failed load is cached until restart and logged once. When the
-  optional runtime/model is absent the channel degrades to `provider_unavailable`,
-  when the SQLite vector store cannot be opened it degrades to
+  resolved lazily only when the channel actually runs (or, when embedding
+  indexing is enabled, by the ingest dependency before the Curator's write
+  transaction starts) and loaded once at application scope, so lexical-only or
+  code-only builds, semantic-disabled advisor evaluations, profile reads,
+  search lookups and diagnostics never trigger the model load. While the
+  one-time load runs, `GET /diagnostics` reports
+  `embeddings.provider_status=loading` without blocking; a failed load is
+  cached until restart and logged once, and closing during a load publishes
+  `provider_status=unavailable` with `provider_reason=closed`. When the
+  optional runtime/model is absent the channel degrades to `provider_unavailable`.
+  A missing or unloadable SQLite-Vector extension is a permanent vector-store
+  failure that stays latched; any other vector-store open failure is transient
+  and retried after a 30 s cooldown, logging once per transition into the
+  degraded state and clearing the diagnostics reason on recovery. While
+  degraded, the channel reports
   `unavailable:EmbeddingVectorStoreUnavailableError` (with
   `embeddings.provider_reason=vector_store_unavailable` in diagnostics), and
   encoding/load failures degrade to the sanitized unavailable reason without

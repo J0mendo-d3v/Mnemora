@@ -10,7 +10,11 @@ from mnemora.api.auth import (
     get_effective_tenant,
     require_api_token,
 )
-from mnemora.api.dependencies import MemoryServices, get_memory_services
+from mnemora.api.dependencies import (
+    MemoryServices,
+    get_ingest_memory_services,
+    get_memory_services,
+)
 from mnemora.api.errors import search_query_error_detail
 from mnemora.api.schemas import (
     ErrorResponse,
@@ -30,6 +34,7 @@ router = APIRouter(
 )
 
 MemoryServicesDep = Annotated[MemoryServices, Depends(get_memory_services)]
+IngestMemoryServicesDep = Annotated[MemoryServices, Depends(get_ingest_memory_services)]
 EffectiveTenant = Annotated[str, Depends(get_effective_tenant)]
 
 
@@ -66,7 +71,7 @@ def _storage_unavailable_response() -> dict[str, Any]:
 def ingest_memory(
     payload: MemoryIngestRequest,
     response: Response,
-    services: MemoryServicesDep,
+    services: IngestMemoryServicesDep,
     tenant_id: EffectiveTenant,
 ) -> MemoryIngestResponse:
     """Ingest one observation and report the resulting memory state."""

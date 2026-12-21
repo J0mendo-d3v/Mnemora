@@ -17,6 +17,7 @@ import mnemora.api.dependencies as dependencies_module
 from advisor_api_support import context_payload, evaluate_payload
 from context_engine_support import add_memory as seed_memory
 from context_engine_support import open_database
+from memory_api_support import connection as memory_connection
 from memory_api_support import curator
 from memory_api_support import payload as ingest_payload
 from mnemora.api import create_app
@@ -34,9 +35,11 @@ from mnemora.embeddings.service import CachedEmbeddingService
 from mnemora.embeddings.vectors import EmbeddingVector
 from mnemora.infra.embeddings.onnx_provider import OnnxEmbeddingProvider
 from mnemora.infra.embeddings.runtime import EmbeddingProviderRuntime, EmbeddingProviderState
+from mnemora.infra.embeddings.vector_store_health import VectorStoreAvailability
 from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.embedding_cache import SqliteEmbeddingCacheRepository
 from mnemora.infra.sqlite.embedding_vectors import SqliteEmbeddingVectorStore
+from mnemora.infra.sqlite.memory_uow import SqliteMemoryUnitOfWork
 
 PROJECT = "proj-1"
 OTHER_PROJECT = "proj-2"
@@ -688,11 +691,281 @@ def test_close_during_load_releases_provider_after_load() -> None:
             pytest.fail("close() blocked while the provider factory was running")
         release.set()
         assert loading.result(timeout=10) is None
+        assert runtime.state() == EmbeddingProviderState(status="unavailable", reason="closed")
 
     assert provider.close_calls == 1
     runtime.close()
     assert provider.close_calls == 1
     assert runtime.get_provider() is None
+    assert runtime.state() == EmbeddingProviderState(status="unavailable", reason="closed")
+
+
+class FatalLoadError(BaseException):
+    """BaseException used to prove waiters are released on any load failure."""
+
+
+def test_base_exception_in_factory_releases_waiters_and_marks_unavailable() -> None:
+    started = threading.Event()
+    release = threading.Event()
+    loader_errors: list[BaseException] = []
+    waiter_results: list[object] = []
+
+    def factory() -> TrackingProvider:
+        started.set()
+        assert release.wait(timeout=10)
+        raise FatalLoadError("fatal")
+
+    runtime = EmbeddingProviderRuntime(factory=factory)
+
+    def load() -> None:
+        try:
+            runtime.get_provider()
+        except BaseException as exc:
+            loader_errors.append(exc)
+
+    def wait_for_provider() -> None:
+        waiter_results.append(runtime.get_provider())
+
+    loader = threading.Thread(target=load, daemon=True)
+    loader.start()
+    assert started.wait(timeout=5)
+    waiters = [threading.Thread(target=wait_for_provider, daemon=True) for _ in range(2)]
+    for thread in waiters:
+        thread.start()
+    release.set()
+    loader.join(timeout=5)
+    for thread in waiters:
+        thread.join(timeout=5)
+
+    assert not loader.is_alive()
+    assert all(not thread.is_alive() for thread in waiters), "waiters blocked forever"
+    assert len(loader_errors) == 1
+    assert isinstance(loader_errors[0], FatalLoadError)
+    assert waiter_results == [None, None]
+    assert runtime.state() == EmbeddingProviderState(status="unavailable", reason="FatalLoadError")
+    runtime.close()
+
+
+def test_provider_loads_before_ingest_write_transaction_and_does_not_block_writers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path, indexing=True)
+    provider = TrackingProvider()
+    started = threading.Event()
+    release = threading.Event()
+    events: list[str] = []
+    responses: list[Any] = []
+
+    def factory() -> TrackingProvider:
+        events.append("factory")
+        started.set()
+        assert release.wait(timeout=10)
+        return provider
+
+    original_transaction = SqliteMemoryUnitOfWork.transaction
+
+    def recording_transaction(self: SqliteMemoryUnitOfWork) -> Any:
+        events.append("transaction")
+        return original_transaction(self)
+
+    monkeypatch.setattr(SqliteMemoryUnitOfWork, "transaction", recording_transaction)
+    app = create_app(settings, embedding_provider_factory=factory)
+    with TestClient(app) as client:
+
+        def ingest_first() -> None:
+            responses.append(
+                client.post(
+                    "/v1/memory/ingest",
+                    json=ingest_payload(content="slow indexed ingest", idempotency_key="slow-1"),
+                )
+            )
+
+        worker = threading.Thread(target=ingest_first, daemon=True)
+        worker.start()
+        try:
+            assert started.wait(timeout=5)
+            assert events == ["factory"]
+            with memory_connection(settings) as other_connection:
+                other_id = seed_memory(other_connection, "concurrent writer memory", key="other-1")
+            assert other_id
+            assert events[0] == "factory"
+        finally:
+            release.set()
+            worker.join(timeout=10)
+
+        assert not worker.is_alive()
+        assert responses and responses[0].status_code == 201, responses
+        assert _table_count(settings, "memory_items") == 2
+        assert _table_count(settings, "embedding_vectors") == 1
+
+
+def test_provider_load_failure_still_allows_durable_indexed_ingest(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, indexing=True)
+    factory = CountingFactory(error=EmbeddingModelUnavailableError("missing model"))
+    app = create_app(settings, embedding_provider_factory=factory)
+    with TestClient(app) as client:
+        with capture_logs() as logs:
+            response = client.post(
+                "/v1/memory/ingest",
+                json=ingest_payload(content="durable without provider", idempotency_key="no-prov"),
+            )
+        diagnostics = client.get("/diagnostics")
+
+    assert response.status_code == 201, response.text
+    assert factory.calls == 1
+    assert _table_count(settings, "memory_items") == 1
+    assert _table_count(settings, "memory_fts") == 1
+    assert _table_count(settings, "embedding_vectors") == 0
+    assert _table_count(settings, "embedding_cache") == 0
+    assert diagnostics.status_code == 200, diagnostics.text
+    embeddings = diagnostics.json()["embeddings"]
+    assert embeddings["provider_status"] == "unavailable"
+    assert embeddings["provider_reason"] == "model_unavailable"
+    unavailable_logs = [
+        entry for entry in logs if entry.get("event") == "embeddings.provider_unavailable"
+    ]
+    assert len(unavailable_logs) == 1
+
+
+def test_transient_vector_store_failure_recovers_after_cooldown_and_clears_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path, indexing=True)
+    factory = CountingFactory()
+    app = create_app(settings, embedding_provider_factory=factory)
+    now = [100.0]
+    app.state.vector_store_availability = VectorStoreAvailability(clock=lambda: now[0])
+    original_store = dependencies_module.SqliteEmbeddingVectorStore
+    attempts = {"count": 0}
+    failing = {"enabled": False}
+
+    def flaky_vector_store(connection: Any) -> Any:
+        attempts["count"] += 1
+        if failing["enabled"]:
+            raise RuntimeError("vector store temporarily unavailable")
+        return original_store(connection)
+
+    monkeypatch.setattr(dependencies_module, "SqliteEmbeddingVectorStore", flaky_vector_store)
+    with TestClient(app) as client:
+        _set_channels(client, SEMANTIC_AND_LEXICAL)
+        memory_id = _ingest(client, "wal mode transient vector failure", key="transient-1")
+        _promote(settings, memory_id)
+        assert attempts["count"] == 1
+
+        failing["enabled"] = True
+        with capture_logs() as logs:
+            first = client.post(
+                "/v1/context/build",
+                json=context_payload(query="wal mode", channels=SEMANTIC_AND_LEXICAL),
+            )
+            degraded = client.get("/diagnostics")
+            attempts_after_failure = attempts["count"]
+            during_cooldown = client.post(
+                "/v1/context/build",
+                json=context_payload(query="wal mode", channels=SEMANTIC_AND_LEXICAL),
+            )
+            attempts_during_cooldown = attempts["count"]
+            now[0] += 31.0
+            failing["enabled"] = False
+            recovered = client.post(
+                "/v1/context/build",
+                json=context_payload(query="wal mode", channels=SEMANTIC_AND_LEXICAL),
+            )
+            after = client.get("/diagnostics")
+
+    assert first.status_code == 200, first.text
+    assert _channel(first.json(), "semantic")["reason"] == (
+        "unavailable:EmbeddingVectorStoreUnavailableError"
+    )
+    assert degraded.status_code == 200, degraded.text
+    assert degraded.json()["embeddings"]["provider_reason"] == "vector_store_unavailable"
+    assert attempts_after_failure == 2
+    assert during_cooldown.status_code == 200, during_cooldown.text
+    assert _channel(during_cooldown.json(), "semantic")["reason"] == (
+        "unavailable:EmbeddingVectorStoreUnavailableError"
+    )
+    assert attempts_during_cooldown == 2
+    assert recovered.status_code == 200, recovered.text
+    assert _channel(recovered.json(), "semantic")["used"] is True
+    assert _channel(recovered.json(), "semantic")["candidates"] == 1
+    assert attempts["count"] == 3
+    assert after.status_code == 200, after.text
+    assert after.json()["embeddings"]["provider_status"] == "available"
+    assert after.json()["embeddings"]["provider_reason"] is None
+    failures = [
+        entry for entry in logs if entry.get("event") == "embeddings.vector_store_unavailable"
+    ]
+    assert len(failures) == 1
+    assert factory.calls == 1
+
+
+def test_vector_store_availability_permanent_extension_failure_stays_latched() -> None:
+    now = [100.0]
+    availability = VectorStoreAvailability(clock=lambda: now[0])
+    failure = sqlite3.OperationalError("no such module: vector0")
+    with capture_logs() as logs:
+        availability.record_failure(failure)
+        assert availability.available() is False
+        assert availability.should_attempt() is False
+        now[0] += 3600.0
+        assert availability.should_attempt() is False
+        availability.record_failure(failure)
+    assert availability.available() is False
+    failures = [
+        entry for entry in logs if entry.get("event") == "embeddings.vector_store_unavailable"
+    ]
+    assert len(failures) == 1
+    assert failures[0]["error_class"] == "OperationalError"
+
+
+def test_vector_store_availability_transient_failure_logs_once_per_transition() -> None:
+    now = [100.0]
+    availability = VectorStoreAvailability(clock=lambda: now[0])
+    failure = RuntimeError("temporary vector store failure")
+    with capture_logs() as logs:
+        availability.record_failure(failure)
+        assert availability.available() is False
+        assert availability.should_attempt() is False
+        now[0] += 10.0
+        assert availability.should_attempt() is False
+        availability.record_failure(failure)
+        assert (
+            len(
+                [
+                    entry
+                    for entry in logs
+                    if entry.get("event") == "embeddings.vector_store_unavailable"
+                ]
+            )
+            == 1
+        )
+        now[0] += 31.0
+        assert availability.should_attempt() is True
+        availability.record_failure(failure)
+        assert (
+            len(
+                [
+                    entry
+                    for entry in logs
+                    if entry.get("event") == "embeddings.vector_store_unavailable"
+                ]
+            )
+            == 1
+        )
+        availability.record_success()
+        assert availability.available() is True
+        assert availability.should_attempt() is True
+        availability.record_failure(failure)
+        assert (
+            len(
+                [
+                    entry
+                    for entry in logs
+                    if entry.get("event") == "embeddings.vector_store_unavailable"
+                ]
+            )
+            == 2
+        )
 
 
 def test_embedding_provider_runtime_loads_once_under_concurrency() -> None:

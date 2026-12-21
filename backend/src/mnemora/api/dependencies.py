@@ -104,7 +104,7 @@ class RequestEmbeddingResolver:
             self._failure = SemanticChannelUnavailableError(PROVIDER_UNAVAILABLE_REASON)
             return None
         availability: VectorStoreAvailability = self._request.app.state.vector_store_availability
-        if not availability.available():
+        if not availability.should_attempt():
             self._failure = SemanticChannelUnavailableError(VECTOR_STORE_UNAVAILABLE_CHANNEL_REASON)
             return None
         try:
@@ -113,6 +113,7 @@ class RequestEmbeddingResolver:
             availability.record_failure(exc)
             self._failure = SemanticChannelUnavailableError(VECTOR_STORE_UNAVAILABLE_CHANNEL_REASON)
             return None
+        availability.record_success()
         settings = self._request.app.state.settings
         embeddings = CachedEmbeddingService(
             provider, SqliteEmbeddingCacheRepository(self._connection)
@@ -207,8 +208,7 @@ class MemoryServices:
     retrieval: RetrievalService
 
 
-def get_memory_services(request: Request) -> Iterator[MemoryServices]:
-    """Open one SQLite connection for the request and close it afterwards."""
+def _open_memory_services(request: Request, *, resolve_indexing: bool) -> Iterator[MemoryServices]:
     settings = request.app.state.settings
     connection = connect(
         settings.database_path,
@@ -219,13 +219,28 @@ def get_memory_services(request: Request) -> Iterator[MemoryServices]:
         unit_of_work = SqliteMemoryUnitOfWork(connection)
         embedding_index: MemoryVersionIndexer | None = None
         if settings.embedding_indexing_enabled:
-            embedding_index = LazyEmbeddingIndexer(RequestEmbeddingResolver(request, connection))
+            resolver = RequestEmbeddingResolver(request, connection)
+            if resolve_indexing:
+                # Resolve the provider and vector store before the Curator's
+                # write transaction so the model load never holds the DB lock.
+                resolver.resolve()
+            embedding_index = LazyEmbeddingIndexer(resolver)
         yield MemoryServices(
             gateway=IngestionGateway(CuratorService(unit_of_work, embedding_index=embedding_index)),
             retrieval=RetrievalService(SqliteMemoryRetrievalRepository(connection)),
         )
     finally:
         connection.close()
+
+
+def get_memory_services(request: Request) -> Iterator[MemoryServices]:
+    """Open one SQLite connection for search/lookup without loading embeddings."""
+    yield from _open_memory_services(request, resolve_indexing=False)
+
+
+def get_ingest_memory_services(request: Request) -> Iterator[MemoryServices]:
+    """Open one SQLite connection and resolve indexing before any write transaction."""
+    yield from _open_memory_services(request, resolve_indexing=True)
 
 
 @dataclass(frozen=True)
