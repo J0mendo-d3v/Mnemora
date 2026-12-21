@@ -1,0 +1,122 @@
+"""Tests for the bind-first `mnemora.serve` entrypoint (S12)."""
+
+from __future__ import annotations
+
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+from mnemora.serve import EXIT_PORT_IN_USE
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _serve_env(database_path: Path) -> dict[str, str]:
+    env = os.environ.copy()
+    env["MNEMORA_DATABASE_PATH"] = str(database_path)
+    for name in (
+        "MNEMORA_API_TOKEN",
+        "MNEMORA_IDLE_SHUTDOWN_SECONDS",
+        "MNEMORA_TENANT_ID",
+    ):
+        env.pop(name, None)
+    return env
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as candidate:
+        candidate.bind(("127.0.0.1", 0))
+        return int(candidate.getsockname()[1])
+
+
+def test_serve_exits_with_distinct_code_when_port_is_busy_without_touching_db(
+    tmp_path: Path,
+) -> None:
+    database_path = tmp_path / "never-created.db"
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = int(listener.getsockname()[1])
+    try:
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "mnemora.serve",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(port),
+            ],
+            cwd=BACKEND_ROOT,
+            env=_serve_env(database_path),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+    finally:
+        listener.close()
+
+    assert completed.returncode == EXIT_PORT_IN_USE
+    stderr_lines = [line for line in completed.stderr.splitlines() if line.strip()]
+    assert len(stderr_lines) == 1
+    assert "in use" in stderr_lines[0].lower()
+    assert not database_path.exists()
+    assert "database.migrated" not in completed.stdout
+
+
+def test_serve_normal_start_serves_health(tmp_path: Path) -> None:
+    database_path = tmp_path / "serve.db"
+    port = _free_port()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "mnemora.serve",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ],
+        cwd=BACKEND_ROOT,
+        env=_serve_env(database_path),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        response: httpx.Response | None = None
+        deadline = time.monotonic() + 15.0
+        with httpx.Client(timeout=0.5) as client:
+            while time.monotonic() < deadline:
+                if process.poll() is not None:
+                    stdout, stderr = process.communicate()
+                    pytest.fail(
+                        f"serve exited early with {process.returncode}: {stdout!r} {stderr!r}"
+                    )
+                try:
+                    response = client.get(f"http://127.0.0.1:{port}/health")
+                except httpx.HTTPError:
+                    pass
+                else:
+                    if response.status_code == 200:
+                        break
+                time.sleep(0.05)
+        assert response is not None
+        assert response.status_code == 200
+        assert response.json()["status"] == "ok"
+        assert database_path.exists()
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5.0)

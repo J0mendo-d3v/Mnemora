@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     code_max_files_per_project: int = Field(default=DEFAULT_CODE_MAX_FILES_PER_PROJECT, ge=1)
     code_max_walk_entries: int = Field(default=DEFAULT_CODE_MAX_WALK_ENTRIES, ge=1)
     code_freshness_cache_ms: int = Field(default=0, ge=0)
+    idle_shutdown_seconds: int = Field(default=0, ge=0)
 
     @property
     def resolved_evaluation_dir(self) -> Path:
@@ -65,6 +66,16 @@ class Settings(BaseSettings):
                 raise ValueError(
                     f"MNEMORA_API_TOKEN must be at least {_MIN_API_TOKEN_LENGTH} characters"
                 )
+        return value
+
+    @field_validator("idle_shutdown_seconds", mode="before")
+    @classmethod
+    def _parse_idle_shutdown_seconds(cls, value: object) -> object:
+        """Treat unset, empty or blank timeouts as disabled."""
+        if value is None:
+            return 0
+        if isinstance(value, str) and not value.strip():
+            return 0
         return value
 
     @field_validator("code_allowed_roots", mode="before")
