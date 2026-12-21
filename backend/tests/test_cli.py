@@ -9,7 +9,6 @@ import json
 import os
 import socket
 import threading
-import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from types import SimpleNamespace
@@ -647,6 +646,61 @@ def test_setup_pi_local_path_source_compares_canonical_path(tmp_path: Path) -> N
     assert err.getvalue() == ""
 
 
+def test_setup_pi_local_path_source_compares_symlinked_path(tmp_path: Path) -> None:
+    adapter_dir = tmp_path / "checkout" / "integrations" / "pi-adapter"
+    adapter_dir.mkdir(parents=True)
+    symlink = tmp_path / "pi-adapter-link"
+    symlink.symlink_to(adapter_dir)
+    settings_path = _write_settings(
+        tmp_path / "settings.json",
+        {"packages": [str(adapter_dir)]},
+    )
+    out, err = _streams()
+
+    code = cli.main(
+        ["setup", "pi", "--source", str(symlink)],
+        stdout=out,
+        stderr=err,
+        which=lambda _name: "/usr/bin/pi",
+        run_command=_no_run,
+        settings_path=settings_path,
+    )
+
+    assert code == 0
+    assert "already registered" in out.getvalue()
+    assert err.getvalue() == ""
+
+
+def test_setup_pi_local_path_source_not_registered_for_other_path(tmp_path: Path) -> None:
+    adapter_dir = tmp_path / "checkout" / "integrations" / "pi-adapter"
+    adapter_dir.mkdir(parents=True)
+    settings_path = _write_settings(
+        tmp_path / "settings.json",
+        {"packages": [str(adapter_dir)]},
+    )
+    requested = str(tmp_path / "checkout" / "other" / "pi-adapter")
+    calls: list[list[str]] = []
+
+    def fake_run(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    out, err = _streams()
+    code = cli.main(
+        ["setup", "pi", "--source", requested],
+        stdout=out,
+        stderr=err,
+        which=lambda _name: "/usr/bin/pi",
+        run_command=fake_run,
+        settings_path=settings_path,
+    )
+
+    assert code == 0
+    assert calls == [["pi", "install", requested]]
+    assert out.getvalue() == ""
+    assert err.getvalue() == ""
+
+
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
@@ -654,11 +708,13 @@ def _free_port() -> int:
 
 
 @contextlib.contextmanager
-def _health_server(status: int, body: str, *, delay: float = 0.0) -> Iterator[int]:
+def _health_server(
+    status: int, body: str, *, block_until: threading.Event | None = None
+) -> Iterator[int]:
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            if delay:
-                time.sleep(delay)
+            if block_until is not None:
+                block_until.wait()
             payload = body.encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -678,6 +734,8 @@ def _health_server(status: int, body: str, *, delay: float = 0.0) -> Iterator[in
     try:
         yield port
     finally:
+        if block_until is not None:
+            block_until.set()
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
@@ -721,8 +779,12 @@ def test_probe_health_port_treats_http_error_as_other() -> None:
 
 def test_probe_health_port_times_out_as_other() -> None:
     body = json.dumps({"status": "ok", "version": "0.1.0", "uptime_seconds": 1})
-    with _health_server(200, body, delay=0.5) as port:
-        status, detail = cli.probe_health_port("127.0.0.1", port, timeout=0.1)
+    release = threading.Event()
+    with _health_server(200, body, block_until=release) as port:
+        try:
+            status, detail = cli.probe_health_port("127.0.0.1", port, timeout=0.2)
+        finally:
+            release.set()
 
     assert status == "other"
     assert "timed out" in detail
