@@ -74,6 +74,13 @@ def _state(tmp_settings: Settings, memory_id: str) -> str:
     return str(row["state"])
 
 
+def _event_count(tmp_settings: Settings) -> int:
+    with connection(tmp_settings) as conn:
+        row = conn.execute("SELECT COUNT(*) FROM memory_events").fetchone()
+    assert row is not None
+    return int(row[0])
+
+
 def test_maintenance_routes_transition_and_write_audit_events(
     client: TestClient, tmp_settings: Settings
 ) -> None:
@@ -231,7 +238,32 @@ def test_maintenance_missing_and_cross_scope_memory_returns_404_or_403(
         ({"reason": "r"}, "body.actor: Field required"),
         ({"actor": "a"}, "body.reason: Field required"),
         ({"actor": "", "reason": "r"}, "body.actor: String should have at least 1 character"),
+        ({"actor": "   ", "reason": "r"}, "body.actor: String should have at least 1 character"),
+        (
+            {"actor": "\t\n", "reason": "r"},
+            "body.actor: String should have at least 1 character",
+        ),
         ({"actor": "a", "reason": ""}, "body.reason: String should have at least 1 character"),
+        (
+            {"actor": "a", "reason": "   "},
+            "body.reason: String should have at least 1 character",
+        ),
+        (
+            {"actor": "a", "reason": "\t\n"},
+            "body.reason: String should have at least 1 character",
+        ),
+        (
+            {"actor": "a", "reason": "r", "evidence_ref": ""},
+            "body.evidence_ref: String should have at least 1 character",
+        ),
+        (
+            {"actor": "a", "reason": "r", "evidence_ref": "   "},
+            "body.evidence_ref: String should have at least 1 character",
+        ),
+        (
+            {"actor": "a", "reason": "r", "evidence_ref": "\t\n"},
+            "body.evidence_ref: String should have at least 1 character",
+        ),
         (
             {"actor": "a", "reason": "r", "state": "DELETED"},
             "body.state: Extra inputs are not permitted",
@@ -245,6 +277,7 @@ def test_maintenance_request_validation_has_exact_error_shape_and_writes_nothing
     detail: str,
 ) -> None:
     memory_id = _ingest(client)
+    events_before = _event_count(tmp_settings)
 
     response = client.post(
         f"/v1/memory/{memory_id}/promote",
@@ -255,7 +288,51 @@ def test_maintenance_request_validation_has_exact_error_shape_and_writes_nothing
     assert response.status_code == 422
     assert response.json() == {"detail": detail}
     assert _state(tmp_settings, memory_id) == "CANDIDATE"
+    assert _event_count(tmp_settings) == events_before
     assert _audit_rows(tmp_settings) == []
+
+
+def test_maintenance_trims_surrounding_whitespace_before_storage(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    memory_id = _ingest(client)
+
+    response = client.post(
+        f"/v1/memory/{memory_id}/promote",
+        params={"project_id": "proj-1"},
+        json=_body(
+            actor="  reviewer \t",
+            reason="\n evidence reviewed  ",
+            evidence_ref="  artifact-1  ",
+        ),
+    )
+
+    assert response.status_code == 200, response.text
+    rows = _audit_rows(tmp_settings)
+    assert len(rows) == 1
+    assert rows[0]["actor"] == "reviewer"
+    assert rows[0]["payload"] == {
+        "memory_id": memory_id,
+        "from_state": "CANDIDATE",
+        "to_state": "ACTIVE",
+        "reason": "evidence reviewed",
+        "evidence_ref": "artifact-1",
+    }
+    with connection(tmp_settings) as conn:
+        event = conn.execute(
+            "SELECT actor, evidence_refs, payload FROM memory_events "
+            "WHERE memory_id = ? AND event_type = 'MEMORY_PROMOTED'",
+            (memory_id,),
+        ).fetchone()
+    assert event is not None
+    assert str(event["actor"]) == "reviewer"
+    assert json.loads(str(event["evidence_refs"])) == ["artifact-1"]
+    assert json.loads(str(event["payload"])) == {
+        "from_state": "CANDIDATE",
+        "to_state": "ACTIVE",
+        "reason": "evidence reviewed",
+        "evidence_ref": "artifact-1",
+    }
 
 
 def test_maintenance_routes_require_project_and_bearer_token_when_configured(

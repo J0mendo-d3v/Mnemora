@@ -117,8 +117,46 @@ _POST_MIGRATION_STEPS: dict[tuple[int, str], Callable[[sqlite3.Connection], None
 }
 
 # Table rebuilds must run with foreign_keys disabled outside the transaction;
-# the runner re-enables enforcement and checks integrity before committing.
+# the runner restores the previous setting and checks integrity before
+# committing.
 _FOREIGN_KEYS_OFF_MIGRATIONS: frozenset[tuple[int, str]] = frozenset({(12, "memory_reappearance")})
+
+# Foreign key integrity checks for rebuild migrations are limited to the
+# rebuilt table and its children, and only violations introduced by the
+# migration abort: a pre-existing orphan in an unrelated table must not block
+# startup.
+_FOREIGN_KEY_CHECK_TABLES: dict[tuple[int, str], tuple[str, ...]] = {
+    (12, "memory_reappearance"): (
+        "memory_items",
+        "memory_versions",
+        "memory_sources",
+        "memory_evidence",
+        "memory_events",
+        "memory_idempotency",
+    ),
+}
+
+
+def _foreign_keys_enabled(connection: sqlite3.Connection) -> bool:
+    row = connection.execute("PRAGMA foreign_keys").fetchone()
+    return row is not None and bool(int(row[0]))
+
+
+def _foreign_key_violations(
+    connection: sqlite3.Connection, tables: tuple[str, ...]
+) -> set[tuple[str, int, str, int]]:
+    violations: set[tuple[str, int, str, int]] = set()
+    for table in tables:
+        for row in connection.execute(f"PRAGMA foreign_key_check({table})").fetchall():
+            violations.add((str(row[0]), int(row[1]), str(row[2]), int(row[3])))
+    return violations
+
+
+def _format_foreign_key_violations(violations: set[tuple[str, int, str, int]]) -> str:
+    return "; ".join(
+        f"table {table} rowid {rowid} references {parent} (fk {foreign_key})"
+        for table, rowid, parent, foreign_key in sorted(violations)
+    )
 
 
 def _read_applied(connection: sqlite3.Connection) -> dict[int, tuple[str, str]]:
@@ -184,20 +222,32 @@ def apply_migrations(
             statements = _split_statements(migration.sql)
         except MigrationError as exc:
             raise MigrationError(f"migration {migration.path.name}: {exc}") from exc
-        foreign_keys_off = (migration.version, migration.name) in _FOREIGN_KEYS_OFF_MIGRATIONS
+        key = (migration.version, migration.name)
+        foreign_keys_off = key in _FOREIGN_KEYS_OFF_MIGRATIONS
+        check_tables = _FOREIGN_KEY_CHECK_TABLES.get(key, ())
+        previous_foreign_keys: bool | None = None
         if foreign_keys_off:
+            previous_foreign_keys = _foreign_keys_enabled(connection)
             connection.execute("PRAGMA foreign_keys = OFF")
         try:
             with transaction(connection):
+                violations_before = (
+                    _foreign_key_violations(connection, check_tables) if check_tables else set()
+                )
                 for statement in statements:
                     connection.execute(statement)
-                step = _POST_MIGRATION_STEPS.get((migration.version, migration.name))
+                step = _POST_MIGRATION_STEPS.get(key)
                 if step is not None:
                     step(connection)
-                if foreign_keys_off and connection.execute("PRAGMA foreign_key_check").fetchall():
-                    raise MigrationError(
-                        f"migration {migration.path.name} left foreign key violations"
+                if check_tables:
+                    new_violations = (
+                        _foreign_key_violations(connection, check_tables) - violations_before
                     )
+                    if new_violations:
+                        raise MigrationError(
+                            f"migration {migration.path.name} left foreign key violations: "
+                            f"{_format_foreign_key_violations(new_violations)}"
+                        )
                 connection.execute(
                     """
                     INSERT INTO schema_migrations (version, name, checksum, applied_at)
@@ -208,8 +258,10 @@ def apply_migrations(
         except sqlite3.Error as exc:
             raise MigrationError(f"migration {migration.path.name} failed: {exc}") from exc
         finally:
-            if foreign_keys_off:
-                connection.execute("PRAGMA foreign_keys = ON")
+            if foreign_keys_off and previous_foreign_keys is not None:
+                connection.execute(
+                    f"PRAGMA foreign_keys = {'ON' if previous_foreign_keys else 'OFF'}"
+                )
 
     return read_migration_state(connection)
 

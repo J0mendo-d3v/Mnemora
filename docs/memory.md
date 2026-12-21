@@ -66,7 +66,10 @@ Rules:
   to `POST /v1/memory/ingest`; `project_id` is a required query parameter, and
   the optional `tenant_id` query must match the server tenant.
 - Request body: `actor` (1-128 chars), `reason` (1-1000 chars) and optional
-  `evidence_ref` (1-256 chars). Unknown fields are rejected.
+  `evidence_ref` (1-256 chars). Surrounding whitespace is trimmed before length
+  validation and storage; empty or whitespace-only values are rejected with
+  `422`, including `evidence_ref` when present. Blank `evidence_ref` is rejected
+  rather than treated as absent. Unknown fields are rejected.
 - Unknown ids and ids outside the requested tenant/project return `404` with
   `{"detail": "memory not found"}`. Foreign tenant queries return `403`.
 - Transitions not allowed by `memory/transitions.py` return `409` and write

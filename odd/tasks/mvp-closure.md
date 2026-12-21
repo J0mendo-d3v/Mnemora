@@ -18,7 +18,7 @@ Branch: feat/mvp-closure (from main 191dc17). Plan: /home/j0mendo-d3v/Descargas/
 - [x] T1 (S2,S4,S10) requirement matrix: docs/mvp-closure-matrix.md (51 rows)
 - [x] T2 (S4) decision (user): Knowledge/Document Graph out of the MVP, documented; remove or label the empty packages in T8
 - [x] T3 (S3) semantic channel on the HTTP Context Engine path
-- [x] T4a (S5,S10; R-B8,R-B7,R-B6) DONE: migration 0012_memory_reappearance, MemoryWriteCapability, maintenance routes promote/mark-uncertain/deprecate with audit; review pending/recorded in Log; fix reappearance after DELETED (new memory, new lineage), add a technical authorizer so only the Curator path can write memory plus a negative test; expose controlled maintenance operations through the API
+- [x] T4a (S5,S10; R-B8,R-B7,R-B6) DONE: migration 0012_memory_reappearance, MemoryWriteCapability, maintenance routes promote/mark-uncertain/deprecate with audit; native review approved (review-381e056bc4a1d5fd); follow-up fixes committed (blank reason, scoped FK check); fix reappearance after DELETED (new memory, new lineage), add a technical authorizer so only the Curator path can write memory plus a negative test; expose controlled maintenance operations through the API
 - [ ] T4b (S5; R-X3,R-X4) consent/approval record for destructive operations, audited delete, physical purge of content, versions, sources, evidence, embeddings, FTS and cache; retention and backup policy documented; migration 0012; Risk item 1 (irreversible data): native review required
 - [ ] T5 (S9) security review (dependency audit, secrets, secure defaults)
 - [ ] T6 (S6) real Pi session validation (user-run, evidence recorded)
@@ -27,6 +27,7 @@ Branch: feat/mvp-closure (from main 191dc17). Plan: /home/j0mendo-d3v/Descargas/
 
 ## Resume here (state at 2026-12-21 end of day)
 - Branch feat/mvp-closure; T1, T2, T3, T4a done and committed. Next: T4b (consent record for destructive ops, DELETE route, physical purge of content/versions/sources/evidence/embeddings/FTS/cache, retention and backup policy docs, migration 0013, Risk item 1, native review required). Then T5 security review, T7 re-run benchmarks/evaluation/e2e/model tests, T8 docs/release notes/tag. T6 (real Pi session) is user-run: `uv tool install ...`, `mnemora setup pi`, open Pi, follow docs/pi-adapter.md manual checklist; record result separately from simulated tests.
+- Deferred to T4b: maintenance routes are not retry-safe (R4-maintenance-retry-409: a lost 200 followed by a retry returns 409); design idempotency keys for maintenance and delete routes together, like ingest replay.
 - Open advisories from reviews (non-blocking): ingest resolves the provider before the Curator transaction even for idempotent replays when indexing is enabled (documented tradeoff); `engines.node` range parsing in tools/install.sh; test skipped as root in test_cli.
 - Lessons: pytest addopts already has -q (do not add another); review base refs must be full SHAs; native correction budget counts test lines; contracts regenerate with `make contracts`.
 

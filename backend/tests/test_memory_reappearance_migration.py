@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from mnemora.infra.sqlite.connection import connect
-from mnemora.infra.sqlite.migrations import MIGRATIONS_DIR, apply_migrations
+from mnemora.infra.sqlite.migrations import MIGRATIONS_DIR, MigrationError, apply_migrations
 
 NOW = "2026-01-01T00:00:00+00:00"
 BASE_MIGRATIONS = tuple(
@@ -301,6 +301,129 @@ def test_memory_reappearance_migration_allows_reappearance_and_is_idempotent(
         assert snapshot_with_reappearance["memory_items"][0] == before_deleted[0]
         with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
             _insert_item(connection, "active-duplicate", state="ACTIVE", content_hash="hash-shared")
+    finally:
+        connection.close()
+
+
+def _base_migrations_dir(tmp_path: Path) -> Path:
+    base_dir = tmp_path / "base-migrations"
+    base_dir.mkdir(parents=True)
+    for name in BASE_MIGRATIONS:
+        shutil.copyfile(MIGRATIONS_DIR / name, base_dir / name)
+    return base_dir
+
+
+def _foreign_keys(connection: sqlite3.Connection) -> int:
+    row = connection.execute("PRAGMA foreign_keys").fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+def test_memory_reappearance_migration_ignores_unrelated_pre_existing_orphan(
+    tmp_path: Path,
+) -> None:
+    base_dir = _base_migrations_dir(tmp_path)
+    connection = connect(tmp_path / "unrelated-orphan.db", busy_timeout_ms=1000)
+    try:
+        apply_migrations(connection, migrations_dir=base_dir)
+        connection.execute("PRAGMA foreign_keys = OFF")
+        connection.execute(
+            """
+            INSERT INTO code_files (
+                tenant_id, project_id, relative_path, language, size, sha256,
+                status, error, mtime_ns, indexed_at, resolution_pending
+            ) VALUES (
+                'default', 'orphan-project', 'missing.py', 'python', 0, ?,
+                'INDEXED', NULL, NULL, ?, 0
+            )
+            """,
+            ("0" * 64, NOW),
+        )
+        connection.execute("PRAGMA foreign_keys = ON")
+
+        state = apply_migrations(connection)
+
+        assert state.latest_version == 12
+        assert state.latest_name == "memory_reappearance"
+        assert _foreign_keys(connection) == 1
+        assert connection.execute("PRAGMA foreign_key_check(code_files)").fetchall() != []
+        orphan = connection.execute(
+            "SELECT relative_path FROM code_files WHERE project_id = 'orphan-project'"
+        ).fetchone()
+        assert orphan is not None
+        assert str(orphan[0]) == "missing.py"
+    finally:
+        connection.close()
+
+
+def test_memory_reappearance_migration_aborts_on_new_child_violation_and_rolls_back(
+    tmp_path: Path,
+) -> None:
+    base_only = _base_migrations_dir(tmp_path / "base-only")
+    migration_dir = _base_migrations_dir(tmp_path / "forced")
+    migration_path = migration_dir / "0012_memory_reappearance.sql"
+    migration_path.write_text(
+        (MIGRATIONS_DIR / migration_path.name).read_text(encoding="utf-8")
+        + """
+INSERT INTO memory_versions (
+    id, tenant_id, project_id, memory_id, version_number,
+    content, content_hash, actor, created_at
+) VALUES (
+    'forced-orphan-version', 'default', 'proj-1', 'missing-memory', 1,
+    'orphan', 'orphan-hash', 'developer', '2026-01-01T00:00:00+00:00'
+);
+""",
+        encoding="utf-8",
+    )
+    connection = connect(tmp_path / "forced-violation.db", busy_timeout_ms=1000)
+    try:
+        apply_migrations(connection, migrations_dir=base_only)
+        _insert_item(connection, "active-1", state="ACTIVE", content_hash="hash-active")
+        _insert_lineage(
+            connection,
+            "active-1",
+            content="active content",
+            content_hash="hash-active",
+            with_fts=True,
+        )
+        before_schema = _schema_objects(connection)
+        before_snapshot = _snapshot(connection)
+
+        with pytest.raises(MigrationError) as excinfo:
+            apply_migrations(connection, migrations_dir=migration_dir)
+
+        message = str(excinfo.value)
+        assert "memory_versions" in message
+        assert _foreign_keys(connection) == 1
+        assert _schema_objects(connection) == before_schema
+        assert _snapshot(connection) == before_snapshot
+        assert not connection.execute(
+            "SELECT 1 FROM memory_versions WHERE id = 'forced-orphan-version'"
+        ).fetchall()
+        latest = connection.execute(
+            "SELECT version, name FROM schema_migrations ORDER BY version DESC LIMIT 1"
+        ).fetchone()
+        assert latest is not None
+        assert (int(latest[0]), str(latest[1])) == (11, "capture")
+    finally:
+        connection.close()
+
+
+@pytest.mark.parametrize("starting_foreign_keys", [1, 0])
+def test_memory_reappearance_migration_restores_previous_foreign_keys_setting(
+    tmp_path: Path, starting_foreign_keys: int
+) -> None:
+    base_dir = _base_migrations_dir(tmp_path)
+    connection = connect(tmp_path / f"fk-{starting_foreign_keys}.db", busy_timeout_ms=1000)
+    try:
+        apply_migrations(connection, migrations_dir=base_dir)
+        connection.execute(f"PRAGMA foreign_keys = {'ON' if starting_foreign_keys else 'OFF'}")
+        assert _foreign_keys(connection) == starting_foreign_keys
+
+        state = apply_migrations(connection)
+
+        assert state.latest_version == 12
+        assert _foreign_keys(connection) == starting_foreign_keys
     finally:
         connection.close()
 

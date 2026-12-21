@@ -39,7 +39,10 @@ MAX_MAINTENANCE_EVIDENCE_REF_CHARS = 256
 class MemoryMaintenanceRequest(BaseModel):
     """Request body for non-destructive Curator maintenance operations."""
 
-    model_config = ConfigDict(extra="forbid")
+    # Strip surrounding whitespace before min_length validation so blank or
+    # whitespace-only actor, reason and evidence_ref values are rejected and
+    # stored values never carry padding.
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     actor: str = Field(min_length=1, max_length=MAX_MAINTENANCE_ACTOR_CHARS)
     reason: str = Field(min_length=1, max_length=MAX_MAINTENANCE_REASON_CHARS)
