@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import http.server
 import io
 import json
-from collections.abc import Sequence
+import os
+import socket
+import threading
+import time
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -594,3 +600,145 @@ def test_packaged_sql_migrations_are_package_data() -> None:
 
     assert names
     assert {"0001_initial.sql", "0011_capture.sql"} <= set(names)
+
+
+def test_doctor_unwritable_data_dir_fails(tmp_path: Path) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root ignores directory permissions")
+    context = _doctor_context(tmp_path)
+    data_dir = tmp_path / "locked-data"
+    data_dir.mkdir()
+    context["data_dir"] = data_dir
+    data_dir.chmod(0o500)
+    try:
+        out, err = _streams()
+        code = cli.main(["doctor"], stdout=out, stderr=err, **context)
+    finally:
+        data_dir.chmod(0o700)
+
+    fail_lines = [line for line in out.getvalue().splitlines() if line.startswith("FAIL")]
+    assert code == 1
+    assert len(fail_lines) == 1
+    assert fail_lines[0].startswith("FAIL data-dir:")
+    assert "not writable" in fail_lines[0]
+
+
+def test_setup_pi_local_path_source_compares_canonical_path(tmp_path: Path) -> None:
+    adapter_dir = tmp_path / "checkout" / "integrations" / "pi-adapter"
+    adapter_dir.mkdir(parents=True)
+    settings_path = _write_settings(
+        tmp_path / "settings.json",
+        {"packages": [str(adapter_dir)]},
+    )
+    requested = str(tmp_path / "checkout" / "other" / ".." / "integrations" / "pi-adapter")
+    out, err = _streams()
+
+    code = cli.main(
+        ["setup", "pi", "--source", requested],
+        stdout=out,
+        stderr=err,
+        which=lambda _name: "/usr/bin/pi",
+        run_command=_no_run,
+        settings_path=settings_path,
+    )
+
+    assert code == 0
+    assert "already registered" in out.getvalue()
+    assert err.getvalue() == ""
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+@contextlib.contextmanager
+def _health_server(status: int, body: str, *, delay: float = 0.0) -> Iterator[int]:
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if delay:
+                time.sleep(delay)
+            payload = body.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            with contextlib.suppress(OSError):
+                self.wfile.write(payload)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = int(server.server_address[1])
+    try:
+        yield port
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_probe_health_port_reports_free_port() -> None:
+    port = _free_port()
+
+    status, detail = cli.probe_health_port("127.0.0.1", port, timeout=1.0)
+
+    assert status == "free"
+    assert f"127.0.0.1:{port}" in detail
+    assert "free" in detail
+
+
+def test_probe_health_port_detects_real_mnemora_health_shape() -> None:
+    body = json.dumps({"status": "ok", "version": "0.1.0", "uptime_seconds": 42.5})
+    with _health_server(200, body) as port:
+        status, detail = cli.probe_health_port("127.0.0.1", port, timeout=2.0)
+
+    assert status == "mnemora"
+    assert "serving Mnemora /health" in detail
+
+
+def test_probe_health_port_rejects_other_service_body() -> None:
+    with _health_server(200, json.dumps({"status": "ok", "service": "other"})) as port:
+        status, detail = cli.probe_health_port("127.0.0.1", port, timeout=2.0)
+
+    assert status == "other"
+    assert "not Mnemora" in detail
+
+
+def test_probe_health_port_treats_http_error_as_other() -> None:
+    body = json.dumps({"status": "ok", "version": "0.1.0", "uptime_seconds": 1})
+    with _health_server(500, body) as port:
+        status, detail = cli.probe_health_port("127.0.0.1", port, timeout=2.0)
+
+    assert status == "other"
+    assert "not Mnemora" in detail
+
+
+def test_probe_health_port_times_out_as_other() -> None:
+    body = json.dumps({"status": "ok", "version": "0.1.0", "uptime_seconds": 1})
+    with _health_server(200, body, delay=0.5) as port:
+        status, detail = cli.probe_health_port("127.0.0.1", port, timeout=0.1)
+
+    assert status == "other"
+    assert "timed out" in detail
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (b'{"status": "ok", "version": "0.1.0", "uptime_seconds": 3}', True),
+        (b'{"status": "ok", "version": "0.1.0", "uptime_seconds": 3.5}', True),
+        (b'{"status": "ok", "version": "0.1.0", "uptime_seconds": "3"}', False),
+        (b'{"status": "ok", "version": "0.1.0", "uptime_seconds": true}', False),
+        (b'{"status": "degraded", "version": "0.1.0", "uptime_seconds": 3}', False),
+        (b'{"status": "ok", "version": 1, "uptime_seconds": 3}', False),
+        (b"not-json", False),
+    ],
+)
+def test_is_mnemora_health_body_validates_shape(body: bytes, expected: bool) -> None:
+    assert cli._is_mnemora_health_body(body) is expected
