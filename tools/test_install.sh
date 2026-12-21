@@ -368,6 +368,31 @@ assert_contains "$out" "FAIL pi: ~/.pi/agent/settings.json is not valid JSON" "d
 assert_not_contains "$out" "not registered" "doctor invalid JSON is distinct from not registered"
 ok "doctor reports invalid settings.json distinctly from not registered"
 
+# 11b. doctor FAIL with a distinct unreadable-permissions message (root ignores modes).
+if [ "$(id -u)" -eq 0 ]; then
+  printf 'skip - doctor unreadable settings.json permissions (running as root)\n'
+else
+  repo_pi_unreadable="$(make_healthy_repo "$TEST_ROOT/repo_pi_unreadable")"
+  home_pi_unreadable="$TEST_ROOT/home_pi_unreadable"
+  write_settings "$home_pi_unreadable" \
+    "{\"packages\":[\"$repo_pi_unreadable/integrations/pi-adapter\"],\"defaultModel\":\"sentinel-model\"}"
+  chmod 000 "$home_pi_unreadable/.pi/agent/settings.json"
+  port="$(free_port)"
+  run_script "$repo_pi_unreadable" "$out" "$log" "$env_doctor" "$home_pi_unreadable" "http://127.0.0.1:$port" doctor
+  chmod 600 "$home_pi_unreadable/.pi/agent/settings.json"
+  [ "$RUN_STATUS" -eq 1 ] || {
+    cat "$out" >&2
+    fail "doctor unreadable settings exited $RUN_STATUS, expected 1"
+  }
+  assert_contains "$out" \
+    "FAIL pi: $home_pi_unreadable/.pi/agent/settings.json is not readable (check file permissions)" \
+    "doctor unreadable settings message"
+  assert_not_contains "$out" "not valid JSON" "doctor unreadable settings is distinct from invalid JSON"
+  assert_not_contains "$out" "not registered" "doctor unreadable settings is distinct from not registered"
+  assert_not_contains "$out" "sentinel-model" "doctor never prints other Pi settings"
+  ok "doctor reports unreadable settings.json distinctly from invalid JSON and not registered"
+fi
+
 # 12. doctor FAIL when the port is held by a non-Mnemora service.
 start_fake_server other
 other_service_port="$FAKE_PORT"

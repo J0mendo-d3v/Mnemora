@@ -236,7 +236,7 @@ let settings;
 try {
   settings = JSON.parse(text);
 } catch {
-  process.exit(2);
+  process.exit(5);
 }
 const canon = (p) => {
   try {
@@ -281,6 +281,8 @@ process.exit(4);
     if [ "$pi_status" -eq 0 ]; then
       report_ok "pi: @mnemora/pi-adapter registered in $settings_file"
     elif [ "$pi_status" -eq 2 ]; then
+      report_fail "pi: $settings_file is not readable (check file permissions)"
+    elif [ "$pi_status" -eq 5 ]; then
       report_fail "pi: ~/.pi/agent/settings.json is not valid JSON"
     elif [ "$pi_status" -eq 3 ]; then
       report_fail "pi: @mnemora/pi-adapter registered at ${pi_output:-a different path} does not match this repository ($REPO_ROOT/integrations/pi-adapter) (run: pi install ./integrations/pi-adapter)"
