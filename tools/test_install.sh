@@ -6,9 +6,31 @@ set -euo pipefail
 ROOT="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd -P)"
 SCRIPT="$ROOT/tools/install.sh"
 REAL_NODE="$(command -v node)"
+REAL_PYTHON="$(command -v python3)"
 
 TEST_ROOT="$(mktemp -d)"
-trap 'rm -rf "$TEST_ROOT"' EXIT
+
+# Hermetic PATH for install.sh: only this script's utils plus the per-case shim dir.
+SYSTEM_BIN="$TEST_ROOT/system_bin"
+mkdir -p "$SYSTEM_BIN"
+for util in bash cat dirname grep head; do
+  util_path="$(command -v "$util")" || {
+    printf 'missing required test utility: %s\n' "$util" >&2
+    exit 1
+  }
+  ln -s "$util_path" "$SYSTEM_BIN/$util"
+done
+
+SERVER_PIDS=()
+cleanup() {
+  local pid
+  for pid in "${SERVER_PIDS[@]+"${SERVER_PIDS[@]}"}"; do
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
+  rm -rf "$TEST_ROOT"
+}
+trap cleanup EXIT
 
 fail() {
   printf 'not ok - %s\n' "$*" >&2
@@ -28,6 +50,56 @@ assert_not_contains() { # file needle label
     cat "$1" >&2
     fail "$3 (unexpected: $2)"
   fi
+}
+
+cat > "$TEST_ROOT/fake_http.py" <<'PY'
+import json
+import pathlib
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+mode, ready_file = sys.argv[1], sys.argv[2]
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if mode == "mnemora" and self.path == "/health":
+            body = json.dumps(
+                {"status": "ok", "version": "0.0.0-test", "uptime_seconds": 1.0}
+            ).encode()
+            self.send_response(200)
+        elif mode == "other":
+            body = b'{"status":"other"}'
+            self.send_response(200)
+        else:
+            body = b"not found"
+            self.send_response(404)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+server = HTTPServer(("127.0.0.1", 0), Handler)
+pathlib.Path(ready_file).write_text(str(server.server_address[1]))
+server.serve_forever()
+PY
+
+start_fake_server() { # mode; sets FAKE_PORT
+  local mode="$1"
+  local ready="$TEST_ROOT/fake_ready_${mode}_$$_${#SERVER_PIDS[@]}"
+  "$REAL_PYTHON" "$TEST_ROOT/fake_http.py" "$mode" "$ready" &
+  SERVER_PIDS+=("$!")
+  local i
+  for i in {1..100}; do
+    [ -s "$ready" ] && break
+    sleep 0.05
+  done
+  [ -s "$ready" ] || fail "fake $mode server did not start"
+  FAKE_PORT="$(cat "$ready")"
 }
 
 write_shim() { # dir name
@@ -67,6 +139,27 @@ make_repo() { # dir [engines_json]; prints physical path
   (cd "$dir" && pwd -P)
 }
 
+make_healthy_repo() { # dir; prints physical repo path
+  local repo
+  repo="$(make_repo "$1")"
+  mkdir -p "$repo/backend/.venv/bin"
+  cat > "$repo/backend/.venv/bin/python" <<'EOF'
+#!/usr/bin/env bash
+if [ "$*" = "-m mnemora.serve --help" ]; then
+  echo "usage: mnemora.serve [-h] [--host HOST] [--port PORT]"
+  exit 0
+fi
+exit 1
+EOF
+  chmod +x "$repo/backend/.venv/bin/python"
+  printf '%s\n' "$repo"
+}
+
+write_settings() { # home content
+  mkdir -p "$1/.pi/agent"
+  printf '%s\n' "$2" > "$1/.pi/agent/settings.json"
+}
+
 free_port() {
   node -e '
 const net = require("node:net");
@@ -81,7 +174,7 @@ s.listen(0, "127.0.0.1", () => {
 run_script() { # repo out log envdir home mnemon_url args...
   local repo="$1" out="$2" log="$3" envdir="$4" home="$5" url="$6"
   shift 6
-  if HOME="$home" INSTALL_TEST_LOG="$log" MNEMORA_URL="$url" PATH="$envdir:/usr/bin:/bin" \
+  if HOME="$home" INSTALL_TEST_LOG="$log" MNEMORA_URL="$url" PATH="$envdir:$SYSTEM_BIN" \
     "$repo/tools/install.sh" "$@" > "$out" 2>&1; then
     RUN_STATUS=0
   else
@@ -175,21 +268,10 @@ grep -q '^FAIL backend' "$out" || {
 ok "doctor reports FAIL and exits 1 when backend/.venv is absent"
 
 # 7. doctor OK (exit 0) with a healthy simulated tree.
-repo_doctor_ok="$(make_repo "$TEST_ROOT/repo_doctor_ok")"
-mkdir -p "$repo_doctor_ok/backend/.venv/bin"
-cat > "$repo_doctor_ok/backend/.venv/bin/python" <<'EOF'
-#!/usr/bin/env bash
-if [ "$*" = "-m mnemora.serve --help" ]; then
-  echo "usage: mnemora.serve [-h] [--host HOST] [--port PORT]"
-  exit 0
-fi
-exit 1
-EOF
-chmod +x "$repo_doctor_ok/backend/.venv/bin/python"
+repo_doctor_ok="$(make_healthy_repo "$TEST_ROOT/repo_doctor_ok")"
 home_doctor="$TEST_ROOT/home_doctor"
-mkdir -p "$home_doctor/.pi/agent"
-printf '{"packages":["%s/integrations/pi-adapter"],"defaultModel":"sentinel-model"}\n' \
-  "$repo_doctor_ok" > "$home_doctor/.pi/agent/settings.json"
+write_settings "$home_doctor" \
+  "{\"packages\":[\"$repo_doctor_ok/integrations/pi-adapter\"],\"defaultModel\":\"sentinel-model\"}"
 port="$(free_port)"
 run_script "$repo_doctor_ok" "$out" "$log" "$env_doctor" "$home_doctor" "http://127.0.0.1:$port" doctor
 [ "$RUN_STATUS" -eq 0 ] || {
@@ -204,8 +286,165 @@ assert_not_contains "$out" "FAIL" "doctor healthy tree reports no FAIL"
 assert_not_contains "$out" "sentinel-model" "doctor never prints other Pi settings"
 ok "doctor passes and exits 0 on a healthy tree"
 
+# 8. doctor FAIL when Pi is not registered / settings missing.
+repo_pi_missing="$(make_healthy_repo "$TEST_ROOT/repo_pi_missing")"
+home_pi_missing="$TEST_ROOT/home_pi_missing"
+write_settings "$home_pi_missing" '{"packages":["/some/other-extension"],"defaultModel":"sentinel-model"}'
+port="$(free_port)"
+run_script "$repo_pi_missing" "$out" "$log" "$env_doctor" "$home_pi_missing" "http://127.0.0.1:$port" doctor
+[ "$RUN_STATUS" -eq 1 ] || {
+  cat "$out" >&2
+  fail "doctor with unregistered Pi exited $RUN_STATUS, expected 1"
+}
+grep -q '^FAIL pi:' "$out" || {
+  cat "$out" >&2
+  fail "doctor unregistered Pi did not report FAIL pi"
+}
+assert_contains "$out" "not registered" "doctor unregistered Pi says not registered"
+assert_not_contains "$out" "sentinel-model" "doctor never prints other Pi settings"
+ok "doctor reports FAIL and exits 1 when Pi is not registered"
+
+home_pi_missing_file="$TEST_ROOT/home_pi_missing_file"
+mkdir -p "$home_pi_missing_file"
+run_script "$repo_pi_missing" "$out" "$log" "$env_doctor" "$home_pi_missing_file" "http://127.0.0.1:$port" doctor
+[ "$RUN_STATUS" -eq 1 ] || {
+  cat "$out" >&2
+  fail "doctor with missing settings exited $RUN_STATUS, expected 1"
+}
+grep -q '^FAIL pi:' "$out" || {
+  cat "$out" >&2
+  fail "doctor missing settings did not report FAIL pi"
+}
+assert_contains "$out" "not registered" "doctor missing settings says not registered"
+ok "doctor reports FAIL and exits 1 when settings.json is missing"
+
+# 9. doctor OK with object-form Pi registration resolved relative to settings dir.
+home_pi_object="$TEST_ROOT/home_pi_object"
+repo_pi_object="$(make_healthy_repo "$home_pi_object/repo")"
+write_settings "$home_pi_object" \
+  '{"packages":[{"source":"../../repo/integrations/pi-adapter","autoload":false}],"extensions":[]}'
+port="$(free_port)"
+run_script "$repo_pi_object" "$out" "$log" "$env_doctor" "$home_pi_object" "http://127.0.0.1:$port" doctor
+[ "$RUN_STATUS" -eq 0 ] || {
+  cat "$out" >&2
+  fail "doctor object-form registration exited $RUN_STATUS, expected 0"
+}
+assert_contains "$out" "OK   pi" "doctor accepts object-form Pi registration"
+assert_not_contains "$out" "FAIL" "doctor object-form registration reports no FAIL"
+ok "doctor accepts object-form Pi registration with a relative source path"
+
+# 10. doctor FAIL when Pi registers a different clone/path.
+repo_pi_other="$(make_healthy_repo "$TEST_ROOT/repo_pi_other")"
+other_clone="$(make_repo "$TEST_ROOT/other_clone")"
+home_pi_other="$TEST_ROOT/home_pi_other"
+write_settings "$home_pi_other" "{\"packages\":[\"$other_clone/integrations/pi-adapter\"]}"
+port="$(free_port)"
+run_script "$repo_pi_other" "$out" "$log" "$env_doctor" "$home_pi_other" "http://127.0.0.1:$port" doctor
+[ "$RUN_STATUS" -eq 1 ] || {
+  cat "$out" >&2
+  fail "doctor different-clone registration exited $RUN_STATUS, expected 1"
+}
+grep -q '^FAIL pi:' "$out" || {
+  cat "$out" >&2
+  fail "doctor different-clone registration did not report FAIL pi"
+}
+assert_contains "$out" "does not match" "doctor different-clone registration names mismatch"
+assert_contains "$out" "$other_clone/integrations/pi-adapter" "doctor mismatch names registered path"
+assert_contains "$out" "$repo_pi_other/integrations/pi-adapter" "doctor mismatch names this repository adapter"
+ok "doctor rejects a registration pointing at a different clone"
+
+# 11. doctor FAIL with distinct invalid JSON message.
+repo_pi_invalid="$(make_healthy_repo "$TEST_ROOT/repo_pi_invalid")"
+home_pi_invalid="$TEST_ROOT/home_pi_invalid"
+mkdir -p "$home_pi_invalid/.pi/agent"
+printf '{"packages": [\n' > "$home_pi_invalid/.pi/agent/settings.json"
+port="$(free_port)"
+run_script "$repo_pi_invalid" "$out" "$log" "$env_doctor" "$home_pi_invalid" "http://127.0.0.1:$port" doctor
+[ "$RUN_STATUS" -eq 1 ] || {
+  cat "$out" >&2
+  fail "doctor invalid JSON exited $RUN_STATUS, expected 1"
+}
+assert_contains "$out" "FAIL pi: ~/.pi/agent/settings.json is not valid JSON" "doctor invalid JSON message"
+assert_not_contains "$out" "not registered" "doctor invalid JSON is distinct from not registered"
+ok "doctor reports invalid settings.json distinctly from not registered"
+
+# 12. doctor FAIL when the port is held by a non-Mnemora service.
+start_fake_server other
+other_service_port="$FAKE_PORT"
+repo_port_other="$(make_healthy_repo "$TEST_ROOT/repo_port_other")"
+home_port_other="$TEST_ROOT/home_port_other"
+write_settings "$home_port_other" "{\"packages\":[\"$repo_port_other/integrations/pi-adapter\"]}"
+run_script "$repo_port_other" "$out" "$log" "$env_doctor" "$home_port_other" "http://127.0.0.1:$other_service_port" doctor
+[ "$RUN_STATUS" -eq 1 ] || {
+  cat "$out" >&2
+  fail "doctor non-Mnemora port exited $RUN_STATUS, expected 1"
+}
+grep -q '^FAIL port:' "$out" || {
+  cat "$out" >&2
+  fail "doctor non-Mnemora port did not report FAIL port"
+}
+assert_contains "$out" "not Mnemora" "doctor non-Mnemora port message"
+ok "doctor reports FAIL and exits 1 when the port is held by a non-Mnemora service"
+
+# 13. doctor OK when the port serves Mnemora /health.
+start_fake_server mnemora
+mnemora_port="$FAKE_PORT"
+run_script "$repo_port_other" "$out" "$log" "$env_doctor" "$home_port_other" "http://127.0.0.1:$mnemora_port" doctor
+[ "$RUN_STATUS" -eq 0 ] || {
+  cat "$out" >&2
+  fail "doctor Mnemora port exited $RUN_STATUS, expected 0"
+}
+assert_contains "$out" "OK   port" "doctor Mnemora port OK"
+assert_contains "$out" "already serving Mnemora /health" "doctor Mnemora port message"
+ok "doctor passes when the port serves Mnemora /health"
+
+# 14. doctor FAIL when an adapter relative import is unresolved.
+repo_import_missing="$(make_healthy_repo "$TEST_ROOT/repo_import_missing")"
+printf "import { missing } from './missing';\nexport default function adapter(): void {\n  missing();\n}\n" \
+  > "$repo_import_missing/integrations/pi-adapter/src/index.ts"
+home_import_missing="$TEST_ROOT/home_import_missing"
+write_settings "$home_import_missing" "{\"packages\":[\"$repo_import_missing/integrations/pi-adapter\"]}"
+port="$(free_port)"
+run_script "$repo_import_missing" "$out" "$log" "$env_doctor" "$home_import_missing" "http://127.0.0.1:$port" doctor
+[ "$RUN_STATUS" -eq 1 ] || {
+  cat "$out" >&2
+  fail "doctor unresolved import exited $RUN_STATUS, expected 1"
+}
+grep -q '^FAIL adapter:' "$out" || {
+  cat "$out" >&2
+  fail "doctor unresolved import did not report FAIL adapter"
+}
+assert_contains "$out" "unresolved imports" "doctor unresolved import message"
+ok "doctor reports FAIL and exits 1 when an adapter relative import is unresolved"
+
+# 15. doctor OK when adapter imports ./helper.js backed by helper.ts.
+repo_import_js="$(make_healthy_repo "$TEST_ROOT/repo_import_js")"
+printf "import { helper } from './helper.js';\nexport default function adapter(): void {\n  helper();\n}\n" \
+  > "$repo_import_js/integrations/pi-adapter/src/index.ts"
+home_import_js="$TEST_ROOT/home_import_js"
+write_settings "$home_import_js" "{\"packages\":[\"$repo_import_js/integrations/pi-adapter\"]}"
+port="$(free_port)"
+run_script "$repo_import_js" "$out" "$log" "$env_doctor" "$home_import_js" "http://127.0.0.1:$port" doctor
+[ "$RUN_STATUS" -eq 0 ] || {
+  cat "$out" >&2
+  fail "doctor .js->.ts import exited $RUN_STATUS, expected 0"
+}
+assert_contains "$out" "OK   adapter" "doctor .js->.ts import OK"
+assert_not_contains "$out" "FAIL" "doctor .js->.ts import reports no FAIL"
+ok "doctor resolves ESM-style .js imports to .ts sources"
+
+# 16. doctor prints an explicit fallback note for non-loopback/non-http MNEMORA_URL.
+repo_url_note="$(make_healthy_repo "$TEST_ROOT/repo_url_note")"
+home_url_note="$TEST_ROOT/home_url_note"
+write_settings "$home_url_note" "{\"packages\":[\"$repo_url_note/integrations/pi-adapter\"]}"
+for bad_url in "http://example.invalid:9999" "https://127.0.0.1:9999"; do
+  run_script "$repo_url_note" "$out" "$log" "$env_doctor" "$home_url_note" "$bad_url" doctor
+  assert_contains "$out" "port check uses 127.0.0.1:8000 instead" "doctor fallback note for $bad_url"
+done
+ok "doctor prints an explicit loopback port fallback note"
+
 : > "$log"
-# 8. Declared engines.node below the running node version fails actionably.
+# 17. Declared engines.node below the running node version fails actionably.
 repo_engines="$(make_repo "$TEST_ROOT/repo_engines" '{"node":">=99"}')"
 run_script "$repo_engines" "$out" "$log" "$env_all" "$home_all" ""
 [ "$RUN_STATUS" -eq 1 ] || fail "old node exited $RUN_STATUS, expected 1"

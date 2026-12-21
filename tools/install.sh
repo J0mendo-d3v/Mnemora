@@ -168,10 +168,13 @@ if (entries.length === 0) {
   console.log("adapter package declares no entry");
   process.exit(1);
 }
-const candidates = (base) =>
-  path.extname(base)
-    ? [base]
-    : [base, base + ".ts", base + ".js", base + ".mjs", base + ".json", path.join(base, "index.ts"), path.join(base, "index.js")];
+const candidates = (base) => {
+  if (/\.(js|mjs|cjs)$/.test(base)) {
+    return [base, base.replace(/\.(js|mjs|cjs)$/, ".ts")];
+  }
+  if (path.extname(base)) return [base];
+  return [base, base + ".ts", base + ".js", base + ".mjs", base + ".json", path.join(base, "index.ts"), path.join(base, "index.js")];
+};
 const seen = new Set();
 const missing = [];
 const visit = (file) => {
@@ -212,29 +215,78 @@ if (seen.size === 0 || missing.length > 0) {
   # 3. Pi registration (read-only; never prints other settings).
   local settings_file="${HOME}/.pi/agent/settings.json"
   if [ ! -f "$settings_file" ]; then
-    report_fail "pi: $settings_file not found (run: pi install ./integrations/pi-adapter)"
+    report_fail "pi: @mnemora/pi-adapter not registered ($settings_file not found; run: pi install ./integrations/pi-adapter)"
   elif ! command -v node >/dev/null 2>&1; then
     report_fail "pi: cannot inspect $settings_file without node"
-  elif node -e '
+  else
+    local pi_output pi_status
+    if pi_output="$(node -e '
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const file = process.argv[1];
+const repoRoot = process.argv[2];
+let text;
+try {
+  text = fs.readFileSync(file, "utf8");
+} catch {
+  process.exit(2);
+}
 let settings;
 try {
-  settings = JSON.parse(fs.readFileSync(file, "utf8"));
+  settings = JSON.parse(text);
 } catch {
-  process.exit(1);
+  process.exit(2);
 }
-const list = [
-  ...(Array.isArray(settings.packages) ? settings.packages : []),
-  ...(Array.isArray(settings.extensions) ? settings.extensions : []),
-].filter((v) => typeof v === "string");
-const needle = ["integrations", "pi-adapter"].join(path.sep);
-process.exit(list.some((v) => v.includes(needle) || v.includes("integrations/pi-adapter")) ? 0 : 1);
-' "$settings_file"; then
-    report_ok "pi: @mnemora/pi-adapter registered in $settings_file"
-  else
-    report_fail "pi: @mnemora/pi-adapter not registered in $settings_file (run: pi install ./integrations/pi-adapter)"
+const canon = (p) => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+const sources = [];
+for (const field of ["packages", "extensions"]) {
+  const list = settings && Array.isArray(settings[field]) ? settings[field] : [];
+  for (const item of list) {
+    if (typeof item === "string") sources.push(item);
+    else if (item && typeof item === "object" && typeof item.source === "string") sources.push(item.source);
+  }
+}
+const settingsDir = path.dirname(file);
+const resolved = sources.map((raw) => {
+  let p = raw;
+  if (p === "~") p = os.homedir();
+  else if (p.startsWith("~/")) p = path.join(os.homedir(), p.slice(2));
+  if (!path.isAbsolute(p)) p = path.resolve(settingsDir, p);
+  return canon(p);
+});
+const adapterDir = path.join(repoRoot, "integrations", "pi-adapter");
+const targets = new Set([
+  canon(adapterDir),
+  canon(path.join(adapterDir, "src", "index.ts")),
+]);
+if (resolved.some((p) => targets.has(p))) process.exit(0);
+const mismatch = resolved.find((p) => /(^|[\\/])pi-adapter([\\/]|$)/.test(p));
+if (mismatch) {
+  console.log(mismatch);
+  process.exit(3);
+}
+process.exit(4);
+' "$settings_file" "$REPO_ROOT" 2>&1)"; then
+      pi_status=0
+    else
+      pi_status=$?
+    fi
+    if [ "$pi_status" -eq 0 ]; then
+      report_ok "pi: @mnemora/pi-adapter registered in $settings_file"
+    elif [ "$pi_status" -eq 2 ]; then
+      report_fail "pi: ~/.pi/agent/settings.json is not valid JSON"
+    elif [ "$pi_status" -eq 3 ]; then
+      report_fail "pi: @mnemora/pi-adapter registered at ${pi_output:-a different path} does not match this repository ($REPO_ROOT/integrations/pi-adapter) (run: pi install ./integrations/pi-adapter)"
+    else
+      report_fail "pi: @mnemora/pi-adapter not registered in $settings_file (run: pi install ./integrations/pi-adapter)"
+    fi
   fi
 
   # 4. Loopback port is free or already serving Mnemora /health.
@@ -244,13 +296,19 @@ process.exit(list.some((v) => v.includes(needle) || v.includes("integrations/pi-
     local port_output
     if port_output="$(node -e '
 const raw = process.env.MNEMORA_URL || "http://127.0.0.1:8000";
-let base;
+let base = null;
 try {
   base = new URL(raw);
 } catch {
-  base = new URL("http://127.0.0.1:8000");
+  base = null;
 }
-const loopback = base.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(base.hostname);
+const loopback =
+  base !== null &&
+  base.protocol === "http:" &&
+  ["127.0.0.1", "localhost", "[::1]"].includes(base.hostname);
+const note = loopback
+  ? ""
+  : " (MNEMORA_URL is not a loopback http URL; port check uses 127.0.0.1:8000 instead)";
 if (!loopback) base = new URL("http://127.0.0.1:8000");
 const health = new URL("/health", base);
 (async () => {
@@ -267,18 +325,18 @@ const health = new URL("/health", base);
       typeof body.version === "string" &&
       typeof body.uptime_seconds === "number";
     if (isMnemora) {
-      console.log(base.host + " already serving Mnemora /health");
+      console.log(base.host + " already serving Mnemora /health" + note);
       process.exit(0);
     }
-    console.log(base.host + " is in use by a service that is not Mnemora /health");
+    console.log(base.host + " is in use by a service that is not Mnemora /health" + note);
     process.exit(3);
   } catch (err) {
     const code = (err && err.cause && err.cause.code) || "";
     if (code === "ECONNREFUSED") {
-      console.log(base.host + " is free");
+      console.log(base.host + " is free" + note);
       process.exit(0);
     }
-    console.log("cannot probe " + health.origin + ": " + (code || err.message));
+    console.log("cannot probe " + health.origin + ": " + (code || err.message) + note);
     process.exit(3);
   }
 })();
