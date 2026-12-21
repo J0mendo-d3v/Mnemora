@@ -3,6 +3,7 @@ import { closeSync, mkdirSync, openSync, statSync, truncateSync } from 'node:fs'
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MISSING_BACKEND_MESSAGE, resolveBackendCommand, type CommandFs } from './backend-command';
 import type { FetchLike } from './client';
 import type { AdapterConfig } from './config';
 import type { Clock, Timer } from './time';
@@ -36,6 +37,7 @@ export interface BackendAutostart {
   notifyUnavailable?(): void;
   degraded?(): boolean;
   logPath?(): string | null;
+  unavailableMessage?(): string | null;
 }
 const defaultFs: AutostartFs = {
   mkdirSync: (path, options) => mkdirSync(path, options),
@@ -77,6 +79,7 @@ export function createAutostart(deps: {
   readonly fetch: FetchLike;
   readonly spawn?: SpawnLike | undefined;
   readonly fs?: AutostartFs | undefined;
+  readonly commandFs?: CommandFs | undefined;
 }): BackendAutostart {
   const target = resolveTarget(deps.config);
   if (target === null) {
@@ -86,12 +89,14 @@ export function createAutostart(deps: {
       notifyUnavailable: noop,
       degraded: () => false,
       logPath: () => null,
+      unavailableMessage: () => null,
     };
   }
   const { healthUrl, host, port } = target;
   const { clock, timer } = deps;
   const spawn = deps.spawn ?? defaultSpawn;
   const fs = deps.fs ?? defaultFs;
+  const commandFs = deps.commandFs;
   const logPath = resolveLogPath(deps.env);
   const requestTimeoutMs = deps.config.limits.requestTimeoutMs;
   const idleSeconds = deps.config.autostart.idleSeconds;
@@ -99,6 +104,7 @@ export function createAutostart(deps: {
   let active = false;
   let degraded = false;
   let logAvailable = false;
+  let unavailableMessage: string | null = null;
   let heartbeatHandle: unknown = null;
   let attempts = 0;
   let lastAttemptAt = -Infinity;
@@ -140,15 +146,25 @@ export function createAutostart(deps: {
     }
   }
   function launchBackend(): boolean {
-    const override = deps.env.MNEMORA_BACKEND_PYTHON?.trim();
-    const python = override ? override : join(DEFAULT_BACKEND_DIR, '.venv', 'bin', 'python');
+    const resolved = resolveBackendCommand({
+      env: deps.env,
+      host,
+      port,
+      backendDir: DEFAULT_BACKEND_DIR,
+      ...(commandFs === undefined ? {} : { fs: commandFs }),
+    });
+    if (resolved === null) {
+      unavailableMessage = MISSING_BACKEND_MESSAGE;
+      return false;
+    }
+    unavailableMessage = null;
     const env = { ...process.env, ...deps.env, MNEMORA_IDLE_SHUTDOWN_SECONDS: String(idleSeconds) };
     const fd = openLog();
     logAvailable = fd !== null;
     const stdio: (number | 'ignore')[] =
       fd === null ? ['ignore', 'ignore', 'ignore'] : ['ignore', fd, fd];
     try {
-      const child = spawn(python, ['-m', 'mnemora.serve', '--host', host, '--port', String(port)], {
+      const child = spawn(resolved.command, resolved.args, {
         detached: true,
         stdio,
         cwd: DEFAULT_BACKEND_DIR,
@@ -236,6 +252,7 @@ export function createAutostart(deps: {
     if (active) return;
     active = true;
     degraded = false;
+    unavailableMessage = null;
     attempts = 0;
     lastAttemptAt = -Infinity;
     lastDownProbeAt = -Infinity;
@@ -253,5 +270,6 @@ export function createAutostart(deps: {
     notifyUnavailable,
     degraded: () => degraded,
     logPath: () => (logAvailable ? logPath : null),
+    unavailableMessage: () => unavailableMessage,
   };
 }

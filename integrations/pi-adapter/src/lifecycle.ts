@@ -262,6 +262,8 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     const autostart = deps.autostart;
     if (autostart === undefined) return 'Mnemora backend unavailable';
     try {
+      const custom = autostart.unavailableMessage?.() ?? null;
+      if (custom !== null) return custom;
       const logPath = autostart.logPath?.() ?? null;
       return logPath === null
         ? 'Mnemora backend unavailable'

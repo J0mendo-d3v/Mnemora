@@ -57,6 +57,25 @@ interface FakeFsOptions {
   readonly failOpen?: boolean;
 }
 
+interface FakeCommandFs {
+  statSync(path: string): { readonly mode: number; isFile(): boolean };
+}
+
+function createFakeCommandFs(
+  entries: Record<string, { mode: number; isFile?: boolean }>,
+): FakeCommandFs {
+  return {
+    statSync: (path) => {
+      const entry = entries[path];
+      if (entry === undefined) throw new Error(`ENOENT: ${path}`);
+      return { mode: entry.mode, isFile: () => entry.isFile ?? true };
+    },
+  };
+}
+
+const MISSING_BACKEND_MESSAGE =
+  'Mnemora backend not found. Install it with: uv tool install "git+https://github.com/J0mendo-d3v/Mnemora#subdirectory=backend"';
+
 function createFakeFs(calls: FsCall[], options: FakeFsOptions = {}): AutostartFs {
   let nextFd = 40;
   const sizes = new Map(Object.entries(options.sizes ?? {}));
@@ -92,6 +111,7 @@ interface AutostartSetup {
   readonly health?: (call: number) => Response;
   readonly spawnState?: Partial<SpawnState>;
   readonly fsOptions?: FakeFsOptions;
+  readonly commandFs?: FakeCommandFs;
 }
 
 function setupAutostart(options: AutostartSetup = {}) {
@@ -139,6 +159,7 @@ function setupAutostart(options: AutostartSetup = {}) {
     fetch: fetchImpl,
     spawn,
     fs,
+    ...(options.commandFs === undefined ? {} : { commandFs: options.commandFs }),
   });
   return { autostart, time, pythonPath, requests, spawnState, config, fsCalls, logPath };
 }
@@ -179,6 +200,114 @@ describe('autostart start', () => {
     expect(call.options.env.MNEMORA_BACKEND_PYTHON).toBe(pythonPath);
     expect(requests.map((request) => request.url.pathname)).toEqual(['/health', '/health']);
     expect(autostart.degraded?.()).toBe(false);
+  });
+
+  it('prefers an executable mnemora found on PATH and runs mnemora serve', async () => {
+    const binDir = join(tempDir, 'bin');
+    const mnemora = join(binDir, 'mnemora');
+    const missingDir = join(tempDir, 'missing-bin');
+    const { autostart, spawnState, fsCalls, logPath } = setupAutostart({
+      configEnv: { MNEMORA_AUTOSTART_IDLE_SECONDS: '45' },
+      env: {
+        MNEMORA_BACKEND_PYTHON: '',
+        PATH: `${missingDir}:${binDir}`,
+      },
+      commandFs: createFakeCommandFs({ [mnemora]: { mode: 0o755 } }),
+      health: (call) =>
+        call === 1 ? jsonResponse({ detail: 'starting' }, 503) : jsonResponse({ status: 'ok' }),
+    });
+
+    await autostart.start();
+
+    expect(spawnState.calls).toHaveLength(1);
+    const call = spawnState.calls[0]!;
+    expect(call.command).toBe(mnemora);
+    expect(call.args).toEqual(['serve', '--host', '127.0.0.1', '--port', '8123']);
+    expect(call.options.detached).toBe(true);
+    const openCall = fsCalls.find((entry) => entry.op === 'open');
+    expect(openCall?.path).toBe(logPath);
+    expect(call.options.stdio).toEqual(['ignore', openCall?.fd, openCall?.fd]);
+    expect(call.options.cwd).toBe(BACKEND_DIR);
+    expect(call.options.env.MNEMORA_IDLE_SHUTDOWN_SECONDS).toBe('45');
+    expect(autostart.degraded?.()).toBe(false);
+  });
+
+  it('falls back to the repo checkout venv when no mnemora is on PATH', async () => {
+    const binDir = join(tempDir, 'empty-bin');
+    const venvPython = join(BACKEND_DIR, '.venv', 'bin', 'python');
+    const { autostart, spawnState } = setupAutostart({
+      env: { MNEMORA_BACKEND_PYTHON: '', PATH: binDir },
+      commandFs: createFakeCommandFs({ [venvPython]: { mode: 0o755 } }),
+      health: (call) =>
+        call === 1 ? jsonResponse({ detail: 'starting' }, 503) : jsonResponse({ status: 'ok' }),
+    });
+
+    await autostart.start();
+
+    expect(spawnState.calls).toHaveLength(1);
+    const call = spawnState.calls[0]!;
+    expect(call.command).toBe(venvPython);
+    expect(call.args).toEqual(['-m', 'mnemora.serve', '--host', '127.0.0.1', '--port', '8123']);
+    expect(call.options.cwd).toBe(BACKEND_DIR);
+  });
+
+  it('prefers MNEMORA_BACKEND_PYTHON over an executable mnemora on PATH', async () => {
+    const binDir = join(tempDir, 'bin');
+    const mnemora = join(binDir, 'mnemora');
+    const venvPython = join(BACKEND_DIR, '.venv', 'bin', 'python');
+    const { autostart, pythonPath, spawnState } = setupAutostart({
+      env: { PATH: binDir },
+      commandFs: createFakeCommandFs({
+        [mnemora]: { mode: 0o755 },
+        [venvPython]: { mode: 0o755 },
+      }),
+      health: (call) =>
+        call === 1 ? jsonResponse({ detail: 'starting' }, 503) : jsonResponse({ status: 'ok' }),
+    });
+
+    await autostart.start();
+
+    expect(spawnState.calls).toHaveLength(1);
+    const call = spawnState.calls[0]!;
+    expect(call.command).toBe(pythonPath);
+    expect(call.args).toEqual(['-m', 'mnemora.serve', '--host', '127.0.0.1', '--port', '8123']);
+  });
+
+  it('ignores a non-executable mnemora on PATH', async () => {
+    const binDir = join(tempDir, 'bin');
+    const mnemora = join(binDir, 'mnemora');
+    const { autostart, time, spawnState } = setupAutostart({
+      env: { MNEMORA_BACKEND_PYTHON: '', PATH: binDir },
+      commandFs: createFakeCommandFs({ [mnemora]: { mode: 0o644 } }),
+      health: () => jsonResponse({ detail: 'down' }, 503),
+    });
+
+    const starting = autostart.start();
+    await time.flush();
+    await time.advance(10_000);
+    await starting;
+
+    expect(spawnState.calls).toEqual([]);
+    expect(autostart.degraded?.()).toBe(true);
+    expect(autostart.unavailableMessage?.()).toBe(MISSING_BACKEND_MESSAGE);
+  });
+
+  it('does not spawn and degrades with an actionable message when no backend command exists', async () => {
+    const { autostart, time, requests, spawnState } = setupAutostart({
+      env: { MNEMORA_BACKEND_PYTHON: '', PATH: join(tempDir, 'empty-bin') },
+      commandFs: createFakeCommandFs({}),
+      health: () => jsonResponse({ detail: 'down' }, 503),
+    });
+
+    const starting = autostart.start();
+    await time.flush();
+    await time.advance(10_000);
+    await starting;
+
+    expect(spawnState.calls).toEqual([]);
+    expect(requests.map((request) => request.url.pathname)).toEqual(['/health']);
+    expect(autostart.degraded?.()).toBe(true);
+    expect(autostart.unavailableMessage?.()).toBe(MISSING_BACKEND_MESSAGE);
   });
 
   it('appends backend output to one log file and leaves a small log untruncated', async () => {
@@ -550,6 +679,7 @@ describe('wiring autostart', () => {
     readonly down?: { down: boolean };
     readonly autostart?: BackendAutostart;
     readonly fsOptions?: FakeFsOptions;
+    readonly commandFs?: FakeCommandFs;
   }
 
   function setupWiring(options: WiringOptions) {
@@ -605,6 +735,7 @@ describe('wiring autostart', () => {
       fetch: fetchImplRouting,
       spawn,
       fs,
+      ...(options.commandFs === undefined ? {} : { commandFs: options.commandFs }),
       ...(options.autostart === undefined ? {} : { autostart: options.autostart }),
     });
     const ctx = new FakeContext({ cwd: '/tmp/proj', sessionId: 'sess-wire' });
@@ -705,6 +836,28 @@ describe('wiring autostart', () => {
     expect(ctx.ui.notifications).toEqual([
       { message: `Mnemora backend unavailable (backend log: ${logPath})`, level: 'warning' },
     ]);
+    expect(ctx.ui.statusTexts()).toContain('mnemora: degraded');
+  });
+
+  it('degrades with the actionable install notice when no backend command exists', async () => {
+    const { time, host, ctx, spawnCalls, requests } = setupWiring({
+      env: {
+        MNEMORA_BACKEND_PYTHON: '',
+        PATH: join(tempDir, 'empty-bin'),
+      },
+      commandFs: createFakeCommandFs({}),
+      health: () => jsonResponse({ detail: 'down' }, 503),
+    });
+
+    await host.emit('session_start', { reason: 'startup' }, ctx);
+    await time.flush();
+    await time.advance(11_000);
+    await time.flush();
+
+    expect(host.handlerErrors).toEqual([]);
+    expect(spawnCalls).toEqual([]);
+    expect(requests.map((request) => request.url.pathname)).toContain('/health');
+    expect(ctx.ui.notifications).toEqual([{ message: MISSING_BACKEND_MESSAGE, level: 'warning' }]);
     expect(ctx.ui.statusTexts()).toContain('mnemora: degraded');
   });
 

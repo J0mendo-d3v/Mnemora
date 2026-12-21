@@ -4,6 +4,7 @@ import {
   type BackendAutostart,
   type SpawnLike,
 } from './autostart';
+import type { CommandFs } from './backend-command';
 import { CircuitBreaker } from './breaker';
 import { MnemoraClient, type FetchLike } from './client';
 import { registerCommands } from './commands';
@@ -30,6 +31,7 @@ export interface ExtensionOptions {
   // Test seams for backend autostart; production uses node:child_process and node:fs.
   readonly spawn?: SpawnLike | undefined;
   readonly fs?: AutostartFs | undefined;
+  readonly commandFs?: CommandFs | undefined;
   readonly autostart?: BackendAutostart | undefined;
 }
 
@@ -60,6 +62,7 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
           fetch: options.fetch ?? defaultFetch,
           ...(options.spawn === undefined ? {} : { spawn: options.spawn }),
           ...(options.fs === undefined ? {} : { fs: options.fs }),
+          ...(options.commandFs === undefined ? {} : { commandFs: options.commandFs }),
         })
       : undefined);
 
