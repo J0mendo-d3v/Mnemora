@@ -2283,6 +2283,14 @@ export interface components {
       model_directory?: string | null;
       /** Profile Count */
       profile_count: number;
+      /** Provider Reason */
+      provider_reason?: string | null;
+      /**
+       * Provider Status
+       * @default not_loaded
+       * @enum {string}
+       */
+      provider_status: 'not_loaded' | 'available' | 'unavailable' | 'disabled';
       /** Tables Present */
       tables_present: boolean;
       /** Vector Count */

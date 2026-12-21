@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from typing import Any, Protocol
 
 from fastapi import Request
 
@@ -21,7 +22,10 @@ from mnemora.config.pip import ProjectProfile
 from mnemora.context_engine.models import ContextPackage, ContextRequest
 from mnemora.context_engine.service import ContextBuildResult, ContextEngineService
 from mnemora.curator.service import CuratorService
+from mnemora.embeddings.indexing import EmbeddingIndexService, build_embedding_index_service
+from mnemora.embeddings.service import CachedEmbeddingService
 from mnemora.infra.codeintel.registry import DefaultCodeLanguageRegistry
+from mnemora.infra.embeddings.runtime import EmbeddingProviderRuntime
 from mnemora.infra.sqlite.advisor_uow import SqliteAdvisorUnitOfWork
 from mnemora.infra.sqlite.capture_uow import SqliteCaptureUnitOfWork
 from mnemora.infra.sqlite.code_queries import (
@@ -31,10 +35,43 @@ from mnemora.infra.sqlite.code_queries import (
 from mnemora.infra.sqlite.code_uow import SqliteCodeUnitOfWork
 from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.context_channels import build_context_engine
+from mnemora.infra.sqlite.embedding_cache import SqliteEmbeddingCacheRepository
+from mnemora.infra.sqlite.embedding_vectors import SqliteEmbeddingVectorStore
 from mnemora.infra.sqlite.memory_retrieval import SqliteMemoryRetrievalRepository
 from mnemora.infra.sqlite.memory_uow import SqliteMemoryUnitOfWork
 from mnemora.ingestion.gateway import IngestionGateway
 from mnemora.retrieval.service import RetrievalService
+
+
+@dataclass(frozen=True)
+class RequestEmbeddingServices:
+    """Embedding cache, vector store and optional ingest indexer for one request."""
+
+    embeddings: CachedEmbeddingService
+    vectors: SqliteEmbeddingVectorStore
+    indexer: EmbeddingIndexService | None
+
+
+def _request_embedding_services(
+    request: Request, connection: Any
+) -> RequestEmbeddingServices | None:
+    """Bind the shared provider to request-scoped cache and vector adapters."""
+    runtime: EmbeddingProviderRuntime = request.app.state.embedding_runtime
+    provider = runtime.get_provider()
+    if provider is None:
+        return None
+    settings = request.app.state.settings
+    try:
+        vectors = SqliteEmbeddingVectorStore(connection)
+    except Exception:
+        return None
+    embeddings = CachedEmbeddingService(provider, SqliteEmbeddingCacheRepository(connection))
+    indexer = build_embedding_index_service(settings, embeddings=embeddings, vectors=vectors)
+    return RequestEmbeddingServices(
+        embeddings=embeddings,
+        vectors=vectors,
+        indexer=indexer,
+    )
 
 
 @dataclass(frozen=True)
@@ -55,8 +92,13 @@ def get_memory_services(request: Request) -> Iterator[MemoryServices]:
     )
     try:
         unit_of_work = SqliteMemoryUnitOfWork(connection)
+        embedding_index: EmbeddingIndexService | None = None
+        if settings.embedding_indexing_enabled:
+            wiring = _request_embedding_services(request, connection)
+            if wiring is not None:
+                embedding_index = wiring.indexer
         yield MemoryServices(
-            gateway=IngestionGateway(CuratorService(unit_of_work)),
+            gateway=IngestionGateway(CuratorService(unit_of_work, embedding_index=embedding_index)),
             retrieval=RetrievalService(SqliteMemoryRetrievalRepository(connection)),
         )
     finally:
@@ -156,10 +198,53 @@ def get_code_services(request: Request) -> Iterator[CodeServices]:
         connection.close()
 
 
+class _DetailedContextEngine(Protocol):
+    """Minimal engine surface needed by the capturing advisor builder."""
+
+    def build_detailed(self, request: ContextRequest) -> ContextBuildResult: ...
+
+
+class LazyContextEngine:
+    """Builds the request Context Engine only when a build actually runs.
+
+    Profile reads and updates share the advisor dependency but must not load
+    the optional embedding provider just to persist or return a profile.
+    """
+
+    def __init__(self, request: Request, connection: Any) -> None:
+        self._request = request
+        self._connection = connection
+        self._engine: ContextEngineService | None = None
+
+    def build(self, request: ContextRequest) -> ContextPackage:
+        """Build one context package through the lazily composed engine."""
+        return self._resolve().build(request)
+
+    def build_detailed(self, request: ContextRequest) -> ContextBuildResult:
+        """Build one detailed result through the lazily composed engine."""
+        return self._resolve().build_detailed(request)
+
+    def _resolve(self) -> ContextEngineService:
+        if self._engine is None:
+            self._engine = _build_request_context_engine(self._request, self._connection)
+        return self._engine
+
+
+def _build_request_context_engine(request: Request, connection: Any) -> ContextEngineService:
+    settings = request.app.state.settings
+    wiring = _request_embedding_services(request, connection)
+    return build_context_engine(
+        connection,
+        settings,
+        embedding_provider=wiring.embeddings if wiring is not None else None,
+        vector_store=wiring.vectors if wiring is not None else None,
+    )
+
+
 class CapturingContextBuilder:
     """ContextBuilder adapter retaining the last detailed build result."""
 
-    def __init__(self, engine: ContextEngineService) -> None:
+    def __init__(self, engine: _DetailedContextEngine) -> None:
         self._engine = engine
         self.last_result: ContextBuildResult | None = None
 
@@ -236,8 +321,7 @@ def get_advisor_services(request: Request) -> Iterator[AdvisorServices]:
         check_same_thread=False,
     )
     try:
-        context_engine = build_context_engine(connection, settings)
-        builder = CapturingContextBuilder(context_engine)
+        builder = CapturingContextBuilder(LazyContextEngine(request, connection))
         unit_of_work = SqliteAdvisorUnitOfWork(connection)
         advisor = AdvisorService(
             unit_of_work=unit_of_work,
@@ -269,9 +353,7 @@ def get_context_services(request: Request) -> Iterator[ContextServices]:
         check_same_thread=False,
     )
     try:
-        # No embedding provider is loaded on the request path, so the
-        # semantic channel stays unavailable in this phase.
-        engine = build_context_engine(connection, settings)
+        engine = _build_request_context_engine(request, connection)
         yield ContextServices(engine=engine)
     finally:
         connection.close()

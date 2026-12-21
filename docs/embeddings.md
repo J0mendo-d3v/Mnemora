@@ -3,8 +3,8 @@
 Phase 2 implements the embedding foundation described in specs 7.6, 8, 9 and 17.2-C
 (S1, S2, S5–S10). It covers embedding profiles, the exact cache, the local Granite 97M
 provider, SQLite-Vector persistence, deletion, semantic search and retrieval quality
-measurement. No HTTP semantic search endpoint is exposed in this phase; `GET
-/v1/memory/search` stays BM25.
+measurement. `GET /v1/memory/search` stays BM25; semantic retrieval is wired into the
+HTTP Context Engine and Advisor paths described below.
 
 ## Profiles (S4, S5, S6)
 
@@ -62,8 +62,51 @@ dimension/profile mismatch.
 
 `GET /diagnostics` adds an `embeddings` object with: embedding tables present, profile
 count, vector count, cache entries, model manifest verification (file size/sha256
-without loading the model), the model directory name, and the active runtime/precision
-when the manifest verifies. It exposes no memory content and no private filesystem path.
+without loading the model), the model directory name, the active runtime/precision
+when the manifest verifies, and the application provider state (`provider_status`:
+`not_loaded`, `available`, `unavailable` or `disabled`; `provider_reason`:
+`model_unavailable`, `runtime_unavailable`, `disabled`, a load error class or null).
+It exposes no memory content and no private filesystem path.
+
+## HTTP semantic retrieval and ingest indexing (T3)
+
+One embedding provider is managed at application scope: it is loaded lazily on the
+first semantic query or indexed ingest, guarded by a lock so it is constructed once
+per process, reused by every request, and closed during application shutdown. Each
+request only binds that shared provider to request-scoped `embedding_cache` and
+`embedding_vectors` SQLite adapters through `CachedEmbeddingService`. The provider is
+optional: without the `embeddings` extra or the pinned model files, application
+startup and all HTTP routes still work.
+
+`POST /v1/context/build` and `POST /v1/advisor/evaluate` compose the Context Engine
+with the semantic channel when the provider is available and the request/profile
+enables `semantic`; lexical and code channels are unchanged. Without a provider the
+same requests return HTTP 200 with `semantic` reported as `used=false`,
+`reason=provider_unavailable`. A provider whose query encoding raises degrades the
+channel to `unavailable:<ErrorClass>` on that build, logs one sanitized
+`context.channel_unavailable` warning, and never returns 500. Provider load failures
+and disabled/missing providers are logged once as `embeddings.provider_unavailable`
+with `status` and `reason` (never per request), and the same state is visible in
+`GET /diagnostics` under `embeddings.provider_status`/`provider_reason`.
+
+`POST /v1/memory/ingest` honors `MNEMORA_EMBEDDING_INDEXING_ENABLED` (default `false`):
+when enabled and a provider is available, new memory versions are indexed through the
+Curator's existing `MemoryVersionIndexer` port so semantic retrieval has vectors; when
+disabled no provider is loaded and no vectors/cache entries are written. An embedding
+or vector failure never fails or loses the ingest: the memory remains durable, the
+partial vector/cache work rolls back in the Curator transaction, and one
+`embedding.index_failed` warning records the failure for later re-indexing. Deletion
+continues to remove vectors and unshared cache entries in the Curator transaction.
+
+### Resource expectations
+
+The local Granite 97M ONNX runtime is loaded once per backend process on first use,
+not per request; a process that never queries or indexes memories does not load it.
+The measured in-process RSS delta is about 320 MiB (`docs/benchmarks/evaluation-phase6.md`)
+and ONNX Runtime CPU encoding uses `DEFAULT_THREADS = 2` intra-op threads, encoding one
+text at a time to keep vectors batch-invariant. Semantic query cost adds one cached
+embedding plus an exact SQLite-Vector full scan whose measured cost grows with vector
+count (10k vectors p50 25.7 ms, 500k p50 1,413.1 ms; `docs/benchmarks/vector-store-phase2.md`).
 
 ## Retrieval quality and measured baselines
 

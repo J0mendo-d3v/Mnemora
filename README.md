@@ -201,9 +201,12 @@ requests write no rows, versions, sources, evidence, events or search-index entr
 Phase 2 adds the embedding foundation: deterministic profiles, an exact (hash-keyed)
 embedding cache, a local Granite 97M Multilingual R2 provider on ONNX Runtime CPU, a
 SQLite-Vector exact-search store over `embedding_*` tables, Curator deletion of vectors
-and unshared cache entries, the retrieval quality harness and semantic search service
-(domain-only in this phase; no HTTP endpoint), plus non-sensitive embedding fields in
-`GET /diagnostics`. `GET /v1/memory/search` remains BM25-only. See
+and unshared cache entries, the retrieval quality harness and semantic search service,
+plus non-sensitive embedding fields and provider state in `GET /diagnostics`. The HTTP
+Context Engine and Advisor paths enable the semantic channel when a provider is
+available, and HTTP ingest indexes vectors when `MNEMORA_EMBEDDING_INDEXING_ENABLED` is
+enabled; the provider is loaded lazily once per process and degrades gracefully when
+absent. `GET /v1/memory/search` remains BM25-only. See
 [`docs/embeddings.md`](docs/embeddings.md) for profiles, cache key, deletion rules and
 measured baselines.
 

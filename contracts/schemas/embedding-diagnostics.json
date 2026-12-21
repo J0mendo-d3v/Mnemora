@@ -51,6 +51,29 @@
       "title": "Profile Count",
       "type": "integer"
     },
+    "provider_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Provider Reason"
+    },
+    "provider_status": {
+      "default": "not_loaded",
+      "enum": [
+        "not_loaded",
+        "available",
+        "unavailable",
+        "disabled"
+      ],
+      "title": "Provider Status",
+      "type": "string"
+    },
     "tables_present": {
       "title": "Tables Present",
       "type": "boolean"

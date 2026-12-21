@@ -1,6 +1,10 @@
 """Diagnostics contract for the backend process (spec 6.1, 17.2-A)."""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+EmbeddingProviderStatus = Literal["not_loaded", "available", "unavailable", "disabled"]
 
 
 class MigrationsDiagnostics(BaseModel):
@@ -22,6 +26,8 @@ class EmbeddingDiagnostics(BaseModel):
     model_directory: str | None = None
     active_runtime: str | None = None
     active_precision: str | None = None
+    provider_status: EmbeddingProviderStatus = "not_loaded"
+    provider_reason: str | None = None
 
 
 class DiagnosticsResponse(BaseModel):

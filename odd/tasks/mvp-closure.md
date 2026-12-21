@@ -17,7 +17,7 @@ Branch: feat/mvp-closure (from main 191dc17). Plan: /home/j0mendo-d3v/Descargas/
 ## Tasks
 - [x] T1 (S2,S4,S10) requirement matrix: docs/mvp-closure-matrix.md (51 rows)
 - [x] T2 (S4) decision (user): Knowledge/Document Graph out of the MVP, documented; remove or label the empty packages in T8
-- [ ] T3 (S3) semantic channel on the HTTP Context Engine path
+- [x] T3 (S3) semantic channel on the HTTP Context Engine path
 - [ ] T4a (S5,S10; R-B8,R-B7,R-B6) fix reappearance after DELETED (new memory, new lineage), add a technical authorizer so only the Curator path can write memory plus a negative test; expose controlled maintenance operations through the API
 - [ ] T4b (S5; R-X3,R-X4) consent/approval record for destructive operations, audited delete, physical purge of content, versions, sources, evidence, embeddings, FTS and cache; retention and backup policy documented; migration 0012; Risk item 1 (irreversible data): native review required
 - [ ] T5 (S9) security review (dependency audit, secrets, secure defaults)

@@ -12,11 +12,13 @@ The engine reads through pure ports and fuses up to three ranked channels:
 - Lexical (`lexical`): SQLite FTS5 BM25 over active memory content. Every
   filter (tenant, project, states, source kinds, inclusive `created_at` date
   range) is pushed into the SQL query before ranking.
-- Semantic (`semantic`): SQLite-Vector search, wired only when both an embedding
-  query service and a vector store are configured. The HTTP request path loads
-  no embedding provider, so the semantic channel stays unavailable
-  (`provider_unavailable`, `disabled_by_profile` or `disabled_by_request`) in
-  this phase.
+- Semantic (`semantic`): SQLite-Vector search, wired on the HTTP request path
+  when an embedding provider is available and the request/profile enables the
+  channel. The provider is loaded lazily once at application scope and reused
+  across requests; when the optional runtime/model is absent it degrades to
+  `provider_unavailable`, and encoding/load failures degrade to the sanitized
+  unavailable reason without failing the request. `GET /diagnostics` reports
+  the provider state under `embeddings`.
 - Code symbols (`code`): structural search over the indexed code graph, honoring
   `focus_symbols`, `focus_paths` prefixes and `languages`, and marking stale
   symbols when file content no longer matches the indexed hash.
