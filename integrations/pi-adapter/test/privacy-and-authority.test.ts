@@ -63,6 +63,7 @@ describe('sentinel privacy', () => {
     installExtension(host, {
       env: {
         MNEMORA_PROJECT_ID: 'proj',
+        MNEMORA_AUTOSTART: '0',
         MNEMORA_FLUSH_INTERVAL_MS: '250',
         MNEMORA_REQUEST_TIMEOUT_MS: '200',
       },
@@ -158,6 +159,7 @@ describe('token privacy', () => {
       env: {
         MNEMORA_PROJECT_ID: 'proj',
         MNEMORA_API_TOKEN: token,
+        MNEMORA_AUTOSTART: '0',
         MNEMORA_FLUSH_INTERVAL_MS: '250',
         MNEMORA_REQUEST_TIMEOUT_MS: '200',
       },

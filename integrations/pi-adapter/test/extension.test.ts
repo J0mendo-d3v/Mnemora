@@ -19,6 +19,9 @@ const ENV_KEYS = [
   'MNEMORA_FLUSH_INTERVAL_MS',
   'MNEMORA_REQUEST_TIMEOUT_MS',
   'MNEMORA_SHUTDOWN_DEADLINE_MS',
+  'MNEMORA_AUTOSTART',
+  'MNEMORA_AUTOSTART_IDLE_SECONDS',
+  'MNEMORA_BACKEND_PYTHON',
 ] as const;
 
 function withEnv<T>(overrides: Record<string, string>, fn: () => T): T {
@@ -202,6 +205,7 @@ describe('extension observer wiring', () => {
     const handle = installExtension(host, {
       env: {
         MNEMORA_PROJECT_ID: 'proj',
+        MNEMORA_AUTOSTART: '0',
         MNEMORA_FLUSH_INTERVAL_MS: '250',
         MNEMORA_REQUEST_TIMEOUT_MS: '200',
       },

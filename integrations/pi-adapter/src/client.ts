@@ -76,6 +76,7 @@ export interface ClientOptions {
   readonly fetch?: FetchLike;
   readonly clock?: Clock;
   readonly timer?: Timer;
+  readonly onUnavailable?: (() => void) | undefined;
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 2000;
@@ -114,6 +115,7 @@ export class MnemoraClient {
   private readonly maxResponseBytes: number;
   private readonly fetchImpl: FetchLike;
   private readonly timer: Timer;
+  private readonly onUnavailable: (() => void) | undefined;
 
   constructor(options: ClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
@@ -124,6 +126,7 @@ export class MnemoraClient {
     this.fetchImpl = options.fetch ?? defaultFetch;
     this.clock = options.clock ?? systemClock;
     this.timer = options.timer ?? systemTimer;
+    this.onUnavailable = options.onUnavailable;
   }
 
   ready(options?: RequestOptions): Promise<Result<ReadyResponse>> {
@@ -428,6 +431,25 @@ export class MnemoraClient {
   }
 
   private async request<T>(
+    method: 'GET' | 'POST',
+    path: string,
+    query: Readonly<Record<string, string | number | undefined>>,
+    body: unknown,
+    parse: (value: unknown) => T | null,
+    options?: RequestOptions,
+  ): Promise<Result<T>> {
+    const result = await this.requestInner(method, path, query, body, parse, options);
+    if (!result.ok && result.error.kind === 'unavailable') {
+      try {
+        this.onUnavailable?.();
+      } catch {
+        // Recovery notification is best effort.
+      }
+    }
+    return result;
+  }
+
+  private async requestInner<T>(
     method: 'GET' | 'POST',
     path: string,
     query: Readonly<Record<string, string | number | undefined>>,

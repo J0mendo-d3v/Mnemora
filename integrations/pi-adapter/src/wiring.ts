@@ -1,3 +1,9 @@
+import {
+  createAutostart,
+  type AutostartFs,
+  type BackendAutostart,
+  type SpawnLike,
+} from './autostart';
 import { CircuitBreaker } from './breaker';
 import { MnemoraClient, type FetchLike } from './client';
 import { registerCommands } from './commands';
@@ -10,6 +16,8 @@ import { Flusher } from './sender';
 import { systemClock, systemTimer, type Clock, type Timer } from './time';
 import { registerTools } from './tools';
 
+const defaultFetch: FetchLike = (input, init) => globalThis.fetch(input, init);
+
 export interface ExtensionOptions {
   readonly env?: Record<string, string | undefined> | undefined;
   readonly cwd?: string | undefined;
@@ -19,6 +27,10 @@ export interface ExtensionOptions {
   readonly idSource?: IdSource | undefined;
   // Test override for the capture sink; production wiring uses the Flusher.
   readonly sink?: CaptureSink | undefined;
+  // Test seams for backend autostart; production uses node:child_process and node:fs.
+  readonly spawn?: SpawnLike | undefined;
+  readonly fs?: AutostartFs | undefined;
+  readonly autostart?: BackendAutostart | undefined;
 }
 
 export interface ExtensionHandle {
@@ -37,6 +49,19 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
   const timer = options.timer ?? systemTimer;
   const idSource = options.idSource ?? systemIdSource;
   const config = loadConfig(env, cwd);
+  const autostart =
+    options.autostart ??
+    (config.mode === 'observer' && config.canSend && config.autostart.enabled
+      ? createAutostart({
+          config,
+          env,
+          clock,
+          timer,
+          fetch: options.fetch ?? defaultFetch,
+          ...(options.spawn === undefined ? {} : { spawn: options.spawn }),
+          ...(options.fs === undefined ? {} : { fs: options.fs }),
+        })
+      : undefined);
 
   const client = new MnemoraClient({
     baseUrl: config.url ?? CONFIG_DEFAULTS.url,
@@ -46,6 +71,7 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
     clock,
     timer,
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+    ...(autostart === undefined ? {} : { onUnavailable: () => autostart.notifyUnavailable?.() }),
   });
   const breaker = new CircuitBreaker({ failureThreshold: 3, cooldownMs: 10_000, clock });
   const flusher = new Flusher({ config, client, clock, timer, breaker });
@@ -58,6 +84,7 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
     timer,
     idSource,
     pending,
+    ...(autostart === undefined ? {} : { autostart }),
     periodicFlush: true,
     disabledNotice: true,
   });
