@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import sqlite3
 import threading
 from collections.abc import Sequence
@@ -25,6 +26,7 @@ from mnemora.config.settings import Settings
 from mnemora.embeddings.errors import (
     EmbeddingModelUnavailableError,
     EmbeddingRuntimeUnavailableError,
+    EmbeddingVectorStoreUnavailableError,
 )
 from mnemora.embeddings.fake import FakeEmbeddingProvider
 from mnemora.embeddings.indexing import EmbeddingIndexService
@@ -40,6 +42,7 @@ from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.embedding_cache import SqliteEmbeddingCacheRepository
 from mnemora.infra.sqlite.embedding_vectors import SqliteEmbeddingVectorStore
 from mnemora.infra.sqlite.memory_uow import SqliteMemoryUnitOfWork
+from mnemora.infra.sqlite.sqlite_vector import vector_extension_path
 
 PROJECT = "proj-1"
 OTHER_PROJECT = "proj-2"
@@ -899,23 +902,86 @@ def test_transient_vector_store_failure_recovers_after_cooldown_and_clears_reaso
     assert factory.calls == 1
 
 
-def test_vector_store_availability_permanent_extension_failure_stays_latched() -> None:
+@pytest.mark.parametrize(
+    ("failure_factory", "error_class"),
+    [
+        (lambda: sqlite3.OperationalError("no such module: vector0"), "OperationalError"),
+        (
+            lambda: sqlite3.OperationalError(
+                f"{vector_extension_path()}.so: cannot open shared object file: "
+                "No such file or directory"
+            ),
+            "OperationalError",
+        ),
+        (
+            lambda: ModuleNotFoundError("No module named 'sqlite_vector'", name="sqlite_vector"),
+            "ModuleNotFoundError",
+        ),
+        (
+            lambda: AttributeError(
+                "'sqlite3.Connection' object has no attribute 'enable_load_extension'"
+            ),
+            "AttributeError",
+        ),
+        (
+            lambda: EmbeddingVectorStoreUnavailableError("vector store unavailable"),
+            "EmbeddingVectorStoreUnavailableError",
+        ),
+    ],
+)
+def test_vector_store_availability_permanent_extension_failure_stays_latched(
+    failure_factory: Any, error_class: str
+) -> None:
     now = [100.0]
     availability = VectorStoreAvailability(clock=lambda: now[0])
-    failure = sqlite3.OperationalError("no such module: vector0")
     with capture_logs() as logs:
-        availability.record_failure(failure)
+        availability.record_failure(failure_factory())
         assert availability.available() is False
         assert availability.should_attempt() is False
         now[0] += 3600.0
         assert availability.should_attempt() is False
-        availability.record_failure(failure)
+        availability.record_failure(failure_factory())
     assert availability.available() is False
     failures = [
         entry for entry in logs if entry.get("event") == "embeddings.vector_store_unavailable"
     ]
     assert len(failures) == 1
-    assert failures[0]["error_class"] == "OperationalError"
+    assert failures[0]["error_class"] == error_class
+
+
+@pytest.mark.parametrize(
+    "failure_factory",
+    [
+        lambda: OSError(errno.EMFILE, "Too many open files"),
+        lambda: OSError(errno.ENOSPC, "No space left on device"),
+        lambda: sqlite3.OperationalError("disk I/O error"),
+        lambda: sqlite3.OperationalError("unable to open database file"),
+    ],
+    ids=["emfile", "enospc", "disk-io", "unable-to-open-database"],
+)
+def test_vector_store_availability_resource_and_io_errors_recover_after_cooldown(
+    failure_factory: Any,
+) -> None:
+    now = [100.0]
+    availability = VectorStoreAvailability(clock=lambda: now[0])
+    with capture_logs() as logs:
+        availability.record_failure(failure_factory())
+        assert availability.available() is False
+        assert availability.should_attempt() is False
+        now[0] += 29.0
+        assert availability.should_attempt() is False
+        now[0] += 1.0
+        assert availability.should_attempt() is True
+        availability.record_failure(failure_factory())
+        assert availability.should_attempt() is False
+        now[0] += 1.0
+        availability.record_success()
+        assert availability.available() is True
+        assert availability.should_attempt() is True
+    failures = [
+        entry for entry in logs if entry.get("event") == "embeddings.vector_store_unavailable"
+    ]
+    assert len(failures) == 1
 
 
 def test_vector_store_availability_transient_failure_logs_once_per_transition() -> None:

@@ -19,6 +19,7 @@ from collections.abc import Callable
 import structlog
 
 from mnemora.embeddings.errors import EmbeddingVectorStoreUnavailableError
+from mnemora.infra.sqlite.sqlite_vector import vector_extension_path
 
 VECTOR_STORE_UNAVAILABLE_EVENT = "embeddings.vector_store_unavailable"
 VECTOR_STORE_UNAVAILABLE_REASON = "vector_store_unavailable"
@@ -38,16 +39,43 @@ def _is_sqlite_error(exc: BaseException) -> bool:
     )
 
 
+def _is_extension_load_failure(exc: BaseException) -> bool:
+    """Match sqlite errors raised while loading the SQLite-Vector extension.
+
+    `sqlite3.Connection.load_extension` reports the packaged extension path in
+    its error text (`<path>.so: cannot open shared object file: ...`) and
+    SQLite reports `no such module: vector0` when the vector0 module is not
+    registered because the extension never loaded. No other sqlite error
+    identifies the extension as the cause, so it stays transient.
+    """
+    if not _is_sqlite_error(exc):
+        return False
+    message = str(exc).lower()
+    if "no such module" in message and "vector0" in message:
+        return True
+    try:
+        extension_path = vector_extension_path()
+    except Exception:
+        return False
+    return extension_path.lower() in message
+
+
 def _is_permanent_failure(exc: BaseException) -> bool:
-    """Return True when the SQLite-Vector extension itself is unavailable."""
+    """Return True only when the SQLite-Vector extension itself is unavailable.
+
+    Positive signals are the typed vector-store error, the `sqlite_vector`
+    package missing (`ModuleNotFoundError` from `importlib.resources`), a
+    SQLite build without `enable_load_extension`, and an extension load error
+    naming the packaged extension. Every other failure, including `OSError`
+    and arbitrary `sqlite3.Error` messages, is transient.
+    """
     if isinstance(exc, EmbeddingVectorStoreUnavailableError):
         return True
-    if isinstance(exc, (OSError, ImportError)):
-        return True
-    if _is_sqlite_error(exc):
-        message = str(exc).lower()
-        return "locked" not in message and "busy" not in message
-    return False
+    if isinstance(exc, ModuleNotFoundError):
+        return (exc.name or "").split(".")[0] == "sqlite_vector"
+    if isinstance(exc, AttributeError):
+        return "enable_load_extension" in str(exc)
+    return _is_extension_load_failure(exc)
 
 
 class VectorStoreAvailability:

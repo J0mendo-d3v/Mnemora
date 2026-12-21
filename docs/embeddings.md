@@ -103,14 +103,18 @@ same state is visible in `GET /diagnostics` under
 `embeddings.provider_status`/`provider_reason`.
 
 If `SqliteEmbeddingVectorStore` cannot be opened for a request, the failure is
-classified as permanent or transient. A missing or unloadable SQLite-Vector extension
-(for example `sqlite3.OperationalError: no such module: vector0`) is permanent and
-stays latched for the process after the first detection. Any other open failure is
-transient: it degrades the request paths until a retry after a 30 s cooldown (using an
-injectable clock) opens the store successfully, and recovery clears the diagnostics
-reason. Each transition into the degraded state logs one sanitized
-`embeddings.vector_store_unavailable` warning carrying only the error class, never
-once per retry. While degraded, semantic builds report `used=false` with
+transient unless it positively identifies the SQLite-Vector extension itself as missing
+or unloadable. Permanent signals are the typed `EmbeddingVectorStoreUnavailableError`,
+the `sqlite_vector` package missing (`ModuleNotFoundError`), a SQLite build without
+`enable_load_extension` (`AttributeError`), a load error naming the packaged extension
+binary, and `sqlite3.OperationalError: no such module: vector0`; these stay latched for
+the process after the first detection. Any other open failure, including `OSError` (for
+example `EMFILE` or `ENOSPC`) and other `sqlite3` errors such as `disk I/O error` or
+`unable to open database file`, is transient: it degrades the request paths until a
+retry after a 30 s cooldown (using an injectable clock) opens the store successfully,
+and recovery clears the diagnostics reason. Each transition into the degraded state
+logs one sanitized `embeddings.vector_store_unavailable` warning carrying only the
+error class, never once per retry. While degraded, semantic builds report `used=false` with
 `reason=unavailable:EmbeddingVectorStoreUnavailableError` (distinct from
 `provider_unavailable`), ingest keeps the memory durable and skips indexing, and
 `GET /diagnostics` reports `embeddings.provider_reason=vector_store_unavailable` while

@@ -24,11 +24,14 @@ The engine reads through pure ports and fuses up to three ranked channels:
   cached until restart and logged once, and closing during a load publishes
   `provider_status=unavailable` with `provider_reason=closed`. When the
   optional runtime/model is absent the channel degrades to `provider_unavailable`.
-  A missing or unloadable SQLite-Vector extension is a permanent vector-store
-  failure that stays latched; any other vector-store open failure is transient
-  and retried after a 30 s cooldown, logging once per transition into the
-  degraded state and clearing the diagnostics reason on recovery. While
-  degraded, the channel reports
+  A vector-store open failure is transient and retried after a 30 s cooldown
+  unless it positively identifies the SQLite-Vector extension as missing or
+  unloadable (the typed `EmbeddingVectorStoreUnavailableError`, the missing
+  `sqlite_vector` package, unsupported `enable_load_extension`, a load error
+  naming the packaged extension binary, or `no such module: vector0`), which
+  stays latched; `OSError` and other `sqlite3` errors never latch. Each
+  transition into the degraded state logs once and recovery clears the
+  diagnostics reason. While degraded, the channel reports
   `unavailable:EmbeddingVectorStoreUnavailableError` (with
   `embeddings.provider_reason=vector_store_unavailable` in diagnostics), and
   encoding/load failures degrade to the sanitized unavailable reason without
