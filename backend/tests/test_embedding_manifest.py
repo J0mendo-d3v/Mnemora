@@ -16,8 +16,40 @@ from mnemora.embeddings.manifest import (
     ManifestFile,
     load_manifest,
     manifest_model_dir,
+    resolve_manifest_path,
     verify_manifest_files,
 )
+
+
+def test_resolve_manifest_path_prefers_packaged_copy_in_installed_layout(
+    tmp_path: Path,
+) -> None:
+    module_file = tmp_path / "site-packages" / "mnemora" / "embeddings" / "manifest.py"
+    module_file.parent.mkdir(parents=True)
+    packaged = tmp_path / "site-packages" / "mnemora" / "embedding-manifest.json"
+    packaged.write_text("{}", encoding="utf-8")
+    repo_copy = tmp_path / "embedding-manifest.json"
+    repo_copy.write_text("{}", encoding="utf-8")
+
+    assert resolve_manifest_path(module_file) == packaged
+
+
+def test_resolve_manifest_path_falls_back_to_repo_copy_in_checkout_layout(
+    tmp_path: Path,
+) -> None:
+    module_file = tmp_path / "backend" / "src" / "mnemora" / "embeddings" / "manifest.py"
+    module_file.parent.mkdir(parents=True)
+    repo_copy = tmp_path / "backend" / "embedding-manifest.json"
+    repo_copy.write_text("{}", encoding="utf-8")
+
+    assert resolve_manifest_path(module_file) == repo_copy
+
+
+def test_default_manifest_path_resolves_committed_repo_manifest() -> None:
+    expected = Path(__file__).resolve().parents[1] / "embedding-manifest.json"
+
+    assert expected == DEFAULT_MANIFEST_PATH
+    assert load_manifest(DEFAULT_MANIFEST_PATH).model_id
 
 
 def test_committed_manifest_pins_model_revision_and_files() -> None:

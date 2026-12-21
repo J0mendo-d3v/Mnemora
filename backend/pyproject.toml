@@ -19,6 +19,9 @@ dependencies = [
     "pathspec==1.1.1",
 ]
 
+[project.scripts]
+mnemora = "mnemora.cli:main"
+
 [project.optional-dependencies]
 embeddings = [
     "huggingface-hub>=2.8.0",
@@ -43,6 +46,9 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mnemora"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"embedding-manifest.json" = "mnemora/embedding-manifest.json"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
