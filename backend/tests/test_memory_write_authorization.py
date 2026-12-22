@@ -14,6 +14,7 @@ from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.memory_embeddings import SqliteMemoryEmbeddingCleanup
 from mnemora.infra.sqlite.memory_index import SqliteMemoryIndexRepository
 from mnemora.infra.sqlite.memory_repository import (
+    SqliteMemoryApprovalRepository,
     SqliteMemoryEventRepository,
     SqliteMemoryEvidenceRepository,
     SqliteMemoryItemRepository,
@@ -21,13 +22,18 @@ from mnemora.infra.sqlite.memory_repository import (
     SqliteMemoryVersionRepository,
 )
 from mnemora.infra.sqlite.memory_retrieval import SqliteMemoryRetrievalRepository
-from mnemora.infra.sqlite.memory_uow import SqliteMemoryUnitOfWork
+from mnemora.infra.sqlite.memory_uow import (
+    SqliteMemoryOperationIdempotencyRepository,
+    SqliteMemoryUnitOfWork,
+)
 from mnemora.infra.sqlite.migrations import apply_migrations
 from mnemora.memory.authorization import MemoryWriteCapability
 from mnemora.memory.entities import (
+    MemoryApproval,
     MemoryEvent,
     MemoryEvidence,
     MemoryItem,
+    MemoryOperationIdempotencyRecord,
     MemorySource,
     MemoryVersion,
 )
@@ -278,3 +284,45 @@ def test_curator_path_with_capability_still_writes_and_read_paths_work(
         SearchQuery(tenant_id="default", project_id="proj-1", query="readable")
     )
     assert [result.memory_id for result in results] == [created.memory_id]
+
+
+def test_governance_and_purge_writes_without_capability_raise_and_persist_nothing(
+    connection: sqlite3.Connection,
+) -> None:
+    memory_id = _seed(connection)
+    before = _counts(connection)
+    approval = MemoryApproval(
+        tenant_id="default",
+        project_id="proj-1",
+        memory_id=memory_id,
+        operation="DELETE",
+        actor="approver",
+        reason="consent",
+        approved_at=NOW,
+        audit_event_id="audit-1",
+    )
+    record = MemoryOperationIdempotencyRecord(
+        tenant_id="default",
+        project_id="proj-1",
+        idempotency_key="key-1",
+        operation="delete",
+        memory_id=memory_id,
+        state=MemoryState.DELETED,
+        approval_id=approval.id,
+        created_at=NOW,
+    )
+    cases = (
+        (SqliteMemoryApprovalRepository(connection).add, approval),
+        (SqliteMemoryOperationIdempotencyRepository(connection).add, record),
+        (SqliteMemoryVersionRepository(connection).delete_for_memory, memory_id),
+        (SqliteMemorySourceRepository(connection).delete_for_memory, memory_id),
+        (SqliteMemoryEvidenceRepository(connection).delete_for_memory, memory_id),
+    )
+    for method, argument in cases:
+        with pytest.raises(MemoryWriteNotAuthorized):
+            method(argument)  # type: ignore[operator]
+
+    assert _counts(connection) == before
+    for table in ("memory_approvals", "memory_operation_idempotency"):
+        row = connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()
+        assert row is not None and int(row[0]) == 0

@@ -19,10 +19,11 @@ class SqliteMemoryEmbeddingCleanup(MemoryWriteRepository):
         "embedding_profiles",
     )
 
-    def remove_for_memory(self, memory_id: str) -> None:
-        """Delete all versions/profiles vectors and cache keys only this memory reaches."""
+    def remove_for_memory(self, memory_id: str) -> tuple[int, int]:
+        """Delete vectors and cache keys only this memory reaches; return counts."""
         self._require_write()
-        SqliteEmbeddingVectorStore(self.connection).delete_by_memory(memory_id)
+        vectors_deleted = SqliteEmbeddingVectorStore(self.connection).delete_by_memory(memory_id)
+        cache_deleted = 0
         versions = self.connection.execute(
             """
             SELECT content, embedding_content_hash FROM memory_versions
@@ -31,10 +32,10 @@ class SqliteMemoryEmbeddingCleanup(MemoryWriteRepository):
             (memory_id,),
         ).fetchall()
         if not versions:
-            return
+            return vectors_deleted, cache_deleted
         profiles = SqliteEmbeddingProfileRepository(self.connection).list_all()
         if not profiles:
-            return
+            return vectors_deleted, cache_deleted
         cache = SqliteEmbeddingCacheRepository(self.connection)
         for row in versions:
             content = str(row["content"])
@@ -54,7 +55,12 @@ class SqliteMemoryEmbeddingCleanup(MemoryWriteRepository):
             if shared is not None:
                 continue
             for profile in profiles:
-                cache.delete(embedding_cache_key(content, profile))
+                cache_key = embedding_cache_key(content, profile)
+                if cache.get(cache_key) is None:
+                    continue
+                cache.delete(cache_key)
+                cache_deleted += 1
+        return vectors_deleted, cache_deleted
 
 
 __all__ = ["SqliteMemoryEmbeddingCleanup"]

@@ -37,6 +37,7 @@ class SqliteMemoryIndexRepository(MemoryWriteRepository):
             (state.value, memory_id),
         )
 
-    def remove(self, memory_id: str) -> None:
+    def remove(self, memory_id: str) -> int:
         self._require_write()
-        self.connection.execute("DELETE FROM memory_fts WHERE memory_id = ?", (memory_id,))
+        cursor = self.connection.execute("DELETE FROM memory_fts WHERE memory_id = ?", (memory_id,))
+        return max(cursor.rowcount, 0)

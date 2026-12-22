@@ -39,3 +39,11 @@ class InvalidMemoryTransitionError(MemoryDomainError):
 
 class MemoryWriteNotAuthorized(MemoryDomainError):
     """Raised when a memory write lacks the Curator write capability."""
+
+
+class MemoryConsentRequiredError(MemoryDomainError):
+    """Raised when a destructive delete lacks a valid recorded consent approval."""
+
+
+class MemoryIdempotencyConflictError(MemoryDomainError):
+    """Raised when an idempotency key is reused for a different operation request."""

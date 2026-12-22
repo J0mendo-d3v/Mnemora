@@ -7,10 +7,12 @@ from typing import Protocol
 from mnemora.audit.ports import AuditEventRepository
 from mnemora.memory.authorization import MemoryWriteCapability
 from mnemora.memory.entities import (
+    MemoryApproval,
     MemoryEvent,
     MemoryEvidence,
     MemoryIdempotencyRecord,
     MemoryItem,
+    MemoryOperationIdempotencyRecord,
     MemorySource,
     MemoryVersion,
 )
@@ -46,6 +48,8 @@ class MemoryVersionRepository(Protocol):
 
     def list_for_memory(self, memory_id: str) -> list[MemoryVersion]: ...
 
+    def delete_for_memory(self, memory_id: str) -> int: ...
+
 
 class MemorySourceRepository(Protocol):
     """Persistence port for memory sources."""
@@ -54,6 +58,8 @@ class MemorySourceRepository(Protocol):
 
     def list_for_memory(self, memory_id: str) -> list[MemorySource]: ...
 
+    def delete_for_memory(self, memory_id: str) -> int: ...
+
 
 class MemoryEvidenceRepository(Protocol):
     """Persistence port for memory evidence."""
@@ -61,6 +67,8 @@ class MemoryEvidenceRepository(Protocol):
     def add(self, evidence: MemoryEvidence) -> None: ...
 
     def list_for_memory(self, memory_id: str) -> list[MemoryEvidence]: ...
+
+    def delete_for_memory(self, memory_id: str) -> int: ...
 
 
 class MemoryEventRepository(Protocol):
@@ -86,13 +94,13 @@ class MemoryIndexRepository(Protocol):
 
     def update_state(self, memory_id: str, state: MemoryState) -> None: ...
 
-    def remove(self, memory_id: str) -> None: ...
+    def remove(self, memory_id: str) -> int: ...
 
 
 class MemoryEmbeddingCleanupRepository(Protocol):
     """Vector and cache cleanup kept inside the Curator delete transaction (S9, D6)."""
 
-    def remove_for_memory(self, memory_id: str) -> None: ...
+    def remove_for_memory(self, memory_id: str) -> tuple[int, int]: ...
 
 
 class MemoryVersionIndexer(Protocol):
@@ -111,6 +119,24 @@ class IdempotencyRepository(Protocol):
     def add(self, record: MemoryIdempotencyRecord) -> None: ...
 
 
+class MemoryApprovalRepository(Protocol):
+    """Persistence port for append-only destructive-operation approvals (S5)."""
+
+    def add(self, approval: MemoryApproval) -> None: ...
+
+    def get(self, approval_id: str) -> MemoryApproval | None: ...
+
+
+class MemoryOperationIdempotencyRepository(Protocol):
+    """Persistence port for maintenance/delete idempotency results (S5, R4)."""
+
+    def get(
+        self, *, tenant_id: str, project_id: str, idempotency_key: str
+    ) -> MemoryOperationIdempotencyRecord | None: ...
+
+    def add(self, record: MemoryOperationIdempotencyRecord) -> None: ...
+
+
 @dataclass(frozen=True)
 class MemoryRepositories:
     """All memory repositories bound to one open transaction."""
@@ -121,6 +147,8 @@ class MemoryRepositories:
     evidence: MemoryEvidenceRepository
     events: MemoryEventRepository
     idempotency: IdempotencyRepository
+    operation_idempotency: MemoryOperationIdempotencyRepository
+    approvals: MemoryApprovalRepository
     search_index: MemoryIndexRepository
     embeddings: MemoryEmbeddingCleanupRepository
     audit: AuditEventRepository

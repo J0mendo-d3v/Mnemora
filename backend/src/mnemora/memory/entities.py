@@ -124,3 +124,29 @@ class MemoryIdempotencyRecord(_FrozenEntity):
     created: bool
     state: MemoryState = MemoryState.CANDIDATE
     created_at: datetime = Field(default_factory=_utc_now)
+
+
+class MemoryApproval(_FrozenEntity):
+    """Recorded consent for a destructive memory operation, linked to audit."""
+
+    tenant_id: str = Field(default="default", min_length=1)
+    project_id: str = Field(min_length=1)
+    memory_id: str = Field(min_length=1)
+    operation: str = Field(min_length=1)
+    actor: str = Field(min_length=1)
+    reason: str = Field(min_length=1)
+    approved_at: datetime = Field(default_factory=_utc_now)
+    audit_event_id: str = Field(min_length=1)
+
+
+class MemoryOperationIdempotencyRecord(_FrozenEntity):
+    """Stored Curator maintenance/delete result replayed for a repeated key."""
+
+    tenant_id: str = Field(default="default", min_length=1)
+    project_id: str = Field(min_length=1)
+    idempotency_key: str = Field(min_length=1)
+    operation: str = Field(min_length=1)
+    memory_id: str = Field(min_length=1)
+    state: MemoryState = MemoryState.CANDIDATE
+    approval_id: str | None = None
+    created_at: datetime = Field(default_factory=_utc_now)

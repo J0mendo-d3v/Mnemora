@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from memory_api_support import delete_with_consent
 from mnemora.curator.service import CuratorService
 from mnemora.embeddings.cache_key import embedding_cache_key
 from mnemora.embeddings.fake import FAKE_PROFILE, FakeEmbeddingProvider
@@ -159,7 +160,7 @@ def test_delete_removes_vectors_fts_and_only_unshared_cache_entries(
     assert cache.get(alpha_key) is not None
     assert cache.get(shared_key) is not None
 
-    deleted_a = curator.delete(memory_a, actor="reviewer")
+    deleted_a = delete_with_consent(curator, memory_a)
 
     assert deleted_a.state is MemoryState.DELETED
     vectors = {
@@ -177,7 +178,7 @@ def test_delete_removes_vectors_fts_and_only_unshared_cache_entries(
     assert memory_a not in fts_ids
     assert {memory_b, memory_c, memory_d} <= fts_ids
 
-    curator.delete(memory_c, actor="reviewer")
+    delete_with_consent(curator, memory_c)
 
     assert cache.get(shared_key) is not None
     assert (
@@ -192,7 +193,7 @@ def test_delete_removes_vectors_fts_and_only_unshared_cache_entries(
     assert memory_c not in fts_ids
     assert memory_d in fts_ids
 
-    curator.delete(memory_d, actor="reviewer")
+    delete_with_consent(curator, memory_d)
 
     assert cache.get(shared_key) is None
     assert cache.get(beta_key) is not None
@@ -239,7 +240,7 @@ def test_delete_removes_vectors_for_all_versions_and_all_profiles(
     assert all(cache.get(key) is not None for key in keys)
     assert connection.execute("SELECT COUNT(*) FROM embedding_vectors").fetchone()[0] == 3
 
-    curator.delete(memory, actor="reviewer")
+    delete_with_consent(curator, memory)
 
     assert connection.execute("SELECT COUNT(*) FROM embedding_vectors").fetchone()[0] == 0
     assert all(cache.get(key) is None for key in keys)
@@ -292,7 +293,7 @@ def test_delete_rollback_restores_vectors_cache_fts_and_state(
 
     monkeypatch.setattr(SqliteMemoryEventRepository, "append", fail_append)
     with pytest.raises(RuntimeError, match="simulated event failure"):
-        curator.delete(memory, actor="reviewer")
+        delete_with_consent(curator, memory)
 
     assert _snapshot(connection) == before
     store = SqliteEmbeddingVectorStore(connection)
@@ -311,11 +312,12 @@ def test_delete_rollback_restores_vectors_cache_fts_and_state(
 def test_replayed_delete_changes_nothing(connection: sqlite3.Connection) -> None:
     curator = CuratorService(SqliteMemoryUnitOfWork(connection))
     memory, _version = _ingest_and_index(connection, curator, content="delete once")
-    curator.delete(memory, actor="reviewer")
+    approval = curator.record_delete_approval(memory, actor="reviewer", reason="cleanup")
+    curator.delete(memory, approval_id=approval.id)
     before = _snapshot(connection)
 
     with pytest.raises(InvalidMemoryTransitionError):
-        curator.delete(memory, actor="reviewer")
+        curator.delete(memory, approval_id=approval.id)
 
     assert _snapshot(connection) == before
 
@@ -355,14 +357,14 @@ def test_delete_keeps_shared_whitespace_variant_case_variant_unrelated_and_vecto
         cache.get(key) is not None for key in (shared_key, case_key, unrelated_key, vectorless_key)
     )
 
-    curator.delete(memory_a, actor="reviewer")
+    delete_with_consent(curator, memory_a)
 
     assert cache.get(shared_key) is not None
     assert cache.get(case_key) is not None
     assert cache.get(unrelated_key) is not None
     assert cache.get(vectorless_key) is not None
 
-    curator.delete(memory_b, actor="reviewer")
+    delete_with_consent(curator, memory_b)
 
     assert cache.get(shared_key) is None
     assert cache.get(vectorless_key) is None
@@ -429,7 +431,7 @@ def test_delete_uses_indexed_content_hash_lookup_at_scale(
     assert "idx_memory_versions_embedding_hash" in plan
 
     started = time.perf_counter()
-    deleted = curator.delete(memory_id, actor="reviewer")
+    deleted = delete_with_consent(curator, memory_id)
     elapsed = time.perf_counter() - started
 
     assert deleted.state is MemoryState.DELETED
@@ -438,5 +440,5 @@ def test_delete_uses_indexed_content_hash_lookup_at_scale(
         connection.execute(
             "SELECT COUNT(*) FROM memory_versions WHERE memory_id = ?", (memory_id,)
         ).fetchone()[0]
-        == 1
+        == 0
     )

@@ -127,7 +127,13 @@ def seed_corpus(
         target = MemoryState(str(memory["state"]))
         action = _STATE_ACTIONS.get(target)
         if action is not None and result.state is not target:
-            getattr(curator, action)(result.memory_id, actor="benchmark")
+            if action == "delete":
+                approval = curator.record_delete_approval(
+                    result.memory_id, actor="benchmark", reason="benchmark corpus state"
+                )
+                curator.delete(result.memory_id, approval_id=approval.id)
+            else:
+                getattr(curator, action)(result.memory_id, actor="benchmark")
         memory_ids[key] = result.memory_id
     return SeededCorpus(
         memory_ids=memory_ids,

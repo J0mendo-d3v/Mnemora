@@ -13,6 +13,7 @@ from mnemora.infra.sqlite.memory_authorization import MemoryWriteRepository
 from mnemora.infra.sqlite.memory_embeddings import SqliteMemoryEmbeddingCleanup
 from mnemora.infra.sqlite.memory_index import SqliteMemoryIndexRepository
 from mnemora.infra.sqlite.memory_repository import (
+    SqliteMemoryApprovalRepository,
     SqliteMemoryEventRepository,
     SqliteMemoryEvidenceRepository,
     SqliteMemoryItemRepository,
@@ -23,12 +24,19 @@ from mnemora.memory.authorization import (
     MemoryWriteCapability,
     require_memory_write_capability,
 )
-from mnemora.memory.entities import MemoryIdempotencyRecord
+from mnemora.memory.entities import (
+    MemoryIdempotencyRecord,
+    MemoryOperationIdempotencyRecord,
+)
 from mnemora.memory.enums import MemoryState
 from mnemora.memory.ports import MemoryRepositories
 
 _IDEMPOTENCY_COLUMNS = (
     "id, tenant_id, project_id, idempotency_key, memory_id, version_id, created, state, created_at"
+)
+_OPERATION_IDEMPOTENCY_COLUMNS = (
+    "id, tenant_id, project_id, idempotency_key, operation, memory_id, state, "
+    "approval_id, created_at"
 )
 
 
@@ -96,6 +104,58 @@ def _record_from_row(row: sqlite3.Row) -> MemoryIdempotencyRecord:
     )
 
 
+class SqliteMemoryOperationIdempotencyRepository(MemoryWriteRepository):
+    """SQLite persistence for maintenance/delete idempotency results (S5, R4)."""
+
+    tables: ClassVar[tuple[str, ...]] = ("memory_operation_idempotency",)
+
+    def get(
+        self, *, tenant_id: str, project_id: str, idempotency_key: str
+    ) -> MemoryOperationIdempotencyRecord | None:
+        row = self.connection.execute(
+            f"""
+            SELECT {_OPERATION_IDEMPOTENCY_COLUMNS} FROM memory_operation_idempotency
+            WHERE tenant_id = ? AND project_id = ? AND idempotency_key = ?
+            """,
+            (tenant_id, project_id, idempotency_key),
+        ).fetchone()
+        return None if row is None else _operation_record_from_row(row)
+
+    def add(self, record: MemoryOperationIdempotencyRecord) -> None:
+        self._require_write()
+        self.connection.execute(
+            f"""
+            INSERT INTO memory_operation_idempotency ({_OPERATION_IDEMPOTENCY_COLUMNS})
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record.id,
+                record.tenant_id,
+                record.project_id,
+                record.idempotency_key,
+                record.operation,
+                record.memory_id,
+                record.state.value,
+                record.approval_id,
+                _to_text(record.created_at),
+            ),
+        )
+
+
+def _operation_record_from_row(row: sqlite3.Row) -> MemoryOperationIdempotencyRecord:
+    return MemoryOperationIdempotencyRecord(
+        id=str(row["id"]),
+        tenant_id=str(row["tenant_id"]),
+        project_id=str(row["project_id"]),
+        idempotency_key=str(row["idempotency_key"]),
+        operation=str(row["operation"]),
+        memory_id=str(row["memory_id"]),
+        state=MemoryState(str(row["state"])),
+        approval_id=_optional_text(row["approval_id"]),
+        created_at=_from_text(row["created_at"]),
+    )
+
+
 class SqliteMemoryUnitOfWork:
     """Opens one explicit transaction and binds every memory repository to it."""
 
@@ -112,6 +172,10 @@ class SqliteMemoryUnitOfWork:
                 evidence=SqliteMemoryEvidenceRepository(self._connection, capability=capability),
                 events=SqliteMemoryEventRepository(self._connection, capability=capability),
                 idempotency=SqliteIdempotencyRepository(self._connection, capability=capability),
+                operation_idempotency=SqliteMemoryOperationIdempotencyRepository(
+                    self._connection, capability=capability
+                ),
+                approvals=SqliteMemoryApprovalRepository(self._connection, capability=capability),
                 search_index=SqliteMemoryIndexRepository(self._connection, capability=capability),
                 embeddings=SqliteMemoryEmbeddingCleanup(self._connection, capability=capability),
                 audit=SqliteAuditEventRepository(self._connection),

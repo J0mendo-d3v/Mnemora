@@ -257,6 +257,12 @@ def transition_memory(
 ) -> None:
     """Apply one Curator state action by name."""
     curator = CuratorService(SqliteMemoryUnitOfWork(connection))
+    if action == "delete":
+        approval = curator.record_delete_approval(
+            memory_id, actor=actor, reason="evaluation transition"
+        )
+        curator.delete(memory_id, approval_id=approval.id)
+        return
     operation = getattr(curator, action)
     operation(memory_id, actor=actor)
 
