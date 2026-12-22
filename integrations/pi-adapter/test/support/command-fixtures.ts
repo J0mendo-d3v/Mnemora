@@ -17,7 +17,7 @@ export function setupCommands(options: CommandSetupOptions = {}) {
   const host = new FakeHost();
   const client = new FakeClient();
   options.configure?.(client);
-  const config = loadConfig(options.env ?? {}, '/tmp/proj');
+  const config = loadConfig({ MNEMORA_PROJECT_ID: 'proj', ...(options.env ?? {}) }, '/tmp/proj');
   const pending = new FakePending();
   const diagnostics = options.diagnostics;
   const deps: CommandDeps = {

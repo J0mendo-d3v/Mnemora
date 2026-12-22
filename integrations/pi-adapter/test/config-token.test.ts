@@ -35,7 +35,10 @@ describe('config token validation', () => {
   });
 
   it('describes unset token and effective settings', () => {
-    const config = loadConfig({ MNEMORA_BATCH_SIZE: '40' }, '/tmp/proj');
+    const config = loadConfig(
+      { MNEMORA_BATCH_SIZE: '40', MNEMORA_PROJECT_ID: 'proj' },
+      '/tmp/proj',
+    );
     const description = describeConfig(config);
     expect(description).toContain('token: unset');
     expect(description).toContain('project_id: proj');

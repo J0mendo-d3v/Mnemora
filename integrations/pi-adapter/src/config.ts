@@ -1,3 +1,7 @@
+import { resolveProjectIdentity, sanitizeProjectId } from './project-id';
+
+export { sanitizeProjectId };
+
 export const CONFIG_DEFAULTS = {
   url: 'http://127.0.0.1:8000',
   batchSize: 20,
@@ -38,6 +42,7 @@ export interface AdapterConfig {
   readonly url: string | null;
   readonly token: string | null;
   readonly projectId: string;
+  readonly projectDisplayName: string;
   readonly mode: AdapterMode;
   readonly canSend: boolean;
   readonly disabledReason: ConfigDisabledReason | null;
@@ -58,24 +63,6 @@ function boundedInt(raw: string | undefined, fallback: number, min: number, max:
   if (value < min) return min;
   if (value > max) return max;
   return value;
-}
-
-function cwdBasename(cwd: string): string {
-  const trimmed = cwd.replace(/[\\/]+$/, '');
-  const parts = trimmed.split(/[\\/]/);
-  return parts[parts.length - 1] ?? '';
-}
-
-export function sanitizeProjectId(raw: string): string {
-  const replaced = raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, '-')
-    .replace(/^-+/, '')
-    .replace(/-+$/, '');
-  const bounded = replaced.slice(0, 64).replace(/-+$/, '');
-  if (bounded === '' || bounded === '.' || bounded === '..') return 'project';
-  return bounded;
 }
 
 function parseUrl(raw: string): { url: string | null; reason: ConfigDisabledReason | null } {
@@ -147,10 +134,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd: string)
   if (disabledReason === null && tokenInvalid) disabledReason = 'invalid-token';
   if (disabledReason === null) disabledReason = urlReason;
 
-  const projectSource =
-    env.MNEMORA_PROJECT_ID !== undefined && env.MNEMORA_PROJECT_ID.trim() !== ''
-      ? env.MNEMORA_PROJECT_ID
-      : cwdBasename(cwd);
+  const project = resolveProjectIdentity(env, cwd);
   const limits: AdapterLimits = Object.freeze({
     batchSize: boundedInt(env.MNEMORA_BATCH_SIZE, CONFIG_DEFAULTS.batchSize, 1, 100),
     queueSize: boundedInt(env.MNEMORA_QUEUE_SIZE, CONFIG_DEFAULTS.queueSize, 50, 5000),
@@ -187,7 +171,8 @@ export function loadConfig(env: Record<string, string | undefined>, cwd: string)
   return Object.freeze({
     url: parsedUrl.url,
     token,
-    projectId: sanitizeProjectId(projectSource),
+    projectId: project.projectId,
+    projectDisplayName: project.displayName,
     mode,
     canSend: disabledReason === null,
     disabledReason,
@@ -202,6 +187,7 @@ export function describeConfig(config: AdapterConfig): string {
     `url: ${config.url ?? '(invalid)'}`,
     `token: ${config.token === null ? 'unset' : 'set'}`,
     `project_id: ${config.projectId}`,
+    `project_name: ${config.projectDisplayName}`,
     `mode: ${config.mode}`,
     `send: ${send}`,
     `batch_size: ${config.limits.batchSize}`,
