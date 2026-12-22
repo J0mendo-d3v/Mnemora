@@ -13,16 +13,15 @@ from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.migrations import MIGRATIONS_DIR, apply_migrations
 
 NOW = "2026-01-01T00:00:00.000000+00:00"
-BASE_MIGRATIONS = tuple(
-    sorted(path.name for path in MIGRATIONS_DIR.glob("*.sql") if path.name[:4] <= "0013")
-)
+ALL_MIGRATIONS = tuple(sorted(path.name for path in MIGRATIONS_DIR.glob("*.sql")))
 
 
-def _base_migrations_dir(tmp_path: Path) -> Path:
-    base_dir = tmp_path / "base-migrations"
+def _base_migrations_dir(tmp_path: Path, max_version: str = "0013") -> Path:
+    base_dir = tmp_path / f"base-migrations-{max_version}"
     base_dir.mkdir(parents=True)
-    for name in BASE_MIGRATIONS:
-        shutil.copyfile(MIGRATIONS_DIR / name, base_dir / name)
+    for name in ALL_MIGRATIONS:
+        if name[:4] <= max_version:
+            shutil.copyfile(MIGRATIONS_DIR / name, base_dir / name)
     return base_dir
 
 
@@ -165,9 +164,9 @@ def test_memory_lifecycle_migration_proves_on_populated_v13_database(tmp_path: P
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 14
-        assert state.latest_version == 14
-        assert state.latest_name == "memory_lifecycle"
+        assert state.applied_count == 15
+        assert state.latest_version == 15
+        assert state.latest_name == "memory_superseded_index"
         integrity = [tuple(row) for row in connection.execute("PRAGMA integrity_check").fetchall()]
         assert integrity == [("ok",)]
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -217,6 +216,45 @@ def test_memory_lifecycle_migration_proves_on_populated_v13_database(tmp_path: P
         assert "kind = 'decision'" in decision_index
         assert "state = 'ACTIVE'" in decision_index
         assert "topic_key IS NOT NULL" in decision_index
+    finally:
+        connection.close()
+
+
+def test_memory_superseded_index_migration_adds_partial_index(tmp_path: Path) -> None:
+    base_dir = _base_migrations_dir(tmp_path, "0014")
+    connection = connect(tmp_path / "index-upgrade.db", busy_timeout_ms=1000)
+    try:
+        base_state = apply_migrations(connection, migrations_dir=base_dir)
+        assert base_state.applied_count == 14
+        assert base_state.latest_version == 14
+        assert base_state.latest_name == "memory_lifecycle"
+
+        state = apply_migrations(connection)
+
+        assert state.applied_count == 15
+        assert state.latest_version == 15
+        assert state.latest_name == "memory_superseded_index"
+        integrity = [tuple(row) for row in connection.execute("PRAGMA integrity_check").fetchall()]
+        assert integrity == [("ok",)]
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        row = connection.execute(
+            "SELECT checksum FROM schema_migrations WHERE version = 15"
+        ).fetchone()
+        assert row is not None
+        assert (
+            str(row[0])
+            == hashlib.sha256(
+                (MIGRATIONS_DIR / "0015_memory_superseded_index.sql").read_bytes()
+            ).hexdigest()
+        )
+        index_row = connection.execute(
+            "SELECT sql FROM sqlite_master "
+            "WHERE type = 'index' AND name = 'idx_memory_items_superseded_by'"
+        ).fetchone()
+        assert index_row is not None
+        normalized = " ".join(str(index_row[0]).split()).lower()
+        assert "on memory_items (superseded_by)" in normalized
+        assert "where superseded_by is not null" in normalized
     finally:
         connection.close()
 

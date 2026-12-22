@@ -3,6 +3,7 @@
 import sqlite3
 from typing import ClassVar
 
+from mnemora.code_intel.index_ports import Clock, SystemClock
 from mnemora.infra.sqlite.error_translation import translate_storage_errors
 from mnemora.infra.sqlite.memory_repository import (
     SqliteMemoryItemRepository,
@@ -25,6 +26,10 @@ class SqliteMemoryRetrievalRepository(Repository):
 
     tables: ClassVar[tuple[str, ...]] = ("memory_fts", "memory_items", "memory_versions")
 
+    def __init__(self, connection: sqlite3.Connection, *, clock: Clock | None = None) -> None:
+        super().__init__(connection)
+        self._clock: Clock = clock if clock is not None else SystemClock()
+
     def search(self, query: SearchQuery) -> list[MemorySearchResult]:
         states = tuple(state for state in query.states if state is not MemoryState.DELETED)
         search_terms = build_memory_query(query.query)
@@ -42,8 +47,12 @@ class SqliteMemoryRetrievalRepository(Repository):
             )
             validity_params: tuple[object, ...] = (as_of_text, as_of_text)
         else:
-            validity_clause = "memory_items.valid_to IS NULL"
-            validity_params = ()
+            now_text = canonical_utc_text(self._clock.now())
+            validity_clause = (
+                "(memory_items.valid_from IS NULL OR memory_items.valid_from <= ?) "
+                "AND (memory_items.valid_to IS NULL OR memory_items.valid_to > ?)"
+            )
+            validity_params = (now_text, now_text)
         with translate_storage_errors():
             rows = self.connection.execute(
                 f"""

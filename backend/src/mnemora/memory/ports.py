@@ -149,6 +149,8 @@ class MemorySupersedeRepository(Protocol):
 
     def add(self, record: MemorySupersedeRecord) -> None: ...
 
+    def delete_for_memory(self, memory_id: str) -> int: ...
+
 
 @dataclass(frozen=True)
 class MemoryRepositories:

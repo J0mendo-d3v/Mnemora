@@ -45,6 +45,13 @@ from mnemora.infra.sqlite.context_provenance import SqliteMemoryProvenanceReader
 from mnemora.memory.enums import Confidence, MemoryState
 
 
+class FixedMemoryClock:
+    """Clock returning the deterministic fixture timestamp."""
+
+    def now(self) -> datetime:
+        return NOW
+
+
 class FaultyMemoryChannel:
     """Channel that returns prepared candidates regardless of the request scope."""
 
@@ -122,7 +129,7 @@ def test_lexical_channel_pushes_every_filter_into_sql(tmp_path) -> None:
             reference="ref-2",
         )
         spy = RecordingConnection(connection)
-        channel = SqliteLexicalMemoryChannel(spy)  # type: ignore[arg-type]
+        channel = SqliteLexicalMemoryChannel(spy, clock=FixedMemoryClock())  # type: ignore[arg-type]
         request = ContextRequest(
             tenant_id=TENANT,
             project_id=PROJECT,
@@ -149,6 +156,8 @@ def test_lexical_channel_pushes_every_filter_into_sql(tmp_path) -> None:
             TENANT,
             PROJECT,
             "ACTIVE",
+            canonical_utc_text(NOW),
+            canonical_utc_text(NOW),
             "session",
             _epoch_micros(NOW - timedelta(days=1)),
             _epoch_micros(NOW + timedelta(days=1)),

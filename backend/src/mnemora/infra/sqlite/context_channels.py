@@ -15,7 +15,7 @@ from typing import ClassVar
 from mnemora.code_intel.extraction import SourceSpan
 from mnemora.code_intel.filesystem import LocalFileSystem
 from mnemora.code_intel.freshness import STALE, FreshnessService, FreshnessStatus
-from mnemora.code_intel.index_ports import SystemClock
+from mnemora.code_intel.index_ports import Clock, SystemClock
 from mnemora.code_intel.kinds import Language
 from mnemora.code_intel.queries import CodeQueryService
 from mnemora.code_intel.query_ports import CodeSymbolView, QuerySymbol
@@ -38,7 +38,7 @@ from mnemora.infra.sqlite.context_provenance import SqliteMemoryProvenanceReader
 from mnemora.infra.sqlite.error_translation import translate_storage_errors
 from mnemora.infra.sqlite.repository import Repository
 from mnemora.memory.enums import Confidence, MemoryKind, MemoryState
-from mnemora.memory.validity import parse_utc_text
+from mnemora.memory.validity import canonical_utc_text, parse_utc_text
 from mnemora.retrieval.models import MAX_SEARCH_QUERY_LENGTH, SemanticSearchQuery
 from mnemora.retrieval.query import build_memory_query, coverage_ranking
 from mnemora.retrieval.semantic import SemanticSearchService
@@ -103,6 +103,10 @@ class SqliteLexicalMemoryChannel(Repository):
 
     tables: ClassVar[tuple[str, ...]] = ("memory_fts", "memory_items", "memory_sources")
 
+    def __init__(self, connection: sqlite3.Connection, *, clock: Clock | None = None) -> None:
+        super().__init__(connection)
+        self._clock: Clock = clock if clock is not None else SystemClock()
+
     def search(self, request: ContextRequest, *, limit: int) -> tuple[MemoryCandidate, ...]:
         if limit < 1:
             return ()
@@ -113,18 +117,22 @@ class SqliteLexicalMemoryChannel(Repository):
             return ()
         coverage_sql, coverage_params = coverage_ranking(search_terms, "memory_fts.content")
         state_placeholders = ", ".join("?" for _ in states)
+        now_text = canonical_utc_text(self._clock.now())
         clauses = [
             "memory_fts.tenant_id = ?",
             "memory_fts.project_id = ?",
             f"memory_fts.state IN ({state_placeholders})",
             "memory_fts.state <> 'DELETED'",
-            "memory_items.valid_to IS NULL",
+            "(memory_items.valid_from IS NULL OR memory_items.valid_from <= ?)",
+            "(memory_items.valid_to IS NULL OR memory_items.valid_to > ?)",
         ]
         params: list[object] = [
             match,
             request.tenant_id,
             request.project_id,
             *(state.value for state in states),
+            now_text,
+            now_text,
         ]
         extra_clauses, extra_params = _filter_clauses(request)
         clauses.extend(extra_clauses)
@@ -167,6 +175,8 @@ class SqliteLexicalMemoryChannel(Repository):
                     request.tenant_id,
                     request.project_id,
                     *(state.value for state in states),
+                    now_text,
+                    now_text,
                     *extra_params,
                     limit,
                 ]
@@ -213,9 +223,11 @@ class SqliteSemanticMemoryChannel(Repository):
         *,
         embeddings: EmbeddingQueryService,
         vectors: VectorStore,
+        clock: Clock | None = None,
     ) -> None:
         super().__init__(connection)
         self._search = SemanticSearchService(embeddings, vectors)
+        self._clock: Clock = clock if clock is not None else SystemClock()
 
     def search(self, request: ContextRequest, *, limit: int) -> tuple[MemoryCandidate, ...]:
         states = _allowed_states(request)
@@ -237,13 +249,15 @@ class SqliteSemanticMemoryChannel(Repository):
         placeholders = ", ".join("?" for _ in ids)
         state_placeholders = ", ".join("?" for _ in states)
         extra_clauses, extra_params = _filter_clauses(request)
+        now_text = canonical_utc_text(self._clock.now())
         clauses = [
             "memory_items.tenant_id = ?",
             "memory_items.project_id = ?",
             f"memory_items.id IN ({placeholders})",
             f"memory_items.state IN ({state_placeholders})",
             "memory_items.state <> 'DELETED'",
-            "memory_items.valid_to IS NULL",
+            "(memory_items.valid_from IS NULL OR memory_items.valid_from <= ?)",
+            "(memory_items.valid_to IS NULL OR memory_items.valid_to > ?)",
         ]
         clauses.extend(extra_clauses)
         supersedes_sql = """(SELECT pv.content
@@ -278,6 +292,8 @@ class SqliteSemanticMemoryChannel(Repository):
                     request.project_id,
                     *ids,
                     *(state.value for state in states),
+                    now_text,
+                    now_text,
                     *extra_params,
                     len(ids),
                 ],
@@ -514,15 +530,20 @@ def build_context_engine(
     settings: Settings,
     embedding_provider: EmbeddingQueryService | None = None,
     vector_store: VectorStore | None = None,
+    *,
+    clock: Clock | None = None,
 ) -> ContextEngineService:
     """Compose the Context Engine service over SQLite read adapters (D3)."""
     semantic: SqliteSemanticMemoryChannel | None = None
     if embedding_provider is not None and vector_store is not None:
         semantic = SqliteSemanticMemoryChannel(
-            connection, embeddings=embedding_provider, vectors=vector_store
+            connection,
+            embeddings=embedding_provider,
+            vectors=vector_store,
+            clock=clock,
         )
     return ContextEngineService(
-        lexical=SqliteLexicalMemoryChannel(connection),
+        lexical=SqliteLexicalMemoryChannel(connection, clock=clock),
         provenance=SqliteMemoryProvenanceReader(connection),
         decisions=SqliteAcceptedDecisionReader(connection),
         profile=SqliteAdvisorProfileRepository(connection),

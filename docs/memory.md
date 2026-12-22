@@ -218,8 +218,8 @@ The same transaction writes a `MEMORY_SUPERSEDED` lineage event on the previous
 memory, a `MEMORY_CREATED` event on the new memory, an append-only audit row with
 action `memory.supersede` and the allowed supersede idempotency record. Replaying
 the same `(tenant_id, project_id, idempotency_key)` returns the stored result and
-writes nothing; reusing the key with a different previous memory, content hash or
-`since` returns `409` and writes nothing.
+writes nothing; reusing the key with a different previous memory, content hash,
+`since`, kind, topic key or reason returns `409` and writes nothing.
 
 The operation rejects a previous memory that is not `ACTIVE` and current (for
 example `CANDIDATE`, `DEPRECATED`, `DELETED` or already closed) with `409`, and
@@ -229,17 +229,24 @@ A rejected call rolls back so nothing changes. Replacing a fact (`valid_to` set,
 still `ACTIVE`), deprecating a memory (`DEPRECATED`, never correct) and deleting a
 memory (`DELETED`, requires consent) remain distinct outcomes. Physical deletion
 in the delete flow clears any `superseded_by` link that points at the deleted
-memory without breaking foreign keys.
+memory and removes `memory_supersede_idempotency` rows that reference the deleted
+memory as either side of the supersede, without breaking foreign keys.
 
 ### Retrieval, history and `as_of`
 
-Default `GET /v1/memory/search` and context builds return only `ACTIVE` memories
-with `valid_to IS NULL`. `GET /v1/memory/search?as_of=...` returns memories that
-were true at that UTC date with the condition `state = 'ACTIVE' AND (valid_from
-IS NULL OR valid_from <= :t) AND (valid_to IS NULL OR valid_to > :t)`, compared
-as fixed-width UTC text. `GET /v1/memory/history?topic_key=` returns the topic
-chain ordered by validity start with each memory's content, kind, state,
-`valid_from`, `valid_to` and `superseded_by`.
+Without `as_of`, `GET /v1/memory/search` and context builds use the current UTC
+time as the reference: a memory is visible only when
+`(valid_from IS NULL OR valid_from <= now) AND (valid_to IS NULL OR valid_to >
+now)`, with validity bounds stored and compared as fixed-width UTC text. A
+memory whose `valid_from` is in the future is therefore excluded from default
+search and from the lexical and semantic context channels until that instant.
+Default search keeps its state filter (default `ACTIVE`).
+`GET /v1/memory/search?as_of=...` returns memories that were true at that UTC
+date with the condition `state = 'ACTIVE' AND (valid_from IS NULL OR valid_from
+<= :t) AND (valid_to IS NULL OR valid_to > :t)`, compared as fixed-width UTC
+text. `GET /v1/memory/history?topic_key=` returns the topic chain ordered by
+validity start with each memory's content, kind, state, `valid_from`, `valid_to`
+and `superseded_by`, including memories whose validity starts in the future.
 
 ## Lexical search (S11)
 

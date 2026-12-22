@@ -203,6 +203,14 @@ class SqliteMemorySupersedeRepository(MemoryWriteRepository):
             ),
         )
 
+    def delete_for_memory(self, memory_id: str) -> int:
+        self._require_write()
+        cursor = self.connection.execute(
+            "DELETE FROM memory_supersede_idempotency WHERE previous_id = ? OR new_memory_id = ?",
+            (memory_id, memory_id),
+        )
+        return max(cursor.rowcount, 0)
+
 
 def _supersede_record_from_row(row: sqlite3.Row) -> MemorySupersedeRecord:
     return MemorySupersedeRecord(

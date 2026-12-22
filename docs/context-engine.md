@@ -59,10 +59,13 @@ run before retrieval and packaging:
   `UNCERTAIN: `) and only when the request filters on `UNCERTAIN`.
 - `CANDIDATE`, `DEPRECATED` and `DELETED` memories never reach a section; a
   request filter of `DEPRECATED` or `DELETED` is rejected with `422`.
-- Closed memories (`valid_to` set) are excluded from the lexical and semantic
-  channels and from the scope check, so the default build only packages
-  currently valid memories. A memory with kind `constraint` enters the
-  `CONSTRAINT` section even without keyword matches.
+- The lexical and semantic channels return only memories currently valid at the
+  UTC reference time: `(valid_from IS NULL OR valid_from <= now) AND (valid_to
+  IS NULL OR valid_to > now)`, with bounds stored and compared as fixed-width UTC
+  text. A memory whose `valid_from` is in the future is excluded from default
+  context builds until that date. The adapter clock is injectable for
+  deterministic tests. A memory with kind `constraint` enters the `CONSTRAINT`
+  section even without keyword matches.
 - When a packaged memory supersedes another memory, its item text shows
   `[desde YYYY-MM] <text> (antes: <previous text>)`, using the memory's
   `valid_from` month and the previous memory content. A memory with `valid_from`

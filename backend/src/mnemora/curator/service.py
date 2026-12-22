@@ -354,6 +354,7 @@ class CuratorService:
             )
             repos.items.update(updated)
             repos.items.clear_superseded_by(item.id)
+            repos.supersede.delete_for_memory(item.id)
             # Embedding cache cleanup inspects version content, so it runs before
             # versions are physically removed in the same transaction.
             embedding_vectors, embedding_cache = repos.embeddings.remove_for_memory(item.id)
@@ -547,10 +548,16 @@ class CuratorService:
                 idempotency_key=idempotency_key,
             )
             if replay is not None:
+                replacement = repos.items.get(replay.new_memory_id)
+                resolved_topic = new.topic_key if new.topic_key is not None else item.topic_key
                 if (
                     replay.previous_id != item.id
                     or replay.new_content_hash != new.content_hash
                     or replay.since != since_utc
+                    or replay.reason != reason
+                    or replacement is None
+                    or replacement.kind is not new.kind
+                    or replacement.topic_key != resolved_topic
                 ):
                     raise MemoryIdempotencyConflictError(
                         "idempotency key already used for a different request"

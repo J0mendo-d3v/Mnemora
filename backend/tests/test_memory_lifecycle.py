@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from memory_api_support import connection as app_connection
 from memory_api_support import curator, delete_with_consent, payload
 from mnemora.api import create_app
+from mnemora.config.pip import ProjectProfile
 from mnemora.config.settings import Settings
 from mnemora.context_engine import (
     ChannelSelection,
@@ -22,8 +23,14 @@ from mnemora.context_engine import (
     ContextRequest,
 )
 from mnemora.curator.service import CuratorService, SupersedeResult
+from mnemora.embeddings.fake import FakeEmbeddingProvider
+from mnemora.embeddings.indexing import EmbeddingIndexService
+from mnemora.embeddings.service import CachedEmbeddingService
+from mnemora.infra.sqlite.advisor_profiles import SqliteAdvisorProfileRepository
 from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.context_channels import build_context_engine
+from mnemora.infra.sqlite.embedding_cache import SqliteEmbeddingCacheRepository
+from mnemora.infra.sqlite.embedding_vectors import SqliteEmbeddingVectorStore
 from mnemora.infra.sqlite.memory_repository import SqliteMemoryItemRepository
 from mnemora.infra.sqlite.memory_retrieval import SqliteMemoryRetrievalRepository
 from mnemora.infra.sqlite.memory_uow import SqliteMemoryUnitOfWork
@@ -59,6 +66,14 @@ TABLES = (
     "memory_supersede_idempotency",
     "memory_fts",
 )
+
+
+class _MutableClock:
+    def __init__(self, current: datetime) -> None:
+        self.current = current
+
+    def now(self) -> datetime:
+        return self.current
 
 
 @pytest.fixture
@@ -795,3 +810,210 @@ def test_context_uses_constraint_kind_without_keywords(tmp_path: Path) -> None:
         assert [item.text for item in constraints] == ["no usar mongodb"]
     finally:
         connection.close()
+
+
+def test_default_search_and_context_exclude_future_valid_from(
+    connection: sqlite3.Connection,
+) -> None:
+    clock = _MutableClock(T0)
+    future = T2
+    provider = FakeEmbeddingProvider()
+    embeddings = CachedEmbeddingService(provider, SqliteEmbeddingCacheRepository(connection))
+    vectors = SqliteEmbeddingVectorStore(connection)
+    indexer = EmbeddingIndexService(embeddings, vectors)
+    service = CuratorService(SqliteMemoryUnitOfWork(connection), embedding_index=indexer)
+    memory_id = _promoted(
+        service,
+        _request(
+            "la base de datos es PostgreSQL",
+            key="future-pg",
+            topic_key="database",
+            valid_from=future,
+            observed_at=T0,
+        ),
+    )
+    SqliteAdvisorProfileRepository(connection).upsert(
+        ProjectProfile(
+            tenant_id="default",
+            project_id="proj-1",
+            channels=ChannelSelection(lexical=True, semantic=True, code=False),
+        )
+    )
+    settings = Settings(database_path=Path("/unused"), sqlite_busy_timeout_ms=1000)
+    retrieval = RetrievalService(SqliteMemoryRetrievalRepository(connection, clock=clock))
+    engine = build_context_engine(
+        connection,
+        settings,
+        embedding_provider=provider,
+        vector_store=vectors,
+        clock=clock,
+    )
+
+    def search_ids(as_of: datetime | None = None) -> list[str]:
+        results = retrieval.search(
+            SearchQuery(
+                tenant_id="default",
+                project_id="proj-1",
+                query="base de datos",
+                as_of=as_of,
+            )
+        )
+        return [result.memory_id for result in results]
+
+    request = ContextRequest(
+        tenant_id="default",
+        project_id="proj-1",
+        query="base de datos",
+        channels=ChannelSelection(lexical=True, semantic=True, code=False),
+    )
+
+    assert search_ids() == []
+    assert search_ids(future - timedelta(seconds=1)) == []
+    assert search_ids(future) == [memory_id]
+    assert search_ids(future + timedelta(days=1)) == [memory_id]
+
+    hidden = engine.build_detailed(request)
+    assert hidden.package.items_by_section.get(ContextItemKind.MEMORY, ()) == ()
+    channel_usage = {entry.channel: entry for entry in hidden.diagnostics.channels}
+    assert channel_usage["lexical"].used is True
+    assert channel_usage["lexical"].candidates == 0
+    assert channel_usage["semantic"].used is True
+    assert channel_usage["semantic"].candidates == 0
+
+    history = retrieval.history_by_topic_key(
+        tenant_id="default",
+        project_id="proj-1",
+        topic_key="database",
+    )
+    assert [entry.memory_id for entry in history] == [memory_id]
+    assert history[0].valid_from == future
+
+    clock.current = future + timedelta(seconds=1)
+    assert search_ids() == [memory_id]
+    visible = engine.build_detailed(request)
+    memory_items = visible.package.items_by_section[ContextItemKind.MEMORY]
+    assert [item.provenance.memory_id for item in memory_items] == [memory_id]
+
+
+def test_supersede_replay_rejects_same_key_different_topic_or_kind(
+    connection: sqlite3.Connection, curator_service: CuratorService
+) -> None:
+    previous_id = _promoted(
+        curator_service,
+        _request("la base de datos es MySQL", key="mysql", topic_key="database", valid_from=T0),
+    )
+    new_request = _request(
+        "la base de datos es PostgreSQL",
+        key="pg-ingest",
+        observed_at=T1,
+        kind=MemoryKind.DECISION,
+        topic_key="database",
+    )
+    first = curator_service.supersede(
+        previous_id,
+        new_request,
+        since=T1,
+        reason="migration",
+        actor="reviewer",
+        idempotency_key="supersede-fields",
+    )
+    before = _snapshot(connection)
+
+    replay = curator_service.supersede(
+        previous_id,
+        new_request,
+        since=T1,
+        reason="migration",
+        actor="reviewer",
+        idempotency_key="supersede-fields",
+    )
+    assert replay.replayed is True
+    assert replay.new_memory_id == first.new_memory_id
+    assert _snapshot(connection) == before
+
+    conflicts = (
+        (new_request.model_copy(update={"topic_key": "other-topic"}), "migration"),
+        (new_request.model_copy(update={"kind": MemoryKind.FACT}), "migration"),
+        (new_request, "different reason"),
+    )
+    for conflicting_request, conflicting_reason in conflicts:
+        with pytest.raises(MemoryIdempotencyConflictError):
+            curator_service.supersede(
+                previous_id,
+                conflicting_request,
+                since=T1,
+                reason=conflicting_reason,
+                actor="reviewer",
+                idempotency_key="supersede-fields",
+            )
+        assert _snapshot(connection) == before
+
+
+def test_delete_previous_side_of_supersede_purges_idempotency_records(
+    connection: sqlite3.Connection, curator_service: CuratorService
+) -> None:
+    previous_id = _promoted(
+        curator_service,
+        _request("la base de datos es MySQL", key="mysql", topic_key="database", valid_from=T0),
+    )
+    replacement = curator_service.supersede(
+        previous_id,
+        _request("la base de datos es PostgreSQL", key="pg", observed_at=T1),
+        since=T1,
+        reason="migration to postgresql",
+        actor="reviewer",
+        idempotency_key="supersede-purge-previous",
+    )
+    rows = connection.execute(
+        "SELECT COUNT(*) FROM memory_supersede_idempotency "
+        "WHERE previous_id = ? OR new_memory_id = ?",
+        (previous_id, replacement.new_memory_id),
+    ).fetchone()
+    assert rows is not None and int(rows[0]) == 1
+
+    delete_with_consent(curator_service, previous_id)
+
+    leftover = connection.execute(
+        "SELECT COUNT(*) FROM memory_supersede_idempotency "
+        "WHERE previous_id = ? OR new_memory_id = ?",
+        (previous_id, replacement.new_memory_id),
+    ).fetchone()
+    assert leftover is not None and int(leftover[0]) == 0
+    total = connection.execute("SELECT COUNT(*) FROM memory_supersede_idempotency").fetchone()
+    assert total is not None and int(total[0]) == 0
+    assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    new_item = SqliteMemoryItemRepository(connection).get(replacement.new_memory_id)
+    assert new_item is not None
+    assert new_item.state is MemoryState.ACTIVE
+
+
+def test_delete_new_side_of_supersede_purges_idempotency_records(
+    connection: sqlite3.Connection, curator_service: CuratorService
+) -> None:
+    previous_id = _promoted(
+        curator_service,
+        _request("la base de datos es MySQL", key="mysql", topic_key="database", valid_from=T0),
+    )
+    replacement = curator_service.supersede(
+        previous_id,
+        _request("la base de datos es PostgreSQL", key="pg", observed_at=T1),
+        since=T1,
+        reason="migration to postgresql",
+        actor="reviewer",
+        idempotency_key="supersede-purge-new",
+    )
+    delete_with_consent(curator_service, replacement.new_memory_id)
+
+    leftover = connection.execute(
+        "SELECT COUNT(*) FROM memory_supersede_idempotency "
+        "WHERE previous_id = ? OR new_memory_id = ?",
+        (previous_id, replacement.new_memory_id),
+    ).fetchone()
+    assert leftover is not None and int(leftover[0]) == 0
+    total = connection.execute("SELECT COUNT(*) FROM memory_supersede_idempotency").fetchone()
+    assert total is not None and int(total[0]) == 0
+    assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    previous = SqliteMemoryItemRepository(connection).get(previous_id)
+    assert previous is not None
+    assert previous.superseded_by is None
+    assert previous.state is MemoryState.ACTIVE
