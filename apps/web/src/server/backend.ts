@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import type { components } from '@/contracts/api';
 import {
   codeExploreSchema,
@@ -16,6 +19,29 @@ export const MAX_RESPONSE_BYTES = 256 * 1024;
 const TOKEN_MIN_LENGTH = 16;
 const TOKEN_BAD_CHARS = /[\s\x00-\x1f\x7f-\x9f]/;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+const API_TOKEN_FILENAME = 'api-token';
+
+// Mirrors backend settings: `<data dir>/api-token`, where the data dir is the
+// parent of MNEMORA_DATABASE_PATH or `~/.local/share/mnemora` by default.
+function localTokenPath(env: BackendEnv): string {
+  const databasePath = env.MNEMORA_DATABASE_PATH;
+  if (databasePath !== undefined) {
+    return join(dirname(databasePath), API_TOKEN_FILENAME);
+  }
+  const home = env.HOME !== undefined && env.HOME.trim() !== '' ? env.HOME : homedir();
+  return join(home, '.local', 'share', 'mnemora', API_TOKEN_FILENAME);
+}
+
+function readLocalToken(env: BackendEnv): string | null {
+  let raw: string;
+  try {
+    raw = readFileSync(localTokenPath(env), 'utf8');
+  } catch {
+    return null;
+  }
+  const trimmed = raw.trim();
+  return trimmed === '' ? null : trimmed;
+}
 
 type ConsoleOverview = components['schemas']['ConsoleOverviewResponse'];
 type ConsoleProjectList = components['schemas']['ConsoleProjectListResponse'];
@@ -101,15 +127,19 @@ export function resolveBackendUrl(raw: string): UrlResult {
 export function loadBackendConfig(env: BackendEnv = process.env): BackendConfigResult {
   const rawToken = env.MNEMORA_API_TOKEN;
   let token: string | null = null;
-  if (rawToken !== undefined) {
-    if (
-      rawToken.trim() === '' ||
-      rawToken.length < TOKEN_MIN_LENGTH ||
-      TOKEN_BAD_CHARS.test(rawToken)
-    ) {
+  if (rawToken !== undefined && rawToken.trim() !== '') {
+    if (rawToken.length < TOKEN_MIN_LENGTH || TOKEN_BAD_CHARS.test(rawToken)) {
       return { ok: false, kind: 'config' };
     }
     token = rawToken;
+  } else {
+    const fileToken = readLocalToken(env);
+    if (fileToken !== null) {
+      if (fileToken.length < TOKEN_MIN_LENGTH || TOKEN_BAD_CHARS.test(fileToken)) {
+        return { ok: false, kind: 'config' };
+      }
+      token = fileToken;
+    }
   }
 
   const urlResult = resolveBackendUrl(env.MNEMORA_URL ?? DEFAULT_BACKEND_URL);

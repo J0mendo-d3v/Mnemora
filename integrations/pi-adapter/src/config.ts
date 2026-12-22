@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { resolveProjectIdentity, sanitizeProjectId } from './project-id';
 
 export { sanitizeProjectId };
@@ -53,6 +56,29 @@ export interface AdapterConfig {
 const TOKEN_MIN_LENGTH = 16;
 const TOKEN_BAD_CHARS = /[\s\x00-\x1f\x7f-\x9f]/;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+const API_TOKEN_FILENAME = 'api-token';
+
+// Mirrors backend settings: `<data dir>/api-token`, where the data dir is the
+// parent of MNEMORA_DATABASE_PATH or `~/.local/share/mnemora` by default.
+function localTokenPath(env: Record<string, string | undefined>): string {
+  const databasePath = env.MNEMORA_DATABASE_PATH;
+  if (databasePath !== undefined) {
+    return join(dirname(databasePath), API_TOKEN_FILENAME);
+  }
+  const home = env.HOME !== undefined && env.HOME.trim() !== '' ? env.HOME : homedir();
+  return join(home, '.local', 'share', 'mnemora', API_TOKEN_FILENAME);
+}
+
+function readLocalToken(env: Record<string, string | undefined>): string | null {
+  let raw: string;
+  try {
+    raw = readFileSync(localTokenPath(env), 'utf8');
+  } catch {
+    return null;
+  }
+  const trimmed = raw.trim();
+  return trimmed === '' ? null : trimmed;
+}
 
 function boundedInt(raw: string | undefined, fallback: number, min: number, max: number): number {
   if (raw === undefined) return fallback;
@@ -99,15 +125,20 @@ export function loadConfig(env: Record<string, string | undefined>, cwd: string)
   const rawToken = env.MNEMORA_API_TOKEN;
   let token: string | null = null;
   let tokenInvalid = false;
-  if (rawToken !== undefined) {
-    if (
-      rawToken.trim() === '' ||
-      rawToken.length < TOKEN_MIN_LENGTH ||
-      TOKEN_BAD_CHARS.test(rawToken)
-    ) {
+  if (rawToken !== undefined && rawToken.trim() !== '') {
+    if (rawToken.length < TOKEN_MIN_LENGTH || TOKEN_BAD_CHARS.test(rawToken)) {
       tokenInvalid = true;
     } else {
       token = rawToken;
+    }
+  } else {
+    const fileToken = readLocalToken(env);
+    if (fileToken !== null) {
+      if (fileToken.length < TOKEN_MIN_LENGTH || TOKEN_BAD_CHARS.test(fileToken)) {
+        tokenInvalid = true;
+      } else {
+        token = fileToken;
+      }
     }
   }
 
