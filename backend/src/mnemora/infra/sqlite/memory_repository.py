@@ -6,8 +6,9 @@ from datetime import datetime
 from typing import ClassVar, cast
 
 from mnemora.embeddings.normalization import embedding_content_hash
-from mnemora.infra.sqlite.repository import Repository
+from mnemora.infra.sqlite.memory_authorization import MemoryWriteRepository
 from mnemora.memory.entities import (
+    MemoryApproval,
     MemoryEvent,
     MemoryEvidence,
     MemoryItem,
@@ -55,12 +56,13 @@ def _require_memory(connection: sqlite3.Connection, memory_id: str) -> None:
         raise MemoryNotFoundError(f"memory {memory_id!r} does not exist")
 
 
-class SqliteMemoryItemRepository(Repository):
+class SqliteMemoryItemRepository(MemoryWriteRepository):
     """SQLite persistence for `memory_items` rows."""
 
     tables: ClassVar[tuple[str, ...]] = ("memory_items",)
 
     def add(self, item: MemoryItem) -> None:
+        self._require_write()
         try:
             self.connection.execute(
                 f"""
@@ -107,12 +109,14 @@ class SqliteMemoryItemRepository(Repository):
             SELECT {_ITEM_COLUMNS} FROM memory_items
             WHERE tenant_id = ? AND project_id = ?
               AND memory_type = ? AND content_hash = ?
+              AND state <> 'DELETED'
             """,
             (tenant_id, project_id, memory_type.value, content_hash),
         ).fetchone()
         return None if row is None else _item_from_row(row)
 
     def update(self, item: MemoryItem) -> None:
+        self._require_write()
         cursor = self.connection.execute(
             """
             UPDATE memory_items
@@ -131,12 +135,13 @@ class SqliteMemoryItemRepository(Repository):
             raise MemoryNotFoundError(f"memory {item.id!r} does not exist")
 
 
-class SqliteMemoryVersionRepository(Repository):
+class SqliteMemoryVersionRepository(MemoryWriteRepository):
     """SQLite persistence for `memory_versions` rows."""
 
     tables: ClassVar[tuple[str, ...]] = ("memory_versions",)
 
     def add(self, version: MemoryVersion) -> None:
+        self._require_write()
         _require_memory(self.connection, version.memory_id)
         self.connection.execute(
             f"""
@@ -174,13 +179,21 @@ class SqliteMemoryVersionRepository(Repository):
         ).fetchall()
         return [_version_from_row(row) for row in rows]
 
+    def delete_for_memory(self, memory_id: str) -> int:
+        self._require_write()
+        cursor = self.connection.execute(
+            "DELETE FROM memory_versions WHERE memory_id = ?", (memory_id,)
+        )
+        return max(cursor.rowcount, 0)
 
-class SqliteMemorySourceRepository(Repository):
+
+class SqliteMemorySourceRepository(MemoryWriteRepository):
     """SQLite persistence for `memory_sources` rows."""
 
     tables: ClassVar[tuple[str, ...]] = ("memory_sources",)
 
     def add(self, source: MemorySource) -> None:
+        self._require_write()
         _require_memory(self.connection, source.memory_id)
         self.connection.execute(
             f"""
@@ -210,6 +223,13 @@ class SqliteMemorySourceRepository(Repository):
             (memory_id,),
         ).fetchall()
         return [_source_from_row(row) for row in rows]
+
+    def delete_for_memory(self, memory_id: str) -> int:
+        self._require_write()
+        cursor = self.connection.execute(
+            "DELETE FROM memory_sources WHERE memory_id = ?", (memory_id,)
+        )
+        return max(cursor.rowcount, 0)
 
 
 def _version_from_row(row: sqlite3.Row) -> MemoryVersion:
@@ -241,12 +261,13 @@ def _source_from_row(row: sqlite3.Row) -> MemorySource:
     )
 
 
-class SqliteMemoryEvidenceRepository(Repository):
+class SqliteMemoryEvidenceRepository(MemoryWriteRepository):
     """SQLite persistence for `memory_evidence` rows."""
 
     tables: ClassVar[tuple[str, ...]] = ("memory_evidence",)
 
     def add(self, evidence: MemoryEvidence) -> None:
+        self._require_write()
         _require_memory(self.connection, evidence.memory_id)
         self.connection.execute(
             f"""
@@ -276,13 +297,21 @@ class SqliteMemoryEvidenceRepository(Repository):
         ).fetchall()
         return [_evidence_from_row(row) for row in rows]
 
+    def delete_for_memory(self, memory_id: str) -> int:
+        self._require_write()
+        cursor = self.connection.execute(
+            "DELETE FROM memory_evidence WHERE memory_id = ?", (memory_id,)
+        )
+        return max(cursor.rowcount, 0)
 
-class SqliteMemoryEventRepository(Repository):
+
+class SqliteMemoryEventRepository(MemoryWriteRepository):
     """Append-only SQLite persistence for `memory_events` rows."""
 
     tables: ClassVar[tuple[str, ...]] = ("memory_events",)
 
     def append(self, event: MemoryEvent) -> None:
+        self._require_write()
         _require_memory(self.connection, event.memory_id)
         self.connection.execute(
             f"""
@@ -368,3 +397,54 @@ def _item_from_row(row: sqlite3.Row) -> MemoryItem:
         created_at=_from_text(row["created_at"]),
         updated_at=_from_text(row["updated_at"]),
     )
+
+
+_APPROVAL_COLUMNS = (
+    "id, tenant_id, project_id, memory_id, operation, actor, reason, approved_at, audit_event_id"
+)
+
+
+def _approval_from_row(row: sqlite3.Row) -> MemoryApproval:
+    return MemoryApproval(
+        id=str(row["id"]),
+        tenant_id=str(row["tenant_id"]),
+        project_id=str(row["project_id"]),
+        memory_id=str(row["memory_id"]),
+        operation=str(row["operation"]),
+        actor=str(row["actor"]),
+        reason=str(row["reason"]),
+        approved_at=_from_text(row["approved_at"]),
+        audit_event_id=str(row["audit_event_id"]),
+    )
+
+
+class SqliteMemoryApprovalRepository(MemoryWriteRepository):
+    """Append-only SQLite persistence for recorded destructive-delete approvals."""
+
+    tables: ClassVar[tuple[str, ...]] = ("memory_approvals",)
+
+    def add(self, approval: MemoryApproval) -> None:
+        self._require_write()
+        self.connection.execute(
+            f"""
+            INSERT INTO memory_approvals ({_APPROVAL_COLUMNS})
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                approval.id,
+                approval.tenant_id,
+                approval.project_id,
+                approval.memory_id,
+                approval.operation,
+                approval.actor,
+                approval.reason,
+                _to_text(approval.approved_at),
+                approval.audit_event_id,
+            ),
+        )
+
+    def get(self, approval_id: str) -> MemoryApproval | None:
+        row = self.connection.execute(
+            f"SELECT {_APPROVAL_COLUMNS} FROM memory_approvals WHERE id = ?", (approval_id,)
+        ).fetchone()
+        return None if row is None else _approval_from_row(row)

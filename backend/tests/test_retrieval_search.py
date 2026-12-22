@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from memory_api_support import delete_with_consent
 from mnemora.curator.service import CuratorService
 from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.memory_retrieval import SqliteMemoryRetrievalRepository
@@ -162,7 +163,7 @@ def test_default_state_filter_is_active_only_and_explicit_states_work(
     )
     assert {result.memory_id for result in explicit} == {active, uncertain_result.memory_id}
 
-    curator.delete(active, actor="reviewer")
+    delete_with_consent(curator, active)
     assert (
         retrieval.search(SearchQuery(tenant_id="default", project_id="proj-1", query="statefilter"))
         == []
@@ -236,7 +237,7 @@ def test_delete_removes_memory_from_search(
     query = SearchQuery(tenant_id="default", project_id="proj-1", query="deletable")
     assert [result.memory_id for result in retrieval.search(query)] == [memory.memory_id]
 
-    curator.delete(memory.memory_id, actor="reviewer")
+    delete_with_consent(curator, memory.memory_id)
 
     assert retrieval.search(query) == []
 

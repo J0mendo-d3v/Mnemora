@@ -12,11 +12,31 @@ The engine reads through pure ports and fuses up to three ranked channels:
 - Lexical (`lexical`): SQLite FTS5 BM25 over active memory content. Every
   filter (tenant, project, states, source kinds, inclusive `created_at` date
   range) is pushed into the SQL query before ranking.
-- Semantic (`semantic`): SQLite-Vector search, wired only when both an embedding
-  query service and a vector store are configured. The HTTP request path loads
-  no embedding provider, so the semantic channel stays unavailable
-  (`provider_unavailable`, `disabled_by_profile` or `disabled_by_request`) in
-  this phase.
+- Semantic (`semantic`): SQLite-Vector search, wired on the HTTP request path
+  when the request and profile enable the channel. The embedding provider is
+  resolved lazily only when the channel actually runs (or, when embedding
+  indexing is enabled, by the ingest dependency before the Curator's write
+  transaction starts) and loaded once at application scope, so lexical-only or
+  code-only builds, semantic-disabled advisor evaluations, profile reads,
+  search lookups and diagnostics never trigger the model load. While the
+  one-time load runs, `GET /diagnostics` reports
+  `embeddings.provider_status=loading` without blocking; a failed load is
+  cached until restart and logged once, and closing during a load publishes
+  `provider_status=unavailable` with `provider_reason=closed`. When the
+  optional runtime/model is absent the channel degrades to `provider_unavailable`.
+  A vector-store open failure is transient and retried after a 30 s cooldown
+  unless it positively identifies the SQLite-Vector extension as missing or
+  unloadable (the typed `EmbeddingVectorStoreUnavailableError`, the missing
+  `sqlite_vector` package, unsupported `enable_load_extension`, a load error
+  naming the packaged extension binary, or `no such module: vector0`), which
+  stays latched; `OSError` and other `sqlite3` errors never latch. Each
+  transition into the degraded state logs once and recovery clears the
+  diagnostics reason. While degraded, the channel reports
+  `unavailable:EmbeddingVectorStoreUnavailableError` (with
+  `embeddings.provider_reason=vector_store_unavailable` in diagnostics), and
+  encoding/load failures degrade to the sanitized unavailable reason without
+  failing the request. `GET /diagnostics` reports the provider state under
+  `embeddings`.
 - Code symbols (`code`): structural search over the indexed code graph, honoring
   `focus_symbols`, `focus_paths` prefixes and `languages`, and marking stale
   symbols when file content no longer matches the indexed hash.

@@ -116,6 +116,89 @@ _POST_MIGRATION_STEPS: dict[tuple[int, str], Callable[[sqlite3.Connection], None
     (8, "memory_version_embedding_hash"): _backfill_memory_version_embedding_hashes,
 }
 
+# Table rebuilds must run with foreign_keys disabled outside the transaction;
+# the runner restores the previous setting and checks integrity before
+# committing.
+_FOREIGN_KEYS_OFF_MIGRATIONS: frozenset[tuple[int, str]] = frozenset({(12, "memory_reappearance")})
+
+# Foreign key integrity checks for rebuild migrations are limited to the
+# rebuilt table and its children, and only violations introduced by the
+# migration abort: a pre-existing orphan in an unrelated table must not block
+# startup.
+_FOREIGN_KEY_CHECK_TABLES: dict[tuple[int, str], tuple[str, ...]] = {
+    (12, "memory_reappearance"): (
+        "memory_items",
+        "memory_versions",
+        "memory_sources",
+        "memory_evidence",
+        "memory_events",
+        "memory_idempotency",
+    ),
+}
+
+
+def _foreign_keys_enabled(connection: sqlite3.Connection) -> bool:
+    row = connection.execute("PRAGMA foreign_keys").fetchone()
+    return row is not None and bool(int(row[0]))
+
+
+_ForeignKeyViolation = tuple[str, tuple[object, ...], str, int]
+
+
+def _quote_identifier(name: str) -> str:
+    return f'"{name.replace(chr(34), chr(34) * 2)}"'
+
+
+def _primary_key_columns(connection: sqlite3.Connection, table: str) -> tuple[str, ...]:
+    rows = connection.execute(f"PRAGMA table_info({_quote_identifier(table)})").fetchall()
+    ordered = sorted(
+        ((int(row[5]), str(row[1])) for row in rows if int(row[5]) > 0),
+        key=lambda item: item[0],
+    )
+    return tuple(name for _, name in ordered)
+
+
+def _violation_row_identity(
+    connection: sqlite3.Connection, table: str, rowid: int
+) -> tuple[object, ...]:
+    # Rowid is not stable across table rebuilds (DROP/RENAME), so identify the
+    # violating row by its primary key (or all of its column values when the
+    # table has no declared primary key).
+    columns = _primary_key_columns(connection, table)
+    if not columns:
+        columns = tuple(
+            str(row[1])
+            for row in connection.execute(
+                f"PRAGMA table_info({_quote_identifier(table)})"
+            ).fetchall()
+        )
+    selected = ", ".join(_quote_identifier(column) for column in columns)
+    row = connection.execute(
+        f"SELECT {selected} FROM {_quote_identifier(table)} WHERE rowid = ?", (rowid,)
+    ).fetchone()
+    if row is None:
+        return ()
+    return tuple(row)
+
+
+def _foreign_key_violations(
+    connection: sqlite3.Connection, tables: tuple[str, ...]
+) -> set[_ForeignKeyViolation]:
+    violations: set[_ForeignKeyViolation] = set()
+    for table in tables:
+        for row in connection.execute(f"PRAGMA foreign_key_check({table})").fetchall():
+            row_identity = _violation_row_identity(connection, str(row[0]), int(row[1]))
+            violations.add((str(row[0]), row_identity, str(row[2]), int(row[3])))
+    return violations
+
+
+def _format_foreign_key_violations(violations: set[_ForeignKeyViolation]) -> str:
+    ordered = sorted(violations, key=lambda item: (item[0], repr(item[1]), item[2], item[3]))
+    return "; ".join(
+        f"table {table} key {list(key)!r} references {parent} (fk {foreign_key})"
+        for table, key, parent, foreign_key in ordered
+    )
+
 
 def _read_applied(connection: sqlite3.Connection) -> dict[int, tuple[str, str]]:
     rows = connection.execute("SELECT version, name, checksum FROM schema_migrations")
@@ -180,13 +263,32 @@ def apply_migrations(
             statements = _split_statements(migration.sql)
         except MigrationError as exc:
             raise MigrationError(f"migration {migration.path.name}: {exc}") from exc
+        key = (migration.version, migration.name)
+        foreign_keys_off = key in _FOREIGN_KEYS_OFF_MIGRATIONS
+        check_tables = _FOREIGN_KEY_CHECK_TABLES.get(key, ())
+        previous_foreign_keys: bool | None = None
+        if foreign_keys_off:
+            previous_foreign_keys = _foreign_keys_enabled(connection)
+            connection.execute("PRAGMA foreign_keys = OFF")
         try:
             with transaction(connection):
+                violations_before = (
+                    _foreign_key_violations(connection, check_tables) if check_tables else set()
+                )
                 for statement in statements:
                     connection.execute(statement)
-                step = _POST_MIGRATION_STEPS.get((migration.version, migration.name))
+                step = _POST_MIGRATION_STEPS.get(key)
                 if step is not None:
                     step(connection)
+                if check_tables:
+                    new_violations = (
+                        _foreign_key_violations(connection, check_tables) - violations_before
+                    )
+                    if new_violations:
+                        raise MigrationError(
+                            f"migration {migration.path.name} left foreign key violations: "
+                            f"{_format_foreign_key_violations(new_violations)}"
+                        )
                 connection.execute(
                     """
                     INSERT INTO schema_migrations (version, name, checksum, applied_at)
@@ -196,6 +298,11 @@ def apply_migrations(
                 )
         except sqlite3.Error as exc:
             raise MigrationError(f"migration {migration.path.name} failed: {exc}") from exc
+        finally:
+            if foreign_keys_off and previous_foreign_keys is not None:
+                connection.execute(
+                    f"PRAGMA foreign_keys = {'ON' if previous_foreign_keys else 'OFF'}"
+                )
 
     return read_migration_state(connection)
 

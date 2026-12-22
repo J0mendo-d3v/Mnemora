@@ -252,7 +252,7 @@ session, `422` invalid query, `500`, `503`.
 `GET /ready` is unauthenticated like `GET /health`. It opens the configured
 SQLite database, runs `SELECT 1` and verifies that the applied migrations equal
 the latest packaged migrations. It returns `200`
-`{"status": "ready", "migrations": 11}` when healthy or `503` with
+`{"status": "ready", "migrations": 13}` when healthy or `503` with
 `Retry-After: 1` and `{"status": "not_ready", "reason": "database"}` (or
 `"migrations"`) when not. A missing or mismatched `schema_migrations` state
 reports `"migrations"`; any other database read failure such as busy, locked

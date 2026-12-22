@@ -5,7 +5,7 @@ from collections.abc import Iterator
 import pytest
 from fastapi.testclient import TestClient
 
-from memory_api_support import curator, payload
+from memory_api_support import curator, delete_with_consent, payload
 from mnemora.api import create_app
 from mnemora.config.settings import Settings
 
@@ -66,7 +66,7 @@ def test_get_deleted_memory_returns_404(client: TestClient, tmp_settings: Settin
     created = client.post("/v1/memory/ingest", json=payload())
     memory_id = created.json()["memory_id"]
     with curator(tmp_settings) as service:
-        service.delete(memory_id, actor="reviewer")
+        delete_with_consent(service, memory_id)
 
     response = client.get(
         f"/v1/memory/{memory_id}",

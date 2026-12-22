@@ -116,16 +116,20 @@ def test_context_build_respects_state_source_and_date_filters(
 
 
 def test_context_build_keeps_semantic_unavailable_without_provider(
-    client: TestClient, tmp_settings: Settings
+    tmp_settings: Settings,
 ) -> None:
-    seed_filter_corpus(tmp_settings)
-    updated = client.put(
-        "/v1/projects/proj-1/profile",
-        json={"channels": {"lexical": True, "semantic": True, "code": True}},
-    )
-    assert updated.status_code == 200, updated.text
+    app = create_app(tmp_settings, embedding_provider_factory=lambda: None)
+    with TestClient(app) as client:
+        seed_filter_corpus(tmp_settings)
+        updated = client.put(
+            "/v1/projects/proj-1/profile",
+            json={"channels": {"lexical": True, "semantic": True, "code": True}},
+        )
+        assert updated.status_code == 200, updated.text
 
-    response = client.post("/v1/context/build", json=context_payload(channels={"semantic": True}))
+        response = client.post(
+            "/v1/context/build", json=context_payload(channels={"semantic": True})
+        )
 
     assert response.status_code == 200, response.text
     channels = {item["channel"]: item for item in response.json()["diagnostics"]["channels"]}

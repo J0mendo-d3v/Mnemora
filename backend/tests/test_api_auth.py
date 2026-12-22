@@ -385,3 +385,19 @@ def test_bearer_token_uses_constant_time_comparison(
         )
         assert valid.status_code == 404
     assert calls
+
+
+def test_api_sends_no_permissive_cors_headers(client: TestClient) -> None:
+    response = client.get("/health", headers={"Origin": "https://evil.example"})
+    assert response.status_code == 200
+    assert "access-control-allow-origin" not in response.headers
+
+    preflight = client.options(
+        "/v1/memory/ingest",
+        headers={
+            "Origin": "https://evil.example",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type",
+        },
+    )
+    assert "access-control-allow-origin" not in preflight.headers

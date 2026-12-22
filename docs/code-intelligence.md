@@ -229,10 +229,20 @@ development behavior is unchanged and application startup logs exactly one warni
 event `api.unauthenticated` whose detail states `MNEMORA_API_TOKEN is not set`.
 
 The documented local command (`uv run uvicorn mnemora.api.app:create_app --factory
---host 127.0.0.1 --port 8000 --reload`) binds loopback only. Exposing the API beyond
-loopback requires configuring `MNEMORA_API_TOKEN`; there is no `host` setting in
-`Settings`, so the bind address remains an explicit uvicorn argument and the
-warning is documented rather than inferred from process settings.
+--host 127.0.0.1 --port 8000 --reload`) binds loopback only. `mnemora.serve`
+refuses a non-loopback `--host` when `MNEMORA_API_TOKEN` is unset, exiting `1`
+before binding the port or touching the database; there is no `host` setting in
+`Settings`, so the bind address remains an explicit serve/uvicorn argument.
+
+The backend keeps the SQLite database, `-wal` and `-shm` files owner-only
+(`0600`) inside a `0700` data directory created on first use, and all mutation
+requests (`POST`, `PUT`, `PATCH`, `DELETE`) are limited by the ASGI body-limit
+middleware before routing or authentication (256 KiB for capture events, 1 MiB
+for other mutation routes). No CORS middleware is
+installed: cross-origin browser reads are denied by default and the web console
+proxies backend calls on the server. The MVP uses one shared bearer token with
+no per-user identity or roles; audit actor values are recorded as supplied (for
+delete, the approver's actor) and there is no separate executor identity.
 
 What the API trusts: the local operator's environment configuration
 (`MNEMORA_TENANT_ID`, `MNEMORA_API_TOKEN`, database and code-root limits), the
@@ -461,6 +471,20 @@ curl -X POST "http://127.0.0.1:8000/v1/projects/demo/code/explore" \
   nodes are not produced in V1 (D3).
 - Code embeddings are postponed (S15, ADR-015); search is FTS5/BM25 plus graph
   relations only.
+- Pinned grammar limitation: `tree-sitter-typescript` 0.23.2 misparses a valid
+  generic call whose type argument contains `import(...)`, for example
+  `importOriginal<typeof import('@/server/backend')>()` (and the
+  `foo<import('x')>()` form without `await`). At expression position the
+  grammar reads `<` as a relational operator (`binary_expression`) and then
+  emits an `ERROR (formal_parameters)` node instead of a `call_expression` with
+  `type_arguments`. Both the TypeScript and TSX grammars are affected and the
+  same construct parses cleanly in a type annotation or `type` alias. This is
+  a pinned grammar limitation, not an extractor logic defect: the extractor
+  records the file as a partial parse error (`PARTIAL`, freshness `DEGRADED`,
+  `parse_errors`) while still salvaging top-level symbols. In this repository
+  it affects the six `apps/web/src/**/*.test.tsx` files that use the pattern.
+  Upgrading the grammar pin would be required to remove these partials; the
+  release evidence records them honestly.
 - Sync retries only precisely affected unresolved references; external-dependency
   references still require a full `index` or a newly added project module
   matching the specifier, and dynamic/unsupported references require a full

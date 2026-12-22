@@ -1,0 +1,24 @@
+{
+  "additionalProperties": false,
+  "description": "Request body recording explicit consent for destructive deletion.",
+  "properties": {
+    "actor": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Actor",
+      "type": "string"
+    },
+    "reason": {
+      "maxLength": 1000,
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+    }
+  },
+  "required": [
+    "actor",
+    "reason"
+  ],
+  "title": "MemoryApprovalRequest",
+  "type": "object"
+}

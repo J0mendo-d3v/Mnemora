@@ -5,6 +5,21 @@ research, recoverable context and decision intelligence. Quipu is its cognitive 
 it coordinates projects and profiles, memory, evidence retrieval, context, agents,
 tools, audit and traceability.
 
+## MVP scope and status
+
+This is the `0.1.0` MVP implementation of technology spec V1.1 section 17.2 A–H
+(section 17.3 is out of scope). Release notes are in
+[`docs/release-notes.md`](docs/release-notes.md), requirement-by-requirement state
+in [`docs/mvp-closure-matrix.md`](docs/mvp-closure-matrix.md) and local validation
+evidence in [`docs/release-evidence.md`](docs/release-evidence.md).
+
+The **Code Graph** is the only graph in the MVP (17.2-D). The **Knowledge Graph**
+and **Document Graph** are out of the MVP by scope decision D1; their packages
+(`backend/src/mnemora/knowledge_graph` and `backend/src/mnemora/doc_graph`) are
+labeled empty placeholders and ship no implementation. Native validation in a
+real Pi session remains pending user-run evidence; the automated adapter and
+real-backend e2e checks are recorded in `docs/release-evidence.md`.
+
 ## Repository layout
 
 - `backend/` — Python 3.12 + FastAPI cognitive engine, SQLite infrastructure and
@@ -78,11 +93,12 @@ uv tool uninstall mnemora-backend
 Prerequisites: `uv` with Python 3.12, Node.js 22, pnpm and, optionally, Pi.
 
 ```bash
-make install   # backend venv, workspace dependencies and Pi adapter registration
-make doctor    # read-only verification of the installation
+./tools/install.sh   # backend venv, workspace dependencies and Pi adapter registration
+./tools/install.sh doctor   # read-only verification of the installation
+# or: make install && make doctor
 ```
 
-`make install` wraps `tools/install.sh`: it checks the prerequisites with
+`tools/install.sh` (also wrapped by `make install`) checks the prerequisites with
 actionable messages, then runs `uv sync --frozen` in `backend/`, `pnpm install
 --frozen-lockfile` at the repository root and `pi install
 ./integrations/pi-adapter`. It is idempotent, never uses `sudo`, never writes
@@ -128,9 +144,15 @@ uv run mypy
 
 Run the API locally with `uv run uvicorn mnemora.api.app:create_app --factory --host 127.0.0.1 --port 8000 --reload`
 (serves `GET /health`, `GET /diagnostics` and the Phase 1 memory endpoints below).
-The documented default binds loopback (`127.0.0.1`); exposing the API beyond loopback
-requires configuring `MNEMORA_API_TOKEN` (see the threat model in
-[`docs/code-intelligence.md`](docs/code-intelligence.md#authentication-tenant-authority-and-threat-model)).
+The documented default binds loopback (`127.0.0.1`); `mnemora serve` refuses a
+non-loopback `--host` without `MNEMORA_API_TOKEN` before binding or touching the
+database. Secure defaults create the data directory as `0700` and the database
+plus `-wal`/`-shm` sidecars as `0600`, enforce a 1 MiB body limit on mutation
+routes (256 KiB for capture events), send no permissive CORS headers, return a
+generic `500 {"detail": "internal error"}` for unexpected failures and never log
+authorization headers, request bodies or query text. See
+[`docs/security-review.md`](docs/security-review.md) for audits, accepted risks
+and security defaults.
 
 ### Web
 
@@ -155,8 +177,10 @@ retrieval and the HTTP surface for ingest, search and lookup. `project_id` is an
 explicit request parameter. `tenant_id` is optional: when omitted it resolves to the
 server tenant (`MNEMORA_TENANT_ID`, default `default`), and when supplied it must equal
 that server tenant or the request fails with `403` `{"detail": "tenant not allowed"}`.
-This phase has no curator state-transition endpoints (the Curator service owns those
-writes internally).
+Curator writes are exposed through the controlled maintenance, consent and delete
+routes below; every successful transition is audited and retry-safe with an
+idempotency key (see [`docs/memory.md`](docs/memory.md) and
+[`docs/retention.md`](docs/retention.md)).
 
 All `/v1` routes share the same access model: when `MNEMORA_API_TOKEN` is set, every
 `/v1` route requires `Authorization: Bearer <token>` (`401` with
@@ -168,8 +192,10 @@ token shorter than 16 characters is rejected, and a valid token is compared
 verbatim. HTTP header parsing trims surrounding whitespace from the `Bearer`
 credential, so `Authorization: Bearer   <token>   ` is accepted and compared after
 trimming, while case or character differences return `401`. When the token is
-unset, local single-user development works unchanged and startup logs one warning
-that says `MNEMORA_API_TOKEN is not set`. Tenant scope is server-authoritative: a
+unset, local single-user development works unchanged on loopback and startup logs
+one warning that says `MNEMORA_API_TOKEN is not set`; `mnemora serve` refuses a
+non-loopback `--host` without a token before binding or creating the database.
+Tenant scope is server-authoritative: a
 caller-supplied tenant can never select another tenant. Multi-user authentication is
 deferred to the Core and must never come from query parameters.
 
@@ -188,7 +214,36 @@ deferred to the Core and must never come from query parameters.
   returns `403`) — and returns the memory with its current version content. A
   malformed or missing memory id or `project_id` returns `422`; missing, `DELETED`
   or out-of-scope memories return `404`; a missing or invalid bearer token returns
-  `401` when `MNEMORA_API_TOKEN` is configured.
+  `401` when `MNEMORA_API_TOKEN` is configured. Only version 1 is written in the
+  MVP (documented limitation).
+- `POST /v1/memory/{memory_id}/promote`, `POST /v1/memory/{memory_id}/mark-uncertain`
+  and `POST /v1/memory/{memory_id}/deprecate` — audited Curator maintenance
+  transitions (`CANDIDATE`/`UNCERTAIN` → `ACTIVE`; `CANDIDATE`/`ACTIVE` →
+  `UNCERTAIN`; `CANDIDATE`/`ACTIVE`/`UNCERTAIN` → `DEPRECATED`). The body requires
+  `actor`, `reason` and a non-blank `idempotency_key`, with optional `evidence_ref`;
+  `project_id` is required query scope and `tenant_id` follows the same rule as the
+  other memory routes. Retrying the same route/memory/key returns the original
+  `200` response and writes nothing; reusing a key for a different operation,
+  memory or delete approval returns `409 {"detail": "idempotency key already used
+for a different request"}`. Invalid transitions return `409`; unknown or
+  cross-scope memories return `404`/`403`; `DELETED` memories are never revived.
+- `POST /v1/memory/{memory_id}/approvals` — records explicit consent for a
+  destructive delete (`201` with `approval_id`, `audit_event_id`, scope actor,
+  reason and timestamp) in append-only `memory_approvals` and `audit_events`.
+  Body: `actor` (1–128 chars) and `reason` (1–1000 chars); `project_id` query
+  required; blank fields or unknown fields return `422`; missing/cross-scope
+  memories return `404`/`403` and already-`DELETED` memories return `409`.
+- `DELETE /v1/memory/{memory_id}` — consent-gated logical `DELETED` tombstone plus
+  physical purge in one transaction: content, all versions, sources, evidence,
+  embedding vectors, unshared cache entries and FTS are deleted. Body requires
+  `approval_id` and `idempotency_key`; the approval must match tenant, project,
+  memory and `DELETE` operation or the route returns `403 {"detail": "delete
+consent required"}` and changes nothing. Success returns `200` with `state:
+"DELETED"` and writes `MEMORY_DELETED` lineage plus a `memory.delete` audit row
+  (approver actor recorded as actor under single-token auth). Retrying with the
+  same approval and key replays the original `200`; a new key on an already
+  `DELETED` memory returns `409`. Re-ingesting the same content afterwards creates
+  a new memory with new lineage.
 
 Error responses share one shape: `{"detail": "..."}`. Invalid input or search
 parameters return `422`; tenant violations return `403` `{"detail": "tenant not
@@ -201,9 +256,12 @@ requests write no rows, versions, sources, evidence, events or search-index entr
 Phase 2 adds the embedding foundation: deterministic profiles, an exact (hash-keyed)
 embedding cache, a local Granite 97M Multilingual R2 provider on ONNX Runtime CPU, a
 SQLite-Vector exact-search store over `embedding_*` tables, Curator deletion of vectors
-and unshared cache entries, the retrieval quality harness and semantic search service
-(domain-only in this phase; no HTTP endpoint), plus non-sensitive embedding fields in
-`GET /diagnostics`. `GET /v1/memory/search` remains BM25-only. See
+and unshared cache entries, the retrieval quality harness and semantic search service,
+plus non-sensitive embedding fields and provider state in `GET /diagnostics`. The HTTP
+Context Engine and Advisor paths enable the semantic channel when a provider is
+available, and HTTP ingest indexes vectors when `MNEMORA_EMBEDDING_INDEXING_ENABLED` is
+enabled; the provider is loaded lazily once per process and degrades gracefully when
+absent. `GET /v1/memory/search` remains BM25-only. See
 [`docs/embeddings.md`](docs/embeddings.md) for profiles, cache key, deletion rules and
 measured baselines.
 

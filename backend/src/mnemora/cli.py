@@ -229,6 +229,12 @@ def build_parser() -> argparse.ArgumentParser:
         prog="mnemora",
         description="Mnemora command-line interface.",
     )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"mnemora {mnemora.__version__}",
+        help="print the installed Mnemora version and exit",
+    )
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("version", help="print the installed Mnemora version")
 

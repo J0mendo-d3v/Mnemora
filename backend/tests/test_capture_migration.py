@@ -78,9 +78,9 @@ def test_capture_migration_applies_from_empty_database(tmp_path: Path) -> None:
     try:
         state = apply_migrations(connection)
 
-        assert state.applied_count == 11
-        assert state.latest_version == 11
-        assert state.latest_name == "capture"
+        assert state.applied_count == 13
+        assert state.latest_version == 13
+        assert state.latest_name == "memory_deletion"
         assert set(CAPTURE_TABLES) <= table_names(connection)
         assert index_names(connection) >= EXPECTED_INDEXES
         assert trigger_names(connection) >= {
@@ -150,9 +150,9 @@ def test_capture_migration_applies_over_0010_base_and_preserves_data(tmp_path: P
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 11
-        assert state.latest_version == 11
-        assert state.latest_name == "capture"
+        assert state.applied_count == 13
+        assert state.latest_version == 13
+        assert state.latest_name == "memory_deletion"
         assert set(CAPTURE_TABLES) <= table_names(connection)
         assert [str(row[0]) for row in connection.execute("SELECT id FROM memory_items")] == [
             "memory-1"
@@ -178,9 +178,9 @@ def test_capture_migration_schema_is_identical_from_empty_and_0010_base(tmp_path
         base_state = apply_migrations(upgraded, migrations_dir=base_dir)
         assert base_state.latest_version == 10
         upgraded_state = apply_migrations(upgraded)
-        assert upgraded_state.latest_version == 11
+        assert upgraded_state.latest_version == 13
         assert _schema_sql(upgraded) == fresh_schema
-        assert apply_migrations(fresh).applied_count == 11
+        assert apply_migrations(fresh).applied_count == 13
     finally:
         fresh.close()
         upgraded.close()

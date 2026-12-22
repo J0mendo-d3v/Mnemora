@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from memory_api_support import delete_with_consent
 from mnemora.curator.service import CuratorService
 from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.memory_uow import SqliteMemoryUnitOfWork
@@ -15,6 +16,7 @@ from mnemora.memory.enums import Confidence, MemoryState, MemoryType
 from mnemora.memory.errors import (
     InvalidMemoryScopeError,
     InvalidMemoryTransitionError,
+    MemoryConsentRequiredError,
     MemoryNotFoundError,
 )
 from mnemora.memory.ingest import IngestRequest
@@ -227,7 +229,7 @@ def test_state_operations_follow_the_transition_table_and_append_events(
     assert promoted.state is MemoryState.ACTIVE
     deprecated = curator.deprecate(created.memory_id, actor="reviewer")
     assert deprecated.state is MemoryState.DEPRECATED
-    deleted = curator.delete(created.memory_id, actor="reviewer")
+    deleted = delete_with_consent(curator, created.memory_id)
     assert deleted.state is MemoryState.DELETED
 
     stored = connection.execute(
@@ -269,8 +271,11 @@ def test_illegal_transition_raises_and_leaves_state_and_events_unchanged(
 ) -> None:
     created = curator.ingest(_request())
     memory_id = created.memory_id
+    approval_id: str | None = None
     if setup_state is MemoryState.DELETED:
-        curator.delete(memory_id, actor="reviewer")
+        approval = curator.record_delete_approval(memory_id, actor="reviewer", reason="cleanup")
+        approval_id = approval.id
+        curator.delete(memory_id, approval_id=approval_id)
     elif setup_state is MemoryState.CANDIDATE and operation == "deprecate_then_promote":
         curator.deprecate(memory_id, actor="reviewer")
 
@@ -283,6 +288,9 @@ def test_illegal_transition_raises_and_leaves_state_and_events_unchanged(
     with pytest.raises(InvalidMemoryTransitionError):
         if operation == "deprecate_then_promote":
             curator.promote(memory_id, actor="reviewer")
+        elif operation == "delete":
+            assert approval_id is not None
+            curator.delete(memory_id, approval_id=approval_id)
         else:
             getattr(curator, operation)(memory_id, actor="reviewer")
 
@@ -301,6 +309,59 @@ def test_operations_on_unknown_memory_raise_not_found_and_write_nothing(
     before = _counts(connection)
 
     with pytest.raises(MemoryNotFoundError):
-        getattr(curator, operation)("missing-memory", actor="reviewer")
+        if operation == "delete":
+            curator.delete("missing-memory", approval_id="missing-approval")
+        else:
+            getattr(curator, operation)("missing-memory", actor="reviewer")
 
     assert _counts(connection) == before
+
+
+def test_delete_without_approval_raises_memory_consent_required_and_changes_nothing(
+    connection: sqlite3.Connection, curator: CuratorService
+) -> None:
+    created = curator.ingest(_request())
+    before = _counts(connection)
+    audit_before = connection.execute("SELECT COUNT(*) FROM audit_events").fetchone()[0]
+    approval_before = connection.execute("SELECT COUNT(*) FROM memory_approvals").fetchone()[0]
+
+    with pytest.raises(MemoryConsentRequiredError):
+        curator.delete(created.memory_id)
+
+    assert _counts(connection) == before
+    assert connection.execute("SELECT COUNT(*) FROM audit_events").fetchone()[0] == audit_before
+    assert connection.execute("SELECT COUNT(*) FROM memory_approvals").fetchone()[0] == (
+        approval_before
+    )
+    row = connection.execute(
+        "SELECT state FROM memory_items WHERE id = ?", (created.memory_id,)
+    ).fetchone()
+    assert row is not None
+    assert row["state"] == MemoryState.CANDIDATE.value
+
+
+def test_delete_with_unknown_approval_triggers_consent_gate_and_changes_nothing(
+    connection: sqlite3.Connection, curator: CuratorService
+) -> None:
+    created = curator.ingest(_request())
+    before = _counts(connection)
+    audit_before = connection.execute("SELECT COUNT(*) FROM audit_events").fetchone()[0]
+    approval_before = connection.execute("SELECT COUNT(*) FROM memory_approvals").fetchone()[0]
+
+    with pytest.raises(MemoryConsentRequiredError):
+        curator.delete(
+            created.memory_id,
+            approval_id="unknown-approval",
+            idempotency_key="delete-unknown-approval",
+        )
+
+    assert _counts(connection) == before
+    assert connection.execute("SELECT COUNT(*) FROM audit_events").fetchone()[0] == audit_before
+    assert connection.execute("SELECT COUNT(*) FROM memory_approvals").fetchone()[0] == (
+        approval_before
+    )
+    row = connection.execute(
+        "SELECT state FROM memory_items WHERE id = ?", (created.memory_id,)
+    ).fetchone()
+    assert row is not None
+    assert row["state"] == MemoryState.CANDIDATE.value

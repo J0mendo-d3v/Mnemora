@@ -8,8 +8,12 @@ reader (lexical, semantic, code, provenance, decisions) degrades independently
 on any `Exception`, reporting `used=False` with a sanitized
 `unavailable:<ErrorClass>` reason and logging one sanitized
 `context.channel_unavailable` warning per failed stage; when every enabled
-retrieval channel fails the build raises `ContextBuildError`. The service never
-queries storage itself: it only talks to the injected ports.
+retrieval channel fails the build raises `ContextBuildError`. The semantic
+channel may instead report a configured-but-unrunnable adapter through a
+`SemanticChannelUnavailableError`, which yields `used=False` with its stable
+reason (for example `provider_unavailable` or a missing vector store) without
+logging a per-build warning or failing the build. The service never queries
+storage itself: it only talks to the injected ports.
 """
 
 from __future__ import annotations
@@ -24,7 +28,7 @@ from pydantic import BaseModel, ConfigDict
 
 from mnemora.context_engine.budget import ContextBudgetManager
 from mnemora.context_engine.enums import ContextItemKind
-from mnemora.context_engine.errors import ContextBuildError
+from mnemora.context_engine.errors import ContextBuildError, SemanticChannelUnavailableError
 from mnemora.context_engine.logging import log_channel_unavailable
 from mnemora.context_engine.models import (
     ALGORITHM_VERSION,
@@ -274,6 +278,9 @@ class ContextEngineService:
             assert self._semantic is not None
             try:
                 raw_semantic = self._semantic.search(validated, limit=limit)
+            except SemanticChannelUnavailableError as exc:
+                semantic_enabled = False
+                semantic_reason = exc.reason
             except Exception as exc:
                 semantic_enabled = False
                 semantic_reason = _failure_reason(exc)

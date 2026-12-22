@@ -14,10 +14,12 @@ from mnemora.infra.sqlite.memory_uow import (
 )
 from mnemora.infra.sqlite.migrations import apply_migrations
 from mnemora.infra.sqlite.repository import Repository
+from mnemora.memory.authorization import issue_memory_write_capability
 from mnemora.memory.entities import MemoryIdempotencyRecord, MemoryItem
 from mnemora.memory.enums import MemoryType
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
+CAPABILITY = issue_memory_write_capability()
 
 
 @pytest.fixture
@@ -36,7 +38,7 @@ def test_idempotency_repository_owns_its_table_and_round_trips(
     assert issubclass(SqliteIdempotencyRepository, Repository)
     assert SqliteIdempotencyRepository.tables == ("memory_idempotency",)
 
-    with SqliteMemoryUnitOfWork(connection).transaction() as repos:
+    with SqliteMemoryUnitOfWork(connection).transaction(CAPABILITY) as repos:
         repos.items.add(
             MemoryItem(
                 id="memory-1",
@@ -58,7 +60,7 @@ def test_idempotency_repository_owns_its_table_and_round_trips(
         )
         repos.idempotency.add(record)
 
-    with SqliteMemoryUnitOfWork(connection).transaction() as repos:
+    with SqliteMemoryUnitOfWork(connection).transaction(CAPABILITY) as repos:
         loaded = repos.idempotency.get(
             tenant_id="default", project_id="proj-1", idempotency_key="key-1"
         )
@@ -69,7 +71,7 @@ def test_idempotency_repository_owns_its_table_and_round_trips(
 def test_idempotency_is_unique_per_tenant_project_and_key(
     connection: sqlite3.Connection,
 ) -> None:
-    with SqliteMemoryUnitOfWork(connection).transaction() as repos:
+    with SqliteMemoryUnitOfWork(connection).transaction(CAPABILITY) as repos:
         repos.items.add(
             MemoryItem(
                 id="memory-1",
@@ -83,7 +85,7 @@ def test_idempotency_is_unique_per_tenant_project_and_key(
 
     with (
         pytest.raises(sqlite3.IntegrityError, match="UNIQUE"),
-        SqliteMemoryUnitOfWork(connection).transaction() as repos,
+        SqliteMemoryUnitOfWork(connection).transaction(CAPABILITY) as repos,
     ):
         for record_id in ("idem-1", "idem-2"):
             repos.idempotency.add(
@@ -110,7 +112,7 @@ def test_transaction_rolls_back_every_repository_on_error(
 
     with (
         pytest.raises(Boom),
-        SqliteMemoryUnitOfWork(connection).transaction() as repos,
+        SqliteMemoryUnitOfWork(connection).transaction(CAPABILITY) as repos,
     ):
         repos.items.add(
             MemoryItem(

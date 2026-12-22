@@ -3,8 +3,8 @@
 Phase 2 implements the embedding foundation described in specs 7.6, 8, 9 and 17.2-C
 (S1, S2, S5–S10). It covers embedding profiles, the exact cache, the local Granite 97M
 provider, SQLite-Vector persistence, deletion, semantic search and retrieval quality
-measurement. No HTTP semantic search endpoint is exposed in this phase; `GET
-/v1/memory/search` stays BM25.
+measurement. `GET /v1/memory/search` stays BM25; semantic retrieval is wired into the
+HTTP Context Engine and Advisor paths described below.
 
 ## Profiles (S4, S5, S6)
 
@@ -46,11 +46,13 @@ version with tenant/project/state filters. `VectorStore` is the port; the SQLite
 uses SQLite-Vector `vector_full_scan` with `distance=COSINE` for exact top-k alongside
 FTS5 in the same database.
 
-Curator `delete` removes all vectors of that memory and the cache entries reachable only
-from its content in the same transaction as FTS removal and the `DELETED` state write.
-Cache entries still reachable from any other non-deleted memory version are kept.
-`deprecate` and `mark_uncertain` keep vectors and cache entries; `DELETED` is terminal.
-Rollback or a replayed delete leaves vectors, cache and FTS unchanged.
+A consent-gated Curator `delete` removes all vectors of that memory and the cache entries
+reachable only from its content in the same transaction as FTS removal, the physical
+purge of content/versions/sources/evidence and the `DELETED` tombstone write. Cache
+entries still reachable from any other non-deleted memory version are kept. `deprecate`
+and `mark_uncertain` keep vectors and cache entries; `DELETED` is terminal. Rollback or a
+replayed delete leaves vectors, cache and FTS unchanged. See [`retention.md`](retention.md)
+for the full retention and backup policy.
 
 ## Semantic search and diagnostics (S10)
 
@@ -62,8 +64,90 @@ dimension/profile mismatch.
 
 `GET /diagnostics` adds an `embeddings` object with: embedding tables present, profile
 count, vector count, cache entries, model manifest verification (file size/sha256
-without loading the model), the model directory name, and the active runtime/precision
-when the manifest verifies. It exposes no memory content and no private filesystem path.
+without loading the model), the model directory name, the active runtime/precision
+when the manifest verifies, and the application provider state (`provider_status`:
+`not_loaded`, `loading`, `available`, `unavailable` or `disabled`; `provider_reason`:
+`model_unavailable`, `runtime_unavailable`, `disabled`, `closed`,
+`vector_store_unavailable`, a load error class or null). `loading` is readable while
+the one-time model load runs and never blocks the response. It exposes no memory
+content and no private filesystem path.
+
+## HTTP semantic retrieval and ingest indexing (T3)
+
+One embedding provider is managed at application scope: it is resolved lazily only when
+a request actually runs the semantic channel (enabled by both the request and the
+profile) or when an indexed ingest has a new version to index. Lexical-only or
+code-only context builds, semantic-disabled advisor evaluations, profile reads and
+`GET /diagnostics` never call the provider factory. The first semantic use loads the
+provider once per process, reusing it for every later request, and closes it during
+application shutdown (a close issued while the load is still running closes the
+provider as soon as the load completes, never leaking it, and publishes
+`provider_status=unavailable` with `provider_reason=closed` so state and
+`get_provider()` agree). The factory runs outside the runtime state lock behind a
+one-shot guard: concurrent callers wait for the same load result, any load failure
+including a `BaseException` always signals completion so waiters never block forever,
+and `GET /diagnostics` keeps answering immediately with `provider_status=loading`.
+Each request only binds that shared provider to request-scoped `embedding_cache` and
+`embedding_vectors` SQLite adapters through `CachedEmbeddingService`. The provider is
+optional: without the `embeddings` extra or the pinned model files, application
+startup and all HTTP routes still work.
+
+`POST /v1/context/build` and `POST /v1/advisor/evaluate` compose the Context Engine
+with the semantic channel when the request/profile enables `semantic`; lexical and
+code channels are unchanged. Without a provider the same requests return HTTP 200
+with `semantic` reported as `used=false`, `reason=provider_unavailable`. A provider
+whose query encoding raises degrades the channel to `unavailable:<ErrorClass>` on that
+build, logs one sanitized `context.channel_unavailable` warning, and never returns 500. Provider load failures and disabled/missing providers are logged once as
+`embeddings.provider_unavailable` with `status` and `reason` (never per request), the
+failed load is cached for the process lifetime until restart (never retried), and the
+same state is visible in `GET /diagnostics` under
+`embeddings.provider_status`/`provider_reason`.
+
+If `SqliteEmbeddingVectorStore` cannot be opened for a request, the failure is
+transient unless it positively identifies the SQLite-Vector extension itself as missing
+or unloadable. Permanent signals are the typed `EmbeddingVectorStoreUnavailableError`,
+the `sqlite_vector` package missing (`ModuleNotFoundError`), a SQLite build without
+`enable_load_extension` (`AttributeError`), a load error naming the packaged extension
+binary, and `sqlite3.OperationalError: no such module: vector0`; these stay latched for
+the process after the first detection. Any other open failure, including `OSError` (for
+example `EMFILE` or `ENOSPC`) and other `sqlite3` errors such as `disk I/O error` or
+`unable to open database file`, is transient: it degrades the request paths until a
+retry after a 30 s cooldown (using an injectable clock) opens the store successfully,
+and recovery clears the diagnostics reason. Each transition into the degraded state
+logs one sanitized `embeddings.vector_store_unavailable` warning carrying only the
+error class, never once per retry. While degraded, semantic builds report `used=false` with
+`reason=unavailable:EmbeddingVectorStoreUnavailableError` (distinct from
+`provider_unavailable`), ingest keeps the memory durable and skips indexing, and
+`GET /diagnostics` reports `embeddings.provider_reason=vector_store_unavailable` while
+`provider_status` may still be `available`; `vector_extension_available` continues to
+report the SQLite probe.
+
+`POST /v1/memory/ingest` honors `MNEMORA_EMBEDDING_INDEXING_ENABLED` (default `false`):
+when enabled, new memory versions are indexed through the Curator's existing
+`MemoryVersionIndexer` port so semantic retrieval has vectors. In that mode the
+ingest dependency resolves the provider and opens the request vector store before the
+Curator's SQLite write transaction starts, so the multi-second model load never runs
+inside a write transaction and does not block a concurrent writer; a failed resolution
+still lets the ingest commit durably with indexing skipped and the failure observable
+through the provider or vector-store diagnostics. Reads and search lookups never load
+the provider, and no provider is loaded and no vectors/cache entries are written when
+indexing is disabled. An embedding or vector failure never fails or loses the ingest:
+the memory remains durable, the partial vector/cache work rolls back in the Curator
+transaction, and one `embedding.index_failed` warning records the failure for later
+re-indexing. Deletion continues to remove vectors and unshared cache entries in the
+Curator transaction.
+
+### Resource expectations
+
+The local Granite 97M ONNX runtime is loaded once per backend process on first
+semantic channel use or enabled indexed ingest, before the ingest write transaction
+starts, not per request; a process that never runs those paths (or runs ingest with
+indexing disabled) does not load it. The measured in-process RSS delta is about 320 MiB
+(`docs/benchmarks/evaluation-phase6.md`)
+and ONNX Runtime CPU encoding uses `DEFAULT_THREADS = 2` intra-op threads, encoding one
+text at a time to keep vectors batch-invariant. Semantic query cost adds one cached
+embedding plus an exact SQLite-Vector full scan whose measured cost grows with vector
+count (10k vectors p50 25.7 ms, 500k p50 1,413.1 ms; `docs/benchmarks/vector-store-phase2.md`).
 
 ## Retrieval quality and measured baselines
 

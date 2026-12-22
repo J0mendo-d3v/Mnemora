@@ -35,6 +35,9 @@ from mnemora.api.routers import (
 )
 from mnemora.capture.models import MAX_BATCH_BYTES
 from mnemora.config.settings import Settings, get_settings
+from mnemora.embeddings.ports import EmbeddingProvider
+from mnemora.infra.embeddings.runtime import EmbeddingProviderRuntime
+from mnemora.infra.embeddings.vector_store_health import VectorStoreAvailability
 from mnemora.infra.sqlite.migrations import initialize_database
 from mnemora.logging import configure_logging
 from mnemora.memory.errors import MemoryStorageUnavailableError
@@ -65,6 +68,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
             with suppress(asyncio.CancelledError):
                 await task
             app.state.idle_task = None
+        app.state.embedding_runtime.close()
 
 
 def create_app(
@@ -72,6 +76,7 @@ def create_app(
     *,
     idle_clock: Callable[[], float] | None = None,
     idle_shutdown: Callable[[], None] | None = None,
+    embedding_provider_factory: Callable[[], EmbeddingProvider | None] | None = None,
 ) -> FastAPI:
     """Build the FastAPI application, migrate the database and wire routers."""
     config = settings or get_settings()
@@ -109,6 +114,8 @@ def create_app(
     app.add_exception_handler(MemoryStorageUnavailableError, storage_unavailable_exception_handler)
     app.add_exception_handler(Exception, unexpected_exception_handler)
     app.state.settings = config
+    app.state.embedding_runtime = EmbeddingProviderRuntime(factory=embedding_provider_factory)
+    app.state.vector_store_availability = VectorStoreAvailability()
     app.state.version = config.version
     app.state.started_at = time.monotonic()
     app.state.ready_clock = time.monotonic

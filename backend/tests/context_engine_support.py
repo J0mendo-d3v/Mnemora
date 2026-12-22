@@ -91,7 +91,13 @@ def add_memory(
     result = curator.ingest(request)
     action = _STATE_ACTIONS.get(state)
     if action is not None and result.state is not state:
-        getattr(curator, action)(result.memory_id, actor="tester")
+        if action == "delete":
+            approval = curator.record_delete_approval(
+                result.memory_id, actor="tester", reason="test fixture state"
+            )
+            curator.delete(result.memory_id, approval_id=approval.id)
+        else:
+            getattr(curator, action)(result.memory_id, actor="tester")
     return result.memory_id
 
 

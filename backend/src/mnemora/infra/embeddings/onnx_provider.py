@@ -157,6 +157,11 @@ class OnnxEmbeddingProvider:
     def get_profile(self) -> EmbeddingProfile:
         return self._profile
 
+    def close(self) -> None:
+        """Release the ONNX session and tokenizer references at shutdown."""
+        self._session = None
+        self._tokenizer = None
+
     def health_check(self) -> EmbeddingHealth:
         return EmbeddingHealth(
             healthy=True,

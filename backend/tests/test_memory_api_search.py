@@ -5,7 +5,7 @@ from collections.abc import Iterator
 import pytest
 from fastapi.testclient import TestClient
 
-from memory_api_support import curator, payload
+from memory_api_support import curator, delete_with_consent, payload
 from mnemora.api import create_app
 from mnemora.config.settings import Settings
 
@@ -73,7 +73,7 @@ def test_search_states_repeated_filters_and_never_returns_deleted(
         service.mark_uncertain(uncertain, actor="reviewer")
         service.deprecate(deprecated, actor="reviewer")
         service.promote(deleted, actor="reviewer")
-        service.delete(deleted, actor="reviewer")
+        delete_with_consent(service, deleted)
 
     default_response = client.get(
         "/v1/memory/search", params={"q": "statefilter", "project_id": "proj-1"}

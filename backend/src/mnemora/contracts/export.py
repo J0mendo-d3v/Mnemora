@@ -56,9 +56,15 @@ from mnemora.api.console_schemas import (
 from mnemora.api.routers.ready import NotReadyResponse, ReadyResponse
 from mnemora.api.schemas import (
     ErrorResponse,
+    MemoryApprovalRequest,
+    MemoryApprovalResponse,
+    MemoryDeleteRequest,
+    MemoryDeleteResponse,
     MemoryDetailResponse,
     MemoryIngestRequest,
     MemoryIngestResponse,
+    MemoryMaintenanceRequest,
+    MemoryMaintenanceResponse,
     MemorySearchResponse,
 )
 from mnemora.config.pip import ProjectProfile
@@ -105,9 +111,15 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "embedding-diagnostics.json": EmbeddingDiagnostics,
     "error-response.json": ErrorResponse,
     "health-response.json": HealthResponse,
+    "memory-approval-request.json": MemoryApprovalRequest,
+    "memory-approval-response.json": MemoryApprovalResponse,
+    "memory-delete-request.json": MemoryDeleteRequest,
+    "memory-delete-response.json": MemoryDeleteResponse,
     "memory-detail-response.json": MemoryDetailResponse,
     "memory-ingest-request.json": MemoryIngestRequest,
     "memory-ingest-response.json": MemoryIngestResponse,
+    "memory-maintenance-request.json": MemoryMaintenanceRequest,
+    "memory-maintenance-response.json": MemoryMaintenanceResponse,
     "memory-search-response.json": MemorySearchResponse,
     "migrations-diagnostics.json": MigrationsDiagnostics,
     "project-profile.json": ProjectProfile,

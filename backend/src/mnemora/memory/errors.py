@@ -35,3 +35,15 @@ class DuplicateMemoryError(MemoryConstraintError):
 
 class InvalidMemoryTransitionError(MemoryDomainError):
     """Raised when a memory state transition is not allowed."""
+
+
+class MemoryWriteNotAuthorized(MemoryDomainError):
+    """Raised when a memory write lacks the Curator write capability."""
+
+
+class MemoryConsentRequiredError(MemoryDomainError):
+    """Raised when a destructive delete lacks a valid recorded consent approval."""
+
+
+class MemoryIdempotencyConflictError(MemoryDomainError):
+    """Raised when an idempotency key is reused for a different operation request."""

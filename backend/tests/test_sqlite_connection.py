@@ -1,10 +1,15 @@
 """Tests for the SQLite connection factory, pragmas and transactions."""
 
+import errno
+import os
+import sqlite3
+import stat
 import threading
 import time
 from pathlib import Path
 
 import pytest
+import structlog.testing
 
 from mnemora.infra.sqlite.connection import connect, transaction
 
@@ -123,3 +128,111 @@ def test_wal_reader_is_not_blocked_by_open_writer_and_second_writer_waits(
     finally:
         for connection in (writer, reader):
             connection.close()
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX owner-only file modes")
+def test_connect_creates_private_database_directory_and_files(tmp_path: Path) -> None:
+    data_dir = tmp_path / "private-data"
+    db = data_dir / "db.sqlite"
+
+    connection = connect(db, busy_timeout_ms=1000)
+    try:
+        connection.execute("CREATE TABLE t (x INTEGER)")
+        connection.execute("INSERT INTO t VALUES (1)")
+        assert _mode(db) == 0o600
+        assert _mode(data_dir) == 0o700
+        for suffix in ("-wal", "-shm"):
+            sidecar = Path(f"{db}{suffix}")
+            if sidecar.exists():
+                assert _mode(sidecar) == 0o600
+    finally:
+        connection.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX owner-only file modes")
+def test_connect_tightens_existing_loose_database_and_sidecar_permissions(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "loose.sqlite"
+    raw = sqlite3.connect(db)
+    try:
+        raw.execute("PRAGMA journal_mode = WAL")
+        raw.execute("CREATE TABLE t (x INTEGER)")
+        raw.execute("INSERT INTO t VALUES (1)")
+        raw.commit()
+        targets = (db, Path(f"{db}-wal"), Path(f"{db}-shm"))
+        existing = [target for target in targets if target.exists()]
+        assert existing
+        for target in existing:
+            os.chmod(target, 0o644)
+        assert _mode(db) == 0o644
+
+        connection = connect(db, busy_timeout_ms=1000)
+        try:
+            for target in targets:
+                if target.exists():
+                    assert _mode(target) == 0o600
+        finally:
+            connection.close()
+    finally:
+        raw.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX owner-only file modes")
+@pytest.mark.parametrize(
+    ("error_type", "error_number", "expected_type"),
+    [
+        (PermissionError, errno.EACCES, "PermissionError"),
+        (OSError, errno.EROFS, "OSError"),
+    ],
+)
+def test_connect_warns_redacted_and_continues_when_chmod_is_rejected(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error_type: type[OSError],
+    error_number: int,
+    expected_type: str,
+) -> None:
+    data_dir = tmp_path / "secret-owner-token"
+    data_dir.mkdir()
+    db = data_dir / "private.sqlite"
+    raw = sqlite3.connect(db)
+    try:
+        raw.execute("PRAGMA journal_mode = WAL")
+        raw.execute("CREATE TABLE t (x INTEGER)")
+        raw.execute("INSERT INTO t VALUES (1)")
+        raw.commit()
+    finally:
+        raw.close()
+
+    def reject_chmod(target: object, mode: int) -> None:
+        raise error_type(error_number, "chmod rejected", str(target))
+
+    monkeypatch.setattr("mnemora.infra.sqlite.connection.os.chmod", reject_chmod)
+
+    with structlog.testing.capture_logs() as logs:
+        connection = connect(db, busy_timeout_ms=1000)
+        try:
+            assert connection.execute("SELECT x FROM t").fetchall()[0][0] == 1
+            connection.execute("INSERT INTO t VALUES (2)")
+        finally:
+            connection.close()
+
+    warnings = [
+        entry for entry in logs if entry.get("event") == "sqlite.permission_tightening_skipped"
+    ]
+    assert warnings
+    assert "database" in {str(entry.get("file")) for entry in warnings}
+    assert {str(entry.get("file")) for entry in warnings} <= {"database", "wal", "shm"}
+    for entry in warnings:
+        assert entry.get("error_type") == expected_type
+        assert entry.get("errno") == error_number
+        assert entry.get("log_level") == "warning"
+    rendered = repr(logs)
+    assert "secret-owner-token" not in rendered
+    assert "private.sqlite" not in rendered
+    assert "chmod rejected" not in rendered

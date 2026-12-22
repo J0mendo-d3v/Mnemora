@@ -21,6 +21,10 @@ class EmbeddingProviderUnavailableError(EmbeddingDomainError):
     """Raised when the embedding runtime or its model files are unavailable."""
 
 
+class EmbeddingVectorStoreUnavailableError(EmbeddingDomainError):
+    """Raised when the SQLite vector store cannot be opened on a request."""
+
+
 class EmbeddingModelUnavailableError(EmbeddingProviderUnavailableError):
     """Raised when the pinned model files are missing or fail manifest verification."""
 
