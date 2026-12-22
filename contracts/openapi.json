@@ -4833,6 +4833,7 @@
                 "type": "null"
               }
             ],
+            "description": "Optional; must equal since after UTC normalization; it is the only boundary.",
             "title": "Valid From"
           }
         },

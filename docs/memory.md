@@ -224,6 +224,7 @@ writes nothing; reusing the key with a different previous memory, content hash o
 The operation rejects a previous memory that is not `ACTIVE` and current (for
 example `CANDIDATE`, `DEPRECATED`, `DELETED` or already closed) with `409`, and
 rejects a `since` that is not strictly after the previous `valid_from` with `422`.
+`since` is the only validity boundary: a request `valid_from` that differs from `since` after UTC normalization is rejected with `422`, while an equal value is accepted and ignored.
 A rejected call rolls back so nothing changes. Replacing a fact (`valid_to` set,
 still `ACTIVE`), deprecating a memory (`DEPRECATED`, never correct) and deleting a
 memory (`DELETED`, requires consent) remain distinct outcomes. Physical deletion

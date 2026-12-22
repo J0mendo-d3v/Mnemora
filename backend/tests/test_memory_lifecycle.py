@@ -700,6 +700,48 @@ def test_http_supersede_rejects_invalid_since_and_changes_nothing(
     assert after == before
 
 
+def test_http_supersede_rejects_conflicting_valid_from_and_accepts_equal(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    with curator(tmp_settings) as service:
+        previous_id = _promoted(
+            service,
+            _request(
+                "la base de datos es MySQL",
+                key="valid-from-ingest",
+                topic_key="database",
+                valid_from=T0,
+            ),
+        )
+    with app_connection(tmp_settings) as conn:
+        before = _snapshot(conn)
+    base = payload(content="la base de datos es PostgreSQL", reason="migration", actor="reviewer")
+    conflict = client.post(
+        f"/v1/memory/{previous_id}/supersede",
+        params={"project_id": "proj-1"},
+        json={
+            **base,
+            "idempotency_key": "conflicting-valid-from",
+            "since": "2026-11-15T12:00:00+00:00",
+            "valid_from": "2026-10-01T00:00:00+00:00",
+        },
+    )
+    assert conflict.status_code == 422
+    with app_connection(tmp_settings) as conn:
+        assert _snapshot(conn) == before
+    equal = client.post(
+        f"/v1/memory/{previous_id}/supersede",
+        params={"project_id": "proj-1"},
+        json={
+            **base,
+            "idempotency_key": "equal-valid-from",
+            "since": "2026-11-15T12:00:00+00:00",
+            "valid_from": "2026-11-15T13:00:00+01:00",
+        },
+    )
+    assert equal.status_code == 200, equal.text
+
+
 def test_http_ingest_rejects_secret_topic_key_and_invalid_kind(
     client: TestClient, tmp_settings: Settings
 ) -> None:

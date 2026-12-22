@@ -535,6 +535,8 @@ class CuratorService:
     ) -> SupersedeResult:
         ensure_memory_scope(new.memory_type, new.project_id)
         since_utc = as_utc(since)
+        if new.valid_from is not None and as_utc(new.valid_from) != since_utc:
+            raise MemoryValidationError("valid_from must match since for supersede")
         new_version: MemoryVersion | None = None
         result: SupersedeResult | None = None
         with self._unit_of_work.transaction(self._capability) as repos:

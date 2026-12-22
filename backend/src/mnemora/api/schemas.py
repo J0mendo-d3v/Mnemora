@@ -145,7 +145,10 @@ class MemorySupersedeRequest(BaseModel):
     content: str = Field(min_length=1)
     kind: MemoryKind = MemoryKind.FACT
     topic_key: str | None = Field(default=None, min_length=1, max_length=MAX_TOPIC_KEY_CHARS)
-    valid_from: datetime | None = None
+    valid_from: datetime | None = Field(
+        default=None,
+        description="Optional; must equal since after UTC normalization; it is the only boundary.",
+    )
     actor: str = Field(min_length=1, max_length=MAX_MAINTENANCE_ACTOR_CHARS)
     session_id: str = Field(default="api-supersede", min_length=1)
     harness: str = Field(default="api", min_length=1)

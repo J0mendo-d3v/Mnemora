@@ -2812,7 +2812,10 @@ export interface components {
       timestamp?: string | null;
       /** Topic Key */
       topic_key?: string | null;
-      /** Valid From */
+      /**
+       * Valid From
+       * @description Optional; must equal since after UTC normalization; it is the only boundary.
+       */
       valid_from?: string | null;
     };
     /**
