@@ -45,7 +45,7 @@ and the latest evaluation summary when a valid report exists.
 - `health` is `{"status": "ok", "uptime_seconds": ...}` without touching
   persistence for liveness itself.
 - `readiness` reuses the `/ready` database and migration verification and
-  returns `{"status": "ready", "reason": null, "migrations": 11}` or
+  returns `{"status": "ready", "reason": null, "migrations": 13}` or
   `{"status": "not_ready", "reason": "database"|"migrations", "migrations": null}`
   without database paths or exception text.
 - `diagnostics` is a cheap summary: `database` is `"reachable"` after a
@@ -67,10 +67,10 @@ Example:
 {
   "version": "0.1.0",
   "health": { "status": "ok", "uptime_seconds": 12.5 },
-  "readiness": { "status": "ready", "reason": null, "migrations": 11 },
+  "readiness": { "status": "ready", "reason": null, "migrations": 13 },
   "diagnostics": {
     "database": "reachable",
-    "migrations_applied": 11
+    "migrations_applied": 13
   },
   "memory_counts_by_state": {
     "CANDIDATE": 2,

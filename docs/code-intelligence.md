@@ -471,6 +471,20 @@ curl -X POST "http://127.0.0.1:8000/v1/projects/demo/code/explore" \
   nodes are not produced in V1 (D3).
 - Code embeddings are postponed (S15, ADR-015); search is FTS5/BM25 plus graph
   relations only.
+- Pinned grammar limitation: `tree-sitter-typescript` 0.23.2 misparses a valid
+  generic call whose type argument contains `import(...)`, for example
+  `importOriginal<typeof import('@/server/backend')>()` (and the
+  `foo<import('x')>()` form without `await`). At expression position the
+  grammar reads `<` as a relational operator (`binary_expression`) and then
+  emits an `ERROR (formal_parameters)` node instead of a `call_expression` with
+  `type_arguments`. Both the TypeScript and TSX grammars are affected and the
+  same construct parses cleanly in a type annotation or `type` alias. This is
+  a pinned grammar limitation, not an extractor logic defect: the extractor
+  records the file as a partial parse error (`PARTIAL`, freshness `DEGRADED`,
+  `parse_errors`) while still salvaging top-level symbols. In this repository
+  it affects the six `apps/web/src/**/*.test.tsx` files that use the pattern.
+  Upgrading the grammar pin would be required to remove these partials; the
+  release evidence records them honestly.
 - Sync retries only precisely affected unresolved references; external-dependency
   references still require a full `index` or a newly added project module
   matching the specifier, and dynamic/unsupported references require a full

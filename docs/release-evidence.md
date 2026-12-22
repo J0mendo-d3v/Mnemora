@@ -204,6 +204,34 @@ index fix. The showcase target now copies 218 discovered source files instead of
 candidate result, not hidden. Synthetic reported `SUCCEEDED` and `SYNCED` with
 0 errors.
 
+#### T8 diagnosis and re-run of the showcase partial parse observation
+
+Re-run on 2026-12-22 on the same candidate (T8 working tree on `77b1b86`) with
+the documented command:
+
+```bash
+timeout 900 backend/.venv/bin/python backend/benchmarks/run_code_intel_benchmark.py --target showcase
+```
+
+Observed exit `0`; `index_run_status: PARTIAL`, `freshness_status_after_sync:
+DEGRADED`, `files_discovered: 218`, `index_seconds: 3.359`, `index_seconds_per_1k_files:
+15.41`, `sync_changed_file_seconds: 0.271`, `explore.response_bytes_p50: 64677`,
+`peak_rss_mib: 64.7`, `db_file_mib: 11.93`, `index_counts.errors: 6`,
+`symbols: 2901`, `edges: 2052`, `unresolved: 7549`, `skipped: 206`.
+
+Root cause: all six partial parses are the six
+`apps/web/src/**/*.test.tsx` files using valid TypeScript
+`await importOriginal<typeof import('@/server/backend')>()`. This is a pinned
+`tree-sitter-typescript` 0.23.2 grammar ambiguity, not an extractor logic
+defect: at expression position the grammar parses `<` as a relational operator
+(`binary_expression`) and emits an `ERROR (formal_parameters)` node for the
+remaining `>()` instead of a generic `call_expression` with `type_arguments`.
+The same construct parses cleanly in a type annotation or `type` alias, both the
+TypeScript and TSX grammars are affected, and the extractor still salvages the
+top-level symbols of those files. No extractor change was made; the limitation
+is documented in [`code-intelligence.md`](code-intelligence.md#known-limitations-measuredobserved)
+and the partial result is reported as-is.
+
 Sync scale commands:
 
 ```bash

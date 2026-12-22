@@ -1,5 +1,13 @@
 # Informe de avance — Mnemora / Quipu
 
+> **Historical snapshot (2026-12-19).** This report predates MVP closure tasks
+> T3–T8. Current status: all six phases are implemented on `feat/mvp-closure`;
+> the requirement-by-requirement state is in
+> [`mvp-closure-matrix.md`](mvp-closure-matrix.md), release contents and limits
+> in [`release-notes.md`](release-notes.md), and local validation evidence in
+> [`release-evidence.md`](release-evidence.md). Real Pi-session validation (T6)
+> remains pending user-run evidence.
+
 Fecha: 2026-12-19. Rama de trabajo: `feat/phase-4-advisor-context-engine`. Máquina objetivo: i5-4200M (Haswell, AVX2 sin VNNI), 2 núcleos / 4 hilos, ~12 GiB RAM.
 
 ## 1. Resumen ejecutivo
