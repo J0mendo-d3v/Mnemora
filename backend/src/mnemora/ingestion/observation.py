@@ -3,9 +3,10 @@
 from datetime import datetime
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from mnemora.memory.enums import Confidence, MemoryKind, MemoryType
+from mnemora.memory.kinds import normalize_applies_to_terms
 
 
 class Observation(BaseModel):
@@ -31,6 +32,12 @@ class Observation(BaseModel):
     kind: MemoryKind = MemoryKind.FACT
     topic_key: str | None = Field(default=None, min_length=1)
     valid_from: datetime | None = None
+    applies_to: tuple[str, ...] | None = None
+
+    @field_validator("applies_to")
+    @classmethod
+    def _normalize_applies_to(cls, value: tuple[str, ...] | None) -> tuple[str, ...] | None:
+        return normalize_applies_to_terms(value)
 
     @model_validator(mode="after")
     def _require_evidence(self) -> Self:

@@ -2242,12 +2242,15 @@ export interface components {
      * @description One packaged context item with scores and provenance.
      */
     ContextItemModel: {
+      /** Applies To */
+      applies_to?: string[];
       /** Channel Scores */
       channel_scores: {
         [key: string]: number;
       };
       kind: components['schemas']['ContextItemKind'];
       provenance: components['schemas']['ProvenanceModel'];
+      scope?: components['schemas']['MemoryScope'] | null;
       /** Score */
       score: number;
       /** Text */
@@ -2587,6 +2590,8 @@ export interface components {
      * @description One memory in the ordered validity chain of a topic.
      */
     MemoryHistoryEntry: {
+      /** Applies To */
+      applies_to?: string[] | null;
       /** Content */
       content?: string | null;
       kind: components['schemas']['MemoryKind'];
@@ -2595,6 +2600,7 @@ export interface components {
       /** Project Id */
       project_id: string;
       state: components['schemas']['MemoryState'];
+      suggested_kind?: components['schemas']['MemoryKind'] | null;
       /** Superseded By */
       superseded_by?: string | null;
       /** Tenant Id */
@@ -2621,6 +2627,8 @@ export interface components {
     MemoryIngestRequest: {
       /** Actor */
       actor: string;
+      /** Applies To */
+      applies_to?: string[] | null;
       /** Artifact Ref */
       artifact_ref?: string | null;
       /** @default MEDIUM */
@@ -2680,6 +2688,7 @@ export interface components {
       /** Memory Id */
       memory_id: string;
       state: components['schemas']['MemoryState'];
+      suggested_kind?: components['schemas']['MemoryKind'] | null;
     };
     /**
      * MemoryKind
@@ -2716,6 +2725,12 @@ export interface components {
       tenant_id: string;
     };
     /**
+     * MemoryScope
+     * @description Visibility scope of a memory result: the target project or global.
+     * @enum {string}
+     */
+    MemoryScope: 'project' | 'global';
+    /**
      * MemorySearchResponse
      * @description Response contract for `GET /v1/memory/search`.
      */
@@ -2736,6 +2751,7 @@ export interface components {
       memory_type: components['schemas']['MemoryType'];
       /** Project Id */
       project_id: string;
+      scope?: components['schemas']['MemoryScope'] | null;
       /** Score */
       score: number;
       state: components['schemas']['MemoryState'];
@@ -2755,6 +2771,8 @@ export interface components {
     MemorySupersedeRequest: {
       /** Actor */
       actor: string;
+      /** Applies To */
+      applies_to?: string[] | null;
       /** Artifact Ref */
       artifact_ref?: string | null;
       /** @default MEDIUM */

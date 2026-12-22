@@ -61,18 +61,25 @@ run before retrieval and packaging:
   request filter of `DEPRECATED` or `DELETED` is rejected with `422`.
 - The lexical and semantic channels return only memories currently valid at the
   UTC reference time: `(valid_from IS NULL OR valid_from <= now) AND (valid_to
-  IS NULL OR valid_to > now)`, with bounds stored and compared as fixed-width UTC
+IS NULL OR valid_to > now)`, with bounds stored and compared as fixed-width UTC
   text. A memory whose `valid_from` is in the future is excluded from default
   context builds until that date. The adapter clock is injectable for
-  deterministic tests. A memory with kind `constraint` enters the `CONSTRAINT`
-  section even without keyword matches.
+  deterministic tests. Only the stored kind classifies sections: an ACTIVE
+  memory with kind `constraint` enters the `CONSTRAINT` section and every other
+  ACTIVE memory enters `MEMORY`; keywords never classify a memory.
+- For a project, the lexical and semantic channels also include global memories
+  with `project_id = "*"` when they are `ACTIVE` and currently valid. Other
+  projects are never included.
 - When a packaged memory supersedes another memory, its item text shows
-  `[desde YYYY-MM] <text> (antes: <previous text>)`, using the memory's
-  `valid_from` month and the previous memory content. A memory with `valid_from`
-  but no predecessor shows only the `[desde YYYY-MM] ` prefix.
+  `[project] [desde YYYY-MM] <text> (antes: <previous text>)` for project
+  memories or `[global] ...` for global memories, using the memory's
+  `valid_from` month and the previous memory content. Text also shows
+  `[applies_to: term1, term2]` when a constraint declares scope terms. A memory
+  with `valid_from` but no predecessor omits the `(antes: ...)` suffix.
 - Every returned memory, code symbol and accepted decision is re-checked for
-  tenant and project before packaging. Any out-of-scope result is dropped and
-  counted in `scope_violations_dropped`; it never enters the package.
+  tenant and project before packaging, allowing only `"*"` for ACTIVE global
+  memories. Any out-of-scope result is dropped and counted in
+  `scope_violations_dropped`; it never enters the package.
 
 ## Reciprocal Rank Fusion
 
@@ -127,11 +134,13 @@ must be between `2048` (2 KiB) and `131072` (128 KiB); the default is `32768`
 
 ## Provenance and citations (S4, S5)
 
-Each packaged item carries provenance selecting exactly one identity family:
+Each packaged item carries `scope` (`project` or `global`), an `applies_to`
+term list (empty unless the memory is a constraint with scope terms) and
+provenance selecting exactly one identity family:
 
 - Memory: `memory_id` and `version_id` (with optional `source_ids`, `evidence_ids`
   and `event_id`), evidence rows are emitted as `EVIDENCE` items for the same
-  memory.
+  memory with the same scope.
 - Code symbol: `code_symbol_id`, `path`, 1-based `span` and `freshness` plus
   `stale` when the indexed content no longer matches the file.
 - Decision: `decision_id` from an `ACCEPTED` verdict of the same tenant and

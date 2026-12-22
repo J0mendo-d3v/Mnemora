@@ -21,7 +21,7 @@ from mnemora.code_intel.query_ports import (
 )
 from mnemora.context_engine.enums import ContextItemKind
 from mnemora.context_engine.errors import ContextValidationError
-from mnemora.memory.enums import MemoryState
+from mnemora.memory.enums import MemoryScope, MemoryState
 
 DEFAULT_CONTEXT_BUDGET_BYTES = 32 * 1024
 MIN_CONTEXT_BUDGET_BYTES = 2 * 1024
@@ -234,6 +234,8 @@ class ContextItem(BaseModel):
     score: float
     channel_scores: dict[str, float] = Field(default_factory=dict)
     provenance: Provenance
+    scope: MemoryScope = MemoryScope.PROJECT
+    applies_to: tuple[str, ...] = ()
 
     @field_validator("channel_scores")
     @classmethod

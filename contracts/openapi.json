@@ -3480,6 +3480,13 @@
       "ContextItemModel": {
         "description": "One packaged context item with scores and provenance.",
         "properties": {
+          "applies_to": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Applies To",
+            "type": "array"
+          },
           "channel_scores": {
             "additionalProperties": {
               "type": "number"
@@ -3492,6 +3499,16 @@
           },
           "provenance": {
             "$ref": "#/components/schemas/ProvenanceModel"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "score": {
             "title": "Score",
@@ -4258,6 +4275,20 @@
       "MemoryHistoryEntry": {
         "description": "One memory in the ordered validity chain of a topic.",
         "properties": {
+          "applies_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applies To"
+          },
           "content": {
             "anyOf": [
               {
@@ -4284,6 +4315,16 @@
           },
           "state": {
             "$ref": "#/components/schemas/MemoryState"
+          },
+          "suggested_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "superseded_by": {
             "anyOf": [
@@ -4371,6 +4412,20 @@
             "minLength": 1,
             "title": "Actor",
             "type": "string"
+          },
+          "applies_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applies To"
           },
           "artifact_ref": {
             "anyOf": [
@@ -4508,6 +4563,16 @@
           },
           "state": {
             "$ref": "#/components/schemas/MemoryState"
+          },
+          "suggested_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -4606,6 +4671,15 @@
         "title": "MemoryMaintenanceResponse",
         "type": "object"
       },
+      "MemoryScope": {
+        "description": "Visibility scope of a memory result: the target project or global.",
+        "enum": [
+          "project",
+          "global"
+        ],
+        "title": "MemoryScope",
+        "type": "string"
+      },
       "MemorySearchResponse": {
         "description": "Response contract for `GET /v1/memory/search`.",
         "properties": {
@@ -4645,6 +4719,16 @@
             "minLength": 1,
             "title": "Project Id",
             "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "score": {
             "title": "Score",
@@ -4693,6 +4777,20 @@
             "minLength": 1,
             "title": "Actor",
             "type": "string"
+          },
+          "applies_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applies To"
           },
           "artifact_ref": {
             "anyOf": [

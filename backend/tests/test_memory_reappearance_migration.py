@@ -230,7 +230,7 @@ def test_memory_reappearance_migration_upgrades_0011_with_active_and_deleted_dat
         }
         assert [row[:10] for row in after["memory_items"]] == before["memory_items"]
         assert all(
-            row[10] == "fact" and row[11:] == (None, None, None, None)
+            row[10] == "fact" and row[11:] == (None, None, None, None, None)
             for row in after["memory_items"]
         )
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -318,6 +318,7 @@ def test_memory_reappearance_migration_allows_reappearance_and_is_idempotent(
         assert snapshot_with_reappearance["memory_items"][0][:10] == before_deleted[0]
         assert snapshot_with_reappearance["memory_items"][0][10:] == (
             "fact",
+            None,
             None,
             None,
             None,

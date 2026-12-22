@@ -4,10 +4,11 @@ from datetime import UTC, datetime
 from typing import Self
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
 from mnemora.memory.errors import InvalidMemoryScopeError
+from mnemora.memory.kinds import normalize_applies_to_terms
 
 _GLOBAL_TYPES = (MemoryType.PERSONAL_GLOBAL_KNOWLEDGE, MemoryType.USER_MEMORY)
 _GLOBAL_PROJECT_ID = "*"
@@ -52,6 +53,12 @@ class MemoryItem(_FrozenEntity):
     valid_from: datetime | None = None
     valid_to: datetime | None = None
     superseded_by: str | None = Field(default=None, min_length=1)
+    applies_to: tuple[str, ...] | None = None
+
+    @field_validator("applies_to")
+    @classmethod
+    def _normalize_applies_to(cls, value: tuple[str, ...] | None) -> tuple[str, ...] | None:
+        return normalize_applies_to_terms(value)
 
     @model_validator(mode="after")
     def _validate_scope(self) -> Self:

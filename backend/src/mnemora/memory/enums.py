@@ -21,6 +21,13 @@ class MemoryState(StrEnum):
     DELETED = "DELETED"
 
 
+class MemoryScope(StrEnum):
+    """Visibility scope of a memory result: the target project or global."""
+
+    PROJECT = "project"
+    GLOBAL = "global"
+
+
 class MemoryKind(StrEnum):
     """Kinds a memory can carry; `fact` is the default for older rows."""
 

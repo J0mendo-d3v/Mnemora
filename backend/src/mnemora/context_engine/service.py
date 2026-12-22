@@ -525,7 +525,11 @@ class ContextEngineService:
         )
 
     def _memory_in_scope(self, candidate: MemoryCandidate, request: ContextRequest) -> bool:
-        if candidate.tenant_id != request.tenant_id or candidate.project_id != request.project_id:
+        if candidate.tenant_id != request.tenant_id:
+            return False
+        if candidate.project_id != request.project_id and not (
+            candidate.project_id == "*" and candidate.state is MemoryState.ACTIVE
+        ):
             return False
         if candidate.state in (MemoryState.DEPRECATED, MemoryState.DELETED):
             return False

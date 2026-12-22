@@ -12,7 +12,7 @@ from mnemora.memory.entities import (
     MemorySupersedeRecord,
     MemoryVersion,
 )
-from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
+from mnemora.memory.enums import Confidence, MemoryKind, MemoryScope, MemoryState, MemoryType
 from mnemora.memory.errors import (
     DuplicateMemoryError,
     InvalidMemoryScopeError,
@@ -37,6 +37,7 @@ __all__ = [
     "MemoryItem",
     "MemoryKind",
     "MemoryNotFoundError",
+    "MemoryScope",
     "MemorySource",
     "MemoryState",
     "MemorySupersedeRecord",

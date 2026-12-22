@@ -200,8 +200,14 @@ covers `(tenant_id, project_id, topic_key)` where `kind = 'decision' AND state =
 active decision exists per topic. `find_by_content_hash` ignores memories with
 `valid_to` set.
 
-Ingestion accepts optional `kind`, `topic_key` and `valid_from`. `topic_key` passes
-through the secret filter before storage.
+Ingestion accepts optional `kind`, `topic_key`, `valid_from` and `applies_to`.
+`topic_key` and every `applies_to` term pass through the secret filter before
+storage. Migration `0016_memory_applies_to.sql` adds the nullable `applies_to`
+column with a CHECK that requires valid JSON array text. A constraint may carry
+at most 8 terms of at most 64 characters each; terms are trimmed, de-duplicated in
+order and stored as a JSON string array. Keywords such as `must`, `never`,
+`always`, `debe` and `nunca` never change the stored kind: they only produce an
+optional `suggested_kind` field on ingest responses and history entries.
 
 ### Supersede operation
 
@@ -219,7 +225,9 @@ memory, a `MEMORY_CREATED` event on the new memory, an append-only audit row wit
 action `memory.supersede` and the allowed supersede idempotency record. Replaying
 the same `(tenant_id, project_id, idempotency_key)` returns the stored result and
 writes nothing; reusing the key with a different previous memory, content hash,
-`since`, kind, topic key or reason returns `409` and writes nothing.
+`since`, kind, topic key, `applies_to` or reason returns `409` and writes nothing.
+The supersede request also accepts `applies_to`, which is stored on the new
+memory.
 
 The operation rejects a previous memory that is not `ACTIVE` and current (for
 example `CANDIDATE`, `DEPRECATED`, `DELETED` or already closed) with `409`, and
@@ -245,8 +253,18 @@ Default search keeps its state filter (default `ACTIVE`).
 date with the condition `state = 'ACTIVE' AND (valid_from IS NULL OR valid_from
 <= :t) AND (valid_to IS NULL OR valid_to > :t)`, compared as fixed-width UTC
 text. `GET /v1/memory/history?topic_key=` returns the topic chain ordered by
-validity start with each memory's content, kind, state, `valid_from`, `valid_to`
-and `superseded_by`, including memories whose validity starts in the future.
+validity start with each memory's content, kind, state, `valid_from`, `valid_to`,
+`superseded_by`, `applies_to` and the keyword-only `suggested_kind`, including
+memories whose validity starts in the future.
+
+### Global scope
+
+`PERSONAL_GLOBAL_KNOWLEDGE` and `USER_MEMORY` memories are stored with
+`project_id = "*"`. Search, context builds and Advisor evidence for a project
+include rows with `project_id IN (<project>, '*')` only when they are `ACTIVE`
+and currently valid; other projects are never included. Every search result
+carries `scope` (`project` or `global`), and context items carry the same field
+and show it in their text.
 
 ## Lexical search (S11)
 

@@ -2,9 +2,10 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
+from mnemora.memory.kinds import normalize_applies_to_terms
 
 
 class IngestRequest(BaseModel):
@@ -31,6 +32,12 @@ class IngestRequest(BaseModel):
     kind: MemoryKind = MemoryKind.FACT
     topic_key: str | None = Field(default=None, min_length=1)
     valid_from: datetime | None = None
+    applies_to: tuple[str, ...] | None = None
+
+    @field_validator("applies_to")
+    @classmethod
+    def _normalize_applies_to(cls, value: tuple[str, ...] | None) -> tuple[str, ...] | None:
+        return normalize_applies_to_terms(value)
 
 
 class IngestResult(BaseModel):
@@ -43,6 +50,7 @@ class IngestResult(BaseModel):
     created: bool
     state: MemoryState = MemoryState.CANDIDATE
     replayed: bool = False
+    suggested_kind: MemoryKind | None = None
 
 
 class SupersedeResult(BaseModel):

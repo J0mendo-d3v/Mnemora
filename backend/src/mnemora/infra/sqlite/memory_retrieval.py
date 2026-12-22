@@ -10,7 +10,8 @@ from mnemora.infra.sqlite.memory_repository import (
     SqliteMemoryVersionRepository,
 )
 from mnemora.infra.sqlite.repository import Repository
-from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
+from mnemora.memory.enums import Confidence, MemoryKind, MemoryScope, MemoryState, MemoryType
+from mnemora.memory.kinds import applies_to_from_json, suggest_memory_kind
 from mnemora.memory.validity import canonical_utc_text, parse_utc_text
 from mnemora.retrieval.models import (
     MemoryHistoryEntry,
@@ -69,7 +70,10 @@ class SqliteMemoryRetrievalRepository(Repository):
                 JOIN memory_items ON memory_items.id = memory_fts.memory_id
                 WHERE memory_fts MATCH ?
                   AND memory_fts.tenant_id = ?
-                  AND memory_fts.project_id = ?
+                  AND (
+                      memory_fts.project_id = ?
+                      OR (memory_fts.project_id = '*' AND memory_fts.state = 'ACTIVE')
+                  )
                   AND memory_fts.state IN ({placeholders})
                   AND memory_fts.state <> 'DELETED'
                   AND {validity_clause}
@@ -114,7 +118,8 @@ class SqliteMemoryRetrievalRepository(Repository):
                        v.content AS content,
                        m.valid_from AS valid_from,
                        m.valid_to AS valid_to,
-                       m.superseded_by AS superseded_by
+                       m.superseded_by AS superseded_by,
+                       m.applies_to AS applies_to
                 FROM memory_items AS m
                 LEFT JOIN memory_versions AS v ON v.id = m.current_version_id
                 WHERE m.tenant_id = ? AND m.project_id = ? AND m.topic_key = ?
@@ -129,6 +134,7 @@ class SqliteMemoryRetrievalRepository(Repository):
 def _history_entry_from_row(row: sqlite3.Row) -> MemoryHistoryEntry:
     raw_from = row["valid_from"]
     raw_to = row["valid_to"]
+    content = None if row["content"] is None else str(row["content"])
     return MemoryHistoryEntry(
         memory_id=str(row["memory_id"]),
         tenant_id=str(row["tenant_id"]),
@@ -136,21 +142,25 @@ def _history_entry_from_row(row: sqlite3.Row) -> MemoryHistoryEntry:
         kind=MemoryKind(str(row["kind"])),
         topic_key=None if row["topic_key"] is None else str(row["topic_key"]),
         state=MemoryState(str(row["state"])),
-        content=None if row["content"] is None else str(row["content"]),
+        content=content,
         valid_from=None if raw_from is None else parse_utc_text(str(raw_from)),
         valid_to=None if raw_to is None else parse_utc_text(str(raw_to)),
         superseded_by=None if row["superseded_by"] is None else str(row["superseded_by"]),
+        applies_to=applies_to_from_json(row["applies_to"]),
+        suggested_kind=None if content is None else suggest_memory_kind(content),
     )
 
 
 def _result_from_row(row: sqlite3.Row) -> MemorySearchResult:
+    project_id = str(row["project_id"])
     return MemorySearchResult(
         memory_id=str(row["memory_id"]),
         tenant_id=str(row["tenant_id"]),
-        project_id=str(row["project_id"]),
+        project_id=project_id,
         memory_type=MemoryType(str(row["memory_type"])),
         state=MemoryState(str(row["state"])),
         confidence=Confidence(str(row["confidence"])),
         content=str(row["content"]),
         score=float(row["score"]),
+        scope=MemoryScope.GLOBAL if project_id == "*" else MemoryScope.PROJECT,
     )

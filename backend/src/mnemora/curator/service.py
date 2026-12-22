@@ -28,6 +28,7 @@ from mnemora.memory.errors import (
     MemoryValidationError,
 )
 from mnemora.memory.ingest import IngestRequest, IngestResult, SupersedeResult
+from mnemora.memory.kinds import suggest_memory_kind
 from mnemora.memory.ports import MemoryRepositories, MemoryUnitOfWork, MemoryVersionIndexer
 from mnemora.memory.transitions import EVENT_TYPES, ensure_transition
 from mnemora.memory.validity import as_utc, canonical_utc_text
@@ -100,6 +101,7 @@ class CuratorService:
 
     def ingest(self, request: IngestRequest) -> IngestResult:
         ensure_memory_scope(request.memory_type, request.project_id)
+        suggested_kind = suggest_memory_kind(request.content)
         new_version: MemoryVersion | None = None
         with self._unit_of_work.transaction(self._capability) as repos:
             replay = repos.idempotency.get(
@@ -119,6 +121,7 @@ class CuratorService:
                     created=replay.created,
                     state=replay.state,
                     replayed=True,
+                    suggested_kind=suggested_kind,
                 )
             else:
                 existing = repos.items.find_by_content_hash(
@@ -131,6 +134,7 @@ class CuratorService:
                     result, new_version = self._create_candidate(repos, request)
                 else:
                     result = self._record_duplicate(repos, request, existing)
+                result = result.model_copy(update={"suggested_kind": suggested_kind})
 
                 repos.idempotency.add(
                     MemoryIdempotencyRecord(
@@ -444,6 +448,7 @@ class CuratorService:
             kind=request.kind,
             topic_key=resolved_topic_key,
             valid_from=resolved_valid_from,
+            applies_to=request.applies_to,
         )
         # The item is inserted before its version because current_version_id
         # references memory_versions(id); the link is set right after.
@@ -558,6 +563,7 @@ class CuratorService:
                     or replacement is None
                     or replacement.kind is not new.kind
                     or replacement.topic_key != resolved_topic
+                    or replacement.applies_to != new.applies_to
                 ):
                     raise MemoryIdempotencyConflictError(
                         "idempotency key already used for a different request"

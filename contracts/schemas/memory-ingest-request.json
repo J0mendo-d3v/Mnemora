@@ -43,6 +43,21 @@
       "title": "Actor",
       "type": "string"
     },
+    "applies_to": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Applies To"
+    },
     "artifact_ref": {
       "anyOf": [
         {

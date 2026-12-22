@@ -38,6 +38,7 @@ from mnemora.infra.sqlite.context_provenance import SqliteMemoryProvenanceReader
 from mnemora.infra.sqlite.error_translation import translate_storage_errors
 from mnemora.infra.sqlite.repository import Repository
 from mnemora.memory.enums import Confidence, MemoryKind, MemoryState
+from mnemora.memory.kinds import applies_to_from_json
 from mnemora.memory.validity import canonical_utc_text, parse_utc_text
 from mnemora.retrieval.models import MAX_SEARCH_QUERY_LENGTH, SemanticSearchQuery
 from mnemora.retrieval.query import build_memory_query, coverage_ranking
@@ -59,6 +60,7 @@ def _allowed_states(request: ContextRequest) -> tuple[MemoryState, ...]:
 def _memory_candidate(row: sqlite3.Row, *, score: float | None = None) -> MemoryCandidate:
     raw_valid_from = row["valid_from"]
     raw_supersedes = row["supersedes_text"]
+    applies_to = applies_to_from_json(row["applies_to"])
     return MemoryCandidate(
         memory_id=str(row["memory_id"]),
         version_id=None if row["version_id"] is None else str(row["version_id"]),
@@ -71,6 +73,7 @@ def _memory_candidate(row: sqlite3.Row, *, score: float | None = None) -> Memory
         kind=MemoryKind(str(row["kind"])),
         valid_from=None if raw_valid_from is None else parse_utc_text(str(raw_valid_from)),
         supersedes_text=None if raw_supersedes is None else str(raw_supersedes),
+        applies_to=applies_to or (),
     )
 
 
@@ -120,7 +123,8 @@ class SqliteLexicalMemoryChannel(Repository):
         now_text = canonical_utc_text(self._clock.now())
         clauses = [
             "memory_fts.tenant_id = ?",
-            "memory_fts.project_id = ?",
+            "(memory_fts.project_id = ? OR (memory_fts.project_id = '*' "
+            "AND memory_fts.state = 'ACTIVE'))",
             f"memory_fts.state IN ({state_placeholders})",
             "memory_fts.state <> 'DELETED'",
             "(memory_items.valid_from IS NULL OR memory_items.valid_from <= ?)",
@@ -157,6 +161,7 @@ class SqliteLexicalMemoryChannel(Repository):
                    -bm25(memory_fts) AS score,
                    memory_items.kind AS kind,
                    memory_items.valid_from AS valid_from,
+                   memory_items.applies_to AS applies_to,
                    {supersedes_sql} AS supersedes_text
             FROM memory_fts
             JOIN memory_items
@@ -192,6 +197,7 @@ class SqliteLexicalMemoryChannel(Repository):
                            0.0 AS score,
                            memory_items.kind AS kind,
                            memory_items.valid_from AS valid_from,
+                           memory_items.applies_to AS applies_to,
                            {supersedes_sql} AS supersedes_text
                     FROM memory_fts
                     JOIN memory_items
@@ -234,25 +240,44 @@ class SqliteSemanticMemoryChannel(Repository):
         if limit < 1 or not states or not request.query.strip():
             return ()
         query = request.query[:MAX_SEARCH_QUERY_LENGTH]
-        response = self._search.search(
-            SemanticSearchQuery(
-                tenant_id=request.tenant_id,
-                project_id=request.project_id,
-                query=query,
-                states=states,
-                limit=limit,
+        responses = [
+            self._search.search(
+                SemanticSearchQuery(
+                    tenant_id=request.tenant_id,
+                    project_id=request.project_id,
+                    query=query,
+                    states=states,
+                    limit=limit,
+                )
             )
+        ]
+        if MemoryState.ACTIVE in states:
+            responses.append(
+                self._search.search(
+                    SemanticSearchQuery(
+                        tenant_id=request.tenant_id,
+                        project_id="*",
+                        query=query,
+                        states=(MemoryState.ACTIVE,),
+                        limit=limit,
+                    )
+                )
+            )
+        hits = sorted(
+            (hit for response in responses for hit in response.results),
+            key=lambda hit: (-hit.score, hit.memory_id),
         )
-        if not response.results:
+        if not hits:
             return ()
-        ids = sorted({hit.memory_id for hit in response.results})
+        ids = sorted({hit.memory_id for hit in hits})
         placeholders = ", ".join("?" for _ in ids)
         state_placeholders = ", ".join("?" for _ in states)
         extra_clauses, extra_params = _filter_clauses(request)
         now_text = canonical_utc_text(self._clock.now())
         clauses = [
             "memory_items.tenant_id = ?",
-            "memory_items.project_id = ?",
+            "(memory_items.project_id = ? OR (memory_items.project_id = '*' "
+            "AND memory_items.state = 'ACTIVE'))",
             f"memory_items.id IN ({placeholders})",
             f"memory_items.state IN ({state_placeholders})",
             "memory_items.state <> 'DELETED'",
@@ -277,6 +302,7 @@ class SqliteSemanticMemoryChannel(Repository):
                    memory_versions.content AS content,
                    memory_items.kind AS kind,
                    memory_items.valid_from AS valid_from,
+                   memory_items.applies_to AS applies_to,
                    {supersedes_sql} AS supersedes_text
             FROM memory_items
             JOIN memory_versions ON memory_versions.id = memory_items.current_version_id
@@ -300,7 +326,11 @@ class SqliteSemanticMemoryChannel(Repository):
             ).fetchall()
         by_id = {str(row["memory_id"]): row for row in rows}
         candidates: list[MemoryCandidate] = []
-        for hit in response.results:
+        seen: set[str] = set()
+        for hit in hits:
+            if hit.memory_id in seen:
+                continue
+            seen.add(hit.memory_id)
             row = by_id.get(hit.memory_id)
             if row is None:
                 continue

@@ -176,6 +176,13 @@
     "ContextItemModel": {
       "description": "One packaged context item with scores and provenance.",
       "properties": {
+        "applies_to": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Applies To",
+          "type": "array"
+        },
         "channel_scores": {
           "additionalProperties": {
             "type": "number"
@@ -188,6 +195,17 @@
         },
         "provenance": {
           "$ref": "#/$defs/ProvenanceModel"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MemoryScope"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "score": {
           "title": "Score",
@@ -274,6 +292,15 @@
         "DEGRADED"
       ],
       "title": "FreshnessStatus",
+      "type": "string"
+    },
+    "MemoryScope": {
+      "description": "Visibility scope of a memory result: the target project or global.",
+      "enum": [
+        "project",
+        "global"
+      ],
+      "title": "MemoryScope",
       "type": "string"
     },
     "ProvenanceModel": {

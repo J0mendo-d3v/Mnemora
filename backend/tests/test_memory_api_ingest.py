@@ -27,7 +27,7 @@ def test_ingest_new_memory_returns_201_with_candidate_state(
 
     assert response.status_code == 201
     body = response.json()
-    assert set(body) == {"memory_id", "state", "duplicate"}
+    assert set(body) == {"memory_id", "state", "duplicate", "suggested_kind"}
     assert uuid.UUID(body["memory_id"]).version == 4
     assert body["state"] == "CANDIDATE"
     assert body["duplicate"] is False
@@ -56,6 +56,7 @@ def test_ingest_idempotent_replay_returns_200_same_id_and_no_new_rows(
         "memory_id": first.json()["memory_id"],
         "state": "CANDIDATE",
         "duplicate": True,
+        "suggested_kind": None,
     }
     assert counts(tmp_settings) == before
 
@@ -120,6 +121,7 @@ def test_ingest_normalized_duplicate_returns_200_same_id_and_one_memory(
         "memory_id": first.json()["memory_id"],
         "state": "CANDIDATE",
         "duplicate": True,
+        "suggested_kind": None,
     }
     after = counts(tmp_settings)
     assert after["memory_items"] == 1
@@ -186,6 +188,7 @@ def test_ingest_replay_after_promotion_returns_original_state(
         "memory_id": memory_id,
         "state": "CANDIDATE",
         "duplicate": True,
+        "suggested_kind": None,
     }
     assert counts(tmp_settings) == before
 

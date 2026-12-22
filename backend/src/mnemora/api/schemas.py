@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from mnemora.ingestion.observation import Observation
 from mnemora.ingestion.sanitization import contains_secret_like
 from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
+from mnemora.memory.kinds import normalize_applies_to_terms
 from mnemora.retrieval.models import MemoryHistoryEntry, MemorySearchResult
 
 
@@ -27,6 +28,7 @@ class MemoryIngestResponse(BaseModel):
     memory_id: str = Field(min_length=1)
     state: MemoryState
     duplicate: bool
+    suggested_kind: MemoryKind | None = None
 
 
 class MemorySearchResponse(BaseModel):
@@ -145,6 +147,7 @@ class MemorySupersedeRequest(BaseModel):
     content: str = Field(min_length=1)
     kind: MemoryKind = MemoryKind.FACT
     topic_key: str | None = Field(default=None, min_length=1, max_length=MAX_TOPIC_KEY_CHARS)
+    applies_to: tuple[str, ...] | None = None
     valid_from: datetime | None = Field(
         default=None,
         description="Optional; must equal since after UTC normalization; it is the only boundary.",
@@ -167,6 +170,11 @@ class MemorySupersedeRequest(BaseModel):
     @classmethod
     def _no_secret_text(cls, value: str) -> str:
         return _reject_secret_text(value) or ""
+
+    @field_validator("applies_to")
+    @classmethod
+    def _normalize_applies_to(cls, value: tuple[str, ...] | None) -> tuple[str, ...] | None:
+        return normalize_applies_to_terms(value)
 
 
 class MemorySupersedeResponse(BaseModel):

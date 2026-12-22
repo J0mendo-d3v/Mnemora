@@ -9,6 +9,7 @@ from mnemora.memory.entities import ensure_memory_scope
 from mnemora.memory.enums import Confidence, MemoryKind, MemoryType
 from mnemora.memory.errors import MemoryValidationError
 from mnemora.memory.ingest import IngestRequest, IngestResult
+from mnemora.memory.kinds import normalize_applies_to_terms
 from mnemora.memory.normalization import content_hash, normalize_content
 from mnemora.memory.ports import CuratorPort
 
@@ -39,6 +40,7 @@ class IngestionGateway:
             kind=observation.kind,
             topic_key=observation.topic_key,
             valid_from=observation.valid_from,
+            applies_to=observation.applies_to,
         )
         return self._curator.ingest(request)
 
@@ -63,9 +65,14 @@ class IngestionGateway:
         kind: MemoryKind = MemoryKind.FACT,
         topic_key: str | None = None,
         valid_from: datetime | None = None,
+        applies_to: tuple[str, ...] | None = None,
     ) -> IngestRequest:
         """Validate, redact-check, normalize and hash one new memory payload."""
         refs = tuple(evidence_refs)
+        try:
+            terms = normalize_applies_to_terms(applies_to)
+        except ValueError as exc:
+            raise MemoryValidationError(str(exc)) from exc
         ensure_no_secrets(
             (
                 content,
@@ -75,6 +82,7 @@ class IngestionGateway:
                 idempotency_key,
                 artifact_ref,
                 topic_key,
+                *(terms or ()),
                 *refs,
             )
         )
@@ -102,4 +110,5 @@ class IngestionGateway:
             kind=kind,
             topic_key=topic_key,
             valid_from=valid_from,
+            applies_to=terms,
         )

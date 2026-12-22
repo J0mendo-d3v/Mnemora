@@ -304,7 +304,8 @@ def test_supersede_closes_previous_creates_new_links_and_audits(
     )
     memory_items = package.items_by_section[ContextItemKind.MEMORY]
     assert [item.text for item in memory_items] == [
-        "[desde 2026-03] la base de datos es PostgreSQL (antes: la base de datos es MySQL)"
+        "[project] [desde 2026-03] la base de datos es PostgreSQL "
+        "(antes: la base de datos es MySQL)"
     ]
 
     retrieval = RetrievalService(SqliteMemoryRetrievalRepository(connection))
@@ -654,7 +655,8 @@ def test_http_supersede_as_of_history_and_context(
     package = context.json()["package"]
     memory_items = package["items_by_section"]["MEMORY"]
     assert [item["text"] for item in memory_items] == [
-        "[desde 2026-11] la base de datos es PostgreSQL (antes: la base de datos es MySQL)"
+        "[project] [desde 2026-11] la base de datos es PostgreSQL "
+        "(antes: la base de datos es MySQL)"
     ]
 
 
@@ -807,7 +809,7 @@ def test_context_uses_constraint_kind_without_keywords(tmp_path: Path) -> None:
             )
         )
         constraints = package.items_by_section.get(ContextItemKind.CONSTRAINT, ())
-        assert [item.text for item in constraints] == ["no usar mongodb"]
+        assert [item.text for item in constraints] == ["[project] no usar mongodb"]
     finally:
         connection.close()
 

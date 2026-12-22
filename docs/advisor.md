@@ -55,19 +55,31 @@ Weights and polarity:
   with any single provenance anchor, low 0.5 otherwise).
 - `evidence_weight`: Evidence weight = item score x state weight x memory
   confidence weight.
-- `item_polarity`: Opposing when the item text carries a negation marker, else
-  supporting.
+- `item_polarity`: Constraint items always oppose; other items oppose when the
+  text carries a negation marker, else supporting.
+- `EVIDENCE_SECTIONS` includes `CONSTRAINT`, so constraints in the constraint
+  section participate in evaluation by their kind, never by keywords.
+- Constraint scope veto: when a constraint has `applies_to` terms, a term hits
+  an alternative when it matches, case- and accent-insensitively on whole words,
+  the alternative id, title or description. A hit vetoes that alternative: it is
+  reported as an objection risk naming the constraint memory id and text, it is
+  included as opposing evidence, and it can never be the recommendation. A
+  constraint without `applies_to` falls back to the existing term overlap and
+  still counts as opposing evidence. When every alternative is vetoed, the
+  recommendation is `insufficient evidence to recommend`; any veto raises the
+  intervention level to `OBJECTION` unless escalation wins.
 
 Recommendation and intervention:
 
-- `rank_alternatives`: Rank by descending score, keeping caller order on ties.
+- `rank_alternatives`: Rank eligible (non-vetoed) alternatives by descending
+  score, keeping caller order on ties.
 - `margin_satisfied`: Leader margin over the runner-up is at least 15% of the
   leader score.
 - `objection_raised`: Objection when opposing weight reaches half of the leader
   support.
 - `decide_intervention`: Escalation wins over objection; the Advisor never emits
   BLOCK. Escalation applies to `HIGH`, `IRREVERSIBLE`, `LEGAL`, `PRIVACY` and
-  `SECURITY` impacts.
+  `SECURITY` impacts. Any constraint veto raises an objection.
 - `build_recommendation`: Render the observable recommendation text of the
   dictamen. With no alternatives it emits `gather evidence before deciding;
 missing evidence: ...`. With alternatives but no proven margin or supporting
@@ -103,7 +115,9 @@ Migration 0010 owns the `advisor_*` tables:
 Audit events are appended for `advisor.evaluate`, `advisor.decision` and
 `advisor.profile_updated`. Payloads carry identifiers, counts and digests only;
 question text, memory content, decision reason text and secrets are never
-stored in audit payloads.
+stored in audit payloads. Advisor evidence comes from the project context
+package, so it includes ACTIVE currently valid global memories
+(`project_id = "*"`) of the same tenant alongside the project memories.
 
 ### Timestamps
 

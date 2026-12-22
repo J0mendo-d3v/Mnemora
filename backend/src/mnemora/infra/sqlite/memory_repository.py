@@ -17,12 +17,13 @@ from mnemora.memory.entities import (
 )
 from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
 from mnemora.memory.errors import DuplicateMemoryError, MemoryNotFoundError
+from mnemora.memory.kinds import applies_to_from_json, applies_to_to_json
 from mnemora.memory.validity import canonical_utc_text, parse_utc_text
 
 _ITEM_COLUMNS = (
     "id, tenant_id, project_id, memory_type, state, confidence, content_hash, "
     "current_version_id, created_at, updated_at, kind, topic_key, valid_from, valid_to, "
-    "superseded_by"
+    "superseded_by, applies_to"
 )
 _VERSION_COLUMNS = (
     "id, tenant_id, project_id, memory_id, version_number, content, content_hash, actor, created_at"
@@ -77,7 +78,7 @@ class SqliteMemoryItemRepository(MemoryWriteRepository):
             self.connection.execute(
                 f"""
                 INSERT INTO memory_items ({_ITEM_COLUMNS})
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     item.id,
@@ -95,6 +96,7 @@ class SqliteMemoryItemRepository(MemoryWriteRepository):
                     _validity_text(item.valid_from),
                     _validity_text(item.valid_to),
                     item.superseded_by,
+                    applies_to_to_json(item.applies_to),
                 ),
             )
         except sqlite3.IntegrityError as exc:
@@ -138,7 +140,8 @@ class SqliteMemoryItemRepository(MemoryWriteRepository):
                 """
                 UPDATE memory_items
                 SET state = ?, confidence = ?, current_version_id = ?, updated_at = ?,
-                    kind = ?, topic_key = ?, valid_from = ?, valid_to = ?, superseded_by = ?
+                    kind = ?, topic_key = ?, valid_from = ?, valid_to = ?, superseded_by = ?,
+                    applies_to = ?
                 WHERE id = ?
                 """,
                 (
@@ -151,6 +154,7 @@ class SqliteMemoryItemRepository(MemoryWriteRepository):
                     _validity_text(item.valid_from),
                     _validity_text(item.valid_to),
                     item.superseded_by,
+                    applies_to_to_json(item.applies_to),
                     item.id,
                 ),
             )
@@ -438,6 +442,7 @@ def _item_from_row(row: sqlite3.Row) -> MemoryItem:
         valid_from=_optional_datetime(row["valid_from"]),
         valid_to=_optional_datetime(row["valid_to"]),
         superseded_by=_optional_text(row["superseded_by"]),
+        applies_to=applies_to_from_json(row["applies_to"]),
     )
 
 

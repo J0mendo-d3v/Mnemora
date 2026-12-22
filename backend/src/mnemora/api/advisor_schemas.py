@@ -32,7 +32,7 @@ from mnemora.context_engine.models import (
     ChannelSelection,
     RrfParams,
 )
-from mnemora.memory.enums import MemoryState
+from mnemora.memory.enums import MemoryScope, MemoryState
 
 MAX_QUESTION_CHARS = 4000
 MAX_ALTERNATIVES = 10
@@ -297,6 +297,8 @@ class ContextItemModel(ApiResponse):
     score: float
     channel_scores: dict[str, float]
     provenance: ProvenanceModel
+    scope: MemoryScope | None = None
+    applies_to: list[str] = Field(default_factory=list)
 
 
 class BudgetReportModel(ApiResponse):

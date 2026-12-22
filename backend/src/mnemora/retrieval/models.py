@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from mnemora.embeddings.profile import EmbeddingProfile
 from mnemora.memory.entities import MemoryItem, MemoryVersion
-from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
+from mnemora.memory.enums import Confidence, MemoryKind, MemoryScope, MemoryState, MemoryType
 
 MAX_SEARCH_QUERY_LENGTH = 256
 
@@ -46,6 +46,7 @@ class MemorySearchResult(BaseModel):
     confidence: Confidence
     content: str
     score: float
+    scope: MemoryScope | None = None
 
 
 class MemoryHistoryEntry(BaseModel):
@@ -63,6 +64,8 @@ class MemoryHistoryEntry(BaseModel):
     valid_from: datetime | None = None
     valid_to: datetime | None = None
     superseded_by: str | None = None
+    applies_to: tuple[str, ...] | None = None
+    suggested_kind: MemoryKind | None = None
 
 
 class RetrievedMemory(BaseModel):

@@ -179,6 +179,7 @@ def ingest_memory(
         memory_id=result.memory_id,
         state=result.state,
         duplicate=not is_new,
+        suggested_kind=result.suggested_kind,
     )
 
 
@@ -449,6 +450,7 @@ def supersede_memory(
             kind=payload.kind,
             topic_key=payload.topic_key,
             valid_from=payload.valid_from,
+            applies_to=payload.applies_to,
         )
         result = services.curator.supersede(
             memory_id,

@@ -180,6 +180,7 @@ describe('mnemora_memory submit_observation', () => {
     const sent = client.callsOf('memoryIngest')[0]?.[0] as MemoryIngestRequest;
     expect(sent.confidence).toBe('HIGH');
     expect(sent.memory_type).toBe('USER_MEMORY');
+    expect(sent.project_id).toBe('*');
     expect(resultText(result)).toContain('duplicate: yes');
     expect(result.details).toEqual({
       action: 'submit_observation',
@@ -188,6 +189,32 @@ describe('mnemora_memory submit_observation', () => {
       duplicate: true,
     });
     expect(ctx.ui.notifications).toEqual([]);
+  });
+
+  it('sends the global project id for personal and user memories only', async () => {
+    const { host, client, ctx } = setupTools({
+      configure: (fake) => {
+        fake.handlers.memoryIngest = async () => ({ ok: true, value: sampleMemoryIngest });
+      },
+    });
+    for (const [index, memoryType] of (
+      ['PROJECT_MEMORY', 'PERSONAL_GLOBAL_KNOWLEDGE', 'USER_MEMORY'] as const
+    ).entries()) {
+      await runTool(
+        host,
+        'mnemora_memory',
+        {
+          action: 'submit_observation',
+          content: `scope note ${memoryType}`,
+          evidence_ref: `src/app.py:${index}`,
+          memory_type: memoryType,
+        },
+        ctx,
+      );
+      const sent = client.callsOf('memoryIngest').at(-1)?.[0] as MemoryIngestRequest;
+      expect(sent.memory_type).toBe(memoryType);
+      expect(sent.project_id).toBe(memoryType === 'PROJECT_MEMORY' ? 'proj' : '*');
+    }
   });
 
   it('derives a deterministic idempotency key from scope and confidence too', async () => {
