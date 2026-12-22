@@ -17,7 +17,15 @@ class IngestionGateway:
 
     def ingest(self, observation: Observation) -> IngestResult:
         ensure_no_secrets(
-            (observation.content, observation.artifact_ref, *observation.evidence_refs)
+            (
+                observation.content,
+                observation.actor,
+                observation.session_id,
+                observation.harness,
+                observation.idempotency_key,
+                observation.artifact_ref,
+                *observation.evidence_refs,
+            )
         )
         ensure_memory_scope(observation.memory_type, observation.project_id)
         normalized = normalize_content(observation.content)

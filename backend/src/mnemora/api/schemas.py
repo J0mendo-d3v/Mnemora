@@ -3,9 +3,10 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from mnemora.ingestion.observation import Observation
+from mnemora.ingestion.sanitization import contains_secret_like
 from mnemora.memory.enums import Confidence, MemoryState, MemoryType
 from mnemora.retrieval.models import MemorySearchResult
 
@@ -34,6 +35,13 @@ class MemorySearchResponse(BaseModel):
     results: list[MemorySearchResult]
 
 
+def _reject_secret_text(value: str | None) -> str | None:
+    """Reject credential-like free text before it can reach audit storage."""
+    if value is not None and contains_secret_like(value):
+        raise ValueError("must not contain credential-like content")
+    return value
+
+
 MAX_MAINTENANCE_ACTOR_CHARS = 128
 MAX_MAINTENANCE_REASON_CHARS = 1000
 MAX_MAINTENANCE_EVIDENCE_REF_CHARS = 256
@@ -56,6 +64,11 @@ class MemoryMaintenanceRequest(BaseModel):
     )
     idempotency_key: str = Field(min_length=1)
 
+    @field_validator("actor", "reason", "evidence_ref", "idempotency_key")
+    @classmethod
+    def _no_secret_text(cls, value: str | None) -> str | None:
+        return _reject_secret_text(value)
+
 
 class MemoryMaintenanceResponse(BaseModel):
     """Response body for a successful Curator maintenance transition."""
@@ -73,6 +86,11 @@ class MemoryApprovalRequest(BaseModel):
 
     actor: str = Field(min_length=1, max_length=MAX_MAINTENANCE_ACTOR_CHARS)
     reason: str = Field(min_length=1, max_length=MAX_MAINTENANCE_REASON_CHARS)
+
+    @field_validator("actor", "reason")
+    @classmethod
+    def _no_secret_text(cls, value: str) -> str:
+        return _reject_secret_text(value) or ""
 
 
 class MemoryApprovalResponse(BaseModel):
@@ -96,6 +114,11 @@ class MemoryDeleteRequest(BaseModel):
 
     approval_id: str = Field(min_length=1)
     idempotency_key: str = Field(min_length=1)
+
+    @field_validator("approval_id", "idempotency_key")
+    @classmethod
+    def _no_secret_text(cls, value: str) -> str:
+        return _reject_secret_text(value) or ""
 
 
 class MemoryDeleteResponse(BaseModel):

@@ -1,3 +1,11 @@
+import {
+  BLOCK_SECRET_PATTERNS,
+  SECRET_PATTERNS,
+  SINGLE_LINE_SECRET_PATTERNS,
+} from './secret-rules.generated';
+
+export { BLOCK_SECRET_PATTERNS, SECRET_PATTERNS, SINGLE_LINE_SECRET_PATTERNS };
+
 export const REDACTION_MARKER = '[REDACTED]';
 
 export interface RedactionResult {
@@ -5,31 +13,79 @@ export interface RedactionResult {
   readonly redactions: number;
 }
 
-const BLOCK_SECRET_PATTERNS: readonly RegExp[] = [
-  /-----BEGIN (?<label>[A-Z0-9 ]*PRIVATE KEY[A-Z ]*)-----[\s\S]*?(?:-----END \k<label>-----|(?![\s\S]))/g,
-];
-
-const SINGLE_LINE_SECRET_PATTERNS: readonly RegExp[] = [
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\bsk-[A-Za-z0-9_-]{16,}/g,
-  /\bgh[pousr]_[A-Za-z0-9]{20,}/g,
-  /\bxox[baprs]-[A-Za-z0-9-]{10,}/g,
-  /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}/g,
-  /\bbearer\s+[A-Za-z0-9._~+/-]{16,}/gi,
-  /\b(?:password|passwd|secret|api[_-]?key|access[_-]?token)\s*[:=]\s*\S{8,}/gi,
-];
-
-const SECRET_PATTERNS: readonly RegExp[] = [
-  ...BLOCK_SECRET_PATTERNS,
-  ...SINGLE_LINE_SECRET_PATTERNS,
-];
-
 const SECRET_MATCHERS: readonly RegExp[] = SECRET_PATTERNS.map(
   (pattern) => new RegExp(pattern.source, pattern.flags.replace('g', '')),
 );
 
-export function looksLikeSecret(text: string): boolean {
+interface NormalizedMapping {
+  readonly text: string;
+  readonly starts: readonly number[];
+  readonly ends: readonly number[];
+}
+
+function mappedNfkc(text: string): NormalizedMapping | null {
+  if (!/[^\x00-\x7f]/.test(text)) return null;
+  const parts: string[] = [];
+  const starts: number[] = [];
+  const ends: number[] = [];
+  let index = 0;
+  while (index < text.length) {
+    const codePoint = text.codePointAt(index);
+    if (codePoint === undefined) break;
+    const char = String.fromCodePoint(codePoint);
+    const width = char.length;
+    const normalizedChar = char.normalize('NFKC');
+    if (normalizedChar.length > 0) {
+      parts.push(normalizedChar);
+      for (let unit = 0; unit < normalizedChar.length; unit += 1) {
+        starts.push(index);
+        ends.push(index + width);
+      }
+    }
+    index += width;
+  }
+  const normalized = parts.join('');
+  if (normalized === text) return null;
+  return { text: normalized, starts, ends };
+}
+
+function containsInText(text: string): boolean {
   return SECRET_MATCHERS.some((pattern) => pattern.test(text));
+}
+
+export function looksLikeSecret(text: string): boolean {
+  if (containsInText(text)) return true;
+  const normalized = text.normalize('NFKC');
+  return normalized !== text && containsInText(normalized);
+}
+
+function redactNormalizedSpans(redacted: string, pattern: RegExp): RedactionResult {
+  const mapping = mappedNfkc(redacted);
+  if (mapping === null) return { text: redacted, redactions: 0 };
+  const matcher = new RegExp(pattern.source, pattern.flags);
+  const spans: { start: number; end: number }[] = [];
+  for (const match of mapping.text.matchAll(matcher)) {
+    const matchText = match[0];
+    if (matchText.length === 0 || match.index === undefined) continue;
+    const matchEnd = match.index + matchText.length;
+    const start = mapping.starts[match.index];
+    const end = mapping.ends[matchEnd - 1];
+    if (start === undefined || end === undefined) continue;
+    const last = spans[spans.length - 1];
+    if (last !== undefined && start <= last.end) {
+      last.end = Math.max(last.end, end);
+    } else {
+      spans.push({ start, end });
+    }
+  }
+  if (spans.length === 0) return { text: redacted, redactions: 0 };
+  let result = redacted;
+  for (let i = spans.length - 1; i >= 0; i -= 1) {
+    const span = spans[i];
+    if (span === undefined) continue;
+    result = `${result.slice(0, span.start)}${REDACTION_MARKER}${result.slice(span.end)}`;
+  }
+  return { text: result, redactions: spans.length };
 }
 
 export function redactText(text: string): RedactionResult {
@@ -42,6 +98,9 @@ export function redactText(text: string): RedactionResult {
       return REDACTION_MARKER;
     });
     pattern.lastIndex = 0;
+    const normalized = redactNormalizedSpans(redacted, pattern);
+    redacted = normalized.text;
+    redactions += normalized.redactions;
   }
   return { text: redacted, redactions };
 }
