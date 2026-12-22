@@ -37,7 +37,8 @@ from mnemora.infra.sqlite.context_decisions import (
 from mnemora.infra.sqlite.context_provenance import SqliteMemoryProvenanceReader
 from mnemora.infra.sqlite.error_translation import translate_storage_errors
 from mnemora.infra.sqlite.repository import Repository
-from mnemora.memory.enums import Confidence, MemoryState
+from mnemora.memory.enums import Confidence, MemoryKind, MemoryState
+from mnemora.memory.validity import parse_utc_text
 from mnemora.retrieval.models import MAX_SEARCH_QUERY_LENGTH, SemanticSearchQuery
 from mnemora.retrieval.query import build_memory_query, coverage_ranking
 from mnemora.retrieval.semantic import SemanticSearchService
@@ -56,6 +57,8 @@ def _allowed_states(request: ContextRequest) -> tuple[MemoryState, ...]:
 
 
 def _memory_candidate(row: sqlite3.Row, *, score: float | None = None) -> MemoryCandidate:
+    raw_valid_from = row["valid_from"]
+    raw_supersedes = row["supersedes_text"]
     return MemoryCandidate(
         memory_id=str(row["memory_id"]),
         version_id=None if row["version_id"] is None else str(row["version_id"]),
@@ -65,6 +68,9 @@ def _memory_candidate(row: sqlite3.Row, *, score: float | None = None) -> Memory
         confidence=Confidence(str(row["confidence"])),
         text=str(row["content"]),
         score=float(row["score"]) if score is None else score,
+        kind=MemoryKind(str(row["kind"])),
+        valid_from=None if raw_valid_from is None else parse_utc_text(str(raw_valid_from)),
+        supersedes_text=None if raw_supersedes is None else str(raw_supersedes),
     )
 
 
@@ -112,6 +118,7 @@ class SqliteLexicalMemoryChannel(Repository):
             "memory_fts.project_id = ?",
             f"memory_fts.state IN ({state_placeholders})",
             "memory_fts.state <> 'DELETED'",
+            "memory_items.valid_to IS NULL",
         ]
         params: list[object] = [
             match,
@@ -124,6 +131,13 @@ class SqliteLexicalMemoryChannel(Repository):
         params.extend(extra_params)
         params.extend(coverage_params)
         params.append(limit)
+        supersedes_sql = """(SELECT pv.content
+                      FROM memory_items AS prev
+                      JOIN memory_versions AS pv ON pv.id = prev.current_version_id
+                     WHERE prev.superseded_by = memory_items.id
+                       AND prev.tenant_id = memory_items.tenant_id
+                       AND prev.project_id = memory_items.project_id
+                     ORDER BY prev.valid_to DESC, prev.id LIMIT 1)"""
         sql = f"""
             SELECT memory_fts.memory_id AS memory_id,
                    memory_items.current_version_id AS version_id,
@@ -132,7 +146,10 @@ class SqliteLexicalMemoryChannel(Repository):
                    memory_items.state AS state,
                    memory_items.confidence AS confidence,
                    memory_fts.content AS content,
-                   -bm25(memory_fts) AS score
+                   -bm25(memory_fts) AS score,
+                   memory_items.kind AS kind,
+                   memory_items.valid_from AS valid_from,
+                   {supersedes_sql} AS supersedes_text
             FROM memory_fts
             JOIN memory_items
               ON memory_items.id = memory_fts.memory_id
@@ -162,7 +179,10 @@ class SqliteLexicalMemoryChannel(Repository):
                            memory_items.state AS state,
                            memory_items.confidence AS confidence,
                            memory_fts.content AS content,
-                           0.0 AS score
+                           0.0 AS score,
+                           memory_items.kind AS kind,
+                           memory_items.valid_from AS valid_from,
+                           {supersedes_sql} AS supersedes_text
                     FROM memory_fts
                     JOIN memory_items
                       ON memory_items.id = memory_fts.memory_id
@@ -223,8 +243,16 @@ class SqliteSemanticMemoryChannel(Repository):
             f"memory_items.id IN ({placeholders})",
             f"memory_items.state IN ({state_placeholders})",
             "memory_items.state <> 'DELETED'",
+            "memory_items.valid_to IS NULL",
         ]
         clauses.extend(extra_clauses)
+        supersedes_sql = """(SELECT pv.content
+                      FROM memory_items AS prev
+                      JOIN memory_versions AS pv ON pv.id = prev.current_version_id
+                     WHERE prev.superseded_by = memory_items.id
+                       AND prev.tenant_id = memory_items.tenant_id
+                       AND prev.project_id = memory_items.project_id
+                     ORDER BY prev.valid_to DESC, prev.id LIMIT 1)"""
         sql = f"""
             SELECT memory_items.id AS memory_id,
                    memory_items.current_version_id AS version_id,
@@ -232,7 +260,10 @@ class SqliteSemanticMemoryChannel(Repository):
                    memory_items.project_id AS project_id,
                    memory_items.state AS state,
                    memory_items.confidence AS confidence,
-                   memory_versions.content AS content
+                   memory_versions.content AS content,
+                   memory_items.kind AS kind,
+                   memory_items.valid_from AS valid_from,
+                   {supersedes_sql} AS supersedes_text
             FROM memory_items
             JOIN memory_versions ON memory_versions.id = memory_items.current_version_id
             WHERE {" AND ".join(clauses)}

@@ -15,21 +15,27 @@ from mnemora.memory.entities import (
     MemoryItem,
     MemoryOperationIdempotencyRecord,
     MemorySource,
+    MemorySupersedeRecord,
     MemoryVersion,
     ensure_memory_scope,
 )
 from mnemora.memory.enums import MemoryState
 from mnemora.memory.errors import (
+    InvalidMemoryTransitionError,
     MemoryConsentRequiredError,
     MemoryIdempotencyConflictError,
     MemoryNotFoundError,
+    MemoryValidationError,
 )
-from mnemora.memory.ingest import IngestRequest, IngestResult
+from mnemora.memory.ingest import IngestRequest, IngestResult, SupersedeResult
 from mnemora.memory.ports import MemoryRepositories, MemoryUnitOfWork, MemoryVersionIndexer
 from mnemora.memory.transitions import EVENT_TYPES, ensure_transition
+from mnemora.memory.validity import as_utc, canonical_utc_text
 
 CREATED_EVENT = "MEMORY_CREATED"
 SOURCE_ADDED_EVENT = "MEMORY_SOURCE_ADDED"
+SUPERSEDED_EVENT = "MEMORY_SUPERSEDED"
+SUPERSEDE_AUDIT_ACTION = "memory.supersede"
 MAINTENANCE_AUDIT_ACTIONS: dict[MemoryState, str] = {
     MemoryState.ACTIVE: "memory.promote",
     MemoryState.UNCERTAIN: "memory.mark_uncertain",
@@ -347,6 +353,7 @@ class CuratorService:
                 }
             )
             repos.items.update(updated)
+            repos.items.clear_superseded_by(item.id)
             # Embedding cache cleanup inspects version content, so it runs before
             # versions are physically removed in the same transaction.
             embedding_vectors, embedding_cache = repos.embeddings.remove_for_memory(item.id)
@@ -412,18 +419,30 @@ class CuratorService:
             return updated
 
     def _create_candidate(
-        self, repos: MemoryRepositories, request: IngestRequest
+        self,
+        repos: MemoryRepositories,
+        request: IngestRequest,
+        *,
+        state: MemoryState = MemoryState.CANDIDATE,
+        valid_from: datetime | None = None,
+        topic_key: str | None = None,
+        extra_payload: dict[str, object] | None = None,
     ) -> tuple[IngestResult, MemoryVersion]:
         observed_at = request.observed_at
+        resolved_topic_key = topic_key if topic_key is not None else request.topic_key
+        resolved_valid_from = valid_from if valid_from is not None else request.valid_from
         item = MemoryItem(
             tenant_id=request.tenant_id,
             project_id=request.project_id,
             memory_type=request.memory_type,
-            state=MemoryState.CANDIDATE,
+            state=state,
             confidence=request.confidence,
             content_hash=request.content_hash,
             created_at=observed_at,
             updated_at=observed_at,
+            kind=request.kind,
+            topic_key=resolved_topic_key,
+            valid_from=resolved_valid_from,
         )
         # The item is inserted before its version because current_version_id
         # references memory_versions(id); the link is set right after.
@@ -475,18 +494,22 @@ class CuratorService:
                     created_at=observed_at,
                 )
             )
+        payload: dict[str, object] = {
+            "memory_type": request.memory_type.value,
+            "state": item.state.value,
+            "content_hash": request.content_hash,
+            "observation_event_type": request.event_type,
+            "kind": request.kind.value,
+        }
+        if extra_payload:
+            payload.update(extra_payload)
         repos.events.append(
             _event(
                 request,
                 item.id,
                 CREATED_EVENT,
                 refs,
-                {
-                    "memory_type": request.memory_type.value,
-                    "state": MemoryState.CANDIDATE.value,
-                    "content_hash": request.content_hash,
-                    "observation_event_type": request.event_type,
-                },
+                payload,
             )
         )
         return (
@@ -498,6 +521,139 @@ class CuratorService:
             ),
             version,
         )
+
+    def supersede(
+        self,
+        previous: str,
+        new: IngestRequest,
+        since: datetime,
+        reason: str,
+        actor: str,
+        idempotency_key: str,
+        tenant_id: str | None = None,
+        project_id: str | None = None,
+    ) -> SupersedeResult:
+        ensure_memory_scope(new.memory_type, new.project_id)
+        since_utc = as_utc(since)
+        new_version: MemoryVersion | None = None
+        result: SupersedeResult | None = None
+        with self._unit_of_work.transaction(self._capability) as repos:
+            item = self._require_item(repos, previous, tenant_id, project_id)
+            replay = repos.supersede.get(
+                tenant_id=item.tenant_id,
+                project_id=item.project_id,
+                idempotency_key=idempotency_key,
+            )
+            if replay is not None:
+                if (
+                    replay.previous_id != item.id
+                    or replay.new_content_hash != new.content_hash
+                    or replay.since != since_utc
+                ):
+                    raise MemoryIdempotencyConflictError(
+                        "idempotency key already used for a different request"
+                    )
+                result = SupersedeResult(
+                    previous_id=replay.previous_id,
+                    new_memory_id=replay.new_memory_id,
+                    new_version_id=replay.new_version_id,
+                    since=replay.since,
+                    state=replay.state,
+                    replayed=True,
+                )
+            else:
+                if new.tenant_id != item.tenant_id or new.project_id != item.project_id:
+                    raise MemoryValidationError(
+                        "supersede replacement must stay in the same tenant and project"
+                    )
+                if item.state is not MemoryState.ACTIVE or item.valid_to is not None:
+                    raise InvalidMemoryTransitionError(
+                        f"cannot supersede memory in state {item.state.value}"
+                    )
+                if item.valid_from is not None and since_utc <= as_utc(item.valid_from):
+                    raise MemoryValidationError("since must be after previous valid_from")
+
+                closed = item.model_copy(update={"valid_to": since_utc, "updated_at": since_utc})
+                repos.items.update(closed)
+                resolved_topic = new.topic_key if new.topic_key is not None else item.topic_key
+                created, new_version = self._create_candidate(
+                    repos,
+                    new,
+                    state=MemoryState.ACTIVE,
+                    valid_from=since_utc,
+                    topic_key=resolved_topic,
+                    extra_payload={
+                        "supersedes": item.id,
+                        "reason": reason,
+                        "since": canonical_utc_text(since_utc),
+                    },
+                )
+                linked = closed.model_copy(update={"superseded_by": created.memory_id})
+                repos.items.update(linked)
+                repos.events.append(
+                    MemoryEvent(
+                        tenant_id=item.tenant_id,
+                        project_id=item.project_id,
+                        memory_id=item.id,
+                        event_type=SUPERSEDED_EVENT,
+                        actor=actor,
+                        confidence=item.confidence,
+                        payload={
+                            "valid_to": canonical_utc_text(since_utc),
+                            "superseded_by": created.memory_id,
+                            "reason": reason,
+                        },
+                        created_at=since_utc,
+                    )
+                )
+                repos.audit.append(
+                    AuditEvent.parse(
+                        {
+                            "tenant_id": item.tenant_id,
+                            "project_id": item.project_id,
+                            "actor": actor,
+                            "action": SUPERSEDE_AUDIT_ACTION,
+                            "subject_type": "memory",
+                            "subject_id": item.id,
+                            "payload": {
+                                "previous_id": item.id,
+                                "new_memory_id": created.memory_id,
+                                "since": canonical_utc_text(since_utc),
+                                "reason": reason,
+                                "kind": new.kind.value,
+                                "topic_key": resolved_topic,
+                            },
+                            "created_at": since_utc,
+                        }
+                    )
+                )
+                repos.supersede.add(
+                    MemorySupersedeRecord(
+                        tenant_id=item.tenant_id,
+                        project_id=item.project_id,
+                        idempotency_key=idempotency_key,
+                        previous_id=item.id,
+                        new_memory_id=created.memory_id,
+                        new_version_id=created.version_id,
+                        new_content_hash=new.content_hash,
+                        since=since_utc,
+                        reason=reason,
+                        actor=actor,
+                        state=created.state,
+                        created_at=since_utc,
+                    )
+                )
+                result = SupersedeResult(
+                    previous_id=item.id,
+                    new_memory_id=created.memory_id,
+                    new_version_id=created.version_id,
+                    since=since_utc,
+                    state=created.state,
+                )
+        if new_version is not None:
+            self._index_version_best_effort(new_version)
+        assert result is not None
+        return result
 
     def _record_duplicate(
         self,

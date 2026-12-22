@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from mnemora.memory.enums import Confidence, MemoryState, MemoryType
+from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
 from mnemora.memory.errors import InvalidMemoryScopeError
 
 _GLOBAL_TYPES = (MemoryType.PERSONAL_GLOBAL_KNOWLEDGE, MemoryType.USER_MEMORY)
@@ -47,6 +47,11 @@ class MemoryItem(_FrozenEntity):
     current_version_id: str | None = None
     created_at: datetime = Field(default_factory=_utc_now)
     updated_at: datetime = Field(default_factory=_utc_now)
+    kind: MemoryKind = MemoryKind.FACT
+    topic_key: str | None = Field(default=None, min_length=1)
+    valid_from: datetime | None = None
+    valid_to: datetime | None = None
+    superseded_by: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
     def _validate_scope(self) -> Self:
@@ -54,6 +59,16 @@ class MemoryItem(_FrozenEntity):
             ensure_memory_scope(self.memory_type, self.project_id)
         except InvalidMemoryScopeError as exc:
             raise ValueError(str(exc)) from exc
+        return self
+
+    @model_validator(mode="after")
+    def _validate_validity(self) -> Self:
+        if (
+            self.valid_from is not None
+            and self.valid_to is not None
+            and self.valid_to <= self.valid_from
+        ):
+            raise ValueError("valid_to must be after valid_from")
         return self
 
 
@@ -149,4 +164,21 @@ class MemoryOperationIdempotencyRecord(_FrozenEntity):
     memory_id: str = Field(min_length=1)
     state: MemoryState = MemoryState.CANDIDATE
     approval_id: str | None = None
+    created_at: datetime = Field(default_factory=_utc_now)
+
+
+class MemorySupersedeRecord(_FrozenEntity):
+    """Stored supersede result replayed for a repeated idempotency key."""
+
+    tenant_id: str = Field(default="default", min_length=1)
+    project_id: str = Field(min_length=1)
+    idempotency_key: str = Field(min_length=1)
+    previous_id: str = Field(min_length=1)
+    new_memory_id: str = Field(min_length=1)
+    new_version_id: str | None = None
+    new_content_hash: str = Field(min_length=1)
+    since: datetime
+    reason: str = Field(min_length=1)
+    actor: str = Field(min_length=1)
+    state: MemoryState = MemoryState.ACTIVE
     created_at: datetime = Field(default_factory=_utc_now)

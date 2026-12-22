@@ -224,7 +224,15 @@ def test_memory_reappearance_migration_upgrades_0011_with_active_and_deleted_dat
         assert state.applied_count >= 13
         assert state.latest_version >= 13
         _assert_migration_13_applied(connection)
-        assert _snapshot(connection) == before
+        after = _snapshot(connection)
+        assert {key: value for key, value in after.items() if key != "memory_items"} == {
+            key: value for key, value in before.items() if key != "memory_items"
+        }
+        assert [row[:10] for row in after["memory_items"]] == before["memory_items"]
+        assert all(
+            row[10] == "fact" and row[11:] == (None, None, None, None)
+            for row in after["memory_items"]
+        )
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         triggers = {
             str(row[0])
@@ -307,7 +315,14 @@ def test_memory_reappearance_migration_allows_reappearance_and_is_idempotent(
         ] == migration_rows
         assert snapshot_with_reappearance == _snapshot(connection)
         assert after_first["memory_versions"] == snapshot_with_reappearance["memory_versions"]
-        assert snapshot_with_reappearance["memory_items"][0] == before_deleted[0]
+        assert snapshot_with_reappearance["memory_items"][0][:10] == before_deleted[0]
+        assert snapshot_with_reappearance["memory_items"][0][10:] == (
+            "fact",
+            None,
+            None,
+            None,
+            None,
+        )
         with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
             _insert_item(connection, "active-duplicate", state="ACTIVE", content_hash="hash-shared")
     finally:

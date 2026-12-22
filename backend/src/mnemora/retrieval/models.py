@@ -1,12 +1,13 @@
 """Retrieval contracts: search query, ranking hits and hydrated memories (D7)."""
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from mnemora.embeddings.profile import EmbeddingProfile
 from mnemora.memory.entities import MemoryItem, MemoryVersion
-from mnemora.memory.enums import Confidence, MemoryState, MemoryType
+from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
 
 MAX_SEARCH_QUERY_LENGTH = 256
 
@@ -22,6 +23,7 @@ class SearchQuery(BaseModel):
     states: tuple[MemoryState, ...] = (MemoryState.ACTIVE,)
     limit: int = Field(default=20, ge=1, le=50)
     offset: int = Field(default=0, ge=0)
+    as_of: datetime | None = None
 
     @field_validator("query")
     @classmethod
@@ -44,6 +46,23 @@ class MemorySearchResult(BaseModel):
     confidence: Confidence
     content: str
     score: float
+
+
+class MemoryHistoryEntry(BaseModel):
+    """One memory in the ordered validity chain of a topic."""
+
+    model_config = ConfigDict(frozen=True)
+
+    memory_id: str = Field(min_length=1)
+    tenant_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    kind: MemoryKind
+    topic_key: str | None = None
+    state: MemoryState
+    content: str | None = None
+    valid_from: datetime | None = None
+    valid_to: datetime | None = None
+    superseded_by: str | None = None
 
 
 class RetrievedMemory(BaseModel):

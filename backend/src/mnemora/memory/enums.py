@@ -21,6 +21,18 @@ class MemoryState(StrEnum):
     DELETED = "DELETED"
 
 
+class MemoryKind(StrEnum):
+    """Kinds a memory can carry; `fact` is the default for older rows."""
+
+    FACT = "fact"
+    DECISION = "decision"
+    CONSTRAINT = "constraint"
+    CONVENTION = "convention"
+    GOTCHA = "gotcha"
+    DEAD_END = "dead_end"
+    PREFERENCE = "preference"
+
+
 class Confidence(StrEnum):
     """Confidence level, a dimension separate from memory state."""
 

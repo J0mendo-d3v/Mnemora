@@ -1,6 +1,7 @@
 """HTTP adapters for `/v1/memory` ingest, search, lookup and maintenance (S7, D7)."""
 
 from collections.abc import Callable
+from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
@@ -24,17 +25,21 @@ from mnemora.api.schemas import (
     MemoryDeleteRequest,
     MemoryDeleteResponse,
     MemoryDetailResponse,
+    MemoryHistoryResponse,
     MemoryIngestRequest,
     MemoryIngestResponse,
     MemoryMaintenanceRequest,
     MemoryMaintenanceResponse,
     MemorySearchResponse,
+    MemorySupersedeRequest,
+    MemorySupersedeResponse,
 )
 from mnemora.memory.entities import MemoryItem
 from mnemora.memory.enums import MemoryState
 from mnemora.memory.errors import (
     InvalidMemoryTransitionError,
     MemoryConsentRequiredError,
+    MemoryConstraintError,
     MemoryIdempotencyConflictError,
     MemoryNotFoundError,
     MemoryValidationError,
@@ -114,7 +119,11 @@ def _maintain(
         )
     except MemoryNotFoundError as exc:
         raise HTTPException(status_code=404, detail="memory not found") from exc
-    except (InvalidMemoryTransitionError, MemoryIdempotencyConflictError) as exc:
+    except (
+        InvalidMemoryTransitionError,
+        MemoryConstraintError,
+        MemoryIdempotencyConflictError,
+    ) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return MemoryMaintenanceResponse(
         memory_id=updated.id,
@@ -341,6 +350,10 @@ def search_memories(
     states: Annotated[list[MemoryState] | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
+    as_of: Annotated[
+        datetime | None,
+        Query(description="ISO UTC timestamp; returns memories valid at that date"),
+    ] = None,
 ) -> MemorySearchResponse:
     """Search memories with BM25 ranking inside one tenant and project."""
     try:
@@ -351,10 +364,121 @@ def search_memories(
             states=tuple(states) if states is not None else (MemoryState.ACTIVE,),
             limit=limit,
             offset=offset,
+            as_of=as_of,
         )
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=search_query_error_detail(exc)) from exc
     return MemorySearchResponse(results=services.retrieval.search(query))
+
+
+@router.get(
+    "/history",
+    response_model=MemoryHistoryResponse,
+    responses={
+        **AUTH_ERROR_RESPONSES,
+        422: {"model": ErrorResponse, "description": "Invalid history parameters"},
+        503: _storage_unavailable_response(),
+    },
+)
+def memory_history(
+    services: MemoryServicesDep,
+    tenant_id: EffectiveTenant,
+    project_id: Annotated[str, Query(min_length=1)],
+    topic_key: Annotated[str, Query(min_length=1)],
+) -> MemoryHistoryResponse:
+    """Return the ordered validity chain of one memory topic."""
+    return MemoryHistoryResponse(
+        entries=services.retrieval.history_by_topic_key(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            topic_key=topic_key,
+        )
+    )
+
+
+@router.post(
+    "/{memory_id}/supersede",
+    response_model=MemorySupersedeResponse,
+    responses={
+        **MAINTENANCE_ERROR_RESPONSES,
+        409: {
+            "model": ErrorResponse,
+            "description": (
+                "Invalid memory state, duplicate current decision or idempotency conflict"
+            ),
+        },
+    },
+)
+def supersede_memory(
+    memory_id: Annotated[str, Path(min_length=1)],
+    payload: MemorySupersedeRequest,
+    tenant_id: EffectiveTenant,
+    services: MemoryServicesDep,
+    project_id: Annotated[str | None, Query(min_length=1)] = None,
+) -> MemorySupersedeResponse:
+    """Close a current memory and create its replacement in one transaction."""
+    if payload.tenant_id is not None and payload.tenant_id != tenant_id:
+        raise HTTPException(status_code=403, detail="tenant not allowed")
+    if (
+        project_id is not None
+        and payload.project_id is not None
+        and payload.project_id != project_id
+    ):
+        raise HTTPException(status_code=422, detail="project_id does not match query scope")
+    resolved_project = project_id if project_id is not None else payload.project_id
+    if resolved_project is None:
+        raise HTTPException(status_code=422, detail="project_id is required")
+    observed_at = payload.timestamp if payload.timestamp is not None else payload.since
+    try:
+        request = services.gateway.prepare_request(
+            tenant_id=tenant_id,
+            project_id=resolved_project,
+            memory_type=payload.memory_type,
+            content=payload.content,
+            actor=payload.actor,
+            session_id=payload.session_id,
+            harness=payload.harness,
+            timestamp=observed_at,
+            event_type=payload.event_type,
+            confidence=payload.confidence,
+            source_type=payload.source_type,
+            artifact_ref=payload.artifact_ref,
+            evidence_type=payload.evidence_type,
+            evidence_refs=payload.evidence_refs,
+            idempotency_key=payload.idempotency_key,
+            kind=payload.kind,
+            topic_key=payload.topic_key,
+            valid_from=payload.valid_from,
+        )
+        result = services.curator.supersede(
+            memory_id,
+            request,
+            since=payload.since,
+            reason=payload.reason,
+            actor=payload.actor,
+            idempotency_key=payload.idempotency_key,
+            tenant_id=tenant_id,
+            project_id=resolved_project,
+        )
+    except MemoryNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="memory not found") from exc
+    except MemoryValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (
+        InvalidMemoryTransitionError,
+        MemoryConstraintError,
+        MemoryIdempotencyConflictError,
+    ) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return MemorySupersedeResponse(
+        previous_id=result.previous_id,
+        new_memory_id=result.new_memory_id,
+        new_version_id=result.new_version_id,
+        tenant_id=tenant_id,
+        project_id=resolved_project,
+        state=result.state,
+        since=result.since,
+    )
 
 
 @router.get(

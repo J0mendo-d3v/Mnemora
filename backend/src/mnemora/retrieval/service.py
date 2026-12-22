@@ -1,7 +1,12 @@
 """Retrieval service enforcing query policy over a storage port (S1, S7, D7)."""
 
 from mnemora.memory.enums import MemoryState
-from mnemora.retrieval.models import MemorySearchResult, RetrievedMemory, SearchQuery
+from mnemora.retrieval.models import (
+    MemoryHistoryEntry,
+    MemorySearchResult,
+    RetrievedMemory,
+    SearchQuery,
+)
 from mnemora.retrieval.ports import MemoryRetrievalPort
 
 
@@ -33,3 +38,12 @@ class RetrievalService:
         if project_id is not None and retrieved.item.project_id != project_id:
             return None
         return retrieved
+
+    def history_by_topic_key(
+        self, *, tenant_id: str, project_id: str, topic_key: str
+    ) -> list[MemoryHistoryEntry]:
+        return self._port.history_by_topic_key(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            topic_key=topic_key,
+        )

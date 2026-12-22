@@ -55,9 +55,9 @@ def test_memory_deletion_migration_applies_from_empty_database(tmp_path: Path) -
     try:
         state = apply_migrations(connection)
 
-        assert state.applied_count == 13
-        assert state.latest_version == 13
-        assert state.latest_name == "memory_deletion"
+        assert state.applied_count == 14
+        assert state.latest_version == 14
+        assert state.latest_name == "memory_lifecycle"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         tables = {
             str(row[0])
@@ -217,16 +217,18 @@ def test_memory_deletion_migration_upgrades_0012_and_is_idempotent(tmp_path: Pat
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 13
-        assert state.latest_version == 13
-        assert state.latest_name == "memory_deletion"
+        assert state.applied_count == 14
+        assert state.latest_version == 14
+        assert state.latest_name == "memory_lifecycle"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert [
+        after_rows = [
             tuple(row)
             for row in connection.execute(
                 "SELECT * FROM memory_items WHERE id = 'existing-memory'"
             ).fetchall()
-        ] == before_rows
+        ]
+        assert [row[:10] for row in after_rows] == before_rows
+        assert after_rows[0][10:] == ("fact", None, None, None, None)
         migration_rows = [
             tuple(row)
             for row in connection.execute(
@@ -243,8 +245,8 @@ def test_memory_deletion_migration_upgrades_0012_and_is_idempotent(tmp_path: Pat
 
         second = apply_migrations(connection)
 
-        assert second.applied_count == 13
-        assert second.latest_version == 13
+        assert second.applied_count == 14
+        assert second.latest_version == 14
         assert [
             tuple(row)
             for row in connection.execute(

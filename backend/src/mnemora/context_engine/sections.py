@@ -21,7 +21,8 @@ from mnemora.context_engine.ports import (
     MemoryProvenance,
 )
 from mnemora.context_engine.rrf import FusedEntry
-from mnemora.memory.enums import MemoryState
+from mnemora.memory.enums import MemoryKind, MemoryState
+from mnemora.memory.validity import as_utc
 
 DEFAULT_CONSTRAINT_KEYWORDS: tuple[str, ...] = (
     "must",
@@ -64,13 +65,16 @@ def matches_constraint_keywords(text: str, keywords: Sequence[str]) -> bool:
 
 
 def memory_kind_for(
-    state: MemoryState, text: str, keywords: Sequence[str] = DEFAULT_CONSTRAINT_KEYWORDS
+    state: MemoryState,
+    text: str,
+    keywords: Sequence[str] = DEFAULT_CONSTRAINT_KEYWORDS,
+    kind: MemoryKind = MemoryKind.FACT,
 ) -> ContextItemKind | None:
-    """Map one memory state and text to its section, or None when not packageable."""
+    """Map one memory state, text and kind to its section, or None when not packageable."""
     if state is MemoryState.UNCERTAIN:
         return ContextItemKind.UNCERTAIN_FACT
     if state is MemoryState.ACTIVE:
-        if matches_constraint_keywords(text, keywords):
+        if kind is MemoryKind.CONSTRAINT or matches_constraint_keywords(text, keywords):
             return ContextItemKind.CONSTRAINT
         return ContextItemKind.MEMORY
     return None
@@ -85,6 +89,11 @@ def build_memory_item(
     """Build one CONSTRAINT, MEMORY or UNCERTAIN_FACT item from a fused candidate."""
     resolved = provenance or MemoryProvenance(memory_id=candidate.memory_id)
     text = candidate.text
+    if candidate.valid_from is not None:
+        month = as_utc(candidate.valid_from).strftime("%Y-%m")
+        text = f"[desde {month}] {text}"
+    if candidate.supersedes_text is not None:
+        text = f"{text} (antes: {candidate.supersedes_text})"
     if kind is ContextItemKind.UNCERTAIN_FACT:
         text = f"{UNCERTAIN_LABEL}{text}"
     return ContextItem(

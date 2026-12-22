@@ -179,6 +179,67 @@ consent-gated `DELETE` route above (or the internal Curator callers, which also
 record an approval row before purging). Maintenance routes on a `DELETED`
 tombstone return `409` and never revive it.
 
+## Kinds, validity and supersession (S3, S4, S12)
+
+Migration `0014_memory_lifecycle.sql` extends `memory_items` with:
+
+- `kind`, one of `fact`, `decision`, `constraint`, `convention`, `gotcha`,
+  `dead_end` or `preference`, defaulting to `fact` (existing rows become `fact`).
+- `topic_key`, an optional topic shared by the memories of one fact or decision.
+- `valid_from` and `valid_to`, optional UTC validity bounds stored as fixed-width
+  text (`YYYY-MM-DDTHH:MM:SS.ffffff+00:00`) and compared as text. A CHECK
+  constraint rejects `valid_to <= valid_from` when both are present.
+- `superseded_by`, a nullable foreign key to the replacement `memory_items` row.
+
+The partial unique deduplication index `idx_memory_items_unique_current` covers
+`(tenant_id, project_id, memory_type, content_hash)` where `state <> 'DELETED'
+AND valid_to IS NULL`, so returning to an earlier fact after it was closed creates
+a new memory row. The partial unique index `idx_memory_items_current_decision`
+covers `(tenant_id, project_id, topic_key)` where `kind = 'decision' AND state =
+'ACTIVE' AND valid_to IS NULL AND topic_key IS NOT NULL`, so at most one current
+active decision exists per topic. `find_by_content_hash` ignores memories with
+`valid_to` set.
+
+Ingestion accepts optional `kind`, `topic_key` and `valid_from`. `topic_key` passes
+through the secret filter before storage.
+
+### Supersede operation
+
+`POST /v1/memory/{memory_id}/supersede` and `CuratorService.supersede(previous,
+new, since, reason, actor, idempotency_key)` replace one current memory in a single
+transaction:
+
+1. Close the previous memory: `valid_to = since`; its state stays `ACTIVE`.
+2. Create the new memory as `ACTIVE` with `valid_from = since` and its version,
+   source, evidence, lineage event and lexical index row.
+3. Link the previous row with `superseded_by = new_memory_id`.
+
+The same transaction writes a `MEMORY_SUPERSEDED` lineage event on the previous
+memory, a `MEMORY_CREATED` event on the new memory, an append-only audit row with
+action `memory.supersede` and the allowed supersede idempotency record. Replaying
+the same `(tenant_id, project_id, idempotency_key)` returns the stored result and
+writes nothing; reusing the key with a different previous memory, content hash or
+`since` returns `409` and writes nothing.
+
+The operation rejects a previous memory that is not `ACTIVE` and current (for
+example `CANDIDATE`, `DEPRECATED`, `DELETED` or already closed) with `409`, and
+rejects a `since` that is not strictly after the previous `valid_from` with `422`.
+A rejected call rolls back so nothing changes. Replacing a fact (`valid_to` set,
+still `ACTIVE`), deprecating a memory (`DEPRECATED`, never correct) and deleting a
+memory (`DELETED`, requires consent) remain distinct outcomes. Physical deletion
+in the delete flow clears any `superseded_by` link that points at the deleted
+memory without breaking foreign keys.
+
+### Retrieval, history and `as_of`
+
+Default `GET /v1/memory/search` and context builds return only `ACTIVE` memories
+with `valid_to IS NULL`. `GET /v1/memory/search?as_of=...` returns memories that
+were true at that UTC date with the condition `state = 'ACTIVE' AND (valid_from
+IS NULL OR valid_from <= :t) AND (valid_to IS NULL OR valid_to > :t)`, compared
+as fixed-width UTC text. `GET /v1/memory/history?topic_key=` returns the topic
+chain ordered by validity start with each memory's content, kind, state,
+`valid_from`, `valid_to` and `superseded_by`.
+
 ## Lexical search (S11)
 
 `GET /v1/memory/search` and the context engine lexical channel turn arbitrary

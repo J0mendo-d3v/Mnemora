@@ -9,9 +9,10 @@ from mnemora.memory.entities import (
     MemoryIdempotencyRecord,
     MemoryItem,
     MemorySource,
+    MemorySupersedeRecord,
     MemoryVersion,
 )
-from mnemora.memory.enums import Confidence, MemoryState, MemoryType
+from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
 from mnemora.memory.errors import (
     DuplicateMemoryError,
     InvalidMemoryScopeError,
@@ -34,9 +35,11 @@ __all__ = [
     "MemoryEvidence",
     "MemoryIdempotencyRecord",
     "MemoryItem",
+    "MemoryKind",
     "MemoryNotFoundError",
     "MemorySource",
     "MemoryState",
+    "MemorySupersedeRecord",
     "MemoryType",
     "MemoryValidationError",
     "MemoryVersion",

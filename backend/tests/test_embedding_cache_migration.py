@@ -76,9 +76,9 @@ def test_embedding_cache_migration_applies_from_empty_database(tmp_path: Path) -
     try:
         state = apply_migrations(connection)
 
-        assert state.applied_count == 13
-        assert state.latest_version == 13
-        assert state.latest_name == "memory_deletion"
+        assert state.applied_count == 14
+        assert state.latest_version == 14
+        assert state.latest_name == "memory_lifecycle"
         assert set(EMBEDDING_TABLES) <= _table_names(connection)
         assert "embedding_vectors" in _table_names(connection)
 
@@ -140,9 +140,9 @@ def test_embedding_cache_migration_applies_over_previous_base_and_preserves_data
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 13
-        assert state.latest_version == 13
-        assert state.latest_name == "memory_deletion"
+        assert state.applied_count == 14
+        assert state.latest_version == 14
+        assert state.latest_name == "memory_lifecycle"
         assert "embedding_vectors" in _table_names(connection)
         audit_ids = [
             str(row[0]) for row in connection.execute("SELECT id FROM audit_events").fetchall()
