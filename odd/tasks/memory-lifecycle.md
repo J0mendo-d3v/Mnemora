@@ -22,8 +22,8 @@ Documentation rule (user): the repository docs, code comments, commit messages a
 - S14 (not to build): graph databases, mandatory LLM at write time, automatic closing of facts without human approval, entity extraction from everything, saving everything unreviewed, active telemetry by default, MMR diversity (not measurable on the current corpus).
 
 ## Tasks
-- [ ] T10 (S11) memory search with OR and BM25, stop words, long questions; Risk: item 3 (shared retrieval used by search, context and advisor) and item 6 unless evaluated; route: gentle-ai-worker; stage 0
-- [ ] T11 (S12, S3, S4) migration + kinds + validity + supersede + as_of + constraint veto + global preferences; Risk: item 1; route: gentle-ai-worker; stage 1; own commit; split into schema/service and API/context slices if over ~400 lines
+- [x] T10 (S11) memory search with OR and BM25, stop words, long questions; Risk: item 3 (shared retrieval used by search, context and advisor) and item 6 unless evaluated; route: gentle-ai-worker; stage 0; commit 0c8f014 (lexical Recall@10 context 0.32->0.80, memory 0.25->0.84, 0 empty; backend 1426 passed)
+- [ ] T11 (S12, S3, S4) migration + kinds + validity + supersede + as_of + constraint veto + global preferences; Risk: item 1; route: gentle-ai-worker; stage 1; own commit; split into schema/service and API/context slices if over ~400 lines; part A done: commits 32665d5 + 7535741 (migration 0014, kinds, validity, supersede, as_of; native review approved after fixing valid_from; follow-ups from review: purge must clear memory_supersede_idempotency rows (privacy), index superseded_by); part B pending: Advisor constraint veto, global preferences (A5), those follow-ups
 - [ ] T12 (S5, S6) proposals, approval commands on Pi/CLI/HTTP, human-only credential, excerpts, delete by origin; Risk: item 2 and 1; route: gentle-ai-worker; stage 2; split by surface
 - [ ] T13 (S7) near-duplicate and conflict proposals; Risk: item 6; route: gentle-ai-worker; stage 3
 - [ ] T14 (S8) session index; Risk: item 3; route: gentle-ai-worker; stage 4
