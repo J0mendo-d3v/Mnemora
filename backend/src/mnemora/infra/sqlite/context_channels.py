@@ -39,7 +39,7 @@ from mnemora.infra.sqlite.error_translation import translate_storage_errors
 from mnemora.infra.sqlite.repository import Repository
 from mnemora.memory.enums import Confidence, MemoryState
 from mnemora.retrieval.models import MAX_SEARCH_QUERY_LENGTH, SemanticSearchQuery
-from mnemora.retrieval.query import sanitize_query
+from mnemora.retrieval.query import build_memory_query, coverage_ranking
 from mnemora.retrieval.semantic import SemanticSearchService
 
 MAX_CODE_QUERY_LIMIT = 100
@@ -100,10 +100,12 @@ class SqliteLexicalMemoryChannel(Repository):
     def search(self, request: ContextRequest, *, limit: int) -> tuple[MemoryCandidate, ...]:
         if limit < 1:
             return ()
-        match = sanitize_query(request.query[:MAX_SEARCH_QUERY_LENGTH])
+        search_terms = build_memory_query(request.query)
+        match = search_terms.match
         states = _allowed_states(request)
         if not match or not states:
             return ()
+        coverage_sql, coverage_params = coverage_ranking(search_terms, "memory_fts.content")
         state_placeholders = ", ".join("?" for _ in states)
         clauses = [
             "memory_fts.tenant_id = ?",
@@ -120,6 +122,7 @@ class SqliteLexicalMemoryChannel(Repository):
         extra_clauses, extra_params = _filter_clauses(request)
         clauses.extend(extra_clauses)
         params.extend(extra_params)
+        params.extend(coverage_params)
         params.append(limit)
         sql = f"""
             SELECT memory_fts.memory_id AS memory_id,
@@ -137,11 +140,40 @@ class SqliteLexicalMemoryChannel(Repository):
              AND memory_items.project_id = memory_fts.project_id
             WHERE memory_fts MATCH ?
               AND {" AND ".join(clauses)}
-            ORDER BY bm25(memory_fts), memory_fts.memory_id
+            ORDER BY bm25(memory_fts), {coverage_sql} DESC, memory_fts.memory_id
             LIMIT ?
         """
         with translate_storage_errors():
             rows = self.connection.execute(sql, params).fetchall()
+            if not rows and search_terms.fallback_eligible:
+                fallback_params: list[object] = [
+                    request.tenant_id,
+                    request.project_id,
+                    *(state.value for state in states),
+                    *extra_params,
+                    limit,
+                ]
+                rows = self.connection.execute(
+                    f"""
+                    SELECT memory_fts.memory_id AS memory_id,
+                           memory_items.current_version_id AS version_id,
+                           memory_fts.tenant_id AS tenant_id,
+                           memory_fts.project_id AS project_id,
+                           memory_items.state AS state,
+                           memory_items.confidence AS confidence,
+                           memory_fts.content AS content,
+                           0.0 AS score
+                    FROM memory_fts
+                    JOIN memory_items
+                      ON memory_items.id = memory_fts.memory_id
+                     AND memory_items.tenant_id = memory_fts.tenant_id
+                     AND memory_items.project_id = memory_fts.project_id
+                    WHERE {" AND ".join(clauses)}
+                    ORDER BY memory_items.created_at, memory_fts.memory_id
+                    LIMIT ?
+                    """,
+                    fallback_params,
+                ).fetchall()
         return tuple(_memory_candidate(row) for row in rows)
 
 

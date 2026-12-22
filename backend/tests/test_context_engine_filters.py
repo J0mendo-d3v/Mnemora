@@ -145,13 +145,16 @@ def test_lexical_channel_pushes_every_filter_into_sql(tmp_path) -> None:
         assert "strftime('%s', memory_items.created_at)" in sql
         assert ">= ?" in sql and "<= ?" in sql
         assert params == (
-            '"wal" "mode"',
+            '"wal" OR "mode"',
             TENANT,
             PROJECT,
             "ACTIVE",
             "session",
             _epoch_micros(NOW - timedelta(days=1)),
             _epoch_micros(NOW + timedelta(days=1)),
+            "wal",
+            "mode",
+            "wal mode",
             5,
         )
     finally:

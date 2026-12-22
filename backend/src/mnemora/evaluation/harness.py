@@ -216,20 +216,30 @@ def _d8_quality(
             )
             return [id_map[item.memory_id] for item in results if item.memory_id in id_map]
 
-        memory_cases = [
-            (
-                ranked("eval-memory", str(query["text"])),
-                {str(key): int(value) for key, value in query["relevance"].items()},
+        memory_cases: list[tuple[list[str], dict[str, int]]] = []
+        memory_empty = 0
+        for query in memory_queries:
+            ranked_ids = ranked("eval-memory", str(query["text"]))
+            if not ranked_ids:
+                memory_empty += 1
+            memory_cases.append(
+                (
+                    ranked_ids,
+                    {str(key): int(value) for key, value in query["relevance"].items()},
+                )
             )
-            for query in memory_queries
-        ]
-        code_cases = [
-            (
-                ranked("eval-code", str(query["text"])),
-                {str(key): int(value) for key, value in query["relevance"].items()},
+        code_cases: list[tuple[list[str], dict[str, int]]] = []
+        code_empty = 0
+        for query in code_queries:
+            ranked_ids = ranked("eval-code", str(query["text"]))
+            if not ranked_ids:
+                code_empty += 1
+            code_cases.append(
+                (
+                    ranked_ids,
+                    {str(key): int(value) for key, value in query["relevance"].items()},
+                )
             )
-            for query in code_queries
-        ]
     finally:
         connection.close()
 
@@ -249,12 +259,14 @@ def _d8_quality(
             "documents": len(memory_docs),
             "queries": len(memory_queries),
             "retrieval": method,
+            "empty_results": memory_empty,
             "metrics": _round_metrics(memory_metrics),
         },
         "code": {
             "documents": len(code_docs),
             "queries": len(code_queries),
             "retrieval": method,
+            "empty_results": code_empty,
             "metrics": _round_metrics(code_metrics),
         },
     }
@@ -338,6 +350,7 @@ def _context_quality(
         languages: list[str] = []
         leaks = 0
         dropped = 0
+        empty_results = 0
         for query in queries:
             scope = (str(query["tenant"]), str(query["project"]))
             request = ContextRequest(
@@ -350,6 +363,8 @@ def _context_quality(
             build_result = engine.build_detailed(request)
             dropped += build_result.diagnostics.scope_violations_dropped
             ranked = _ranked_memory_keys(build_result, id_to_key)
+            if not ranked:
+                empty_results += 1
             allowed = active_by_scope.get(scope, set())
             forbidden = {str(item) for item in query["must_not_appear"]}
             if any(key not in allowed or key in forbidden for key in ranked):
@@ -381,6 +396,7 @@ def _context_quality(
         "channels": ["lexical", "semantic"] if provider is not None else ["lexical"],
         "leaks": leaks,
         "scope_violations_dropped": dropped,
+        "empty_results": empty_results,
         "metrics": _round_metrics(overall),
         "by_language": by_language,
     }

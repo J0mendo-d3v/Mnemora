@@ -11,7 +11,7 @@ from mnemora.infra.sqlite.memory_repository import (
 from mnemora.infra.sqlite.repository import Repository
 from mnemora.memory.enums import Confidence, MemoryState, MemoryType
 from mnemora.retrieval.models import MemorySearchResult, RetrievedMemory, SearchQuery
-from mnemora.retrieval.query import sanitize_query
+from mnemora.retrieval.query import build_memory_query, coverage_ranking
 
 
 class SqliteMemoryRetrievalRepository(Repository):
@@ -21,9 +21,11 @@ class SqliteMemoryRetrievalRepository(Repository):
 
     def search(self, query: SearchQuery) -> list[MemorySearchResult]:
         states = tuple(state for state in query.states if state is not MemoryState.DELETED)
-        match = sanitize_query(query.query)
+        search_terms = build_memory_query(query.query)
+        match = search_terms.match
         if not match or not states:
             return []
+        coverage_sql, coverage_params = coverage_ranking(search_terms, "memory_fts.content")
         placeholders = ", ".join("?" for _ in states)
         with translate_storage_errors():
             rows = self.connection.execute(
@@ -44,7 +46,7 @@ class SqliteMemoryRetrievalRepository(Repository):
                   AND memory_fts.project_id = ?
                   AND memory_fts.state IN ({placeholders})
                   AND memory_fts.state <> 'DELETED'
-                ORDER BY bm25(memory_fts), memory_fts.memory_id
+                ORDER BY bm25(memory_fts), {coverage_sql} DESC, memory_fts.memory_id
                 LIMIT ? OFFSET ?
                 """,
                 (
@@ -52,6 +54,7 @@ class SqliteMemoryRetrievalRepository(Repository):
                     query.tenant_id,
                     query.project_id,
                     *(state.value for state in states),
+                    *coverage_params,
                     query.limit,
                     query.offset,
                 ),

@@ -11,7 +11,14 @@ The engine reads through pure ports and fuses up to three ranked channels:
 
 - Lexical (`lexical`): SQLite FTS5 BM25 over active memory content. Every
   filter (tenant, project, states, source kinds, inclusive `created_at` date
-  range) is pushed into the SQL query before ranking.
+  range) is pushed into the SQL query before ranking. The query tokens are
+  quoted and joined with `OR`, after removing Spanish and English stop words
+  (original tokens are kept when all tokens are stop words). Long questions are
+  tokenized before the 256-character bound and the longer, rarer tokens are
+  kept first. Ranking orders by BM25, then term coverage plus an exact-phrase
+  bonus, then the stable memory id. If no term matches a query with meaningful
+  tokens, the channel returns the valid memories in the same filter scope
+  ordered by creation time and memory id instead of an empty channel.
 - Semantic (`semantic`): SQLite-Vector search, wired on the HTTP request path
   when the request and profile enable the channel. The embedding provider is
   resolved lazily only when the channel actually runs (or, when embedding

@@ -178,3 +178,28 @@ No maintenance route can reach `DELETED`; deletion is only reachable through the
 consent-gated `DELETE` route above (or the internal Curator callers, which also
 record an approval row before purging). Maintenance routes on a `DELETED`
 tombstone return `409` and never revive it.
+
+## Lexical search (S11)
+
+`GET /v1/memory/search` and the context engine lexical channel turn arbitrary
+user text into a safe FTS5 query over `memory_fts`:
+
+- Only alphanumeric tokens survive and each token is wrapped in double quotes,
+  so punctuation, quotes, operators and NUL bytes never raise FTS5 syntax
+  errors.
+- Memory search joins the quoted tokens with `OR` and ranks rows by BM25 over
+  any matching token. Symbol and code search keep the AND form.
+- Spanish and English stop words are removed before building the memory query
+  (`backend/src/mnemora/retrieval/stopwords.py`). When every token of the query
+  is a stop word, the original tokens are kept so the expression is not empty.
+- A long question is tokenized in full before the 256-character query bound is
+  applied; stop words are removed and the most informative tokens (longer first,
+  then rarer within the question) are kept in priority order.
+- Ranking orders by BM25 first, then by coverage (number of query terms present
+  plus one point when the exact query phrase appears), then by the stable memory
+  id. Ties never use a random choice.
+- When a memory query with non-stop-word tokens matches no row, the context
+  engine lexical channel falls back to the currently valid memories in the
+  requested filter scope ordered by creation time and memory id so context is
+  not empty; `GET /v1/memory/search` still returns an empty result list when no
+  term matches.

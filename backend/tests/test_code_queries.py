@@ -81,6 +81,17 @@ def test_search_filters_pagination_determinism_and_bounds(
     assert missing["results"] == []
 
 
+def test_search_keeps_and_semantics_for_combined_terms(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    setup_corpus(client, tmp_settings, "python_project")
+
+    single = _get(client, "python_project", "search", q="User", limit=50)
+    assert single["results"]
+    combined = _get(client, "python_project", "search", q="User MissingSymbolTerm", limit=50)
+    assert combined["results"] == []
+
+
 def test_search_rejects_invalid_input_and_unknown_project(
     client: TestClient, tmp_settings: Settings
 ) -> None:

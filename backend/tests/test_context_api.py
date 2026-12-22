@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -218,3 +219,88 @@ def test_context_build_accepts_filter_boundary_values(
         json=context_payload(source_kinds=["s" * 64]),
     )
     assert at_limit.status_code == 200, at_limit.text
+
+
+def test_context_build_natural_language_question_returns_memory(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    conn = open_database(tmp_settings.database_path)
+    try:
+        memory_id = add_memory(
+            conn,
+            "The service retries failed requests with exponential backoff",
+            reference="ref-natural-language",
+        )
+    finally:
+        conn.close()
+
+    response = client.post(
+        "/v1/context/build",
+        json=context_payload(
+            query="which service retries failed requests with exponential backoff?",
+            channels={"lexical": True, "semantic": False, "code": False},
+        ),
+    )
+
+    assert response.status_code == 200, response.text
+    assert memory_id in _memory_ids(response.json()["package"])
+
+
+def test_context_build_processes_long_question_before_cutting(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    conn = open_database(tmp_settings.database_path)
+    try:
+        memory_id = add_memory(
+            conn,
+            "Photovoltaic panels convert sunlight into electricity",
+            reference="ref-long-question",
+        )
+    finally:
+        conn.close()
+    long_query = ("de la " * 70) + "photovoltaic panels convert sunlight into electricity"
+    assert len(long_query) > 256
+
+    response = client.post(
+        "/v1/context/build",
+        json=context_payload(
+            query=long_query,
+            channels={"lexical": True, "semantic": False, "code": False},
+        ),
+    )
+
+    assert response.status_code == 200, response.text
+    assert memory_id in _memory_ids(response.json()["package"])
+
+
+def test_context_build_falls_back_to_oldest_memories_when_no_term_matches(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    conn = open_database(tmp_settings.database_path)
+    try:
+        oldest = add_memory(
+            conn,
+            "alpha note",
+            reference="ref-fallback-oldest",
+            observed_at=datetime(2026, 1, 2, tzinfo=UTC),
+        )
+        newer = add_memory(
+            conn,
+            "beta note",
+            reference="ref-fallback-newer",
+            observed_at=datetime(2026, 1, 3, tzinfo=UTC),
+        )
+    finally:
+        conn.close()
+
+    response = client.post(
+        "/v1/context/build",
+        json=context_payload(
+            query="unmatchedterm",
+            channels={"lexical": True, "semantic": False, "code": False},
+        ),
+    )
+
+    assert response.status_code == 200, response.text
+    items = response.json()["package"]["items_by_section"]["MEMORY"]
+    assert [item["provenance"]["memory_id"] for item in items] == [oldest, newer]
