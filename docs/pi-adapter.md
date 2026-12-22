@@ -82,7 +82,7 @@ still registering the disabled command/tool responses.
   defaults to `process.env`, `process.cwd()` and the system clock/timer.
 - `src/config.ts`: environment-only configuration, bounds, URL policy, token
   resolution and `describeConfig` (never prints the token). When
-  `MNEMORA_API_TOKEN` is unset or blank, the token is read from
+  `MNEMORA_API_TOKEN` is unset, the token is read from
   `<data dir>/api-token`, where `<data dir>` is the parent of
   `MNEMORA_DATABASE_PATH` or `~/.local/share/mnemora` by default.
 - `src/project-id.ts`: stable project identity. The project id is derived from
@@ -585,7 +585,7 @@ mnemora_code explore failed: not_found — register the project root in the back
   `remote-requires-https`. URLs carrying credentials are refused and never
   echoed in status or errors.
 - **Token handling.** `MNEMORA_API_TOKEN` is read from the environment when it
-  is set and non-blank; otherwise the adapter reads `<data dir>/api-token`
+  is set; any set value, including empty or whitespace, is validated, and only when unset does the adapter read `<data dir>/api-token`
   (`<data dir>` is the parent of `MNEMORA_DATABASE_PATH` or
   `~/.local/share/mnemora` by default) and trims surrounding whitespace. The
   token is never persisted or written by the adapter, never logged, never
@@ -620,7 +620,7 @@ mnemora_code explore failed: not_found — register the project root in the back
 - Footer shows `mnemora: off (<reason>)`: check `MNEMORA_ADAPTER_MODE`
   (`observer`/`off`), `MNEMORA_API_TOKEN` (at least 16 chars, no whitespace or
   control characters) or the local `<data dir>/api-token` file when the
-  variable is unset or blank, `MNEMORA_URL` (loopback or HTTPS remote with
+  variable is unset, `MNEMORA_URL` (loopback or HTTPS remote with
   `MNEMORA_ALLOW_REMOTE=1` and a token). `/mnemora:status` prints the typed
   `disabledReason` without echoing secrets.
 - Footer shows `mnemora: degraded`: the backend is unreachable or failing
@@ -744,7 +744,7 @@ verify the following in a real Pi session:
 ## Configuration
 
 All configuration is read from the environment, except that the token falls
-back to `<data dir>/api-token` when `MNEMORA_API_TOKEN` is unset or blank. The
+back to `<data dir>/api-token` only when `MNEMORA_API_TOKEN` is unset. The
 adapter stores no configuration or coordination state; the only file it
 creates is the spawned
 backend's stdout/stderr log
@@ -769,7 +769,7 @@ needed, appended to, and truncated once before a spawn when larger than 1 MiB).
 | `MNEMORA_BACKEND_PYTHON`         | unset                   | Autostart interpreter override; wins over `PATH` discovery and the repo venv                          |
 
 The token is only ever sent in the `Authorization: Bearer` header. When
-`MNEMORA_API_TOKEN` is unset or blank, the adapter reads the trimmed contents
+`MNEMORA_API_TOKEN` is set (including empty or whitespace), it is validated and an invalid value disables sending with `invalid-token`; only when it is unset does the adapter read the trimmed contents
 of `<data dir>/api-token`; a missing, empty or unreadable file is ignored and
 an invalid file token disables sending with `invalid-token`. Invalid
 configuration disables sending with a typed `disabledReason` and never echoes
