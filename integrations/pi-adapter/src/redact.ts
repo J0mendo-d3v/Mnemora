@@ -30,22 +30,33 @@ function mappedNfkc(text: string): NormalizedMapping | null {
   const ends: number[] = [];
   let index = 0;
   while (index < text.length) {
-    const codePoint = text.codePointAt(index);
-    if (codePoint === undefined) break;
-    const char = String.fromCodePoint(codePoint);
-    const width = char.length;
-    const normalizedChar = char.normalize('NFKC');
-    if (normalizedChar.length > 0) {
-      parts.push(normalizedChar);
-      for (let unit = 0; unit < normalizedChar.length; unit += 1) {
-        starts.push(index);
-        ends.push(index + width);
-      }
+    let end = index;
+    let first = true;
+    while (end < text.length) {
+      const codePoint = text.codePointAt(end) ?? 0;
+      const char = String.fromCodePoint(codePoint);
+      if (!first && !/\p{M}/u.test(char)) break;
+      first = false;
+      end += char.length;
     }
-    index += width;
+    const cluster = text.slice(index, end).normalize('NFKC');
+    for (let unit = 0; unit < cluster.length; unit += 1) {
+      starts.push(index);
+      ends.push(end);
+    }
+    parts.push(cluster);
+    index = end;
   }
   const normalized = parts.join('');
   if (normalized === text) return null;
+  const whole = text.normalize('NFKC');
+  if (normalized !== whole) {
+    return {
+      text: whole,
+      starts: new Array<number>(whole.length).fill(0),
+      ends: new Array<number>(whole.length).fill(text.length),
+    };
+  }
   return { text: normalized, starts, ends };
 }
 
@@ -59,9 +70,11 @@ export function looksLikeSecret(text: string): boolean {
   return normalized !== text && containsInText(normalized);
 }
 
-function redactNormalizedSpans(redacted: string, pattern: RegExp): RedactionResult {
-  const mapping = mappedNfkc(redacted);
-  if (mapping === null) return { text: redacted, redactions: 0 };
+function redactNormalizedSpans(
+  redacted: string,
+  pattern: RegExp,
+  mapping: NormalizedMapping,
+): RedactionResult {
   const matcher = new RegExp(pattern.source, pattern.flags);
   const spans: { start: number; end: number }[] = [];
   for (const match of mapping.text.matchAll(matcher)) {
@@ -91,6 +104,8 @@ function redactNormalizedSpans(redacted: string, pattern: RegExp): RedactionResu
 export function redactText(text: string): RedactionResult {
   let redacted = text;
   let redactions = 0;
+  let mappedText: string | null = null;
+  let mapping: NormalizedMapping | null = null;
   for (const pattern of SECRET_PATTERNS) {
     pattern.lastIndex = 0;
     redacted = redacted.replace(pattern, () => {
@@ -98,9 +113,15 @@ export function redactText(text: string): RedactionResult {
       return REDACTION_MARKER;
     });
     pattern.lastIndex = 0;
-    const normalized = redactNormalizedSpans(redacted, pattern);
+    if (redacted !== mappedText) {
+      mappedText = redacted;
+      mapping = mappedNfkc(redacted);
+    }
+    if (mapping === null) continue;
+    const normalized = redactNormalizedSpans(redacted, pattern, mapping);
     redacted = normalized.text;
     redactions += normalized.redactions;
+    if (normalized.redactions > 0) mappedText = null;
   }
   return { text: redacted, redactions };
 }

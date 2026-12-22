@@ -23,9 +23,9 @@ SINGLE_LINE_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile("\\bbearer\\s+[A-Za-z0-9._~+/-]{16,}", re.IGNORECASE),
     re.compile("\\b[a-z][a-z0-9+.-]*://[^\\s/:@]+:[^\\s/@]+@", re.IGNORECASE),
     re.compile(
-        "(?<![A-Za-z0-9_.-])[\"']?[A-Za-z0-9_.-]*(?:password|passwd|secret|api[_-]?key|"
-        "access[_-]?token|token|contraseñ?a)[A-Za-z0-9_.-]*[\"']?\\s*[:=]\\s*(?:[\"'][^"
-        "\"'\\r\\n]{4,}[\"']|[^\\s,;]{4,})",
+        "(?<![A-Za-z0-9_.-])[\"']?(?=[A-Za-z0-9_.ñÑ-]*(?:password|passwd|secret|api[_-]"
+        "?key|access[_-]?token|token|contraseñ?a))[A-Za-z0-9_.ñÑ-]*[\"']?\\s*[:=]\\s*(?"
+        ":\"(?:\\\\.|[^\"\\\\\\r\\n]){4,}\"|'(?:\\\\.|[^'\\\\\\r\\n]){4,}'|[^\\s]{4,})",
         re.IGNORECASE,
     ),
 )

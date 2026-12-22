@@ -21,6 +21,7 @@ const gitlabPat = join('glpat-', 'abcdefghijklmnopqrstuv');
 const googleKey = join('AIza', 'SyA1234567890abcdefghijklmnopqrstu');
 const tokenAssignment = join('service ', 'token=', 'supersecretvalue');
 const spanishPassword = join('contraseña: ', 'supersecretvalue');
+const decomposedSpanishPassword = join('contrase', 'n\u0303', 'a: ', 'supersecretvalue');
 const wideAwsKey = wide(join('AKIA', 'IOSFODNN7EXAMPLE'));
 
 const cases: readonly [string, string, string][] = [
@@ -34,7 +35,11 @@ const cases: readonly [string, string, string][] = [
   ['google-api-key', googleKey, 'SyA1234567890abcdefghijklmnopqrstu'],
   ['token-assignment', tokenAssignment, 'supersecretvalue'],
   ['spanish-password', spanishPassword, 'supersecretvalue'],
+  ['decomposed-spanish', decomposedSpanishPassword, 'supersecretvalue'],
   ['wide-aws-key', join('leak ', wideAwsKey, ' done'), wideAwsKey],
+  ['password-comma-include', join('config ', 'password=', 'a,bcdefgh'), 'a,bcdef'],
+  ['password-comma-suffix', join('config ', 'password=abcd,efgh'), 'efgh'],
+  ['password-escaped-quote', join('config ', 'password="abcd\\"efgh"'), 'efgh'],
 ];
 
 describe('S6 secret catalog redaction', () => {
@@ -52,12 +57,12 @@ describe('S6 secret catalog redaction', () => {
   });
 
   it('does not catastrophically backtrack on long adversarial input', () => {
-    const adversarial = `${'a'.repeat(50000)}=`;
     const started = performance.now();
-    expect(looksLikeSecret(adversarial)).toBe(false);
-    const result = redactText(adversarial);
-    const elapsed = performance.now() - started;
-    expect(result).toEqual({ text: adversarial, redactions: 0 });
-    expect(elapsed).toBeLessThan(5000);
+    const inputs = [`${'a'.repeat(50000)}=`, 'a'.repeat(50000), 'token'.repeat(10000)];
+    for (const adversarial of inputs) {
+      expect(looksLikeSecret(adversarial)).toBe(false);
+      expect(redactText(adversarial)).toEqual({ text: adversarial, redactions: 0 });
+    }
+    expect(performance.now() - started).toBeLessThan(5000);
   });
 });

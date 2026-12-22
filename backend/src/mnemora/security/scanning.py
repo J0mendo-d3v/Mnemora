@@ -13,22 +13,28 @@ def normalize_for_scan(text: str) -> str:
 
 
 def _mapped_nfkc(text: str) -> tuple[str, tuple[int, ...], tuple[int, ...]] | None:
-    """Return compatibility-normalized text plus each normalized index's source span."""
+    """Return whole-string NFKC text plus each normalized index's source span."""
     if text.isascii():
         return None
     parts: list[str] = []
     starts: list[int] = []
     ends: list[int] = []
-    for index, char in enumerate(text):
-        normalized_char = unicodedata.normalize("NFKC", char)
-        if not normalized_char:
-            continue
-        parts.append(normalized_char)
-        starts.extend([index] * len(normalized_char))
-        ends.extend([index + 1] * len(normalized_char))
+    index = 0
+    while index < len(text):
+        end = index + 1
+        while end < len(text) and unicodedata.category(text[end]).startswith("M"):
+            end += 1
+        cluster = unicodedata.normalize("NFKC", text[index:end])
+        parts.append(cluster)
+        starts.extend([index] * len(cluster))
+        ends.extend([end] * len(cluster))
+        index = end
     normalized = "".join(parts)
     if normalized == text:
         return None
+    whole = normalize_for_scan(text)
+    if normalized != whole:
+        return whole, (0,) * len(whole), (len(text),) * len(whole)
     return normalized, tuple(starts), tuple(ends)
 
 
@@ -48,10 +54,14 @@ def redact_secret_spans(
     """Redact every pattern match in raw and NFKC-normalized text with stable counts."""
     redacted = text
     redactions = 0
+    mapped_text: str | None = None
+    mapping: tuple[str, tuple[int, ...], tuple[int, ...]] | None = None
     for pattern in patterns:
         redacted, replaced = pattern.subn(marker, redacted)
         redactions += replaced
-        mapping = _mapped_nfkc(redacted)
+        if redacted != mapped_text:
+            mapping = _mapped_nfkc(redacted)
+            mapped_text = redacted
         if mapping is None:
             continue
         normalized, starts, ends = mapping
@@ -68,4 +78,6 @@ def redact_secret_spans(
         for start, end in reversed(spans):
             redacted = f"{redacted[:start]}{marker}{redacted[end:]}"
         redactions += len(spans)
+        if spans:
+            mapped_text = None
     return redacted, redactions

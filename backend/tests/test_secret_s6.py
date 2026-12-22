@@ -51,6 +51,10 @@ S6_CASES: tuple[tuple[str, str, str], ...] = (
     ("token-assignment", _TOKEN_ASSIGNMENT, "supersecretvalue"),
     ("spanish-password", _SPANISH_PASSWORD, "supersecretvalue"),
     ("wide-aws-key", _join("leak ", _WIDE_AWS_KEY, " done"), _WIDE_AWS_KEY),
+    ("password-comma-include", _join("config ", "password=", "a,bcdefgh"), "a,bcdef"),
+    ("password-comma-suffix", _join("config ", "password=abcd,efgh"), "efgh"),
+    ("password-escaped-quote", _join("config ", 'password="abcd\\"efgh"'), "efgh"),
+    ("decomposed-spanish", _join("contrase", "n\u0303", "a: ", "supersecretvalue"), "supersecret"),
 )
 
 
@@ -257,16 +261,14 @@ def test_wide_and_compatibility_unicode_secret_is_redacted_after_nfkc() -> None:
 
 
 def test_long_adversarial_input_does_not_catastrophically_backtrack() -> None:
-    adversarial = ("a" * 50_000) + "="
-
     started = time.monotonic()
-    assert contains_secret_like(adversarial) is False
-    capture = capture_redact_text(adversarial)
-    scrub = scrub_text(adversarial)
+    for adversarial in (("a" * 50_000) + "=", "a" * 50_000, "token" * 10_000):
+        assert contains_secret_like(adversarial) is False
+        capture = capture_redact_text(adversarial)
+        scrub = scrub_text(adversarial)
+        assert capture.redactions == 0
+        assert capture.text == adversarial
+        assert scrub.redactions == 0
+        assert scrub.text == adversarial
     elapsed = time.monotonic() - started
-
-    assert capture.redactions == 0
-    assert capture.text == adversarial
-    assert scrub.redactions == 0
-    assert scrub.text == adversarial
     assert elapsed < 5.0
