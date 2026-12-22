@@ -50,16 +50,19 @@ describe('config local token file', () => {
     expect(config.token).toBe(FILE_TOKEN);
   });
 
-  it('falls back to the file for an empty env token and lets a real env token win', () => {
+  it('keeps a set-but-blank env token invalid and lets a real env token win', () => {
     const dir = dataDir();
     writeFileSync(join(dir, 'api-token'), FILE_TOKEN, 'utf8');
 
-    expect(loadConfig(databaseEnv(dir, { MNEMORA_API_TOKEN: '' }), '/tmp/x').token).toBe(
-      FILE_TOKEN,
-    );
-    expect(loadConfig(databaseEnv(dir, { MNEMORA_API_TOKEN: '   ' }), '/tmp/x').token).toBe(
-      FILE_TOKEN,
-    );
+    for (const raw of ['', '   ']) {
+      for (const base of [dir, dataDir()]) {
+        const config = loadConfig(databaseEnv(base, { MNEMORA_API_TOKEN: raw }), '/tmp/x');
+        expect(config.token).toBeNull();
+        expect(config.canSend).toBe(false);
+        expect(config.disabledReason).toBe('invalid-token');
+        expect(describeConfig(config)).not.toContain(FILE_TOKEN);
+      }
+    }
     const config = loadConfig(databaseEnv(dir, { MNEMORA_API_TOKEN: ENV_TOKEN }), '/tmp/x');
     expect(config.token).toBe(ENV_TOKEN);
     const description = describeConfig(config);

@@ -14,9 +14,11 @@ describe('config token validation', () => {
     expect(description).not.toContain(validToken);
   });
 
-  it('disables sending for short and control-bearing tokens without echoing them', () => {
+  it('disables sending for short, blank and control-bearing tokens without echoing them', () => {
     const samples = [
       'short-token',
+      '',
+      '   ',
       ['has', 'space', 'padding', 'value'].join(' '),
       ['line', 'break', 'value', 'token'].join('\n'),
       ['control', 'char', 'value', '\u0007'].join('-'),
@@ -28,7 +30,7 @@ describe('config token validation', () => {
       expect(config.disabledReason).toBe('invalid-token');
       const description = describeConfig(config);
       expect(description).toContain('token: unset');
-      expect(description).not.toContain(sample);
+      if (sample !== '') expect(description).not.toContain(sample);
     }
   });
 

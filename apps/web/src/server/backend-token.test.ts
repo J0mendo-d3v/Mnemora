@@ -49,18 +49,18 @@ describe('backend local token file', () => {
     });
   });
 
-  it('falls back to the file for an empty env token and lets a real env token win', () => {
+  it('keeps a set-but-blank env token invalid and lets a real env token win', () => {
     const dir = dataDir();
     writeFileSync(join(dir, 'api-token'), FILE_TOKEN, 'utf8');
 
-    expect(loadBackendConfig(databaseEnv(dir, { MNEMORA_API_TOKEN: '' }))).toEqual({
-      ok: true,
-      config: { baseUrl: 'http://127.0.0.1:8000', token: FILE_TOKEN },
-    });
-    expect(loadBackendConfig(databaseEnv(dir, { MNEMORA_API_TOKEN: '   ' }))).toEqual({
-      ok: true,
-      config: { baseUrl: 'http://127.0.0.1:8000', token: FILE_TOKEN },
-    });
+    for (const raw of ['', '   ']) {
+      for (const base of [dir, dataDir()]) {
+        expect(loadBackendConfig(databaseEnv(base, { MNEMORA_API_TOKEN: raw }))).toEqual({
+          ok: false,
+          kind: 'config',
+        });
+      }
+    }
     expect(loadBackendConfig(databaseEnv(dir, { MNEMORA_API_TOKEN: ENV_TOKEN }))).toEqual({
       ok: true,
       config: { baseUrl: 'http://127.0.0.1:8000', token: ENV_TOKEN },

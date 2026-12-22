@@ -125,7 +125,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd: string)
   const rawToken = env.MNEMORA_API_TOKEN;
   let token: string | null = null;
   let tokenInvalid = false;
-  if (rawToken !== undefined && rawToken.trim() !== '') {
+  if (rawToken !== undefined) {
     if (rawToken.length < TOKEN_MIN_LENGTH || TOKEN_BAD_CHARS.test(rawToken)) {
       tokenInvalid = true;
     } else {

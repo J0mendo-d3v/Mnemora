@@ -127,7 +127,7 @@ export function resolveBackendUrl(raw: string): UrlResult {
 export function loadBackendConfig(env: BackendEnv = process.env): BackendConfigResult {
   const rawToken = env.MNEMORA_API_TOKEN;
   let token: string | null = null;
-  if (rawToken !== undefined && rawToken.trim() !== '') {
+  if (rawToken !== undefined) {
     if (rawToken.length < TOKEN_MIN_LENGTH || TOKEN_BAD_CHARS.test(rawToken)) {
       return { ok: false, kind: 'config' };
     }
