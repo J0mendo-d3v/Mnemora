@@ -4,6 +4,7 @@ import { loadConfig } from '../src/config';
 import type { CaptureEvent, CaptureEventsRequest, CaptureEventsResponse } from '../src/contracts';
 import { Flusher } from '../src/sender';
 import { createFetch, jsonResponse } from './fake-http';
+import { withHealth } from './client-helpers';
 import { FakeTime } from './fake-time';
 import { sampleCaptureResponse } from './samples';
 
@@ -26,11 +27,13 @@ describe('Flusher retryable status handling', () => {
     const time = new FakeTime();
     const config = loadConfig({ MNEMORA_BATCH_SIZE: '1' }, '/tmp/proj');
     let calls = 0;
-    const harness = createFetch(() => {
-      calls += 1;
-      if (calls === 1) return jsonResponse({ detail: 'slow down' }, 429, { 'Retry-After': '1' });
-      return jsonResponse(sampleCaptureResponse);
-    });
+    const harness = createFetch(
+      withHealth(() => {
+        calls += 1;
+        if (calls === 1) return jsonResponse({ detail: 'slow down' }, 429, { 'Retry-After': '1' });
+        return jsonResponse(sampleCaptureResponse);
+      }),
+    );
     const client = new MnemoraClient({
       baseUrl: 'http://127.0.0.1:8000',
       token: null,
@@ -117,11 +120,13 @@ describe('Flusher retryable status handling', () => {
     const time = new FakeTime();
     const config = loadConfig({ MNEMORA_BATCH_SIZE: '1' }, '/tmp/proj');
     let calls = 0;
-    const harness = createFetch(() => {
-      calls += 1;
-      if (calls === 1) return jsonResponse({ detail: 'bad request' }, 400);
-      return jsonResponse(sampleCaptureResponse);
-    });
+    const harness = createFetch(
+      withHealth(() => {
+        calls += 1;
+        if (calls === 1) return jsonResponse({ detail: 'bad request' }, 400);
+        return jsonResponse(sampleCaptureResponse);
+      }),
+    );
     const client = new MnemoraClient({
       baseUrl: 'http://127.0.0.1:8000',
       token: null,

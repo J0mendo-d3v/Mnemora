@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createFetch, jsonResponse } from './fake-http';
-import { makeClient } from './client-helpers';
+import { endpointRequests, makeClient, withHealth } from './client-helpers';
 
 const token = ['error', 'header', 'test', 'key'].join('-').padEnd(24, 'z');
 
@@ -18,7 +18,9 @@ describe('client error mapping', () => {
       [418, 'protocol'],
     ] as const;
     for (const [status, kind] of cases) {
-      const harness = createFetch(() => jsonResponse({ detail: 'server detail' }, status));
+      const harness = createFetch(
+        withHealth(() => jsonResponse({ detail: 'server detail' }, status)),
+      );
       const client = makeClient(harness.fetchImpl);
       const result = await client.ready();
       expect(result.ok, String(status)).toBe(false);
@@ -36,8 +38,8 @@ describe('client error mapping', () => {
       ['99999', 30000],
       ['nonsense', null],
     ] as const) {
-      const harness = createFetch(() =>
-        jsonResponse({ detail: 'busy' }, 503, { 'Retry-After': header }),
+      const harness = createFetch(
+        withHealth(() => jsonResponse({ detail: 'busy' }, 503, { 'Retry-After': header })),
       );
       const client = makeClient(harness.fetchImpl);
       const result = await client.ready();
@@ -50,7 +52,9 @@ describe('client error mapping', () => {
   });
 
   it('sanitizes invalid detail and rejects malformed responses', async () => {
-    const detailHarness = createFetch(() => jsonResponse({ detail: 'bad\n field: ' + token }, 422));
+    const detailHarness = createFetch(
+      withHealth(() => jsonResponse({ detail: 'bad\n field: ' + token }, 422)),
+    );
     const detailClient = makeClient(detailHarness.fetchImpl, { token });
     const detailResult = await detailClient.ready();
     expect(detailResult.ok).toBe(false);
@@ -61,18 +65,18 @@ describe('client error mapping', () => {
       expect(detailResult.error.message).not.toContain('\n');
     }
 
-    const badJson = createFetch(() => new Response('not json', { status: 200 }));
+    const badJson = createFetch(withHealth(() => new Response('not json', { status: 200 })));
     expect((await makeClient(badJson.fetchImpl).ready()).ok).toBe(false);
     const badJsonResult = await makeClient(badJson.fetchImpl).ready();
     expect(badJsonResult.ok ? null : badJsonResult.error.kind).toBe('protocol');
 
-    const badShape = createFetch(() => jsonResponse({ status: 'ready' }));
+    const badShape = createFetch(withHealth(() => jsonResponse({ status: 'ready' })));
     const shapeResult = await makeClient(badShape.fetchImpl).ready();
     expect(shapeResult.ok ? null : shapeResult.error.kind).toBe('protocol');
   });
 
   it('keeps the token only in the Authorization header', async () => {
-    const harness = createFetch(() => jsonResponse({ detail: 'echo ' + token }, 422));
+    const harness = createFetch(withHealth(() => jsonResponse({ detail: 'echo ' + token }, 422)));
     const client = makeClient(harness.fetchImpl, { token });
     const result = await client.memoryIngest({
       project_id: 'proj',
@@ -86,7 +90,9 @@ describe('client error mapping', () => {
       idempotency_key: 'idem-1',
     });
     expect(result.ok).toBe(false);
-    const request = harness.requests[0];
+    const healthRequest = harness.requests.find((entry) => entry.url.pathname === '/health');
+    expect(healthRequest?.headers.Authorization).toBeUndefined();
+    const request = endpointRequests(harness)[0];
     expect(request?.headers.Authorization).toBe(`Bearer ${token}`);
     for (const [name, value] of Object.entries(request?.headers ?? {})) {
       if (name !== 'Authorization') expect(value).not.toContain(token);

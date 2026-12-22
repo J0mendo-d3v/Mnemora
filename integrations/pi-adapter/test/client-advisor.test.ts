@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createFetch, jsonResponse } from './fake-http';
-import { makeClient } from './client-helpers';
+import { endpointRequests, makeClient, withHealth } from './client-helpers';
 import {
   sampleAdvisorEvaluate,
   sampleContextBuild,
@@ -10,10 +10,12 @@ import {
 
 describe('client context and advisor endpoints', () => {
   it('builds context and evaluates advisor questions', async () => {
-    const harness = createFetch((request) => {
-      if (request.url.pathname === '/v1/context/build') return jsonResponse(sampleContextBuild);
-      return jsonResponse(sampleAdvisorEvaluate);
-    });
+    const harness = createFetch(
+      withHealth((request) => {
+        if (request.url.pathname === '/v1/context/build') return jsonResponse(sampleContextBuild);
+        return jsonResponse(sampleAdvisorEvaluate);
+      }),
+    );
     const client = makeClient(harness.fetchImpl);
 
     expect(await client.contextBuild({ project_id: 'proj', query: 'q' })).toEqual({
@@ -25,13 +27,13 @@ describe('client context and advisor endpoints', () => {
       value: sampleAdvisorEvaluate,
     });
 
-    const build = harness.requests[0];
+    const build = endpointRequests(harness)[0];
     expect(build?.method).toBe('POST');
     expect(build?.url.pathname).toBe('/v1/context/build');
     expect(build?.url.searchParams.has('tenant_id')).toBe(false);
     expect(JSON.parse(build?.body ?? '{}')).toEqual({ project_id: 'proj', query: 'q' });
 
-    const evaluate = harness.requests[1];
+    const evaluate = endpointRequests(harness)[1];
     expect(evaluate?.method).toBe('POST');
     expect(evaluate?.url.pathname).toBe('/v1/advisor/evaluate');
     expect(evaluate?.url.searchParams.has('tenant_id')).toBe(false);
@@ -39,13 +41,13 @@ describe('client context and advisor endpoints', () => {
   });
 
   it('lists verdicts with project, status and limit', async () => {
-    const harness = createFetch(() => jsonResponse(sampleVerdictList));
+    const harness = createFetch(withHealth(() => jsonResponse(sampleVerdictList)));
     const client = makeClient(harness.fetchImpl);
 
     const result = await client.advisorListVerdicts('PROPOSED', 15);
 
     expect(result).toEqual({ ok: true, value: sampleVerdictList });
-    const request = harness.requests[0];
+    const request = endpointRequests(harness)[0];
     expect(request?.method).toBe('GET');
     expect(request?.url.pathname).toBe('/v1/advisor/verdicts');
     expect(request?.url.searchParams.get('project_id')).toBe('proj');
@@ -55,13 +57,13 @@ describe('client context and advisor endpoints', () => {
   });
 
   it('records an advisor decision with outcome and reason', async () => {
-    const harness = createFetch(() => jsonResponse(sampleDecision));
+    const harness = createFetch(withHealth(() => jsonResponse(sampleDecision)));
     const client = makeClient(harness.fetchImpl);
 
     const result = await client.advisorDecide('ver/1', 'ACCEPT', 'looks right');
 
     expect(result).toEqual({ ok: true, value: sampleDecision });
-    const request = harness.requests[0];
+    const request = endpointRequests(harness)[0];
     expect(request?.method).toBe('POST');
     expect(request?.url.pathname).toBe('/v1/advisor/verdicts/ver%2F1/decision');
     expect(request?.url.searchParams.get('project_id')).toBe('proj');

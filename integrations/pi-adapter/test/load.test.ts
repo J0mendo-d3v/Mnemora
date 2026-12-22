@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { CaptureEvent } from '../src/contracts';
 import type { CaptureSink } from '../src/lifecycle';
 import { installExtension } from '../src/wiring';
-import { createFetch, jsonResponse } from './fake-http';
+import { createFetch, jsonResponse, mnemoraHealth } from './fake-http';
 import { FakeTime } from './fake-time';
 import { FakeContext, FakeHost } from './support/fake-host';
 import { sampleCaptureResponse, sampleReady } from './samples';
@@ -40,6 +40,7 @@ class CountingSink implements CaptureSink {
 
 function captureFetch() {
   return createFetch((request) => {
+    if (request.url.pathname === '/health') return jsonResponse(mnemoraHealth);
     if (request.url.pathname === '/ready') return jsonResponse(sampleReady);
     if (request.url.pathname === '/v1/advisor/verdicts') return jsonResponse(emptyVerdicts());
     if (request.url.pathname === '/v1/capture/events') return jsonResponse(sampleCaptureResponse);
