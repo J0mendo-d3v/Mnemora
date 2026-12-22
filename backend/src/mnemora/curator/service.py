@@ -102,6 +102,11 @@ class CuratorService:
                 idempotency_key=request.idempotency_key,
             )
             if replay is not None:
+                stored = repos.items.get(replay.memory_id)
+                if stored is not None and stored.content_hash != request.content_hash:
+                    raise MemoryIdempotencyConflictError(
+                        "idempotency key already used for a different request"
+                    )
                 result = IngestResult(
                     memory_id=replay.memory_id,
                     version_id=replay.version_id,

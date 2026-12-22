@@ -171,9 +171,14 @@ pnpm build
 
 ### Memory API (Phase 1)
 
-Phase 1 covers the memory foundation: the `memory_*` lineage schema, deterministic
-normalization and exact deduplication, idempotent ingestion, FTS5 indexing, BM25
-retrieval and the HTTP surface for ingest, search and lookup. `project_id` is an
+Phase 1 covers the memory foundation: the `memory_*` lineage schema, original-content
+preservation with normalized hash deduplication, idempotent ingestion, FTS5 indexing,
+BM25 retrieval and the HTTP surface for ingest, search and lookup. Ingested content is
+stored as `observation.content.strip()` (internal whitespace, newlines, indentation,
+case, paths and Unicode preserved); normalization (NFKC, casefold, collapsed internal
+whitespace) is used only for `content_hash`, so `MAX` and `max` remain duplicates.
+Memories stored before this change hold normalized text, original unavailable
+(`texto normalizado, original no disponible`), and cannot be restored. `project_id` is an
 explicit request parameter. `tenant_id` is optional: when omitted it resolves to the
 server tenant (`MNEMORA_TENANT_ID`, default `default`), and when supplied it must equal
 that server tenant or the request fails with `403` `{"detail": "tenant not allowed"}`.
@@ -202,7 +207,9 @@ deferred to the Core and must never come from query parameters.
 - `POST /v1/memory/ingest` — body is an observation with full lineage context plus
   `idempotency_key`. Returns `201` with `{"memory_id", "state", "duplicate": false}`
   for a new memory, or `200` with `duplicate: true` for duplicate content or an
-  idempotent replay. Invalid input and secret-looking content return `422`.
+  idempotent replay. Reusing an `idempotency_key` with a different content hash
+  returns `409` `{"detail": "idempotency key already used for a different request"}`
+  and writes nothing. Invalid input and secret-looking content return `422`.
 - `GET /v1/memory/search` — query parameters `q` (non-blank, at most 256
   characters), `project_id` (required), `tenant_id` (optional; defaults to the
   server tenant and must match it when supplied), repeated `states` (default

@@ -47,9 +47,53 @@ def test_get_memory_returns_hydrated_current_version(
     assert body["memory_type"] == "PROJECT_MEMORY"
     assert body["state"] == "CANDIDATE"
     assert body["confidence"] == "HIGH"
-    assert body["content"] == "deploy uses wal mode"
+    assert body["content"] == "Deploy uses WAL mode"
     assert body["version_number"] == 1
     assert body["version_id"]
+
+
+def test_memory_content_round_trip_preserves_original_text(client: TestClient) -> None:
+    content = (
+        "# Deploy notes for Straße\n"
+        "Use `getUserById(ID)` from src/Api/UserRepo.ts:\n"
+        "\n"
+        "def F(x):\n"
+        "    if x:\n"
+        "        return Path('/var/lib/Mnemora/Data')"
+    )
+    created = client.post(
+        "/v1/memory/ingest",
+        json=payload(content=content, idempotency_key="round-trip-key"),
+    )
+    assert created.status_code == 201, created.text
+    memory_id = created.json()["memory_id"]
+
+    promoted = client.post(
+        f"/v1/memory/{memory_id}/promote",
+        params={"project_id": "proj-1"},
+        json={
+            "actor": "reviewer",
+            "reason": "round trip review",
+            "idempotency_key": "round-trip-promote",
+        },
+    )
+    assert promoted.status_code == 200, promoted.text
+
+    detail = client.get(
+        f"/v1/memory/{memory_id}",
+        params={"tenant_id": "default", "project_id": "proj-1"},
+    )
+    assert detail.status_code == 200
+    assert detail.json()["content"] == content
+
+    search = client.get(
+        "/v1/memory/search",
+        params={"q": "UserRepo", "project_id": "proj-1"},
+    )
+    assert search.status_code == 200
+    results = search.json()["results"]
+    assert [item["memory_id"] for item in results] == [memory_id]
+    assert results[0]["content"] == content
 
 
 def test_get_missing_memory_returns_exact_404(client: TestClient) -> None:

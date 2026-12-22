@@ -28,7 +28,7 @@ class IngestionGateway:
             tenant_id=observation.tenant_id,
             project_id=observation.project_id,
             memory_type=observation.memory_type,
-            content=normalized,
+            content=observation.content.strip(),
             content_hash=content_hash(normalized),
             actor=observation.actor,
             session_id=observation.session_id,
