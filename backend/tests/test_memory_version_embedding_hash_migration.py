@@ -67,9 +67,9 @@ def test_embedding_content_hash_migration_backfills_with_embedding_normalization
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 12
-        assert state.latest_version == 12
-        assert state.latest_name == "memory_reappearance"
+        assert state.applied_count == 13
+        assert state.latest_version == 13
+        assert state.latest_name == "memory_deletion"
         rows = {
             str(row["id"]): str(row["embedding_content_hash"])
             for row in connection.execute("SELECT id, embedding_content_hash FROM memory_versions")
@@ -99,9 +99,9 @@ def test_embedding_content_hash_migration_applies_from_empty_database(tmp_path: 
     try:
         state = apply_migrations(connection)
 
-        assert state.applied_count == 12
-        assert state.latest_version == 12
-        assert state.latest_name == "memory_reappearance"
+        assert state.applied_count == 13
+        assert state.latest_version == 13
+        assert state.latest_name == "memory_deletion"
         columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(memory_versions)")}
         assert "embedding_content_hash" in columns
     finally:

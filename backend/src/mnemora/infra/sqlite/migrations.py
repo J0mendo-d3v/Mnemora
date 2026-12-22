@@ -142,20 +142,61 @@ def _foreign_keys_enabled(connection: sqlite3.Connection) -> bool:
     return row is not None and bool(int(row[0]))
 
 
+_ForeignKeyViolation = tuple[str, tuple[object, ...], str, int]
+
+
+def _quote_identifier(name: str) -> str:
+    return f'"{name.replace(chr(34), chr(34) * 2)}"'
+
+
+def _primary_key_columns(connection: sqlite3.Connection, table: str) -> tuple[str, ...]:
+    rows = connection.execute(f"PRAGMA table_info({_quote_identifier(table)})").fetchall()
+    ordered = sorted(
+        ((int(row[5]), str(row[1])) for row in rows if int(row[5]) > 0),
+        key=lambda item: item[0],
+    )
+    return tuple(name for _, name in ordered)
+
+
+def _violation_row_identity(
+    connection: sqlite3.Connection, table: str, rowid: int
+) -> tuple[object, ...]:
+    # Rowid is not stable across table rebuilds (DROP/RENAME), so identify the
+    # violating row by its primary key (or all of its column values when the
+    # table has no declared primary key).
+    columns = _primary_key_columns(connection, table)
+    if not columns:
+        columns = tuple(
+            str(row[1])
+            for row in connection.execute(
+                f"PRAGMA table_info({_quote_identifier(table)})"
+            ).fetchall()
+        )
+    selected = ", ".join(_quote_identifier(column) for column in columns)
+    row = connection.execute(
+        f"SELECT {selected} FROM {_quote_identifier(table)} WHERE rowid = ?", (rowid,)
+    ).fetchone()
+    if row is None:
+        return ()
+    return tuple(row)
+
+
 def _foreign_key_violations(
     connection: sqlite3.Connection, tables: tuple[str, ...]
-) -> set[tuple[str, int, str, int]]:
-    violations: set[tuple[str, int, str, int]] = set()
+) -> set[_ForeignKeyViolation]:
+    violations: set[_ForeignKeyViolation] = set()
     for table in tables:
         for row in connection.execute(f"PRAGMA foreign_key_check({table})").fetchall():
-            violations.add((str(row[0]), int(row[1]), str(row[2]), int(row[3])))
+            row_identity = _violation_row_identity(connection, str(row[0]), int(row[1]))
+            violations.add((str(row[0]), row_identity, str(row[2]), int(row[3])))
     return violations
 
 
-def _format_foreign_key_violations(violations: set[tuple[str, int, str, int]]) -> str:
+def _format_foreign_key_violations(violations: set[_ForeignKeyViolation]) -> str:
+    ordered = sorted(violations, key=lambda item: (item[0], repr(item[1]), item[2], item[3]))
     return "; ".join(
-        f"table {table} rowid {rowid} references {parent} (fk {foreign_key})"
-        for table, rowid, parent, foreign_key in sorted(violations)
+        f"table {table} key {list(key)!r} references {parent} (fk {foreign_key})"
+        for table, key, parent, foreign_key in ordered
     )
 
 
