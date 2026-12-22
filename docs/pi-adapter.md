@@ -27,7 +27,9 @@ mnemora doctor
 
 `mnemora setup pi` registers `git:github.com/J0mendo-d3v/Mnemora` in
 `~/.pi/agent/settings.json` via `pi install`, skipping when already registered
-and never printing your Pi settings; `mnemora doctor` prints the installed
+and never printing your Pi settings; when neither `MNEMORA_API_TOKEN` nor a
+local token file exists it also creates `<data dir>/api-token` with mode `0600`
+without printing the token. `mnemora doctor` prints the installed
 version and runs read-only checks (`pi` on `PATH`, adapter registration, port
 8000 free or serving Mnemora `/health`, writable data directory). Upgrade with
 `uv tool upgrade mnemora-backend`. Uninstall with
@@ -78,14 +80,35 @@ still registering the disabled command/tool responses.
   injected timer, cleared at shutdown), `registerTools` and `registerCommands`.
   `options` exists for tests (env/cwd/clock/timer/fetch/idSource/sink) and
   defaults to `process.env`, `process.cwd()` and the system clock/timer.
-- `src/config.ts`: environment-only configuration, bounds, URL policy and
-  `describeConfig` (never prints the token).
-- `src/redact.ts`: TypeScript port of capture redaction patterns plus
-  `sanitizePath` and `looksLikeSecret`.
+- `src/config.ts`: environment-only configuration, bounds, URL policy, token
+  resolution and `describeConfig` (never prints the token). When
+  `MNEMORA_API_TOKEN` is unset or blank, the token is read from
+  `<data dir>/api-token`, where `<data dir>` is the parent of
+  `MNEMORA_DATABASE_PATH` or `~/.local/share/mnemora` by default.
+- `src/project-id.ts`: stable project identity. The project id is derived from
+  the Git repository root (`git rev-parse --show-toplevel`) plus the first 8 hex
+  characters of the SHA-256 of the normalized `origin` remote URL, or of the
+  Git root path when there is no remote; outside Git it hashes the absolute cwd
+  path. The readable root or cwd name is kept separately and reported as
+  `project_name`. An explicit `MNEMORA_PROJECT_ID` wins over derivation. The
+  opt-in `MNEMORA_PROJECT_ID_ALIASES` map (`legacy=new`) maps an already
+  resolved id to another id for new requests only; stored data under the old id
+  is never rewritten, renamed, deleted or copied.
+- `src/redact.ts`: `sanitizePath`, `looksLikeSecret` and `redactText` backed by
+  the generated rule catalog (`contracts/secret-rules.json`, rendered into
+  `src/secret-rules.generated.ts` by `tools/secret-catalog/generate.py`; the
+  same catalog generates the backend Python rules). Matching runs on the raw
+  text and on its NFKC-normalized form.
 - `src/contracts.ts`: typed request/response contracts and small runtime
   response validators.
 - `src/client.ts`: `MnemoraClient` over injected `fetch`/clock/timer with bearer
-  auth, request timeout, response size cap and `Result` error mapping. Every
+  auth, request timeout, response size cap and `Result` error mapping. Before
+  every request, including `/ready`, the client sends an unauthenticated
+  `GET /health` and requires the Mnemora health shape (`status: "ok"`, string
+  `version`, finite numeric `uptime_seconds`). Only after that check succeeds
+  does it send the real request with any bearer token or body; a foreign
+  service answering `200` with another body is never sent credentials or
+  events. The preflight adds one `GET /health` to each client request. Every
   request method accepts an optional `{ signal }` that is linked to the
   per-request `AbortController`: an abort cancels the in-flight request and
   returns error kind `aborted` (never retried and never counted as a breaker
@@ -140,7 +163,9 @@ still registering the disabled command/tool responses.
   non-executable file is ignored), then a repository checkout's
   `backend/.venv/bin/python`; otherwise no command is resolved and the
   actionable not-found notice is used.
-- `src/autostart.ts`: backend autostart. Probes `/health` and spawns a detached
+- `src/autostart.ts`: backend autostart. Probes `/health` with the same
+  `isMnemoraHealth` shape check (a foreign service answering `200` to
+  everything is treated as down) and spawns a detached
   backend (`mnemora serve --host <host> --port <port>` for a `PATH` hit, or
   `-m mnemora.serve` for the override/repo interpreter) only when `/health` is
   down, passing `MNEMORA_IDLE_SHUTDOWN_SECONDS` (from
@@ -306,9 +331,13 @@ unchanged, and the adapter never signals or stops any process and never writes
 state files.
 
 - **Spawn only when `/health` is down.** At `session_start` the adapter probes
-  `GET /health` asynchronously without blocking Pi startup. If `/health` already
-  answers, no process is spawned: a manually started backend is never treated as
-  owned or stopped. If `/health` is down, the adapter resolves the backend
+  `GET /health` asynchronously without blocking Pi startup. A response is
+  accepted only when it is `200` with the Mnemora health shape (`status: "ok"`,
+  string `version`, finite numeric `uptime_seconds`); any other response,
+  including a foreign service answering `200` to everything, or a network error
+  is treated as `/health` down. If `/health` answers with the valid shape, no
+  process is spawned: a manually started backend is never treated as owned or
+  stopped. If `/health` is down, the adapter resolves the backend
   command in this order: (1) an explicit `MNEMORA_BACKEND_PYTHON` override
   (wins over `PATH` discovery), (2) an executable `mnemora` found by scanning
   `PATH` entries, spawning `mnemora serve --host 127.0.0.1 --port <port>`, or
@@ -332,15 +361,17 @@ state files.
   manually without that variable is never self-stopped. While a session is
   active the adapter sends a `GET /health` heartbeat every
   `max(1 s, idle/3)` seconds so an idle-but-open session keeps its backend
-  alive; the heartbeat is cleared at `session_shutdown`, never throws and stays
-  within `MNEMORA_SHUTDOWN_DEADLINE_MS`.
+  alive; the heartbeat uses the same health shape check, is cleared at
+  `session_shutdown`, never throws and stays within
+  `MNEMORA_SHUTDOWN_DEADLINE_MS`.
 - **One bounded recovery path.** If a heartbeat or a normal request (client
   unavailable result) finds the backend down mid-session, the adapter verifies
-  `/health` is down and tries a single-flight respawn on the same command, with
-  a 30 s cooldown between attempts and at most 3 consecutive failed spawn
-  attempts. The budget resets after a recovery is confirmed healthy by `/health`,
-  so a long session with repeated idle or suspend deaths keeps recovering. It
-  never spawns when `/health` is up.
+  `/health` is down (no valid Mnemora health shape) and tries a single-flight
+  respawn on the same command, with a 30 s cooldown between attempts and at
+  most 3 consecutive failed spawn attempts. The budget resets after a recovery
+  is confirmed healthy by `/health`, so a long session with repeated idle or
+  suspend deaths keeps recovering. It never spawns when `/health` returns the
+  valid Mnemora health shape.
 - **Unavailable probes are coalesced.** Client unavailable notifications do not
   each start a `/health` probe: at most one probe is in flight and no new probe
   starts until the 30 s cooldown/probe interval has elapsed since the previous
@@ -553,13 +584,31 @@ mnemora_code explore failed: not_found — register the project root in the back
   is set and the URL uses `https:`; a remote plain `http:` URL is refused with
   `remote-requires-https`. URLs carrying credentials are refused and never
   echoed in status or errors.
-- **Token handling.** `MNEMORA_API_TOKEN` is read from the environment, never
-  persisted, never logged, never placed in event payloads, notifications or
-  status text (`describeConfig` prints `set`/`unset` only), and is sent only as
-  the `Authorization: Bearer` header. Invalid tokens (blank, too short,
-  whitespace/control characters) disable sending with a typed reason and are
-  not echoed. The server tenant is authoritative; the adapter never sends a
-  tenant override.
+- **Token handling.** `MNEMORA_API_TOKEN` is read from the environment when it
+  is set and non-blank; otherwise the adapter reads `<data dir>/api-token`
+  (`<data dir>` is the parent of `MNEMORA_DATABASE_PATH` or
+  `~/.local/share/mnemora` by default) and trims surrounding whitespace. The
+  token is never persisted or written by the adapter, never logged, never
+  placed in event payloads, notifications or status text (`describeConfig`
+  prints `set`/`unset` only), and is sent only as the `Authorization: Bearer`
+  header. Invalid tokens (blank, too short, whitespace/control characters)
+  disable sending with a typed reason and are not echoed. The server tenant is
+  authoritative; the adapter never sends a tenant override.
+- **Backend identity check (A11).** Before any bearer token, request body or
+  capture event is sent, `MnemoraClient` calls `GET /health` without
+  credentials and accepts the response only if it is `200` with the Mnemora
+  health shape (`status: "ok"`, string `version`, finite numeric
+  `uptime_seconds`). The autostart probe, heartbeat and recovery path use the
+  same check. A foreign service on the configured port therefore never receives
+  the token or session events; the adapter treats it as unavailable/protocol
+  failure and shows the normal degraded/unavailable status. This preflight adds
+  one `GET /health` to each client request.
+- **Shared secret-rule catalog (A4).** Adapter redaction and `looksLikeSecret`
+  use the generated rules from `contracts/secret-rules.json`
+  (`src/secret-rules.generated.ts`, generated by
+  `tools/secret-catalog/generate.py`, the same catalog used by the backend).
+  Rules run on raw and NFKC-normalized text, so wide or compatibility Unicode
+  secret forms are refused or redacted locally before network calls.
 - **Trust boundary.** Pi extensions run with full user permissions (Pi docs
   extensions.md). Install the adapter only from this reviewed repository, and
   remember project-local `.pi/settings.json` packages load only after project
@@ -570,12 +619,15 @@ mnemora_code explore failed: not_found — register the project root in the back
 
 - Footer shows `mnemora: off (<reason>)`: check `MNEMORA_ADAPTER_MODE`
   (`observer`/`off`), `MNEMORA_API_TOKEN` (at least 16 chars, no whitespace or
-  control characters), `MNEMORA_URL` (loopback or HTTPS remote with
+  control characters) or the local `<data dir>/api-token` file when the
+  variable is unset or blank, `MNEMORA_URL` (loopback or HTTPS remote with
   `MNEMORA_ALLOW_REMOTE=1` and a token). `/mnemora:status` prints the typed
   `disabledReason` without echoing secrets.
 - Footer shows `mnemora: degraded`: the backend is unreachable or failing
   readiness/sends. Check `GET /ready` and `GET /health`, the backend bind host
-  and port, and whether `MNEMORA_URL` matches. The adapter retries with backoff,
+  and port, and whether `MNEMORA_URL` matches. A service on the port that does
+  not return the Mnemora `/health` shape is treated as unavailable/protocol
+  failure and receives no token or events. The adapter retries with backoff,
   keeps queued events until the deadline, and re-probes every 30 s; queued
   events are retried after recovery, and status flips back to `mnemora: ok` with
   one recovery notification. When autostart is configured the warning names the
@@ -608,15 +660,16 @@ mnemora_code explore failed: not_found — register the project root in the back
   alive and it self-stops shortly after the last session exits. A manually
   started backend is never self-stopped unless it was started with that
   environment variable. If the backend becomes unreachable mid-session the
-  adapter verifies `/health` is down and tries one single-flight respawn with a
-  30 s cooldown and at most 3 consecutive failed attempts (the budget resets
-  after `/health` confirms a healthy recovery; unavailable notifications are
-  coalesced into at most one probe per 30 s interval); a failed recovery shows
-  `mnemora: degraded` with one
+  adapter verifies `/health` is down (no valid Mnemora health shape) and tries
+  one single-flight respawn with a 30 s cooldown and at most 3 consecutive
+  failed attempts (the budget resets after `/health` confirms a healthy
+  recovery; unavailable notifications are coalesced into at most one probe per
+  30 s interval); a failed recovery shows `mnemora: degraded` with one
   `Mnemora backend unavailable (backend log: <path>)` warning.
 - `401 unauthorized`: the token configured in Pi differs from the backend's
-  `MNEMORA_API_TOKEN` (or is missing on one side). `403 forbidden`: the request
-  named a foreign tenant (the adapter never does; check custom clients).
+  token (`MNEMORA_API_TOKEN` or `<data dir>/api-token`), or is missing on one
+  side. `403 forbidden`: the request named a foreign tenant (the adapter never
+  does; check custom clients).
 - `404` from code tools: register the authorized project root in the backend
   first (`PUT /v1/projects/{project_id}/code` then `POST .../code/index`). A
   `404` on snapshot or memory get means the id is unknown or out of project
@@ -650,9 +703,11 @@ mnemora_code explore failed: not_found — register the project root in the back
 No Pi binary is installed in this development environment, so a human should
 verify the following in a real Pi session:
 
-1. Start the backend on loopback with a runtime token and export `MNEMORA_URL`,
-   `MNEMORA_API_TOKEN` and (optionally) `MNEMORA_PROJECT_ID` in the shell that
-   launches `pi`.
+1. Start the backend on loopback with a runtime token (or let
+   `mnemora setup pi` create `<data dir>/api-token`, which the backend and
+   adapter read when `MNEMORA_API_TOKEN` is unset) and export `MNEMORA_URL`,
+   `MNEMORA_API_TOKEN` when not using the token file, and (optionally)
+   `MNEMORA_PROJECT_ID` in the shell that launches `pi`.
 2. Load the extension (`pi install ./integrations/pi-adapter` or
    `pi -e ./integrations/pi-adapter`) and confirm the footer reaches
    `mnemora: ok`; run `/mnemora:status` and confirm it reports `token: set` and
@@ -688,32 +743,46 @@ verify the following in a real Pi session:
 
 ## Configuration
 
-All configuration is read from the environment. The adapter stores no
-configuration or coordination state; the only file it creates is the spawned
+All configuration is read from the environment, except that the token falls
+back to `<data dir>/api-token` when `MNEMORA_API_TOKEN` is unset or blank. The
+adapter stores no configuration or coordination state; the only file it
+creates is the spawned
 backend's stdout/stderr log
 `${XDG_STATE_HOME:-~/.local/state}/mnemora/mnemora-backend.log` (created if
 needed, appended to, and truncated once before a spawn when larger than 1 MiB).
 
-| Variable                         | Default                 | Notes                                                                        |
-| -------------------------------- | ----------------------- | ---------------------------------------------------------------------------- |
-| `MNEMORA_URL`                    | `http://127.0.0.1:8000` | Loopback or HTTPS remote; plain `http:` remote refused                       |
-| `MNEMORA_API_TOKEN`              | unset                   | At least 16 chars, no whitespace/control chars                               |
-| `MNEMORA_PROJECT_ID`             | sanitized cwd basename  | Lowercase `[a-z0-9._-]`, max 64 chars, fallback `project`                    |
-| `MNEMORA_ADAPTER_MODE`           | `observer`              | `observer` or `off`; other values become `off`                               |
-| `MNEMORA_ALLOW_REMOTE`           | unset                   | `1` requires a valid token                                                   |
-| `MNEMORA_BATCH_SIZE`             | `20`                    | Clamped to 1..100                                                            |
-| `MNEMORA_QUEUE_SIZE`             | `500`                   | Clamped to 50..5000                                                          |
-| `MNEMORA_FLUSH_INTERVAL_MS`      | `2000`                  | Periodic flush interval; clamped to 250..30000                               |
-| `MNEMORA_REQUEST_TIMEOUT_MS`     | `2000`                  | Clamped to 200..30000                                                        |
-| `MNEMORA_SHUTDOWN_DEADLINE_MS`   | `1500`                  | Clamped to 100..5000                                                         |
-| `MNEMORA_AUTOSTART`              | `1`                     | `0` disables backend autostart                                               |
-| `MNEMORA_AUTOSTART_IDLE_SECONDS` | `300`                   | Idle timeout passed to spawned backend; clamped 10..86400                    |
-| `MNEMORA_BACKEND_PYTHON`         | unset                   | Autostart interpreter override; wins over `PATH` discovery and the repo venv |
+| Variable                         | Default                 | Notes                                                                                                 |
+| -------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------- |
+| `MNEMORA_URL`                    | `http://127.0.0.1:8000` | Loopback or HTTPS remote; plain `http:` remote refused                                                |
+| `MNEMORA_API_TOKEN`              | unset                   | Env token wins; otherwise read `<data dir>/api-token`; at least 16 chars, no whitespace/control chars |
+| `MNEMORA_PROJECT_ID`             | Git root + short hash   | Explicit override; sanitized `[a-z0-9._-]`, max 64 chars, fallback `project`                          |
+| `MNEMORA_PROJECT_ID_ALIASES`     | unset                   | Opt-in `legacy=new` map for the resolved id; stored data is never rewritten                           |
+| `MNEMORA_ADAPTER_MODE`           | `observer`              | `observer` or `off`; other values become `off`                                                        |
+| `MNEMORA_ALLOW_REMOTE`           | unset                   | `1` requires a valid token                                                                            |
+| `MNEMORA_BATCH_SIZE`             | `20`                    | Clamped to 1..100                                                                                     |
+| `MNEMORA_QUEUE_SIZE`             | `500`                   | Clamped to 50..5000                                                                                   |
+| `MNEMORA_FLUSH_INTERVAL_MS`      | `2000`                  | Periodic flush interval; clamped to 250..30000                                                        |
+| `MNEMORA_REQUEST_TIMEOUT_MS`     | `2000`                  | Clamped to 200..30000                                                                                 |
+| `MNEMORA_SHUTDOWN_DEADLINE_MS`   | `1500`                  | Clamped to 100..5000                                                                                  |
+| `MNEMORA_AUTOSTART`              | `1`                     | `0` disables backend autostart                                                                        |
+| `MNEMORA_AUTOSTART_IDLE_SECONDS` | `300`                   | Idle timeout passed to spawned backend; clamped 10..86400                                             |
+| `MNEMORA_BACKEND_PYTHON`         | unset                   | Autostart interpreter override; wins over `PATH` discovery and the repo venv                          |
 
-The token is only ever sent in the `Authorization: Bearer` header. Invalid
+The token is only ever sent in the `Authorization: Bearer` header. When
+`MNEMORA_API_TOKEN` is unset or blank, the adapter reads the trimmed contents
+of `<data dir>/api-token`; a missing, empty or unreadable file is ignored and
+an invalid file token disables sending with `invalid-token`. Invalid
 configuration disables sending with a typed `disabledReason` and never echoes
 the rejected token. The tenant is never sent by the adapter; the server is
 authoritative.
+
+`MNEMORA_PROJECT_ID` is derived from the Git root plus an 8-hex-character hash
+of the normalized `origin` remote URL (or the root path when there is no
+remote; the absolute cwd path outside Git). The readable folder name is
+reported as `project_name`. `MNEMORA_PROJECT_ID_ALIASES` accepts
+comma/newline/semicolon-separated `from=to` entries; when the resolved id
+matches `from`, `to` is used for new requests. Stored memories, code
+registrations, capture events and verdicts under the old id are not rewritten.
 
 ### URL policy
 
@@ -758,7 +827,12 @@ always kills the child process (SIGTERM then SIGKILL) and removes its own temp
 directory. `make adapter-lint`, `make adapter-typecheck`, `make adapter-test`
 and `make adapter-e2e` wrap the adapter commands.
 
-Redaction parity vectors live in
+Redaction rules are generated from `contracts/secret-rules.json` into
+`backend/src/mnemora/security/secret_rules_generated.py` and
+`integrations/pi-adapter/src/secret-rules.generated.ts` by
+`tools/secret-catalog/generate.py`; run
+`python tools/secret-catalog/generate.py --check` (wired into `make check` and
+CI) to detect drift. Redaction parity vectors live in
 `integrations/pi-adapter/test/fixtures/redaction-vectors.json`; the fixture's
 `_how_to_regenerate` header describes how to rebuild them from the backend
 redaction implementation.

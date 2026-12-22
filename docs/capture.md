@@ -29,22 +29,31 @@ error (`422` at the API boundary).
 
 ## Redaction rules
 
+Redaction and identifier checks use the single generated rule catalog in
+`contracts/secret-rules.json`, rendered into the Python and TypeScript modules
+by `tools/secret-catalog/generate.py`;
+`python tools/secret-catalog/generate.py --check` fails when a generated file is
+missing or stale. The same catalog is shared with context scrubbing and
+ingestion sanitization, and rules run on raw text and on its NFKC-normalized
+form.
+
 Event payload fields (`tool_name`, `path_refs`, `evidence_ref`, and `counts`
-keys) are redacted with the same pattern set as
-`mnemora.context_engine.scrub` (parity is covered by tests): prefixed API and
-provider tokens, JWT pairs, bearer credentials, password/secret assignments,
-and whole PEM private-key blocks. Matches become `[REDACTED]` and the count is
-stored on the event row.
+keys) are redacted: the catalog covers whole PEM private-key blocks, AWS access
+key ids, OpenAI, GitHub (classic and fine-grained), GitLab, Google API and
+Slack tokens, JWTs, bearer credentials, URL credentials, and
+password/secret/token assignments (including JSON-quoted keys and `contraseña`).
+Matches become `[REDACTED]` and the count is stored on the event row.
 
 ## Identifier rules
 
 `actor`, `harness`, `session_id`, and `source` are stored verbatim by alphabet
 but are rejected with a validation error (`422` later) when the value matches
-any credential redaction pattern used by `redact_text`. No extra length,
-digit, or entropy heuristic is applied. Ordinary identifiers such as a plain
-UUID (36 characters with dashes), ULID-like 26-character ids, KSUID-like
-27-character ids, and a 40-character hexadecimal run that does not match a
-credential pattern are accepted.
+any catalog rule in raw or NFKC-normalized form; the same check runs on
+`session_id` and `harness` in session state and on `source` in sequence
+reports. No extra length, digit, or entropy heuristic is applied. Ordinary
+identifiers such as a plain UUID (36 characters with dashes), ULID-like
+26-character ids, KSUID-like 27-character ids, and a 40-character hexadecimal
+run that does not match a credential pattern are accepted.
 
 `source` matches `^[A-Za-z0-9._:-]{1,32}$`. The Pi adapter names its source
 `pi-adapter.<run-nonce>` with an optional `e<epoch>` suffix

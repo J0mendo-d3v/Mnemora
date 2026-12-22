@@ -47,6 +47,9 @@ jobs:
       - name: Contracts drift check
         run: uv run python -m mnemora.contracts.export --check
 
+      - name: Secret catalog drift check
+        run: uv run python ../tools/secret-catalog/generate.py --check
+
   web:
     name: Web (Node 22)
     runs-on: ubuntu-latest

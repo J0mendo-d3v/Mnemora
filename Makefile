@@ -43,6 +43,7 @@ check:
 	cd backend && uv run mypy
 	cd backend && uv run pytest
 	cd backend && uv run python -m mnemora.contracts.export --check
+	cd backend && uv run python ../tools/secret-catalog/generate.py --check
 	pnpm lint
 	pnpm format:check
 	pnpm typecheck

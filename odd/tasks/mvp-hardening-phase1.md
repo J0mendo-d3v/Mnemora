@@ -13,9 +13,9 @@ Branch: fix/mvp-hardening-phase1 (from feat/mvp-closure).
 
 ## Tasks
 - [x] T1 (S1, S2) backend ingestion content preservation + idempotency conflict; Risk: item 1 and 3; route: gentle-ai-worker; wave 1; commit 619f7f2 (full backend suite 1342 passed; MAX/max stay duplicates by decision; independent verify pending)
-- [ ] T2 (S3, S4) Host/Origin validation, local token, web on loopback; Risk: item 2; route: gentle-ai-worker; wave 1
+- [x] T2 (S3, S4) Host/Origin validation, local token, web on loopback; Risk: item 2; route: gentle-ai-worker; wave 1; commit 18f007b (backend 1361 passed); T2b follow-up commit 4ebc69b (adapter and web read <data dir>/api-token; adapter 299, web 70 passed)
 - [x] T3 (S5) adapter verifies backend identity before sending credentials; Risk: item 2; route: gentle-ai-worker; wave 1; commit b9fa711 (adapter 284/284; follow-up: docs/pi-adapter.md must mention health identity check; client preflights /health per request, check cost)
-- [ ] T4 (S6) single secret catalog for Python and TypeScript; Risk: item 2; route: gentle-ai-worker; wave 2
+- [x] T4 (S6) single secret catalog for Python and TypeScript; Risk: item 2; route: gentle-ai-worker; wave 2; commit 8beb089 (backend 1399 passed, adapter 312 passed; generator --check wired into make check and CI)
 - [x] T5 (S7) stable project id in the adapter with explicit migration; Risk: item 3; route: gentle-ai-worker; wave 2; commit 04a9fbd (adapter 293/293; opt-in MNEMORA_PROJECT_ID_ALIASES; follow-up: docs/pi-adapter.md; existing memories under old basename ids are not rewritten)
 
 ## Log
