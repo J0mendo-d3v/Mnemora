@@ -1,0 +1,22 @@
+{
+  "additionalProperties": false,
+  "description": "Request body for consent-gated destructive deletion.",
+  "properties": {
+    "approval_id": {
+      "minLength": 1,
+      "title": "Approval Id",
+      "type": "string"
+    },
+    "idempotency_key": {
+      "minLength": 1,
+      "title": "Idempotency Key",
+      "type": "string"
+    }
+  },
+  "required": [
+    "approval_id",
+    "idempotency_key"
+  ],
+  "title": "MemoryDeleteRequest",
+  "type": "object"
+}

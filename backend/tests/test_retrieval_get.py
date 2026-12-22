@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from memory_api_support import delete_with_consent
 from mnemora.curator.service import CuratorService
 from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.memory_retrieval import SqliteMemoryRetrievalRepository
@@ -100,7 +101,7 @@ def test_get_by_id_returns_none_for_missing_and_deleted_memories(
 
     created = curator.ingest(_request("Soon deleted content"))
     curator.promote(created.memory_id, actor="reviewer")
-    curator.delete(created.memory_id, actor="reviewer")
+    delete_with_consent(curator, created.memory_id)
 
     assert retrieval.get_by_id(created.memory_id) is None
 

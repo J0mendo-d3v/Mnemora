@@ -42,8 +42,13 @@ def _body(
     actor: str = "reviewer",
     reason: str = "evidence reviewed",
     evidence_ref: str | None = "artifact-1",
+    idempotency_key: str = "maintenance-key-1",
 ) -> dict[str, object]:
-    body: dict[str, object] = {"actor": actor, "reason": reason}
+    body: dict[str, object] = {
+        "actor": actor,
+        "reason": reason,
+        "idempotency_key": idempotency_key,
+    }
     if evidence_ref is not None:
         body["evidence_ref"] = evidence_ref
     return body
@@ -89,7 +94,7 @@ def test_maintenance_routes_transition_and_write_audit_events(
     promoted = client.post(
         f"/v1/memory/{memory_id}/promote",
         params={"project_id": "proj-1"},
-        json=_body(reason="promotion evidence"),
+        json=_body(reason="promotion evidence", idempotency_key="key-promote"),
     )
     assert promoted.status_code == 200, promoted.text
     assert promoted.json() == {
@@ -105,7 +110,7 @@ def test_maintenance_routes_transition_and_write_audit_events(
     uncertain = client.post(
         f"/v1/memory/{memory_id}/mark-uncertain",
         params={"project_id": "proj-1"},
-        json=_body(reason="contradiction pending"),
+        json=_body(reason="contradiction pending", idempotency_key="key-uncertain"),
     )
     assert uncertain.status_code == 200, uncertain.text
     assert uncertain.json()["state"] == "UNCERTAIN"
@@ -114,7 +119,11 @@ def test_maintenance_routes_transition_and_write_audit_events(
     deprecated = client.post(
         f"/v1/memory/{memory_id}/deprecate",
         params={"project_id": "proj-1"},
-        json=_body(reason="superseded", evidence_ref="artifact-2"),
+        json=_body(
+            reason="superseded",
+            evidence_ref="artifact-2",
+            idempotency_key="key-deprecate",
+        ),
     )
     assert deprecated.status_code == 200, deprecated.text
     assert deprecated.json()["state"] == "DEPRECATED"
@@ -163,7 +172,7 @@ def test_maintenance_invalid_transition_returns_409_and_writes_nothing(
     deprecated = client.post(
         f"/v1/memory/{memory_id}/deprecate",
         params={"project_id": "proj-1"},
-        json=_body(),
+        json=_body(idempotency_key="key-deprecate"),
     )
     assert deprecated.status_code == 200
     before_audit = _audit_rows(tmp_settings)
@@ -171,7 +180,7 @@ def test_maintenance_invalid_transition_returns_409_and_writes_nothing(
     response = client.post(
         f"/v1/memory/{memory_id}/promote",
         params={"project_id": "proj-1"},
-        json=_body(),
+        json=_body(idempotency_key="key-promote"),
     )
 
     assert response.status_code == 409
@@ -185,8 +194,12 @@ def test_maintenance_on_deleted_memory_returns_409_and_never_revives(
 ) -> None:
     memory_id = _ingest(client)
     with curator(tmp_settings) as service:
-        service.delete(memory_id, actor="reviewer")
+        approval = service.record_delete_approval(
+            memory_id, actor="reviewer", reason="test cleanup"
+        )
+        service.delete(memory_id, approval_id=approval.id)
 
+    before_audit = _audit_rows(tmp_settings)
     for action in ("promote", "mark-uncertain", "deprecate"):
         response = client.post(
             f"/v1/memory/{memory_id}/{action}",
@@ -196,7 +209,7 @@ def test_maintenance_on_deleted_memory_returns_409_and_never_revives(
         assert response.status_code == 409
         assert response.json()["detail"].startswith("cannot transition memory from DELETED")
     assert _state(tmp_settings, memory_id) == "DELETED"
-    assert _audit_rows(tmp_settings) == []
+    assert _audit_rows(tmp_settings) == before_audit
 
 
 def test_maintenance_missing_and_cross_scope_memory_returns_404_or_403(
@@ -235,37 +248,54 @@ def test_maintenance_missing_and_cross_scope_memory_returns_404_or_403(
 @pytest.mark.parametrize(
     ("body", "detail"),
     [
-        ({"reason": "r"}, "body.actor: Field required"),
-        ({"actor": "a"}, "body.reason: Field required"),
-        ({"actor": "", "reason": "r"}, "body.actor: String should have at least 1 character"),
-        ({"actor": "   ", "reason": "r"}, "body.actor: String should have at least 1 character"),
+        ({"reason": "r", "idempotency_key": "k"}, "body.actor: Field required"),
+        ({"actor": "a", "idempotency_key": "k"}, "body.reason: Field required"),
         (
-            {"actor": "\t\n", "reason": "r"},
+            {"actor": "a", "reason": "r"},
+            "body.idempotency_key: Field required",
+        ),
+        (
+            {"actor": "", "reason": "r", "idempotency_key": "k"},
             "body.actor: String should have at least 1 character",
         ),
-        ({"actor": "a", "reason": ""}, "body.reason: String should have at least 1 character"),
         (
-            {"actor": "a", "reason": "   "},
+            {"actor": "   ", "reason": "r", "idempotency_key": "k"},
+            "body.actor: String should have at least 1 character",
+        ),
+        (
+            {"actor": "\t\n", "reason": "r", "idempotency_key": "k"},
+            "body.actor: String should have at least 1 character",
+        ),
+        (
+            {"actor": "a", "reason": "", "idempotency_key": "k"},
             "body.reason: String should have at least 1 character",
         ),
         (
-            {"actor": "a", "reason": "\t\n"},
+            {"actor": "a", "reason": "   ", "idempotency_key": "k"},
             "body.reason: String should have at least 1 character",
         ),
         (
-            {"actor": "a", "reason": "r", "evidence_ref": ""},
+            {"actor": "a", "reason": "\t\n", "idempotency_key": "k"},
+            "body.reason: String should have at least 1 character",
+        ),
+        (
+            {"actor": "a", "reason": "r", "idempotency_key": "   "},
+            "body.idempotency_key: String should have at least 1 character",
+        ),
+        (
+            {"actor": "a", "reason": "r", "idempotency_key": "k", "evidence_ref": ""},
             "body.evidence_ref: String should have at least 1 character",
         ),
         (
-            {"actor": "a", "reason": "r", "evidence_ref": "   "},
+            {"actor": "a", "reason": "r", "idempotency_key": "k", "evidence_ref": "   "},
             "body.evidence_ref: String should have at least 1 character",
         ),
         (
-            {"actor": "a", "reason": "r", "evidence_ref": "\t\n"},
+            {"actor": "a", "reason": "r", "idempotency_key": "k", "evidence_ref": "\t\n"},
             "body.evidence_ref: String should have at least 1 character",
         ),
         (
-            {"actor": "a", "reason": "r", "state": "DELETED"},
+            {"actor": "a", "reason": "r", "idempotency_key": "k", "state": "DELETED"},
             "body.state: Extra inputs are not permitted",
         ),
     ],
@@ -304,6 +334,7 @@ def test_maintenance_trims_surrounding_whitespace_before_storage(
             actor="  reviewer \t",
             reason="\n evidence reviewed  ",
             evidence_ref="  artifact-1  ",
+            idempotency_key="  key-trim  ",
         ),
     )
 
@@ -319,6 +350,13 @@ def test_maintenance_trims_surrounding_whitespace_before_storage(
         "evidence_ref": "artifact-1",
     }
     with connection(tmp_settings) as conn:
+        stored_key = conn.execute(
+            "SELECT idempotency_key, operation FROM memory_operation_idempotency "
+            "WHERE memory_id = ?",
+            (memory_id,),
+        ).fetchone()
+        assert stored_key is not None
+        assert tuple(stored_key) == ("key-trim", "promote")
         event = conn.execute(
             "SELECT actor, evidence_refs, payload FROM memory_events "
             "WHERE memory_id = ? AND event_type = 'MEMORY_PROMOTED'",
@@ -370,13 +408,12 @@ def test_maintenance_routes_require_project_and_bearer_token_when_configured(
         assert missing_project.json() == {"detail": "query.project_id: Field required"}
 
 
-def test_no_delete_http_route_is_exposed() -> None:
+def test_openapi_exposes_consent_approval_and_delete_routes() -> None:
     from mnemora.contracts.export import build_openapi_document
 
     paths = build_openapi_document()["paths"]
-    for path, methods in paths.items():
-        if path.startswith("/v1/memory"):
-            assert "delete" not in methods, path
+    assert "delete" in paths["/v1/memory/{memory_id}"]
+    assert "post" in paths["/v1/memory/{memory_id}/approvals"]
 
 
 def test_promote_rolls_back_state_when_audit_append_fails(
@@ -409,3 +446,104 @@ def curator_from_connection(conn: object) -> object:
     from mnemora.infra.sqlite.memory_uow import SqliteMemoryUnitOfWork
 
     return CuratorService(SqliteMemoryUnitOfWork(conn))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("action", "expected_state"),
+    [
+        ("promote", "ACTIVE"),
+        ("mark-uncertain", "UNCERTAIN"),
+        ("deprecate", "DEPRECATED"),
+    ],
+)
+def test_maintenance_retry_with_same_idempotency_key_replays_without_409(
+    client: TestClient,
+    tmp_settings: Settings,
+    action: str,
+    expected_state: str,
+) -> None:
+    memory_id = _ingest(client, content=f"idempotent {action} content", key=f"ingest-{action}")
+    body = _body(
+        reason=f"reason for {action}",
+        idempotency_key=f"maintenance-{action}",
+    )
+    first = client.post(
+        f"/v1/memory/{memory_id}/{action}",
+        params={"project_id": "proj-1"},
+        json=body,
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["state"] == expected_state
+    with connection(tmp_settings) as conn:
+        before_events = int(conn.execute("SELECT COUNT(*) FROM memory_events").fetchone()[0])
+        before_audit = int(conn.execute("SELECT COUNT(*) FROM audit_events").fetchone()[0])
+        before_idem = int(
+            conn.execute("SELECT COUNT(*) FROM memory_operation_idempotency").fetchone()[0]
+        )
+
+    replay = client.post(
+        f"/v1/memory/{memory_id}/{action}",
+        params={"project_id": "proj-1"},
+        json=body,
+    )
+
+    assert replay.status_code == 200, replay.text
+    assert replay.json() == first.json()
+    with connection(tmp_settings) as conn:
+        assert int(conn.execute("SELECT COUNT(*) FROM memory_events").fetchone()[0]) == (
+            before_events
+        )
+        assert int(conn.execute("SELECT COUNT(*) FROM audit_events").fetchone()[0]) == (
+            before_audit
+        )
+        assert (
+            int(conn.execute("SELECT COUNT(*) FROM memory_operation_idempotency").fetchone()[0])
+            == before_idem
+        )
+
+
+def test_maintenance_idempotency_key_conflict_writes_nothing(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    first_id = _ingest(client, content="conflict memory one", key="ingest-conflict-1")
+    second_id = _ingest(client, content="conflict memory two", key="ingest-conflict-2")
+    promoted = client.post(
+        f"/v1/memory/{first_id}/promote",
+        params={"project_id": "proj-1"},
+        json=_body(reason="promote first", idempotency_key="shared-maintenance-key"),
+    )
+    assert promoted.status_code == 200, promoted.text
+    with connection(tmp_settings) as conn:
+        before_events = int(conn.execute("SELECT COUNT(*) FROM memory_events").fetchone()[0])
+        before_audit = int(conn.execute("SELECT COUNT(*) FROM audit_events").fetchone()[0])
+        before_idem = int(
+            conn.execute("SELECT COUNT(*) FROM memory_operation_idempotency").fetchone()[0]
+        )
+
+    other_operation = client.post(
+        f"/v1/memory/{first_id}/mark-uncertain",
+        params={"project_id": "proj-1"},
+        json=_body(reason="different operation", idempotency_key="shared-maintenance-key"),
+    )
+    other_memory = client.post(
+        f"/v1/memory/{second_id}/promote",
+        params={"project_id": "proj-1"},
+        json=_body(reason="different memory", idempotency_key="shared-maintenance-key"),
+    )
+
+    for response in (other_operation, other_memory):
+        assert response.status_code == 409
+        assert response.json() == {"detail": "idempotency key already used for a different request"}
+    assert _state(tmp_settings, first_id) == "ACTIVE"
+    assert _state(tmp_settings, second_id) == "CANDIDATE"
+    with connection(tmp_settings) as conn:
+        assert int(conn.execute("SELECT COUNT(*) FROM memory_events").fetchone()[0]) == (
+            before_events
+        )
+        assert int(conn.execute("SELECT COUNT(*) FROM audit_events").fetchone()[0]) == (
+            before_audit
+        )
+        assert (
+            int(conn.execute("SELECT COUNT(*) FROM memory_operation_idempotency").fetchone()[0])
+            == before_idem
+        )

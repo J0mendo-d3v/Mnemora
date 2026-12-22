@@ -1,0 +1,63 @@
+{
+  "description": "Recorded consent approval linked to one append-only audit event.",
+  "properties": {
+    "actor": {
+      "minLength": 1,
+      "title": "Actor",
+      "type": "string"
+    },
+    "approval_id": {
+      "minLength": 1,
+      "title": "Approval Id",
+      "type": "string"
+    },
+    "approved_at": {
+      "format": "date-time",
+      "title": "Approved At",
+      "type": "string"
+    },
+    "audit_event_id": {
+      "minLength": 1,
+      "title": "Audit Event Id",
+      "type": "string"
+    },
+    "memory_id": {
+      "minLength": 1,
+      "title": "Memory Id",
+      "type": "string"
+    },
+    "operation": {
+      "const": "DELETE",
+      "title": "Operation",
+      "type": "string"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "reason": {
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+    },
+    "tenant_id": {
+      "minLength": 1,
+      "title": "Tenant Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "approval_id",
+    "audit_event_id",
+    "memory_id",
+    "tenant_id",
+    "project_id",
+    "operation",
+    "actor",
+    "reason",
+    "approved_at"
+  ],
+  "title": "MemoryApprovalResponse",
+  "type": "object"
+}

@@ -19,7 +19,7 @@ Branch: feat/mvp-closure (from main 191dc17). Plan: /home/j0mendo-d3v/Descargas/
 - [x] T2 (S4) decision (user): Knowledge/Document Graph out of the MVP, documented; remove or label the empty packages in T8
 - [x] T3 (S3) semantic channel on the HTTP Context Engine path
 - [x] T4a (S5,S10; R-B8,R-B7,R-B6) DONE: migration 0012_memory_reappearance, MemoryWriteCapability, maintenance routes promote/mark-uncertain/deprecate with audit; native review approved (review-381e056bc4a1d5fd); follow-up fixes committed (blank reason, scoped FK check); fix reappearance after DELETED (new memory, new lineage), add a technical authorizer so only the Curator path can write memory plus a negative test; expose controlled maintenance operations through the API
-- [ ] T4b (S5; R-X3,R-X4) consent/approval record for destructive operations, audited delete, physical purge of content, versions, sources, evidence, embeddings, FTS and cache; retention and backup policy documented; migration 0012; Risk item 1 (irreversible data): native review required
+- [x] T4b (S5; R-X3,R-X4) consent/approval record for destructive operations, audited delete, physical purge of content, versions, sources, evidence, embeddings, FTS and cache; retention and backup policy documented; migration 0012; Risk item 1 (irreversible data): native review required
 - [ ] T5 (S9) security review (dependency audit, secrets, secure defaults)
 - [ ] T6 (S6) real Pi session validation (user-run, evidence recorded)
 - [ ] T7 (S7) re-run benchmarks, evaluation, real-model tests (-m model), e2e suites and migration suites on the release candidate; record environment, commands and results (decision: re-run, do not accept historical reports)

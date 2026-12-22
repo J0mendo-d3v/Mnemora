@@ -46,11 +46,13 @@ version with tenant/project/state filters. `VectorStore` is the port; the SQLite
 uses SQLite-Vector `vector_full_scan` with `distance=COSINE` for exact top-k alongside
 FTS5 in the same database.
 
-Curator `delete` removes all vectors of that memory and the cache entries reachable only
-from its content in the same transaction as FTS removal and the `DELETED` state write.
-Cache entries still reachable from any other non-deleted memory version are kept.
-`deprecate` and `mark_uncertain` keep vectors and cache entries; `DELETED` is terminal.
-Rollback or a replayed delete leaves vectors, cache and FTS unchanged.
+A consent-gated Curator `delete` removes all vectors of that memory and the cache entries
+reachable only from its content in the same transaction as FTS removal, the physical
+purge of content/versions/sources/evidence and the `DELETED` tombstone write. Cache
+entries still reachable from any other non-deleted memory version are kept. `deprecate`
+and `mark_uncertain` keep vectors and cache entries; `DELETED` is terminal. Rollback or a
+replayed delete leaves vectors, cache and FTS unchanged. See [`retention.md`](retention.md)
+for the full retention and backup policy.
 
 ## Semantic search and diagnostics (S10)
 

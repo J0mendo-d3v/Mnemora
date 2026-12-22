@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from memory_api_support import connection as app_connection
-from memory_api_support import curator, payload
+from memory_api_support import curator, delete_with_consent, payload
 from mnemora.api import create_app
 from mnemora.config.settings import Settings
 from mnemora.curator.service import CuratorService
@@ -92,7 +92,7 @@ def test_reingest_after_delete_creates_new_memory_and_keeps_deleted_row(
 ) -> None:
     first = curator_service.ingest(_request())
     curator_service.promote(first.memory_id, actor="reviewer")
-    curator_service.delete(first.memory_id, actor="reviewer")
+    delete_with_consent(curator_service, first.memory_id)
     old_item = _item_row(connection, first.memory_id)
     old_versions = [
         tuple(row)
@@ -140,9 +140,9 @@ def test_reingest_after_delete_creates_new_memory_and_keeps_deleted_row(
     assert [str(row[0]) for row in new_events] == ["MEMORY_CREATED"]
     assert _counts(connection) == {
         "memory_items": 2,
-        "memory_versions": 2,
-        "memory_sources": 2,
-        "memory_evidence": 2,
+        "memory_versions": 1,
+        "memory_sources": 1,
+        "memory_evidence": 1,
         "memory_events": 4,
         "memory_idempotency": 2,
     }
@@ -152,7 +152,7 @@ def test_reingest_after_delete_with_same_idempotency_key_replays_original_respon
     connection: sqlite3.Connection, curator_service: CuratorService
 ) -> None:
     first = curator_service.ingest(_request())
-    curator_service.delete(first.memory_id, actor="reviewer")
+    delete_with_consent(curator_service, first.memory_id)
     before = _counts(connection)
 
     replay = curator_service.ingest(_request())
@@ -169,7 +169,7 @@ def test_reingest_after_delete_scoped_by_project_and_type_does_not_revive_other_
     connection: sqlite3.Connection, curator_service: CuratorService
 ) -> None:
     first = curator_service.ingest(_request())
-    curator_service.delete(first.memory_id, actor="reviewer")
+    delete_with_consent(curator_service, first.memory_id)
 
     other = curator_service.ingest(_request(project_id="proj-2", idempotency_key="key-2"))
 
@@ -192,7 +192,7 @@ def test_http_reingest_after_delete_creates_new_memory(
     assert first.status_code == 201, first.text
     old_id = first.json()["memory_id"]
     with curator(tmp_settings) as service:
-        service.delete(old_id, actor="reviewer")
+        delete_with_consent(service, old_id)
 
     second = client.post(
         "/v1/memory/ingest",

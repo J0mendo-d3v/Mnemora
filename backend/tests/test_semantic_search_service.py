@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from memory_api_support import delete_with_consent
 from mnemora.curator.service import CuratorService
 from mnemora.embeddings.errors import (
     EmbeddingDimensionError,
@@ -162,6 +163,8 @@ def _ingest_and_version(
 ) -> MemoryVersion:
     result = curator.ingest(_request(project_id=project_id, content=content))
     assert result.version_id is not None
+    version = SqliteMemoryVersionRepository(connection).get(result.version_id)
+    assert version is not None
     if state is MemoryState.ACTIVE:
         curator.promote(result.memory_id, actor="reviewer")
     elif state is MemoryState.UNCERTAIN:
@@ -169,9 +172,8 @@ def _ingest_and_version(
     elif state is MemoryState.DEPRECATED:
         curator.deprecate(result.memory_id, actor="reviewer")
     elif state is MemoryState.DELETED:
-        curator.delete(result.memory_id, actor="reviewer")
-    version = SqliteMemoryVersionRepository(connection).get(result.version_id)
-    assert version is not None
+        delete_with_consent(curator, result.memory_id)
+        return version
     indexer.index_version(version)
     return version
 

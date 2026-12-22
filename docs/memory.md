@@ -3,8 +3,8 @@
 Mnemora stores project, personal and user memories as stateful items with
 immutable versions, sources, evidence and an append-only event trail
 (`memory_items`, `memory_versions`, `memory_sources`, `memory_evidence`,
-`memory_events`, `memory_idempotency`). `memory_fts` indexes current content for
-lexical retrieval.
+`memory_events`, `memory_idempotency`, `memory_operation_idempotency`,
+`memory_approvals`). `memory_fts` indexes current content for lexical retrieval.
 
 ## States and terminal `DELETED`
 
@@ -21,16 +21,11 @@ Consequences:
 
 - Re-ingesting content whose only existing item is `DELETED` creates a **new**
   memory with a new id, version 1 and fresh lineage/events. The old `DELETED`
-  row and its lineage are left untouched.
+  tombstone row is retained.
 - Repeating the original ingest `idempotency_key` still replays the stored
   original response and writes nothing new.
 - Non-deleted duplicates still reuse the existing item and only append new
   sources/evidence when needed.
-
-`DELETED` currently removes FTS and embedding vectors/cache entries in the same
-Curator transaction; the `memory_*` content, versions, sources and evidence rows
-are retained. Consent-gated physical purge and retention policy are handled
-separately and are not exposed by the maintenance routes below.
 
 ## Curator-only writes
 
@@ -40,10 +35,10 @@ Curator is the only writer of memory content and state (spec 7.3). In code:
   Only `CuratorService` imports `issue_memory_write_capability`; constructing the
   capability directly fails with `MemoryWriteNotAuthorized`.
 - `SqliteMemoryUnitOfWork.transaction(capability)` and every SQLite memory write
-  repository (items, versions, sources, evidence, events, idempotency, search
-  index and embedding cleanup) check the capability before writing. Missing or
-  forged capabilities raise `MemoryWriteNotAuthorized` with a generic message
-  and persist nothing.
+  repository (items, versions, sources, evidence, events, idempotency, operation
+  idempotency, approvals, search index and embedding cleanup) check the
+  capability before writing. Missing or forged capabilities raise
+  `MemoryWriteNotAuthorized` with a generic message and persist nothing.
 - Read paths (retrieval, advisor, capture and context engine) do not require a
   write capability; they continue to use read-only ports and repositories.
 - An architecture test (`backend/tests/test_memory_write_architecture.py`)
@@ -65,17 +60,25 @@ Rules:
 - Bearer authentication and server-authoritative tenant matching are identical
   to `POST /v1/memory/ingest`; `project_id` is a required query parameter, and
   the optional `tenant_id` query must match the server tenant.
-- Request body: `actor` (1-128 chars), `reason` (1-1000 chars) and optional
-  `evidence_ref` (1-256 chars). Surrounding whitespace is trimmed before length
-  validation and storage; empty or whitespace-only values are rejected with
-  `422`, including `evidence_ref` when present. Blank `evidence_ref` is rejected
-  rather than treated as absent. Unknown fields are rejected.
+- Request body: `actor` (1-128 chars), `reason` (1-1000 chars), required
+  `idempotency_key` (non-blank, trimmed), and optional `evidence_ref` (1-256
+  chars). Surrounding whitespace is trimmed before length validation and
+  storage; empty or whitespace-only values are rejected with `422`, including
+  `evidence_ref` and `idempotency_key`. Blank `evidence_ref` is rejected rather
+  than treated as absent. Unknown fields are rejected.
 - Unknown ids and ids outside the requested tenant/project return `404` with
   `{"detail": "memory not found"}`. Foreign tenant queries return `403`.
 - Transitions not allowed by `memory/transitions.py` return `409` and write
-  nothing. No HTTP route performs `DELETED`; destructive deletion requires the
-  separate consent and purge flow, so `DELETED` cannot be reached through these
-  routes.
+  nothing.
+- A successful transition is stored with its result under
+  `(tenant_id, project_id, idempotency_key)` in `memory_operation_idempotency`
+  in the same transaction as the state change, lineage event and audit row.
+  Retrying the same route, memory and key (for example after a lost `200`)
+  returns the original `200` response and writes no new rows instead of
+  returning `409`. Reusing the same key for a different operation, memory or
+  delete approval returns `409` with
+  `{"detail": "idempotency key already used for a different request"}` and
+  writes nothing.
 - Every successful maintenance transition with a reason (all three routes
   require one) writes an append-only row in `audit_events` in the same
   transaction as the state change and `memory_events` entry. Audit rows store
@@ -83,3 +86,59 @@ Rules:
   subject type/id, `memory_id`, `from_state`, `to_state`, `reason` and
   `evidence_ref`. Memory content is never written to audit rows. If the audit
   write fails, the state transition and lineage event roll back together.
+
+## Consent-gated destructive deletion
+
+Destructive deletion is a two-step Curator flow and is exposed under `/v1/memory`:
+
+| Route | Effect | Audit action |
+| --- | --- | --- |
+| `POST /v1/memory/{memory_id}/approvals` | Records consent approval (`201`) | `memory.delete_approved` |
+| `DELETE /v1/memory/{memory_id}` | `DELETED` tombstone plus physical purge (`200`) | `memory.delete` |
+
+Approval rules:
+
+- Request body: `actor` (1-128 chars) and `reason` (1-1000 chars), with the same
+  trimming, blank rejection, unknown-field rejection, bearer auth and
+  server-authoritative tenant rule as maintenance. `project_id` is required.
+- Returns `201` with `{"approval_id", "audit_event_id", "memory_id",
+  "tenant_id", "project_id", "operation": "DELETE", "actor", "reason",
+  "approved_at"}`.
+- The approval row is written to append-only `memory_approvals` and linked to
+  its immutable `audit_events` row (`audit_event_id`). It records who (`actor`),
+  what (`memory_id` + `operation`), when (`approved_at`) and `reason`.
+- Missing, out-of-scope or already-`DELETED` memories return `404` or `409` as
+  applicable and write nothing.
+
+Delete rules:
+
+- Request body: `approval_id` and `idempotency_key` (both non-blank, trimmed,
+  unknown fields rejected). `project_id` is required query scope.
+- The approval must exist and belong to the same tenant, project, memory id and
+  `DELETE` operation. A missing, unknown or mismatched approval returns `403`
+  `{"detail": "delete consent required"}` and changes nothing. Blank or missing
+  fields return `422` and change nothing.
+- On success the state becomes terminal `DELETED` and, in the **same SQLite
+  transaction**, the memory's content, versions, sources, evidence, embedding
+  vectors, unshared embedding cache entries and FTS row are physically deleted.
+  The response is `200` with `{"memory_id", "tenant_id", "project_id",
+  "state": "DELETED", "approval_id"}`.
+- Retrying the same delete with the same `approval_id` and `idempotency_key`
+  returns the original `200` response and writes nothing (it does not return
+  `409`). A new key against an already-`DELETED` memory returns `409`.
+- The deletion writes one `memory_events` row (`MEMORY_DELETED`) and one
+  `audit_events` row with the actor, memory id, approval id, previous state,
+  `to_state: "DELETED"`, approval reason and purge counts per store. Neither
+  row contains the purged content.
+- A later ingest of the same content creates a new memory id, version 1 and
+  fresh lineage; the old `DELETED` tombstone stays terminal.
+
+See [`retention.md`](retention.md) for the exact list of purged stores,
+retained metadata, audit evidence, backups and retention windows.
+
+## Maintenance transitions and `DELETED`
+
+No maintenance route can reach `DELETED`; deletion is only reachable through the
+consent-gated `DELETE` route above (or the internal Curator callers, which also
+record an approval row before purging). Maintenance routes on a `DELETED`
+tombstone return `409` and never revive it.

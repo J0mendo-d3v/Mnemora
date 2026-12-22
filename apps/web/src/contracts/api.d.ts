@@ -378,6 +378,30 @@ export interface paths {
     get: operations['get_memory_v1_memory__memory_id__get'];
     put?: never;
     post?: never;
+    /**
+     * Delete Memory
+     * @description Consent-gated audit deletion with physical purge of memory data stores.
+     */
+    delete: operations['delete_memory_v1_memory__memory_id__delete'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/memory/{memory_id}/approvals': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Approve Memory Delete
+     * @description Record explicit consent approval for deleting a memory.
+     */
+    post: operations['approve_memory_delete_v1_memory__memory_id__approvals_post'];
     delete?: never;
     options?: never;
     head?: never;
@@ -2433,6 +2457,71 @@ export interface components {
      */
     Language: 'python' | 'typescript' | 'tsx' | 'javascript' | 'jsx';
     /**
+     * MemoryApprovalRequest
+     * @description Request body recording explicit consent for destructive deletion.
+     */
+    MemoryApprovalRequest: {
+      /** Actor */
+      actor: string;
+      /** Reason */
+      reason: string;
+    };
+    /**
+     * MemoryApprovalResponse
+     * @description Recorded consent approval linked to one append-only audit event.
+     */
+    MemoryApprovalResponse: {
+      /** Actor */
+      actor: string;
+      /** Approval Id */
+      approval_id: string;
+      /**
+       * Approved At
+       * Format: date-time
+       */
+      approved_at: string;
+      /** Audit Event Id */
+      audit_event_id: string;
+      /** Memory Id */
+      memory_id: string;
+      /**
+       * Operation
+       * @constant
+       */
+      operation: 'DELETE';
+      /** Project Id */
+      project_id: string;
+      /** Reason */
+      reason: string;
+      /** Tenant Id */
+      tenant_id: string;
+    };
+    /**
+     * MemoryDeleteRequest
+     * @description Request body for consent-gated destructive deletion.
+     */
+    MemoryDeleteRequest: {
+      /** Approval Id */
+      approval_id: string;
+      /** Idempotency Key */
+      idempotency_key: string;
+    };
+    /**
+     * MemoryDeleteResponse
+     * @description Response body for an audited destructive deletion replay-safe result.
+     */
+    MemoryDeleteResponse: {
+      /** Approval Id */
+      approval_id: string;
+      /** Memory Id */
+      memory_id: string;
+      /** Project Id */
+      project_id: string;
+      state: components['schemas']['MemoryState'];
+      /** Tenant Id */
+      tenant_id: string;
+    };
+    /**
      * MemoryDetailResponse
      * @description Response contract for `GET /v1/memory/{memory_id}`.
      */
@@ -2523,6 +2612,8 @@ export interface components {
       actor: string;
       /** Evidence Ref */
       evidence_ref?: string | null;
+      /** Idempotency Key */
+      idempotency_key: string;
       /** Reason */
       reason: string;
     };
@@ -4315,6 +4406,182 @@ export interface operations {
       };
     };
   };
+  delete_memory_v1_memory__memory_id__delete: {
+    parameters: {
+      query: {
+        project_id: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        memory_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MemoryDeleteRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MemoryDeleteResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed or delete consent missing */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory not found in scope */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid memory state transition or idempotency conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid delete input */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  approve_memory_delete_v1_memory__memory_id__approvals_post: {
+    parameters: {
+      query: {
+        project_id: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        memory_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MemoryApprovalRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MemoryApprovalResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory not found in scope */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid memory state transition */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid approval input */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
   deprecate_memory_v1_memory__memory_id__deprecate_post: {
     parameters: {
       query: {
@@ -4372,7 +4639,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description Invalid memory state transition */
+      /** @description Invalid memory state transition or idempotency conflict */
       409: {
         headers: {
           [name: string]: unknown;
@@ -4460,7 +4727,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description Invalid memory state transition */
+      /** @description Invalid memory state transition or idempotency conflict */
       409: {
         headers: {
           [name: string]: unknown;
@@ -4548,7 +4815,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description Invalid memory state transition */
+      /** @description Invalid memory state transition or idempotency conflict */
       409: {
         headers: {
           [name: string]: unknown;

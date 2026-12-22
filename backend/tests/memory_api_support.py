@@ -60,6 +60,18 @@ def curator(settings: Settings) -> Iterator[CuratorService]:
         yield CuratorService(SqliteMemoryUnitOfWork(conn))
 
 
+def delete_with_consent(
+    service: CuratorService,
+    memory_id: str,
+    *,
+    actor: str = "reviewer",
+    reason: str = "test cleanup",
+):
+    """Record a delete approval and delete through the Curator consent flow."""
+    approval = service.record_delete_approval(memory_id, actor=actor, reason=reason)
+    return service.delete(memory_id, approval_id=approval.id)
+
+
 def counts(settings: Settings) -> dict[str, int]:
     """Row counts for every memory table, including the FTS index."""
     result: dict[str, int] = {}

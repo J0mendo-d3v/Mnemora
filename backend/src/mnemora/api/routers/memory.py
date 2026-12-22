@@ -19,6 +19,10 @@ from mnemora.api.dependencies import (
 from mnemora.api.errors import search_query_error_detail
 from mnemora.api.schemas import (
     ErrorResponse,
+    MemoryApprovalRequest,
+    MemoryApprovalResponse,
+    MemoryDeleteRequest,
+    MemoryDeleteResponse,
     MemoryDetailResponse,
     MemoryIngestRequest,
     MemoryIngestResponse,
@@ -30,6 +34,8 @@ from mnemora.memory.entities import MemoryItem
 from mnemora.memory.enums import MemoryState
 from mnemora.memory.errors import (
     InvalidMemoryTransitionError,
+    MemoryConsentRequiredError,
+    MemoryIdempotencyConflictError,
     MemoryNotFoundError,
     MemoryValidationError,
 )
@@ -62,9 +68,29 @@ def _storage_unavailable_response() -> dict[str, Any]:
 MAINTENANCE_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     **AUTH_ERROR_RESPONSES,
     404: {"model": ErrorResponse, "description": "Memory not found in scope"},
-    409: {"model": ErrorResponse, "description": "Invalid memory state transition"},
+    409: {
+        "model": ErrorResponse,
+        "description": "Invalid memory state transition or idempotency conflict",
+    },
     422: {"model": ErrorResponse, "description": "Invalid maintenance input"},
     503: _storage_unavailable_response(),
+}
+
+APPROVAL_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **AUTH_ERROR_RESPONSES,
+    404: {"model": ErrorResponse, "description": "Memory not found in scope"},
+    409: {"model": ErrorResponse, "description": "Invalid memory state transition"},
+    422: {"model": ErrorResponse, "description": "Invalid approval input"},
+    503: _storage_unavailable_response(),
+}
+
+DELETE_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **MAINTENANCE_ERROR_RESPONSES,
+    403: {
+        "model": ErrorResponse,
+        "description": "Tenant not allowed or delete consent missing",
+    },
+    422: {"model": ErrorResponse, "description": "Invalid delete input"},
 }
 
 
@@ -84,10 +110,11 @@ def _maintain(
             project_id=project_id,
             reason=payload.reason,
             evidence_ref=payload.evidence_ref,
+            idempotency_key=payload.idempotency_key,
         )
     except MemoryNotFoundError as exc:
         raise HTTPException(status_code=404, detail="memory not found") from exc
-    except InvalidMemoryTransitionError as exc:
+    except (InvalidMemoryTransitionError, MemoryIdempotencyConflictError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return MemoryMaintenanceResponse(
         memory_id=updated.id,
@@ -203,6 +230,81 @@ def deprecate_memory(
         payload=payload,
         tenant_id=tenant_id,
         project_id=project_id,
+    )
+
+
+@router.post(
+    "/{memory_id}/approvals",
+    status_code=201,
+    response_model=MemoryApprovalResponse,
+    responses=APPROVAL_ERROR_RESPONSES,
+)
+def approve_memory_delete(
+    memory_id: Annotated[str, Path(min_length=1)],
+    payload: MemoryApprovalRequest,
+    tenant_id: EffectiveTenant,
+    project_id: Annotated[str, Query(min_length=1)],
+    services: MemoryServicesDep,
+) -> MemoryApprovalResponse:
+    """Record explicit consent approval for deleting a memory."""
+    try:
+        approval = services.curator.record_delete_approval(
+            memory_id,
+            actor=payload.actor,
+            reason=payload.reason,
+            tenant_id=tenant_id,
+            project_id=project_id,
+        )
+    except MemoryNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="memory not found") from exc
+    except InvalidMemoryTransitionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return MemoryApprovalResponse(
+        approval_id=approval.id,
+        audit_event_id=approval.audit_event_id,
+        memory_id=approval.memory_id,
+        tenant_id=approval.tenant_id,
+        project_id=approval.project_id,
+        operation="DELETE",
+        actor=approval.actor,
+        reason=approval.reason,
+        approved_at=approval.approved_at,
+    )
+
+
+@router.delete(
+    "/{memory_id}",
+    response_model=MemoryDeleteResponse,
+    responses=DELETE_ERROR_RESPONSES,
+)
+def delete_memory(
+    memory_id: Annotated[str, Path(min_length=1)],
+    payload: MemoryDeleteRequest,
+    tenant_id: EffectiveTenant,
+    project_id: Annotated[str, Query(min_length=1)],
+    services: MemoryServicesDep,
+) -> MemoryDeleteResponse:
+    """Consent-gated audit deletion with physical purge of memory data stores."""
+    try:
+        deleted = services.curator.delete(
+            memory_id,
+            approval_id=payload.approval_id,
+            idempotency_key=payload.idempotency_key,
+            tenant_id=tenant_id,
+            project_id=project_id,
+        )
+    except MemoryNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="memory not found") from exc
+    except MemoryConsentRequiredError as exc:
+        raise HTTPException(status_code=403, detail="delete consent required") from exc
+    except (InvalidMemoryTransitionError, MemoryIdempotencyConflictError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return MemoryDeleteResponse(
+        memory_id=deleted.id,
+        tenant_id=deleted.tenant_id,
+        project_id=deleted.project_id,
+        state=deleted.state,
+        approval_id=payload.approval_id,
     )
 
 

@@ -22,6 +22,11 @@
       "default": null,
       "title": "Evidence Ref"
     },
+    "idempotency_key": {
+      "minLength": 1,
+      "title": "Idempotency Key",
+      "type": "string"
+    },
     "reason": {
       "maxLength": 1000,
       "minLength": 1,
@@ -31,7 +36,8 @@
   },
   "required": [
     "actor",
-    "reason"
+    "reason",
+    "idempotency_key"
   ],
   "title": "MemoryMaintenanceRequest",
   "type": "object"

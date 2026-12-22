@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from memory_api_support import delete_with_consent
 from mnemora.curator.service import CuratorService
 from mnemora.embeddings.errors import EmbeddingRuntimeUnavailableError
 from mnemora.embeddings.fake import FakeEmbeddingProvider
@@ -337,7 +338,7 @@ def test_fake_provider_semantic_search_pipeline_cache_update_delete(
         assert updated.results[0].memory_version_id == new_version.id
         assert store.get(memory_version_id=first_version.id, profile=profile) is not None
 
-        curator.delete(first_version.memory_id, actor="reviewer")
+        delete_with_consent(curator, first_version.memory_id)
         after_delete = service.search(
             SemanticSearchQuery(project_id=PROJECT_ID, query=new_content, limit=10)
         )
@@ -459,7 +460,7 @@ def test_real_onnx_semantic_search_quality_cache_update_delete() -> None:
             assert updated.results[0].memory_version_id == new_version.id
             assert store.get(memory_version_id=first_version.id, profile=profile) is not None
 
-            curator.delete(first_version.memory_id, actor="reviewer")
+            delete_with_consent(curator, first_version.memory_id)
             after_delete = service.search(
                 SemanticSearchQuery(project_id=PROJECT_ID, query=new_content, limit=10)
             )
