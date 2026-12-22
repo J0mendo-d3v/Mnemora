@@ -82,7 +82,10 @@ filesystem snapshot, WAL archive or external dump.
   that reintroduces deleted data must be treated as a new exposure until it is
   re-deleted and re-expired. Offline or external copies follow the same
   window.
-- **SQLite files and WAL.** Deleting rows in a transaction removes them from
+- **SQLite files and WAL.** Live database files are owner-only: the connection
+  factory creates a new data directory as `0700` and forces the database file and
+  its `-wal`/`-shm` sidecars to `0600` on every open. Deleting rows in a
+  transaction removes them from
   the logical database, but SQLite may keep old bytes in the write-ahead log
   (`-wal`) or free pages of the database file until a checkpoint, `VACUUM` or
   filesystem overwrite. For stronger media sanitization after deletion,
@@ -101,6 +104,9 @@ filesystem snapshot, WAL archive or external dump.
 Each destructive delete keeps sufficient audit evidence to show who approved
 and performed the deletion, for which tenant/project/memory, when, why, which
 state it moved from and how many rows were purged in each store, without
-retaining the purged content itself. Approval and audit tables are append-only
+retaining the purged content itself. The `memory.delete` audit row and the
+`MEMORY_DELETED` lineage event record the approval's `actor` as the actor; with
+the single shared bearer-token auth model there is no separate executor
+identity or role today. Approval and audit tables are append-only
 at the database level (UPDATE and DELETE triggers abort), and the delete route
 rejects a missing or mismatched approval with `403` without changing data.

@@ -168,8 +168,10 @@ token shorter than 16 characters is rejected, and a valid token is compared
 verbatim. HTTP header parsing trims surrounding whitespace from the `Bearer`
 credential, so `Authorization: Bearer   <token>   ` is accepted and compared after
 trimming, while case or character differences return `401`. When the token is
-unset, local single-user development works unchanged and startup logs one warning
-that says `MNEMORA_API_TOKEN is not set`. Tenant scope is server-authoritative: a
+unset, local single-user development works unchanged on loopback and startup logs
+one warning that says `MNEMORA_API_TOKEN is not set`; `mnemora serve` refuses a
+non-loopback `--host` without a token before binding or creating the database.
+Tenant scope is server-authoritative: a
 caller-supplied tenant can never select another tenant. Multi-user authentication is
 deferred to the Core and must never come from query parameters.
 

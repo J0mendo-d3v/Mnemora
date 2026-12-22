@@ -444,22 +444,23 @@ def test_memory_reappearance_migration_ignores_pre_existing_orphan_inside_rebuil
         connection.execute("DELETE FROM memory_items WHERE id = 'removed'")
         before_violations = connection.execute("PRAGMA foreign_key_check(memory_items)").fetchall()
         assert len(before_violations) == 1
-        before_rowid = int(before_violations[0][1])
         connection.execute("PRAGMA foreign_keys = ON")
 
         state = apply_migrations(connection)
 
-        assert state.latest_version is not None and state.latest_version >= 12
+        assert state.latest_version == 13
+        assert state.latest_name == "memory_deletion"
         assert _foreign_keys(connection) == 1
         after_violations = connection.execute("PRAGMA foreign_key_check(memory_items)").fetchall()
         assert len(after_violations) == 1
         assert str(after_violations[0][2]) == "memory_versions"
-        assert int(after_violations[0][1]) != before_rowid
         orphan = connection.execute(
-            "SELECT current_version_id FROM memory_items WHERE id = 'orphan-item'"
+            "SELECT id, current_version_id FROM memory_items WHERE rowid = ?",
+            (int(after_violations[0][1]),),
         ).fetchone()
         assert orphan is not None
-        assert str(orphan[0]) == "missing-version"
+        assert str(orphan[0]) == "orphan-item"
+        assert str(orphan[1]) == "missing-version"
     finally:
         connection.close()
 

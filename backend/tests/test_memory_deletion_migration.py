@@ -170,6 +170,31 @@ def test_memory_deletion_migration_applies_from_empty_database(tmp_path: Path) -
                 """,
                 (NOW,),
             )
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+            connection.execute(
+                """
+                INSERT INTO memory_operation_idempotency (
+                    id, tenant_id, project_id, idempotency_key, operation,
+                    memory_id, state, approval_id, created_at
+                ) VALUES (
+                    'op-4', 'default', 'proj-1', 'key-4', 'delete',
+                    'memory-1', 'DELETED', NULL, ?
+                )
+                """,
+                (NOW,),
+            )
+        connection.execute(
+            """
+            INSERT INTO memory_operation_idempotency (
+                id, tenant_id, project_id, idempotency_key, operation,
+                memory_id, state, approval_id, created_at
+            ) VALUES (
+                'op-5', 'default', 'proj-1', 'key-5', 'promote',
+                'memory-1', 'ACTIVE', NULL, ?
+            )
+            """,
+            (NOW,),
+        )
     finally:
         connection.close()
 

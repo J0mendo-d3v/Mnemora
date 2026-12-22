@@ -1,5 +1,8 @@
 """Tests for the SQLite connection factory, pragmas and transactions."""
 
+import os
+import sqlite3
+import stat
 import threading
 import time
 from pathlib import Path
@@ -123,3 +126,55 @@ def test_wal_reader_is_not_blocked_by_open_writer_and_second_writer_waits(
     finally:
         for connection in (writer, reader):
             connection.close()
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX owner-only file modes")
+def test_connect_creates_private_database_directory_and_files(tmp_path: Path) -> None:
+    data_dir = tmp_path / "private-data"
+    db = data_dir / "db.sqlite"
+
+    connection = connect(db, busy_timeout_ms=1000)
+    try:
+        connection.execute("CREATE TABLE t (x INTEGER)")
+        connection.execute("INSERT INTO t VALUES (1)")
+        assert _mode(db) == 0o600
+        assert _mode(data_dir) == 0o700
+        for suffix in ("-wal", "-shm"):
+            sidecar = Path(f"{db}{suffix}")
+            if sidecar.exists():
+                assert _mode(sidecar) == 0o600
+    finally:
+        connection.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX owner-only file modes")
+def test_connect_tightens_existing_loose_database_and_sidecar_permissions(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "loose.sqlite"
+    raw = sqlite3.connect(db)
+    try:
+        raw.execute("PRAGMA journal_mode = WAL")
+        raw.execute("CREATE TABLE t (x INTEGER)")
+        raw.execute("INSERT INTO t VALUES (1)")
+        raw.commit()
+        targets = (db, Path(f"{db}-wal"), Path(f"{db}-shm"))
+        existing = [target for target in targets if target.exists()]
+        assert existing
+        for target in existing:
+            os.chmod(target, 0o644)
+        assert _mode(db) == 0o644
+
+        connection = connect(db, busy_timeout_ms=1000)
+        try:
+            for target in targets:
+                if target.exists():
+                    assert _mode(target) == 0o600
+        finally:
+            connection.close()
+    finally:
+        raw.close()

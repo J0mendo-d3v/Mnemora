@@ -57,6 +57,7 @@ CREATE TABLE memory_operation_idempotency (
     )),
     approval_id TEXT REFERENCES memory_approvals(id),
     created_at TEXT NOT NULL,
+    CHECK (operation <> 'delete' OR approval_id IS NOT NULL),
     UNIQUE (tenant_id, project_id, idempotency_key)
 );
 

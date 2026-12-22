@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mnemora.serve import EXIT_PORT_IN_USE
+from mnemora.serve import EXIT_PORT_IN_USE, is_loopback_bind_host
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
@@ -68,6 +68,55 @@ def test_serve_exits_with_distinct_code_when_port_is_busy_without_touching_db(
     stderr_lines = [line for line in completed.stderr.splitlines() if line.strip()]
     assert len(stderr_lines) == 1
     assert "in use" in stderr_lines[0].lower()
+    assert not database_path.exists()
+    assert "database.migrated" not in completed.stdout
+
+
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        ("127.0.0.1", True),
+        ("127.0.0.2", True),
+        ("::1", True),
+        ("localhost", True),
+        ("0.0.0.0", False),
+        ("::", False),
+        ("192.168.1.10", False),
+        ("example.com", False),
+        ("", False),
+    ],
+)
+def test_loopback_bind_host_classification(host: str, expected: bool) -> None:
+    assert is_loopback_bind_host(host) is expected
+
+
+def test_serve_refuses_non_loopback_bind_without_token_before_touching_db(
+    tmp_path: Path,
+) -> None:
+    database_path = tmp_path / "refused.db"
+    port = _free_port()
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "mnemora.serve",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            str(port),
+        ],
+        cwd=BACKEND_ROOT,
+        env=_serve_env(database_path),
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+
+    assert completed.returncode == 1
+    stderr_lines = [line for line in completed.stderr.splitlines() if line.strip()]
+    assert len(stderr_lines) == 1
+    assert "non-loopback" in stderr_lines[0]
+    assert "MNEMORA_API_TOKEN" in stderr_lines[0]
     assert not database_path.exists()
     assert "database.migrated" not in completed.stdout
 

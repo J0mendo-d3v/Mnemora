@@ -6,6 +6,12 @@ immutable versions, sources, evidence and an append-only event trail
 `memory_events`, `memory_idempotency`, `memory_operation_idempotency`,
 `memory_approvals`). `memory_fts` indexes current content for lexical retrieval.
 
+Every mutation request (`POST`, `PUT`, `PATCH`, `DELETE`) is bounded by the ASGI
+body-limit middleware before routing or authentication: capture events use their
+256 KiB batch limit and all other mutation routes use a 1 MiB default limit. An
+oversized body returns `413` with `{"detail": "request body too large"}` and
+writes nothing.
+
 ## States and terminal `DELETED`
 
 States follow spec 7.2: `CANDIDATE`, `ACTIVE`, `UNCERTAIN`, `DEPRECATED` and
@@ -49,11 +55,11 @@ Curator is the only writer of memory content and state (spec 7.3). In code:
 
 Non-destructive Curator maintenance operations are exposed under `/v1/memory`:
 
-| Route | Effect | Audit action |
-| --- | --- | --- |
-| `POST /v1/memory/{memory_id}/promote` | `CANDIDATE`/`UNCERTAIN` -> `ACTIVE` | `memory.promote` |
-| `POST /v1/memory/{memory_id}/mark-uncertain` | `CANDIDATE`/`ACTIVE` -> `UNCERTAIN` | `memory.mark_uncertain` |
-| `POST /v1/memory/{memory_id}/deprecate` | `CANDIDATE`/`ACTIVE`/`UNCERTAIN` -> `DEPRECATED` | `memory.deprecate` |
+| Route                                        | Effect                                           | Audit action            |
+| -------------------------------------------- | ------------------------------------------------ | ----------------------- |
+| `POST /v1/memory/{memory_id}/promote`        | `CANDIDATE`/`UNCERTAIN` -> `ACTIVE`              | `memory.promote`        |
+| `POST /v1/memory/{memory_id}/mark-uncertain` | `CANDIDATE`/`ACTIVE` -> `UNCERTAIN`              | `memory.mark_uncertain` |
+| `POST /v1/memory/{memory_id}/deprecate`      | `CANDIDATE`/`ACTIVE`/`UNCERTAIN` -> `DEPRECATED` | `memory.deprecate`      |
 
 Rules:
 
@@ -91,10 +97,10 @@ Rules:
 
 Destructive deletion is a two-step Curator flow and is exposed under `/v1/memory`:
 
-| Route | Effect | Audit action |
-| --- | --- | --- |
-| `POST /v1/memory/{memory_id}/approvals` | Records consent approval (`201`) | `memory.delete_approved` |
-| `DELETE /v1/memory/{memory_id}` | `DELETED` tombstone plus physical purge (`200`) | `memory.delete` |
+| Route                                   | Effect                                          | Audit action             |
+| --------------------------------------- | ----------------------------------------------- | ------------------------ |
+| `POST /v1/memory/{memory_id}/approvals` | Records consent approval (`201`)                | `memory.delete_approved` |
+| `DELETE /v1/memory/{memory_id}`         | `DELETED` tombstone plus physical purge (`200`) | `memory.delete`          |
 
 Approval rules:
 
@@ -102,8 +108,8 @@ Approval rules:
   trimming, blank rejection, unknown-field rejection, bearer auth and
   server-authoritative tenant rule as maintenance. `project_id` is required.
 - Returns `201` with `{"approval_id", "audit_event_id", "memory_id",
-  "tenant_id", "project_id", "operation": "DELETE", "actor", "reason",
-  "approved_at"}`.
+"tenant_id", "project_id", "operation": "DELETE", "actor", "reason",
+"approved_at"}`.
 - The approval row is written to append-only `memory_approvals` and linked to
   its immutable `audit_events` row (`audit_event_id`). It records who (`actor`),
   what (`memory_id` + `operation`), when (`approved_at`) and `reason`.
@@ -122,7 +128,7 @@ Delete rules:
   transaction**, the memory's content, versions, sources, evidence, embedding
   vectors, unshared embedding cache entries and FTS row are physically deleted.
   The response is `200` with `{"memory_id", "tenant_id", "project_id",
-  "state": "DELETED", "approval_id"}`.
+"state": "DELETED", "approval_id"}`.
 - Retrying the same delete with the same `approval_id` and `idempotency_key`
   returns the original `200` response and writes nothing (it does not return
   `409`). A new key against an already-`DELETED` memory returns `409`.
@@ -130,6 +136,10 @@ Delete rules:
   `audit_events` row with the actor, memory id, approval id, previous state,
   `to_state: "DELETED"`, approval reason and purge counts per store. Neither
   row contains the purged content.
+- The `memory.delete` audit row and the `MEMORY_DELETED` lineage event record
+  the approval's `actor` as the actor. The MVP uses one shared bearer token with
+  no per-user identity or roles, so the approver is also the recorded executor;
+  there is no separate executor identifier today.
 - A later ingest of the same content creates a new memory id, version 1 and
   fresh lineage; the old `DELETED` tombstone stays terminal.
 

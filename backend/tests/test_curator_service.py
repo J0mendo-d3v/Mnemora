@@ -340,7 +340,7 @@ def test_delete_without_approval_raises_memory_consent_required_and_changes_noth
     assert row["state"] == MemoryState.CANDIDATE.value
 
 
-def test_delete_actor_only_compat_path_is_rejected_and_changes_nothing(
+def test_delete_with_unknown_approval_triggers_consent_gate_and_changes_nothing(
     connection: sqlite3.Connection, curator: CuratorService
 ) -> None:
     created = curator.ingest(_request())
@@ -348,11 +348,11 @@ def test_delete_actor_only_compat_path_is_rejected_and_changes_nothing(
     audit_before = connection.execute("SELECT COUNT(*) FROM audit_events").fetchone()[0]
     approval_before = connection.execute("SELECT COUNT(*) FROM memory_approvals").fetchone()[0]
 
-    with pytest.raises((MemoryConsentRequiredError, TypeError)):
+    with pytest.raises(MemoryConsentRequiredError):
         curator.delete(
             created.memory_id,
-            actor="reviewer",
-            reason="attempted actor-only delete",
+            approval_id="unknown-approval",
+            idempotency_key="delete-unknown-approval",
         )
 
     assert _counts(connection) == before

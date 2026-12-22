@@ -8,6 +8,8 @@ from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 BODY_TOO_LARGE_DETAIL = "request body too large"
+DEFAULT_MUTATION_BODY_LIMIT = 1024 * 1024
+_MUTATION_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 def _declared_content_length(scope: Scope) -> int | None:
@@ -52,19 +54,26 @@ async def _reject_too_large(scope: Scope, receive: Receive, send: Send) -> None:
 
 
 class BodyLimitMiddleware:
-    """Enforce per-route POST body limits before routing or authentication."""
+    """Enforce mutation body limits before routing or authentication."""
 
-    def __init__(self, app: ASGIApp, *, limits: Mapping[str, int] | None = None) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        limits: Mapping[str, int] | None = None,
+        default_limit: int | None = DEFAULT_MUTATION_BODY_LIMIT,
+    ) -> None:
         self.app = app
         self.limits: dict[str, int] = {} if limits is None else dict(limits)
+        self.default_limit = default_limit
 
     def _limit_for(self, scope: Scope) -> int | None:
-        if scope.get("type") != "http" or scope.get("method") != "POST":
+        if scope.get("type") != "http" or scope.get("method") not in _MUTATION_METHODS:
             return None
         path = scope.get("path")
         if not isinstance(path, str):
             return None
-        return self.limits.get(path)
+        return self.limits.get(path, self.default_limit)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         limit = self._limit_for(scope)
