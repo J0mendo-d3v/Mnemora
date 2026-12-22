@@ -12,6 +12,7 @@ import re
 from collections.abc import Sequence
 
 from mnemora.memory.enums import MemoryKind
+from mnemora.security import SECRET_PATTERNS, contains_secret_pattern
 
 CONSTRAINT_SUGGESTION_KEYWORDS: tuple[str, ...] = (
     "must",
@@ -55,6 +56,8 @@ def normalize_applies_to_terms(value: Sequence[str] | None) -> tuple[str, ...] |
             )
         if "\x00" in stripped:
             raise ValueError("applies_to entries must not contain NUL bytes")
+        if contains_secret_pattern(stripped, SECRET_PATTERNS):
+            raise ValueError("applies_to entries must not contain credential-like content")
         if stripped not in normalized:
             normalized.append(stripped)
     return tuple(normalized)

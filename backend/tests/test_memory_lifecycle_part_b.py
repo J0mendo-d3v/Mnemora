@@ -17,6 +17,7 @@ from mnemora.api import create_app
 from mnemora.config.settings import Settings
 from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.migrations import MIGRATIONS_DIR, apply_migrations
+from mnemora.memory.kinds import normalize_applies_to_terms
 
 ALL_MIGRATIONS = tuple(sorted(path.name for path in MIGRATIONS_DIR.glob("*.sql")))
 SECRET_TERM = "sk-abcdefghijklmnopqrstuvwx"
@@ -258,6 +259,48 @@ def test_supersede_accepts_applies_to_and_history_shows_it(
     by_id = {entry["memory_id"]: entry for entry in entries}
     assert by_id[previous_id]["applies_to"] == ["mysql"]
     assert by_id[new_id]["applies_to"] == ["oracle"]
+
+
+def test_supersede_rejects_secret_shaped_applies_to_without_writes(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    previous_id, _ = _active(client, "never use mysql", key="m", topic_key="db")
+    _active(client, "never use redis", key="s")
+    params = {"topic_key": "db", "project_id": "proj-1"}
+    history = client.get("/v1/memory/history", params=params)
+    assert history.status_code == 200, history.text
+    counts_before = counts(tmp_settings)
+    query = "SELECT * FROM memory_items ORDER BY id"
+    with app_connection(tmp_settings) as conn:
+        rows_before = [tuple(row) for row in conn.execute(query)]
+
+    for term in (
+        "AKIAIOSFODNN7EXAMPLE",
+        "password=hunter2hunter2",
+        "".join(chr(ord(char) + 0xFEE0) for char in "AKIAIOSFODNN7EXAMPLE"),
+        "contrasen\u0303a=hunter2hunter2",
+    ):
+        with pytest.raises(ValueError):
+            normalize_applies_to_terms([term])
+        response = client.post(
+            f"/v1/memory/{previous_id}/supersede",
+            params={"project_id": "proj-1"},
+            json=payload(
+                content="never use oracle",
+                idempotency_key="k",
+                applies_to=[term],
+                since="2026-11-15T12:00:00+00:00",
+                reason="r",
+                actor="a",
+            ),
+        )
+        assert response.status_code == 422, response.text
+
+    assert counts(tmp_settings) == counts_before
+    with app_connection(tmp_settings) as conn:
+        rows_after = [tuple(row) for row in conn.execute(query)]
+    assert rows_after == rows_before
+    assert client.get("/v1/memory/history", params=params).json() == history.json()
 
 
 def test_advisor_vetoes_alternative_by_constraint_applies_to(
