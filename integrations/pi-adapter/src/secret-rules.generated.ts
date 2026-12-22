@@ -16,7 +16,7 @@ export const SINGLE_LINE_SECRET_PATTERNS: readonly RegExp[] = [
   /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}/g,
   /\bbearer\s+[A-Za-z0-9._~+\/-]{16,}/gi,
   /\b[a-z][a-z0-9+.-]*:\/\/[^\s\/:@]+:[^\s\/@]+@/gi,
-  /(?<![A-Za-z0-9_.-])["']?(?=[A-Za-z0-9_.ñÑ-]*(?:password|passwd|secret|api[_-]?key|access[_-]?token|token|contraseñ?a))[A-Za-z0-9_.ñÑ-]*["']?\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n]){4,}"|'(?:\\.|[^'\\\r\n]){4,}'|[^\s]{4,})/gi,
+  /(?<![A-Za-z0-9_.ñÑ-])["']?(?=[A-Za-z0-9_.ñÑ-]*(?:password|passwd|secret|api[_-]?key|access[_-]?token|token|contraseñ?a))[A-Za-z0-9_.ñÑ-]*["']?\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n]){4,}"|'(?:\\.|[^'\\\r\n]){4,}'|[^\s]{4,})/gi,
 ];
 
 export const SECRET_PATTERNS: readonly RegExp[] = [

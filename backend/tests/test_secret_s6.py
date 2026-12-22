@@ -260,9 +260,29 @@ def test_wide_and_compatibility_unicode_secret_is_redacted_after_nfkc() -> None:
     assert _WIDE_AWS_KEY not in scrub.text
 
 
+def test_spanish_equals_password_is_detected_and_redacted() -> None:
+    text = _join("contraseña=", "secretvalue")
+
+    assert contains_secret_like(text)
+    capture = capture_redact_text(text)
+    scrub = scrub_text(text)
+    assert capture.text == MARKER
+    assert scrub.text == MARKER
+    assert capture.redactions == 1
+    assert scrub.redactions == 1
+
+
 def test_long_adversarial_input_does_not_catastrophically_backtrack() -> None:
     started = time.monotonic()
-    for adversarial in (("a" * 50_000) + "=", "a" * 50_000, "token" * 10_000):
+    for adversarial in (
+        ("a" * 50_000) + "=",
+        "a" * 50_000,
+        "token" * 10_000,
+        "ñ" * 50_000,
+        "Ñ" * 50_000,
+        ("ñ" * 25_000) + "=",
+        "tokeñ" * 10_000,
+    ):
         assert contains_secret_like(adversarial) is False
         capture = capture_redact_text(adversarial)
         scrub = scrub_text(adversarial)

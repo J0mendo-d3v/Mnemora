@@ -56,9 +56,23 @@ describe('S6 secret catalog redaction', () => {
     expect(result).toEqual({ text: `leak ${REDACTION_MARKER} done`, redactions: 1 });
   });
 
+  it('detects and redacts contraseña=secretvalue', () => {
+    const text = join('contraseña=', 'secretvalue');
+    expect(looksLikeSecret(text)).toBe(true);
+    expect(redactText(text)).toEqual({ text: REDACTION_MARKER, redactions: 1 });
+  });
+
   it('does not catastrophically backtrack on long adversarial input', () => {
     const started = performance.now();
-    const inputs = [`${'a'.repeat(50000)}=`, 'a'.repeat(50000), 'token'.repeat(10000)];
+    const inputs = [
+      `${'a'.repeat(50000)}=`,
+      'a'.repeat(50000),
+      'token'.repeat(10000),
+      'ñ'.repeat(50000),
+      'Ñ'.repeat(50000),
+      `${'ñ'.repeat(25000)}=`,
+      'tokeñ'.repeat(10000),
+    ];
     for (const adversarial of inputs) {
       expect(looksLikeSecret(adversarial)).toBe(false);
       expect(redactText(adversarial)).toEqual({ text: adversarial, redactions: 0 });
