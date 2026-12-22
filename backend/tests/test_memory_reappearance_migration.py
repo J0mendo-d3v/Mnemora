@@ -141,14 +141,20 @@ def _schema_objects(connection: sqlite3.Connection) -> dict[str, str]:
     return {f"{row['type']}:{row['name']}": str(row["sql"]) for row in rows}
 
 
+def _assert_migration_13_applied(connection: sqlite3.Connection) -> None:
+    row = connection.execute("SELECT name FROM schema_migrations WHERE version = 13").fetchone()
+    assert row is not None
+    assert str(row[0]) == "memory_deletion"
+
+
 def test_memory_reappearance_migration_applies_from_empty_database(tmp_path: Path) -> None:
     connection = connect(tmp_path / "fresh.db", busy_timeout_ms=1000)
     try:
         state = apply_migrations(connection)
 
-        assert state.applied_count == 13
-        assert state.latest_version == 13
-        assert state.latest_name == "memory_deletion"
+        assert state.applied_count >= 13
+        assert state.latest_version >= 13
+        _assert_migration_13_applied(connection)
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         items_sql = str(
             connection.execute(
@@ -215,9 +221,9 @@ def test_memory_reappearance_migration_upgrades_0011_with_active_and_deleted_dat
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 13
-        assert state.latest_version == 13
-        assert state.latest_name == "memory_deletion"
+        assert state.applied_count >= 13
+        assert state.latest_version >= 13
+        _assert_migration_13_applied(connection)
         assert _snapshot(connection) == before
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         triggers = {
@@ -274,7 +280,9 @@ def test_memory_reappearance_migration_allows_reappearance_and_is_idempotent(
             with_fts=False,
         )
         before_deleted = _snapshot(connection)["memory_items"]
-        assert apply_migrations(connection).latest_version == 13
+        first = apply_migrations(connection)
+        assert first.latest_version >= 13
+        _assert_migration_13_applied(connection)
         migration_rows = [
             tuple(row)
             for row in connection.execute(
@@ -288,8 +296,9 @@ def test_memory_reappearance_migration_allows_reappearance_and_is_idempotent(
 
         second = apply_migrations(connection)
 
-        assert second.applied_count == 13
-        assert second.latest_version == 13
+        assert second.applied_count >= 13
+        assert second.latest_version >= 13
+        _assert_migration_13_applied(connection)
         assert [
             tuple(row)
             for row in connection.execute(
@@ -343,8 +352,8 @@ def test_memory_reappearance_migration_ignores_unrelated_pre_existing_orphan(
 
         state = apply_migrations(connection)
 
-        assert state.latest_version == 13
-        assert state.latest_name == "memory_deletion"
+        assert state.latest_version >= 13
+        _assert_migration_13_applied(connection)
         assert _foreign_keys(connection) == 1
         assert connection.execute("PRAGMA foreign_key_check(code_files)").fetchall() != []
         orphan = connection.execute(
@@ -422,7 +431,8 @@ def test_memory_reappearance_migration_restores_previous_foreign_keys_setting(
 
         state = apply_migrations(connection)
 
-        assert state.latest_version == 13
+        assert state.latest_version >= 13
+        _assert_migration_13_applied(connection)
         assert _foreign_keys(connection) == starting_foreign_keys
     finally:
         connection.close()
@@ -448,8 +458,8 @@ def test_memory_reappearance_migration_ignores_pre_existing_orphan_inside_rebuil
 
         state = apply_migrations(connection)
 
-        assert state.latest_version == 13
-        assert state.latest_name == "memory_deletion"
+        assert state.latest_version >= 13
+        _assert_migration_13_applied(connection)
         assert _foreign_keys(connection) == 1
         after_violations = connection.execute("PRAGMA foreign_key_check(memory_items)").fetchall()
         assert len(after_violations) == 1
@@ -476,7 +486,9 @@ def test_memory_reappearance_schema_is_identical_from_empty_and_0011_base(tmp_pa
     try:
         apply_migrations(fresh)
         apply_migrations(upgraded, migrations_dir=base_dir)
-        assert apply_migrations(upgraded).latest_version == 13
+        upgraded_state = apply_migrations(upgraded)
+        assert upgraded_state.latest_version >= 13
+        _assert_migration_13_applied(upgraded)
         assert _schema_objects(upgraded) == _schema_objects(fresh)
     finally:
         fresh.close()

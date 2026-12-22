@@ -97,8 +97,7 @@ with the semantic channel when the request/profile enables `semantic`; lexical a
 code channels are unchanged. Without a provider the same requests return HTTP 200
 with `semantic` reported as `used=false`, `reason=provider_unavailable`. A provider
 whose query encoding raises degrades the channel to `unavailable:<ErrorClass>` on that
-build, logs one sanitized `context.channel_unavailable` warning, and never returns
-500. Provider load failures and disabled/missing providers are logged once as
+build, logs one sanitized `context.channel_unavailable` warning, and never returns 500. Provider load failures and disabled/missing providers are logged once as
 `embeddings.provider_unavailable` with `status` and `reason` (never per request), the
 failed load is cached for the process lifetime until restart (never retried), and the
 same state is visible in `GET /diagnostics` under
