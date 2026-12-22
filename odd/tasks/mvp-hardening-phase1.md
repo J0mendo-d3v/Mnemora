@@ -22,3 +22,4 @@ Branch: fix/mvp-hardening-phase1 (from feat/mvp-closure).
 - L1 (user, original request): "/home/j0mendo-d3v/Descargas/Mnemora-revision-profunda.md analicemos este documento"
 - L2 (user, decisions): scope = "Fase 1 completa (recomendado)"; branch = "Nueva rama desde feat/mvp-closure (recomendado)".
 - L3 (orchestrator): Engram migration is blocked until C1 (content corruption) and C3 (no approval path) are fixed.
+- L4 (user decision): "aceptamos T4". The secret catalog (T4) is accepted without a further native review. Its two native review lineages escalated (partial redaction and NFKC mismatch, then a quadratic regex introduced by the correction); both defects were fixed afterwards and verified by tests and by the independent verifier (S6 pass). T2 (Host/Origin) was not natively reviewed; the independent verifier passed S3.
