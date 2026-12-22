@@ -49,7 +49,7 @@ def test_idle_shutdown_disabled_by_default(monkeypatch: pytest.MonkeyPatch, tmp_
         middleware.cls.__name__ != "IdleActivityMiddleware" for middleware in app.user_middleware
     )
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         assert client.get("/health").status_code == 200
         assert app.state.idle_task is None
         now[0] += 60.0
@@ -105,7 +105,7 @@ def test_enabled_app_shuts_down_once_after_idle_timeout(
     )
     capsys.readouterr()
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         assert client.get("/health").status_code == 200
         task = app.state.idle_task
         assert task is not None
@@ -138,7 +138,7 @@ def test_http_request_resets_idle_timer(
         idle_shutdown=lambda: calls.append(1),
     )
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         now[0] += 0.75
         response = client.get(path)
         assert response.status_code == 200
@@ -160,7 +160,7 @@ def test_idle_monitor_task_is_cancelled_on_lifespan_shutdown(tmp_path: Path) -> 
         idle_shutdown=lambda: None,
     )
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         task = app.state.idle_task
         assert task is not None
         assert not task.done()

@@ -49,7 +49,7 @@ SENSITIVE_HOME_DIRS = (
 @pytest.fixture
 def client(tmp_settings: Settings) -> Iterator[TestClient]:
     app = create_app(tmp_settings)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1") as test_client:
         yield test_client
 
 
@@ -177,7 +177,7 @@ def test_http_allowlist_is_enforced(tmp_path: Path) -> None:
         code_allowed_roots=[allowed_root],
     )
     app = create_app(settings)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1") as test_client:
         refused = test_client.put(
             "/v1/projects/proj/code",
             json=project_payload(outside, languages=["python"]),
@@ -226,7 +226,7 @@ def test_http_caps_reject_put_index_sync_and_degrade_freshness(tmp_path: Path) -
         code_max_files_per_project=1,
     )
     app = create_app(settings)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1") as test_client:
         over_cap = tmp_path / "over-cap"
         over_cap.mkdir()
         (over_cap / "a.py").write_text("def a():\n    return 1\n", encoding="utf-8")

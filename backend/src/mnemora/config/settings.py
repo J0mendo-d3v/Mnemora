@@ -4,14 +4,16 @@ import re
 from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Self
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from mnemora import __version__
 
 _DEFAULT_DATABASE_PATH = Path.home() / ".local" / "share" / "mnemora" / "mnemora.db"
+API_TOKEN_FILENAME = "api-token"
+DEFAULT_ALLOWED_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 DEFAULT_CODE_MAX_FILES_PER_PROJECT = 100000
 DEFAULT_CODE_MAX_WALK_ENTRIES = 500000
 _MIN_API_TOKEN_LENGTH = 16
@@ -34,6 +36,9 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     tenant_id: str = Field(default="default", min_length=1)
     api_token: str | None = None
+    allowed_hosts: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: list(DEFAULT_ALLOWED_HOSTS)
+    )
     database_path: Path = _DEFAULT_DATABASE_PATH
     evaluation_dir: Path | None = None
     sqlite_busy_timeout_ms: int = 5000
@@ -51,6 +56,11 @@ class Settings(BaseSettings):
             return self.evaluation_dir
         return self.database_path.parent / "evaluation"
 
+    @property
+    def api_token_file(self) -> Path:
+        """Return the local API token path in the database data directory."""
+        return self.database_path.parent / API_TOKEN_FILENAME
+
     @field_validator("api_token", mode="before")
     @classmethod
     def _validate_api_token(cls, value: object) -> object:
@@ -67,6 +77,49 @@ class Settings(BaseSettings):
                     f"MNEMORA_API_TOKEN must be at least {_MIN_API_TOKEN_LENGTH} characters"
                 )
         return value
+
+    @field_validator("allowed_hosts", mode="before")
+    @classmethod
+    def _parse_allowed_hosts(cls, value: object) -> object:
+        """Parse comma/whitespace-separated hosts, falling back to loopback names."""
+        if value is None:
+            return list(DEFAULT_ALLOWED_HOSTS)
+        if isinstance(value, str):
+            entries = [part for part in re.split(r"[,\s]+", value.strip()) if part]
+            return entries or list(DEFAULT_ALLOWED_HOSTS)
+        if isinstance(value, Sequence):
+            entries = [str(item).strip() for item in value if str(item).strip()]
+            return entries or list(DEFAULT_ALLOWED_HOSTS)
+        return value
+
+    @model_validator(mode="after")
+    def _load_local_api_token(self) -> Self:
+        """Load the local token file when no token is configured in the environment."""
+        if self.api_token is not None:
+            return self
+        path = self.api_token_file
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return self
+        except OSError as exc:
+            detail = exc.strerror or str(exc)
+            raise ValueError(f"cannot read local API token file {path}: {detail}") from exc
+        token = raw.rstrip("\r\n")
+        if not token:
+            raise ValueError(
+                f"local API token file {path} is empty; delete it or set MNEMORA_API_TOKEN"
+            )
+        if _WHITESPACE_OR_CONTROL_CHARACTERS.search(token):
+            raise ValueError(
+                f"local API token file {path} must not contain whitespace or control characters"
+            )
+        if len(token) < _MIN_API_TOKEN_LENGTH:
+            raise ValueError(
+                f"local API token file {path} must be at least {_MIN_API_TOKEN_LENGTH} characters"
+            )
+        self.api_token = token
+        return self
 
     @field_validator("idle_shutdown_seconds", mode="before")
     @classmethod

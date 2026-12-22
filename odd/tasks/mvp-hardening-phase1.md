@@ -12,11 +12,11 @@ Branch: fix/mvp-hardening-phase1 (from feat/mvp-closure).
 - S7 (A6): "derivar el identificador de la raíz de Git más un hash del remoto o de la ruta, guardar un nombre legible aparte y ofrecer una migración explícita." Evidence: `/home/u/clienteA/backend` and `/home/u/clienteB/backend` both give `backend`; `/home/u/日本` and `/home/u/中文` both give `project` (`integrations/pi-adapter/src/config.ts:63`).
 
 ## Tasks
-- [ ] T1 (S1, S2) backend ingestion content preservation + idempotency conflict; Risk: item 1 and 3; route: gentle-ai-worker; wave 1
+- [x] T1 (S1, S2) backend ingestion content preservation + idempotency conflict; Risk: item 1 and 3; route: gentle-ai-worker; wave 1; commit 619f7f2 (full backend suite 1342 passed; MAX/max stay duplicates by decision; independent verify pending)
 - [ ] T2 (S3, S4) Host/Origin validation, local token, web on loopback; Risk: item 2; route: gentle-ai-worker; wave 1
-- [ ] T3 (S5) adapter verifies backend identity before sending credentials; Risk: item 2; route: gentle-ai-worker; wave 1
+- [x] T3 (S5) adapter verifies backend identity before sending credentials; Risk: item 2; route: gentle-ai-worker; wave 1; commit b9fa711 (adapter 284/284; follow-up: docs/pi-adapter.md must mention health identity check; client preflights /health per request, check cost)
 - [ ] T4 (S6) single secret catalog for Python and TypeScript; Risk: item 2; route: gentle-ai-worker; wave 2
-- [ ] T5 (S7) stable project id in the adapter with explicit migration; Risk: item 3; route: gentle-ai-worker; wave 2
+- [x] T5 (S7) stable project id in the adapter with explicit migration; Risk: item 3; route: gentle-ai-worker; wave 2; commit 04a9fbd (adapter 293/293; opt-in MNEMORA_PROJECT_ID_ALIASES; follow-up: docs/pi-adapter.md; existing memories under old basename ids are not rewritten)
 
 ## Log
 - L1 (user, original request): "/home/j0mendo-d3v/Descargas/Mnemora-revision-profunda.md analicemos este documento"

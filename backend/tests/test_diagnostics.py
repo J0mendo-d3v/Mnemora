@@ -34,7 +34,7 @@ from mnemora.memory.normalization import content_hash
 def test_diagnostics_endpoint_reports_sqlite_state(tmp_settings: Settings) -> None:
     app = create_app(tmp_settings)
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.get("/diagnostics")
 
     assert response.status_code == 200
@@ -349,7 +349,7 @@ def test_diagnostics_endpoint_second_request_is_cheap(
     monkeypatch.setattr(manifest_module, "_sha256", slow_counting)
     app = create_app(tmp_settings)
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         first = client.get("/diagnostics")
         assert first.status_code == 200
         assert first.json()["embeddings"]["manifest_verified"] is True

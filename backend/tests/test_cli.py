@@ -130,6 +130,7 @@ def test_setup_pi_dry_run_prints_exact_command_without_running(
         which=_no_which,
         run_command=_no_run,
         settings_path=tmp_path / "missing-settings.json",
+        data_dir=tmp_path / "data",
     )
 
     assert code == 0
@@ -165,6 +166,7 @@ def test_setup_pi_skips_when_already_registered(
         which=lambda _name: "/usr/bin/pi",
         run_command=_no_run,
         settings_path=settings_path,
+        data_dir=tmp_path / "data",
     )
 
     assert code == 0
@@ -205,6 +207,7 @@ def test_setup_pi_installs_requested_source(
         which=lambda _name: "/usr/bin/pi",
         run_command=fake_run,
         settings_path=settings_path,
+        data_dir=tmp_path / "data",
     )
 
     assert code == 0
@@ -227,6 +230,7 @@ def test_setup_pi_default_source_with_local_checkout_prints_note(tmp_path: Path)
         which=lambda _name: "/usr/bin/pi",
         run_command=_no_run,
         settings_path=settings_path,
+        data_dir=tmp_path / "data",
     )
 
     assert code == 0
@@ -265,6 +269,7 @@ def test_setup_pi_custom_source_matches_equivalent_registration_forms(
         which=lambda _name: "/usr/bin/pi",
         run_command=_no_run,
         settings_path=settings_path,
+        data_dir=tmp_path / "data",
     )
 
     combined = out.getvalue() + err.getvalue()
@@ -284,6 +289,7 @@ def test_setup_pi_missing_pi_exits_1_with_actionable_message(tmp_path: Path) -> 
         which=lambda _name: None,
         run_command=_no_run,
         settings_path=tmp_path / "missing-settings.json",
+        data_dir=tmp_path / "data",
     )
 
     assert code == 1
@@ -313,6 +319,7 @@ def test_setup_pi_runs_install_and_returns_its_exit_code(tmp_path: Path) -> None
         which=fake_which,
         run_command=fake_run,
         settings_path=settings_path,
+        data_dir=tmp_path / "data",
     )
 
     assert code == 7
@@ -340,6 +347,7 @@ def test_setup_pi_default_runner_uses_arg_list_without_shell(
         stderr=err,
         which=lambda _name: "/usr/bin/pi",
         settings_path=tmp_path / "missing-settings.json",
+        data_dir=tmp_path / "data",
     )
 
     assert code == 5
@@ -362,6 +370,7 @@ def test_setup_pi_invalid_settings_reports_clear_error_without_content(
         which=lambda _name: "/usr/bin/pi",
         run_command=_no_run,
         settings_path=settings_path,
+        data_dir=tmp_path / "data",
     )
 
     combined = out.getvalue() + err.getvalue()
@@ -384,6 +393,7 @@ def test_setup_pi_unreadable_settings_reports_clear_error(tmp_path: Path) -> Non
         which=lambda _name: "/usr/bin/pi",
         run_command=_no_run,
         settings_path=settings_path,
+        data_dir=tmp_path / "data",
     )
 
     combined = out.getvalue() + err.getvalue()
@@ -392,6 +402,120 @@ def test_setup_pi_unreadable_settings_reports_clear_error(tmp_path: Path) -> Non
     assert "Traceback" not in combined
     assert "cannot read" in err.getvalue().lower()
     assert "settings" in err.getvalue().lower()
+
+
+def test_setup_pi_generates_local_api_token_with_0600_and_never_prints_it(
+    tmp_path: Path,
+) -> None:
+    data_dir = tmp_path / "data"
+    out, err = _streams()
+
+    code = cli.main(
+        ["setup", "pi"],
+        stdout=out,
+        stderr=err,
+        which=lambda _name: "/usr/bin/pi",
+        run_command=lambda _argv: 0,
+        settings_path=tmp_path / "settings.json",
+        data_dir=data_dir,
+    )
+
+    token_path = data_dir / "api-token"
+    token = token_path.read_text(encoding="utf-8").strip()
+    assert code == 0
+    assert token_path.is_file()
+    assert token_path.stat().st_mode & 0o777 == 0o600
+    assert data_dir.stat().st_mode & 0o777 == 0o700
+    assert len(token) >= 16
+    assert not any(character.isspace() for character in token)
+    assert token not in out.getvalue() + err.getvalue()
+    assert out.getvalue() == ""
+    assert err.getvalue() == ""
+
+
+def test_setup_pi_keeps_existing_local_api_token(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(mode=0o700)
+    token_path = data_dir / "api-token"
+    existing = "existing-local-token-1234"
+    token_path.write_text(existing + "\n", encoding="utf-8")
+    token_path.chmod(0o600)
+    out, err = _streams()
+
+    code = cli.main(
+        ["setup", "pi"],
+        stdout=out,
+        stderr=err,
+        which=lambda _name: "/usr/bin/pi",
+        run_command=lambda _argv: 0,
+        settings_path=tmp_path / "settings.json",
+        data_dir=data_dir,
+    )
+
+    assert code == 0
+    assert token_path.read_text(encoding="utf-8").strip() == existing
+    assert token_path.stat().st_mode & 0o777 == 0o600
+    assert existing not in out.getvalue() + err.getvalue()
+
+
+def test_setup_pi_skips_token_file_when_env_token_is_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    monkeypatch.setenv("MNEMORA_API_TOKEN", "env-token-1234567890")
+    out, err = _streams()
+
+    code = cli.main(
+        ["setup", "pi"],
+        stdout=out,
+        stderr=err,
+        which=lambda _name: "/usr/bin/pi",
+        run_command=lambda _argv: 0,
+        settings_path=tmp_path / "settings.json",
+        data_dir=data_dir,
+    )
+
+    assert code == 0
+    assert not (data_dir / "api-token").exists()
+    assert "env-token-1234567890" not in out.getvalue() + err.getvalue()
+
+
+def test_settings_load_generated_token_and_api_requires_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from mnemora.api import create_app
+    from mnemora.config.settings import Settings
+
+    data_dir = tmp_path / "data"
+    out, err = _streams()
+    code = cli.main(
+        ["setup", "pi"],
+        stdout=out,
+        stderr=err,
+        which=lambda _name: "/usr/bin/pi",
+        run_command=lambda _argv: 0,
+        settings_path=tmp_path / "settings.json",
+        data_dir=data_dir,
+    )
+    assert code == 0
+    token = (data_dir / "api-token").read_text(encoding="utf-8").strip()
+    monkeypatch.delenv("MNEMORA_API_TOKEN", raising=False)
+    settings = Settings(database_path=data_dir / "mnemora.db", sqlite_busy_timeout_ms=1000)
+
+    assert settings.api_token == token
+    app = create_app(settings)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        unauthorized = client.get("/v1/console/memories")
+        authorized = client.get(
+            "/v1/console/memories",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert unauthorized.status_code == 401, unauthorized.text
+    assert unauthorized.json() == {"detail": "authentication required"}
+    assert authorized.status_code == 200, authorized.text
 
 
 def _doctor_context(tmp_path: Path) -> dict[str, Any]:
@@ -639,6 +763,7 @@ def test_setup_pi_local_path_source_compares_canonical_path(tmp_path: Path) -> N
         which=lambda _name: "/usr/bin/pi",
         run_command=_no_run,
         settings_path=settings_path,
+        data_dir=tmp_path / "data",
     )
 
     assert code == 0
@@ -664,6 +789,7 @@ def test_setup_pi_local_path_source_compares_symlinked_path(tmp_path: Path) -> N
         which=lambda _name: "/usr/bin/pi",
         run_command=_no_run,
         settings_path=settings_path,
+        data_dir=tmp_path / "data",
     )
 
     assert code == 0
@@ -693,6 +819,7 @@ def test_setup_pi_local_path_source_not_registered_for_other_path(tmp_path: Path
         which=lambda _name: "/usr/bin/pi",
         run_command=fake_run,
         settings_path=settings_path,
+        data_dir=tmp_path / "data",
     )
 
     assert code == 0

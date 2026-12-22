@@ -65,7 +65,7 @@ def test_real_sqlite_lock_returns_503_with_retry_after(
 ) -> None:
     settings = Settings(database_path=tmp_path / "lock.db", sqlite_busy_timeout_ms=50)
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         verdict_id: str | None = None
         if kind == "decision":
             evaluated = client.post("/v1/advisor/evaluate", json=evaluate_payload())
@@ -93,7 +93,7 @@ def test_non_busy_operational_error_stays_generic_500(
         "mnemora.infra.sqlite.advisor_verdicts.SqliteAdvisorVerdictRepository.list_for_project",
         fail_list,
     )
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.get("/v1/advisor/verdicts", params={"project_id": "proj-1"})
 
     assert response.status_code == 500, response.text

@@ -25,7 +25,7 @@ def test_ready_reports_database_and_latest_migrations_without_auth(
         api_token=auth_value(),
     )
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         ready = client.get("/ready")
         health = client.get("/health")
 
@@ -55,7 +55,7 @@ def test_ready_returns_503_when_migrations_are_not_latest(
         connection.close()
     capsys.readouterr()
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.get("/ready")
 
     assert response.status_code == 503, response.text
@@ -75,7 +75,7 @@ def test_ready_returns_503_when_database_path_is_broken(tmp_path: Path) -> None:
     app = create_app(settings)
     app.state.settings = settings.model_copy(update={"database_path": tmp_path})
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.get("/ready")
 
     assert response.status_code == 503, response.text
@@ -99,7 +99,7 @@ def test_ready_logs_database_failure_with_class_name_only(
     app.state.settings = settings.model_copy(update={"database_path": tmp_path})
     capsys.readouterr()
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.get("/ready")
 
     assert response.status_code == 503, response.text
@@ -143,7 +143,7 @@ def test_ready_logs_select_failure_as_database(
     )
     capsys.readouterr()
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.get("/ready")
 
     assert response.status_code == 503, response.text
@@ -171,7 +171,7 @@ def test_ready_logs_unreadable_migrations_table_as_migrations(
     app.state.settings = settings.model_copy(update={"database_path": bad_path})
     capsys.readouterr()
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.get("/ready")
 
     assert response.status_code == 503, response.text
@@ -192,7 +192,7 @@ def test_ready_logs_missing_migrations_table_as_migrations(
     app.state.settings = settings.model_copy(update={"database_path": empty_path})
     capsys.readouterr()
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.get("/ready")
 
     assert response.status_code == 503, response.text
@@ -218,7 +218,7 @@ def test_ready_logs_discover_failure_as_migrations(
     monkeypatch.setattr("mnemora.api.routers.ready.discover_migrations", fail_discover)
     capsys.readouterr()
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.get("/ready")
 
     assert response.status_code == 503, response.text
@@ -245,7 +245,7 @@ def test_ready_rate_limits_one_warning_per_reason(
         raise RuntimeError("discover" + "-marker")
 
     capsys.readouterr()
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         app.state.settings = broken_settings
         assert client.get("/ready").status_code == 503
         assert client.get("/ready").status_code == 503

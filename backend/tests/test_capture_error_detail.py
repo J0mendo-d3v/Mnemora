@@ -82,7 +82,7 @@ def test_capture_error_detail_keeps_constraint_codes_without_echoing_values(
         raise cause
 
     monkeypatch.setattr(CaptureService, "ingest_batch", fail_ingest)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = post_events(client, event_payload(seq=0))
 
     assert response.status_code == 422, response.text
@@ -123,7 +123,7 @@ def test_capture_error_detail_lists_multiple_errors_on_same_field_bounded(
         raise cause
 
     monkeypatch.setattr(CaptureService, "ingest_batch", fail_ingest)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = post_events(client, event_payload(seq=0))
 
     assert response.status_code == 422, response.text
@@ -141,7 +141,7 @@ def test_capture_domain_validation_error_never_echoes_rejected_path_value(
     app = create_app(settings)
     marker = "path-marker-value"
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = post_events(
             client,
             event_payload(seq=0, path_refs=[f"src/../{marker}.py"]),

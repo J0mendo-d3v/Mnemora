@@ -47,7 +47,7 @@ async def _run_asgi(
         "raw_path": path.encode("ascii"),
         "root_path": "",
         "query_string": b"",
-        "headers": headers,
+        "headers": [(b"host", b"127.0.0.1"), *headers],
         "client": ("127.0.0.1", 12345),
         "server": ("testserver", 80),
         "extensions": {},
@@ -70,7 +70,7 @@ def test_content_length_over_limit_returns_413_without_running_handler(
 
     monkeypatch.setattr("mnemora.api.routers.capture._batch_from_request", fail_batch)
     app = create_app(tmp_settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.post(
             "/v1/capture/events",
             content=b"x" * (MAX_BATCH_BYTES + 1),
@@ -128,7 +128,7 @@ def test_unauthenticated_oversized_body_returns_413_instead_of_401(tmp_path: Any
         api_token=auth_value(),
     )
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         oversized = client.post(
             "/v1/capture/events",
             content=b"x" * (MAX_BATCH_BYTES + 1),
@@ -182,7 +182,7 @@ def test_exactly_at_limit_body_is_accepted_and_invalid_json_is_422(tmp_path: Any
     assert len(at_limit) == MAX_BATCH_BYTES
     assert len(invalid_at_limit) == MAX_BATCH_BYTES
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         accepted = client.post(
             "/v1/capture/events",
             content=at_limit,
@@ -204,7 +204,7 @@ def test_other_routes_are_not_subject_to_capture_body_limit(tmp_path: Any) -> No
     app = create_app(settings)
     oversized = b"x" * (MAX_BATCH_BYTES + 1)
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         memory = client.post(
             "/v1/memory/ingest",
             content=oversized,

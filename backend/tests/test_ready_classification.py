@@ -47,7 +47,7 @@ def test_ready_classifies_read_migration_failures_as_database(
     monkeypatch.setattr("mnemora.api.routers.ready.read_migration_state", fail_read)
     capsys.readouterr()
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.get("/ready")
 
     assert response.status_code == 503, response.text
@@ -85,7 +85,7 @@ def test_ready_classifies_missing_or_mismatched_state_as_migrations(
     monkeypatch.setattr("mnemora.api.routers.ready.read_migration_state", fail_read)
     capsys.readouterr()
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.get("/ready")
 
     assert response.status_code == 503, response.text
@@ -121,7 +121,7 @@ def test_ready_log_throttle_keys_on_reason_and_error_class(
     monkeypatch.setattr("mnemora.api.routers.ready.read_migration_state", fail_read)
     capsys.readouterr()
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         assert client.get("/ready").status_code == 503
         assert client.get("/ready").status_code == 503
         assert client.get("/ready").status_code == 503

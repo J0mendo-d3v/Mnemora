@@ -88,7 +88,7 @@ def test_capture_routes_require_bearer_when_configured(
         api_token=value,
     )
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         seeded = client.post(
             "/v1/capture/events",
             json=events_body(event_payload(seq=0)),
@@ -118,7 +118,7 @@ def test_capture_routes_require_bearer_when_configured(
 def test_capture_routes_reject_foreign_tenant_without_mutation(tmp_path) -> None:
     settings = Settings(database_path=tmp_path / "tenant.db", sqlite_busy_timeout_ms=1000)
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         seeded = client.post("/v1/capture/events", json=events_body(event_payload(seq=0)))
         assert seeded.status_code == 200, seeded.text
         before = capture_counts(settings)
@@ -177,7 +177,7 @@ def test_capture_unexpected_error_returns_generic_500_with_sanitized_log(
         raise RuntimeError("backend exploded")
 
     monkeypatch.setattr(SqliteCaptureEventRepository, "append_batch", fail_append)
-    with TestClient(app, raise_server_exceptions=False) as client:
+    with TestClient(app, base_url="http://127.0.0.1", raise_server_exceptions=False) as client:
         capsys.readouterr()
         response = client.post(
             "/v1/capture/events",
@@ -207,7 +207,7 @@ def test_capture_events_reject_event_project_mismatch_with_422(tmp_path) -> None
         sqlite_busy_timeout_ms=1000,
     )
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.post(
             "/v1/capture/events",
             json=events_body(event_payload(seq=0, project_id=OTHER_PROJECT)),

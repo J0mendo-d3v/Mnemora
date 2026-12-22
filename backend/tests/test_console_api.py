@@ -38,7 +38,7 @@ CONSOLE_PATHS = (
 @pytest.fixture
 def client(tmp_settings: Settings) -> Iterator[TestClient]:
     app = create_app(tmp_settings)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1") as test_client:
         yield test_client
 
 
@@ -75,7 +75,7 @@ def test_console_endpoints_require_bearer_token(tmp_path: Path) -> None:
     )
     app = create_app(settings)
     headers = {"Authorization": f"Bearer {token}"}
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         for path in CONSOLE_PATHS:
             for bad_headers in (
                 None,

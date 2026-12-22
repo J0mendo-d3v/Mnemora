@@ -28,7 +28,7 @@ from mnemora.config.settings import Settings
 @pytest.fixture
 def client(tmp_settings: Settings) -> Iterator[TestClient]:
     app = create_app(tmp_settings)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1") as test_client:
         yield test_client
 
 
@@ -237,7 +237,7 @@ def test_server_tenant_is_authoritative_when_configured(tmp_path: Path) -> None:
         tenant_id="acme",
     )
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         root = tmp_path / "demo"
         write_clean_project(root)
         registered = client.put(
@@ -288,7 +288,7 @@ def test_bearer_token_required_on_every_v1_route_and_health_stays_open(tmp_path:
     )
     app = create_app(settings)
     headers = {"Authorization": "Bearer fixture-secret-token"}
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         assert client.get("/health").status_code == 200
         assert client.get("/diagnostics").status_code == 200
 
@@ -342,7 +342,7 @@ def test_bearer_token_http_exact_match_and_header_whitespace(tmp_path: Path) -> 
     )
     app = create_app(settings)
     url = "/v1/projects/demo/code/status"
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         accepted = client.get(url, headers={"Authorization": f"Bearer {token}"})
         assert accepted.status_code == 404, accepted.text
 
@@ -373,7 +373,7 @@ def test_bearer_token_uses_constant_time_comparison(
 
     monkeypatch.setattr("mnemora.api.auth.hmac.compare_digest", spy)
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         invalid = client.get(
             "/v1/projects/demo/code/status",
             headers={"Authorization": "Bearer wrong-token"},

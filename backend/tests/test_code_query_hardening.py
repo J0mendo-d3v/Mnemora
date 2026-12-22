@@ -18,7 +18,7 @@ from mnemora.config.settings import Settings
 @pytest.fixture
 def client(tmp_settings: Settings) -> Iterator[TestClient]:
     app = create_app(tmp_settings)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1") as test_client:
         yield test_client
 
 
@@ -413,7 +413,7 @@ def test_freshness_cache_setting_exposes_cached_flag_and_put_invalidates(
         code_freshness_cache_ms=5000,
     )
     app = create_app(settings)
-    with TestClient(app) as cached_client:
+    with TestClient(app, base_url="http://127.0.0.1") as cached_client:
         root = tmp_path / "clean-cache"
         write_clean_project(root)
         registered = register_and_index(
@@ -445,7 +445,7 @@ def test_freshness_cache_setting_exposes_cached_flag_and_put_invalidates(
     )
     assert default_settings.code_freshness_cache_ms == 0
     default_app = create_app(default_settings)
-    with TestClient(default_app) as default_client:
+    with TestClient(default_app, base_url="http://127.0.0.1") as default_client:
         default_root = tmp_path / "clean-default"
         write_clean_project(default_root)
         register_and_index(

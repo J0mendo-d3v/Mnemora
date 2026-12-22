@@ -186,7 +186,7 @@ def test_context_build_returns_semantic_channel_when_provider_and_indexing_enabl
     settings = _settings(tmp_path, indexing=True)
     factory = CountingFactory()
     app = create_app(settings, embedding_provider_factory=factory)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         _set_channels(client, SEMANTIC_ONLY)
         memory_id = _ingest(client, "billing retries use exponential backoff", key="sem-1")
         _promote(settings, memory_id)
@@ -243,7 +243,7 @@ def test_context_build_degrades_without_500_when_provider_unavailable(
     else:
         factory = CountingFactory(error=factory_error)
     app = create_app(settings, embedding_provider_factory=factory)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         _set_channels(client, SEMANTIC_AND_LEXICAL)
         memory_id = _ingest(client, "wal mode keeps writes durable", key="degrade-1")
         _promote(settings, memory_id)
@@ -273,7 +273,7 @@ def test_provider_encode_failure_degrades_and_logs_once(tmp_path: Path) -> None:
     provider = TrackingProvider()
     factory = CountingFactory(provider)
     app = create_app(settings, embedding_provider_factory=factory)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         _set_channels(client, SEMANTIC_AND_LEXICAL)
         memory_id = _ingest(client, "wal mode keeps writes durable", key="encode-fail")
         _promote(settings, memory_id)
@@ -305,7 +305,7 @@ def test_advisor_evaluate_uses_semantic_channel(tmp_path: Path) -> None:
     settings = _settings(tmp_path, indexing=True)
     factory = CountingFactory()
     app = create_app(settings, embedding_provider_factory=factory)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         _set_channels(client, SEMANTIC_ONLY)
         memory_id = _ingest(
             client,
@@ -331,7 +331,7 @@ def test_ingest_indexes_vectors_only_when_setting_is_enabled(tmp_path: Path) -> 
     enabled_provider = TrackingProvider()
     enabled_factory = CountingFactory(enabled_provider)
     app = create_app(enabled_settings, embedding_provider_factory=enabled_factory)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         memory_id = _ingest(client, "indexed over http", key="index-on")
 
     assert memory_id
@@ -343,7 +343,7 @@ def test_ingest_indexes_vectors_only_when_setting_is_enabled(tmp_path: Path) -> 
     disabled_settings = _settings(tmp_path / "disabled", indexing=False)
     disabled_factory = CountingFactory()
     app = create_app(disabled_settings, embedding_provider_factory=disabled_factory)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         disabled_memory_id = _ingest(client, "not indexed over http", key="index-off")
 
     assert disabled_memory_id
@@ -357,7 +357,7 @@ def test_ingest_embedding_failure_keeps_memory_durable(tmp_path: Path) -> None:
     provider = TrackingProvider()
     provider.fail_documents = True
     app = create_app(settings, embedding_provider_factory=CountingFactory(provider))
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         with capture_logs() as logs:
             response = client.post(
                 "/v1/memory/ingest",
@@ -391,7 +391,7 @@ def test_provider_loaded_once_across_requests_and_closed_on_shutdown(tmp_path: P
     app = create_app(settings, embedding_provider_factory=factory)
     assert factory.calls == 0
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         assert factory.calls == 0
         _set_channels(client, SEMANTIC_AND_LEXICAL)
         for index in range(3):
@@ -421,7 +421,7 @@ def test_provider_load_failure_is_logged_once_across_requests(tmp_path: Path) ->
     settings = _settings(tmp_path)
     factory = CountingFactory(error=EmbeddingModelUnavailableError("missing model"))
     app = create_app(settings, embedding_provider_factory=factory)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         _set_channels(client, SEMANTIC_AND_LEXICAL)
         with capture_logs() as logs:
             first = client.post(
@@ -449,7 +449,7 @@ def test_provider_load_failure_is_logged_once_across_requests(tmp_path: Path) ->
 def test_semantic_results_keep_tenant_and_project_filtering(tmp_path: Path) -> None:
     settings = _settings(tmp_path, indexing=True)
     app = create_app(settings, embedding_provider_factory=CountingFactory())
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         _set_channels(client, SEMANTIC_ONLY)
         own = _ingest(client, "wal mode own semantic memory", key="scope-own")
         other_project = _ingest(
@@ -498,7 +498,7 @@ def test_provider_is_not_loaded_for_lexical_code_profile_advisor_or_diagnostics(
     settings = _settings(tmp_path)
     factory = CountingFactory()
     app = create_app(settings, embedding_provider_factory=factory)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         _set_channels(client, {"lexical": True, "semantic": False, "code": True})
         profile = client.get(f"/v1/projects/{PROJECT}/profile")
         assert profile.status_code == 200, profile.text
@@ -560,7 +560,7 @@ def test_vector_store_open_failure_logs_once_and_reports_degraded_reason(
         raise sqlite3.OperationalError("no such module: vector0")
 
     monkeypatch.setattr(dependencies_module, "SqliteEmbeddingVectorStore", failing_vector_store)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         _set_channels(client, SEMANTIC_AND_LEXICAL)
         with capture_logs() as logs:
             memory_id = _ingest(client, "wal mode keeps writes durable", key="vec-fail")
@@ -773,7 +773,7 @@ def test_provider_loads_before_ingest_write_transaction_and_does_not_block_write
 
     monkeypatch.setattr(SqliteMemoryUnitOfWork, "transaction", recording_transaction)
     app = create_app(settings, embedding_provider_factory=factory)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
 
         def ingest_first() -> None:
             responses.append(
@@ -806,7 +806,7 @@ def test_provider_load_failure_still_allows_durable_indexed_ingest(tmp_path: Pat
     settings = _settings(tmp_path, indexing=True)
     factory = CountingFactory(error=EmbeddingModelUnavailableError("missing model"))
     app = create_app(settings, embedding_provider_factory=factory)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         with capture_logs() as logs:
             response = client.post(
                 "/v1/memory/ingest",
@@ -849,7 +849,7 @@ def test_transient_vector_store_failure_recovers_after_cooldown_and_clears_reaso
         return original_store(connection)
 
     monkeypatch.setattr(dependencies_module, "SqliteEmbeddingVectorStore", flaky_vector_store)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         _set_channels(client, SEMANTIC_AND_LEXICAL)
         memory_id = _ingest(client, "wal mode transient vector failure", key="transient-1")
         _promote(settings, memory_id)
@@ -1068,7 +1068,7 @@ def test_real_onnx_provider_serves_http_semantic_context(tmp_path: Path) -> None
 
     settings = _settings(tmp_path, indexing=True)
     app = create_app(settings, embedding_provider_factory=lambda: provider)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         _set_channels(client, SEMANTIC_AND_LEXICAL)
         memory_id = _ingest(
             client,

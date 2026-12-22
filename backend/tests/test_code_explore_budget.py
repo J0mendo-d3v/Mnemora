@@ -62,7 +62,7 @@ def test_explore_response_budget_holds_when_binding(tmp_path: Path) -> None:
         sqlite_busy_timeout_ms=1000,
     )
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         register_and_index(
             client,
             project_id="pd",

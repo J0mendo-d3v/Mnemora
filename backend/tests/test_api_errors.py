@@ -50,7 +50,7 @@ def test_code_route_passes_plain_starlette_http_exception_through(tmp_path: Path
         raise StarletteHTTPException(status_code=404, detail="not here")
 
     app.include_router(router)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.get("/_test/code-route-404")
     assert response.status_code == 404
     assert response.json() == {"detail": "not here"}
@@ -61,7 +61,7 @@ def test_code_unexpected_exception_logs_traceback_and_keeps_generic_body(
 ) -> None:
     settings = Settings(database_path=tmp_path / "code-log.db", sqlite_busy_timeout_ms=1000)
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         root = tmp_path / "generic"
         write_clean_project(root)
         registered = client.put(
@@ -111,7 +111,7 @@ def test_code_unexpected_exception_sanitizes_project_id_and_hides_auth_header(
     monkeypatch.setattr(CodeServices, "load_project", failing_load)
     raw_project_id = "proj\x01\n\r\x1f" + "x" * 300
     encoded = quote(raw_project_id, safe="")
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         capsys.readouterr()
         response = client.get(
             f"/v1/projects/{encoded}/code/status",
@@ -180,7 +180,7 @@ def test_unexpected_exception_sanitizes_tenant_id_in_log_context(
         params = {}
         event_name = "code_endpoint_internal_error"
 
-    with TestClient(app, raise_server_exceptions=False) as client:
+    with TestClient(app, base_url="http://127.0.0.1", raise_server_exceptions=False) as client:
         capsys.readouterr()
         response = client.request(method, path, params=params)
 
@@ -203,7 +203,7 @@ def test_global_unexpected_exception_logs_traceback_and_keeps_generic_body(
 ) -> None:
     settings = Settings(database_path=tmp_path / "global-log.db", sqlite_busy_timeout_ms=1000)
     app = create_app(settings)
-    with TestClient(app, raise_server_exceptions=False) as client:
+    with TestClient(app, base_url="http://127.0.0.1", raise_server_exceptions=False) as client:
         capsys.readouterr()
         marker = "GLOBAL_LOG_MARKER"
 
@@ -243,7 +243,7 @@ def test_registration_too_large_returns_documented_422(
         raise ProjectTooLargeError("project root is too large: walk entry limit exceeded")
 
     monkeypatch.setattr(ProjectRegistration, "register", too_large)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         root = tmp_path / "repo"
         root.mkdir()
         response = client.put(
@@ -267,7 +267,7 @@ def test_registration_oserror_returns_422_without_server_paths(
         raise OSError(f"cannot read {absolute_marker}")
 
     monkeypatch.setattr(ProjectRegistration, "register", failing_register)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         root = tmp_path / "repo"
         root.mkdir()
         response = client.put(
@@ -295,7 +295,7 @@ def test_put_freshness_oserror_does_not_echo_server_path(
         raise OSError(f"cannot list {absolute_marker}")
 
     monkeypatch.setattr(FileDiscovery, "discover", failing_discover)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         root = tmp_path / "repo"
         write_clean_project(root)
         response = client.put(
@@ -349,7 +349,7 @@ def test_sqlite_busy_maps_to_503_on_every_code_route(
 ) -> None:
     settings = Settings(database_path=tmp_path / "busy.db", sqlite_busy_timeout_ms=1000)
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         root = tmp_path / "repo"
         write_clean_project(root)
         register_and_index(client, project_id="lock", root=root, languages=["python"])

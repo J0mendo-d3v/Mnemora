@@ -16,14 +16,30 @@ web app:
 pnpm --filter @mnemora/web dev
 ```
 
-The app serves on `http://localhost:3000` by default. The console reads its
-backend configuration from the server environment:
+`dev` (`next dev -H 127.0.0.1`) and `start` (`next start -H 127.0.0.1`) bind
+the loopback interface on port 3000 by default. The console reads its backend
+configuration from the server environment:
 
-| Variable               | Default                 | Notes                                                                                  |
-| ---------------------- | ----------------------- | -------------------------------------------------------------------------------------- |
-| `MNEMORA_URL`          | `http://127.0.0.1:8000` | Loopback (`http:` or `https:`) or remote HTTPS; URLs with credentials are refused.     |
-| `MNEMORA_API_TOKEN`    | unset                   | Optional on loopback; required for remote hosts. Sent only as `Authorization: Bearer`. |
-| `MNEMORA_ALLOW_REMOTE` | unset                   | Must be `1` to reach a non-loopback host.                                              |
+| Variable               | Default                 | Notes                                                                                                                                         |
+| ---------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MNEMORA_URL`          | `http://127.0.0.1:8000` | Loopback (`http:` or `https:`) or remote HTTPS; URLs with credentials are refused.                                                            |
+| `MNEMORA_API_TOKEN`    | unset                   | Required when the backend has a token (local generated token or configured); required for remote hosts. Sent only as `Authorization: Bearer`. |
+| `MNEMORA_ALLOW_REMOTE` | unset                   | Must be `1` to reach a non-loopback host.                                                                                                     |
+
+`mnemora setup pi` creates `<data dir>/api-token` (`0600`, never printed) when
+neither `MNEMORA_API_TOKEN` nor a token file exists, and the backend reads that
+file automatically. The web console currently reads only the environment, so
+export the token without printing it:
+
+```bash
+export MNEMORA_API_TOKEN="$(cat ~/.local/share/mnemora/api-token)"
+```
+
+Exposing the console beyond loopback requires its own authentication (the
+console has no user login and uses the backend token on behalf of every
+visitor): put it behind an authenticating HTTPS reverse proxy (SSO, mTLS or
+HTTP Basic auth) before running with an explicit non-loopback bind, and add any
+proxy hostname to the backend's `MNEMORA_ALLOWED_HOSTS`.
 
 ### URL policy
 
@@ -73,6 +89,11 @@ page is returned.
 
 ## Security model (D2)
 
+- **Loopback bind by default.** Both `dev` and `start` pass `-H 127.0.0.1` to
+  Next.js, so the console is not reachable from the local network without an
+  explicit opt-in; an exposed deployment must add its own authentication
+  because the console has none and forwards the backend token for every
+  visitor.
 - **Server-only backend access.** `src/server/backend.ts` reads `MNEMORA_URL`,
   `MNEMORA_API_TOKEN` and `MNEMORA_ALLOW_REMOTE` only on the server. No client
   component imports it, no server action exists and no token is exposed through

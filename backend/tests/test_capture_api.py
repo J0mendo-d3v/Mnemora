@@ -33,7 +33,7 @@ from mnemora.config.settings import Settings
 @pytest.fixture
 def client(tmp_settings: Settings) -> Iterator[TestClient]:
     app = create_app(tmp_settings)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1") as test_client:
         yield test_client
 
 
@@ -374,7 +374,7 @@ def test_get_capture_snapshot_hash_is_stable_across_arrival_orders(
     for name, ordered in (("first", events), ("second", tuple(reversed(events)))):
         settings = Settings(database_path=tmp_path / f"{name}.db", sqlite_busy_timeout_ms=1000)
         app = create_app(settings)
-        with TestClient(app) as client:
+        with TestClient(app, base_url="http://127.0.0.1") as client:
             assert post_events(client, *ordered).status_code == 200
             response = client.get(
                 f"/v1/capture/sessions/{SESSION}/snapshot",
@@ -415,7 +415,7 @@ def test_post_capture_events_busy_lock_returns_503_with_retry_after(
 ) -> None:
     settings = Settings(database_path=tmp_path / "lock.db", sqlite_busy_timeout_ms=50)
     app = create_app(settings)
-    with TestClient(app) as client, forced_write_lock(settings):
+    with TestClient(app, base_url="http://127.0.0.1") as client, forced_write_lock(settings):
         response = post_events(client, event_payload(seq=0))
     assert response.status_code == 503, response.text
     assert response.json() == {"detail": "memory storage is busy; retry later"}
