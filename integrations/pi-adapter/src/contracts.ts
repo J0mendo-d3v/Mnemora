@@ -404,6 +404,7 @@ export interface ProposalOperation {
   readonly reason?: string;
   readonly since?: string;
   readonly evidence_refs?: readonly string[];
+  readonly excerpt?: string | null;
   readonly sources?: readonly { readonly memory_id: string; readonly version_id: string }[];
 }
 
@@ -448,6 +449,21 @@ export interface MemoryHistoryEntry {
 
 export interface MemoryHistoryResponse {
   readonly entries: readonly MemoryHistoryEntry[];
+}
+
+export interface MemoryOriginDeleteResponse {
+  readonly session_id: string;
+  readonly tenant_id: string;
+  readonly project_id: string;
+  readonly deleted_memory_ids: readonly string[];
+  readonly kept_memory_ids: readonly string[];
+  readonly removed_evidence: number;
+  readonly removed_sources: number;
+  readonly updated_proposals: number;
+  readonly updated_verdicts: number;
+  readonly removed_verdict_evidence: number;
+  readonly removed_supersede_rows: number;
+  readonly audit_event_id: string;
 }
 
 type UnknownRecord = Record<string, unknown>;
@@ -1127,6 +1143,10 @@ function parseProposalOperation(value: unknown): ProposalOperation | null {
     if (!isStringArray(value.evidence_refs)) return null;
     parsed.evidence_refs = value.evidence_refs;
   }
+  if (value.excerpt !== undefined) {
+    if (!isNullableString(value.excerpt)) return null;
+    parsed.excerpt = value.excerpt;
+  }
   if (value.sources !== undefined) {
     if (!Array.isArray(value.sources)) return null;
     const sources: { readonly memory_id: string; readonly version_id: string }[] = [];
@@ -1245,4 +1265,40 @@ export function parseMemoryHistoryResponse(value: unknown): MemoryHistoryRespons
   const entries = parseArray(value.entries, parseMemoryHistoryEntry);
   if (entries === null) return null;
   return { entries };
+}
+
+export function parseMemoryOriginDeleteResponse(
+  value: unknown,
+): MemoryOriginDeleteResponse | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.session_id) ||
+    !isString(value.tenant_id) ||
+    !isString(value.project_id) ||
+    !isStringArray(value.deleted_memory_ids) ||
+    !isStringArray(value.kept_memory_ids) ||
+    !isInteger(value.removed_evidence) ||
+    !isInteger(value.removed_sources) ||
+    !isInteger(value.updated_proposals) ||
+    !isInteger(value.updated_verdicts) ||
+    !isInteger(value.removed_verdict_evidence) ||
+    !isInteger(value.removed_supersede_rows) ||
+    !isString(value.audit_event_id)
+  ) {
+    return null;
+  }
+  return {
+    session_id: value.session_id,
+    tenant_id: value.tenant_id,
+    project_id: value.project_id,
+    deleted_memory_ids: value.deleted_memory_ids,
+    kept_memory_ids: value.kept_memory_ids,
+    removed_evidence: value.removed_evidence,
+    removed_sources: value.removed_sources,
+    updated_proposals: value.updated_proposals,
+    updated_verdicts: value.updated_verdicts,
+    removed_verdict_evidence: value.removed_verdict_evidence,
+    removed_supersede_rows: value.removed_supersede_rows,
+    audit_event_id: value.audit_event_id,
+  };
 }

@@ -168,3 +168,71 @@ describe('client proposal and history endpoints', () => {
     expect(!historyResult.ok && historyResult.error.kind).toBe('protocol');
   });
 });
+
+
+describe('client delete by origin and operation excerpts', () => {
+  const originDeleted = {
+    session_id: 'sess/1',
+    tenant_id: 'default',
+    project_id: 'proj',
+    deleted_memory_ids: ['mem-1'],
+    kept_memory_ids: ['mem-2'],
+    removed_evidence: 2,
+    removed_sources: 2,
+    updated_proposals: 1,
+    updated_verdicts: 1,
+    removed_verdict_evidence: 1,
+    removed_supersede_rows: 1,
+    audit_event_id: 'audit-1',
+  };
+
+  it('parses operation excerpts including null and deletes by origin over DELETE', async () => {
+    const harness = createFetch(
+      withHealth((request) => {
+        if (request.method === 'DELETE') return jsonResponse(originDeleted);
+        return jsonResponse({
+          ...proposal,
+          operations: [
+            { ...proposal.operations[0], excerpt: 'quoted evidence' },
+            { op: 'create', content: 'no evidence', excerpt: null },
+          ],
+        });
+      }),
+    );
+    const client = makeClient(harness.fetchImpl, { token: 'api-token-0123456789abcdef' });
+
+    const fetched = await client.getProposal('prop-1');
+    expect(fetched.ok).toBe(true);
+    if (fetched.ok) {
+      expect(fetched.value.operations[0]?.excerpt).toBe('quoted evidence');
+      expect(fetched.value.operations[1]?.excerpt).toBeNull();
+    }
+
+    expect(
+      await client.deleteMemoryOrigin('sess/1', 'human', 'idem-origin', 'remove session'),
+    ).toEqual({ ok: true, value: originDeleted });
+
+    const deletion = endpointRequests(harness).find((request) => request.method === 'DELETE');
+    expect(deletion?.url.pathname).toBe('/v1/memory/origin/sess%2F1');
+    expect(deletion?.url.searchParams.get('project_id')).toBe('proj');
+    expect(JSON.parse(deletion?.body ?? '{}')).toEqual({
+      actor: 'human',
+      idempotency_key: 'idem-origin',
+      reason: 'remove session',
+    });
+    expect(
+      Object.keys(deletion?.headers ?? {}).map((key) => key.toLowerCase()),
+    ).not.toContain('x-mnemora-human');
+  });
+
+  it('maps malformed delete-by-origin responses to protocol errors', async () => {
+    const harness = createFetch(
+      withHealth(() => jsonResponse({ ...originDeleted, deleted_memory_ids: 'nope' })),
+    );
+    const client = makeClient(harness.fetchImpl);
+
+    const result = await client.deleteMemoryOrigin('sess-1', 'human', 'idem-1', 'cleanup');
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.error.kind).toBe('protocol');
+  });
+});

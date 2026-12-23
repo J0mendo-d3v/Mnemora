@@ -16,6 +16,7 @@ import type {
   MemoryHistoryResponse,
   MemoryIngestRequest,
   MemoryIngestResponse,
+  MemoryOriginDeleteResponse,
   MemoryProposal,
   MemorySearchResponse,
   ProposalDecisionResponse,
@@ -226,6 +227,20 @@ export class FakeClient {
     return this.invoke('memoryHistory', [topicKey], options) as Promise<
       FakeResult<MemoryHistoryResponse>
     >;
+  }
+
+  deleteMemoryOrigin(
+    sessionId: string,
+    actor: string,
+    idempotencyKey: string,
+    reason: string,
+    options?: RequestOptions,
+  ): Promise<FakeResult<MemoryOriginDeleteResponse>> {
+    return this.invoke(
+      'deleteMemoryOrigin',
+      [sessionId, actor, idempotencyKey, reason],
+      options,
+    ) as Promise<FakeResult<MemoryOriginDeleteResponse>>;
   }
 
   contextBuild(

@@ -3,6 +3,7 @@ import type { MnemoraClient } from './client';
 import { describeConfig, type AdapterConfig } from './config';
 import type { DecisionOutcome, MemoryProposal, ProposalOperation } from './contracts';
 import {
+  clipProposalText,
   clipText,
   disabledFailureText,
   errorKindFromReason,
@@ -29,6 +30,7 @@ export type CommandClient = Pick<
   | 'applyProposal'
   | 'rejectProposal'
   | 'memoryHistory'
+  | 'deleteMemoryOrigin'
 >;
 
 export interface SinkDiagnostics {
@@ -56,10 +58,12 @@ const DECIDE_USAGE = 'usage: /mnemora:decide <verdict-id> accept|reject [reason.
 const APPLY_USAGE = 'usage: /mnemora:apply <proposal-id>';
 const REJECT_USAGE = 'usage: /mnemora:reject <proposal-id> [reason...]';
 const HISTORY_USAGE = 'usage: /mnemora:history <topic>';
+const DELETE_ORIGIN_USAGE = 'usage: /mnemora:delete-origin <session-id> <reason...>';
 const HUMAN_ACTOR = 'human';
 const MAX_TOPIC_CHARS = 200;
 const MAX_PROPOSAL_SUMMARY_CHARS = 200;
 const MAX_PROPOSAL_OPERATION_CHARS = 160;
+const MAX_PROPOSAL_EXCERPT_CHARS = 500;
 const MAX_CONFIRM_OPERATIONS = 20;
 const MAX_HISTORY_CONTENT_CHARS = 200;
 
@@ -260,12 +264,16 @@ function formatProposalOperations(proposal: MemoryProposal): string[] {
     const content =
       operation.content === undefined
         ? ''
-        : `: ${clipText(operation.content, MAX_PROPOSAL_OPERATION_CHARS)}`;
+        : `: ${clipProposalText(operation.content, MAX_PROPOSAL_OPERATION_CHARS)}`;
     const reason =
       operation.reason === undefined
         ? ''
-        : ` (reason: ${clipText(operation.reason, 100)})`;
-    return `  - ${operation.op}${target}${content}${reason}`;
+        : ` (reason: ${clipProposalText(operation.reason, 100)})`;
+    const excerpt =
+      operation.excerpt === undefined || operation.excerpt === null
+        ? ''
+        : ` (excerpt: ${clipProposalText(operation.excerpt, MAX_PROPOSAL_EXCERPT_CHARS)})`;
+    return `  - ${operation.op}${target}${content}${reason}${excerpt}`;
   });
 }
 
@@ -277,7 +285,7 @@ function formatConfirmationOperation(operation: ProposalOperation): string {
   const fields: string[] = [];
   if (operation.memory_id !== undefined) fields.push(`memory_id=${clipText(operation.memory_id, 128)}`);
   if (operation.version_id !== undefined) fields.push(`version_id=${clipText(operation.version_id, 128)}`);
-  if (operation.content !== undefined) fields.push(`content=${clipText(operation.content, MAX_PROPOSAL_OPERATION_CHARS)}`);
+  if (operation.content !== undefined) fields.push(`content=${clipProposalText(operation.content, MAX_PROPOSAL_OPERATION_CHARS)}`);
   if (operation.kind !== undefined) fields.push(`kind=${clipText(operation.kind, 64)}`);
   if (operation.topic_key !== undefined) {
     const topic = operation.topic_key === null ? 'null' : clipText(operation.topic_key, 128);
@@ -291,7 +299,10 @@ function formatConfirmationOperation(operation: ProposalOperation): string {
     fields.push(`applies_to=${clipText(value, MAX_PROPOSAL_OPERATION_CHARS)}`);
   }
   if (operation.since !== undefined) fields.push(`since=${clipText(operation.since, 64)}`);
-  if (operation.reason !== undefined) fields.push(`reason=${clipText(operation.reason, 100)}`);
+  if (operation.reason !== undefined) fields.push(`reason=${clipProposalText(operation.reason, 100)}`);
+  if (operation.excerpt !== undefined && operation.excerpt !== null) {
+    fields.push(`excerpt=${clipProposalText(operation.excerpt, MAX_PROPOSAL_EXCERPT_CHARS)}`);
+  }
   if (operation.evidence_refs !== undefined) {
     const value = clipText(formatOperationFieldList(operation.evidence_refs), MAX_PROPOSAL_OPERATION_CHARS);
     fields.push(`evidence_refs=${value}`);
@@ -318,7 +329,7 @@ function formatConfirmationOperations(proposal: MemoryProposal): string[] {
 function formatProposalSummary(proposal: MemoryProposal): string {
   return [
     `- ${proposal.id} [${proposal.origin}] ${proposal.created_at}: ` +
-      `${clipText(proposal.summary, MAX_PROPOSAL_SUMMARY_CHARS)} (ops: ${operationNames(proposal)})`,
+      `${clipProposalText(proposal.summary, MAX_PROPOSAL_SUMMARY_CHARS)} (ops: ${operationNames(proposal)})`,
     ...formatProposalOperations(proposal),
   ].join('\n');
 }
@@ -382,12 +393,12 @@ function decisionConfirmationMessage(
     `Proposal: ${clipText(proposal.id, 128)}`,
     `Status: ${proposal.status}`,
     `Origin: ${proposal.origin}`,
-    `Summary: ${clipText(proposal.summary, MAX_PROPOSAL_SUMMARY_CHARS)}`,
+    `Summary: ${clipProposalText(proposal.summary, MAX_PROPOSAL_SUMMARY_CHARS)}`,
     `Operations: ${operationNames(proposal)}`,
     ...formatConfirmationOperations(proposal),
   ];
   if (action === 'reject') {
-    lines.push(`Reason: ${reason === '' ? '(none)' : clipText(reason, 200)}`);
+    lines.push(`Reason: ${reason === '' ? '(none)' : clipProposalText(reason, 200)}`);
   }
   lines.push(`Action: ${action.toUpperCase()}`);
   return sanitizeTerminalText(lines.join('\n'));
@@ -605,6 +616,82 @@ async function handleHistory(args: string, ctx: PiContext, deps: CommandDeps): P
   safeNotify(ctx, lines.join('\n'), 'info');
 }
 
+async function handleDeleteOrigin(
+  args: string,
+  ctx: PiContext,
+  deps: CommandDeps,
+): Promise<void> {
+  const trimmed = args.trim();
+  const tokens = trimmed === '' ? [] : trimmed.split(/\s+/);
+  if (tokens.length < 2) {
+    safeNotify(ctx, DELETE_ORIGIN_USAGE, 'warning');
+    return;
+  }
+  const sessionId = tokens[0] ?? '';
+  if (!isValidId(sessionId)) {
+    safeNotify(ctx, `${DELETE_ORIGIN_USAGE} (invalid session id)`, 'warning');
+    return;
+  }
+  const reason = tokens.slice(1).join(' ');
+  if (reason.length > MAX_REASON_CHARS) {
+    safeNotify(ctx, `reason must be at most ${MAX_REASON_CHARS} characters`, 'warning');
+    return;
+  }
+  if (!isEnabled(deps.config)) {
+    safeNotify(ctx, disabledFailureText('mnemora:delete-origin', deps.config), 'error');
+    return;
+  }
+  if (!ctx.hasUI) {
+    safeNotify(ctx, 'delete-origin cancelled: interactive confirmation required', 'warning');
+    return;
+  }
+  const message = sanitizeTerminalText(
+    [
+      `Session: ${clipProposalText(sessionId, 128)}`,
+      `Reason: ${clipProposalText(reason, 200)}`,
+      'Effect: permanently removes memories and evidence whose only origin is this session; shared memories are kept.',
+      'Action: DELETE ORIGIN',
+    ].join('\n'),
+  );
+  const confirmed = await confirmDecision(
+    ctx,
+    'Confirm delete by origin',
+    message,
+    'delete-origin cancelled: confirmation denied',
+  );
+  if (!confirmed) return;
+
+  let result;
+  try {
+    result = await deps.client.deleteMemoryOrigin(
+      sessionId,
+      HUMAN_ACTOR,
+      randomUUID(),
+      reason,
+    );
+  } catch {
+    safeNotify(ctx, 'mnemora:delete-origin failed: unexpected', 'error');
+    refreshPending(deps);
+    return;
+  }
+  if (result.ok) {
+    const value = result.value;
+    safeNotify(
+      ctx,
+      `origin ${clipText(value.session_id, 100)}: ` +
+        `${value.deleted_memory_ids.length} deleted, ${value.kept_memory_ids.length} kept, ` +
+        `${value.removed_evidence} evidence removed, ` +
+        `${value.updated_proposals} proposals updated, ` +
+        `${value.updated_verdicts} verdicts updated ` +
+        `(audit ${clipText(value.audit_event_id, 128)})`,
+      'info',
+    );
+  } else {
+    safeNotify(ctx, failureText('mnemora:delete-origin', result.error.kind), 'error');
+  }
+  refreshPending(deps);
+}
+
 async function handleSnapshot(_args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
   if (!isEnabled(deps.config)) {
     safeNotify(ctx, disabledFailureText('mnemora:snapshot', deps.config), 'error');
@@ -691,5 +778,12 @@ export function registerCommands(host: PiHost, deps: CommandDeps): void {
   host.registerCommand('mnemora:history', {
     description: 'Show the validity history of a memory topic: /mnemora:history <topic>',
     handler: wrap('mnemora:history', deps, (args, ctx) => handleHistory(args, ctx, deps)),
+  });
+  host.registerCommand('mnemora:delete-origin', {
+    description:
+      'Delete everything that came from one session after human confirmation: /mnemora:delete-origin <session-id> <reason...>',
+    handler: wrap('mnemora:delete-origin', deps, (args, ctx) =>
+      handleDeleteOrigin(args, ctx, deps),
+    ),
   });
 }

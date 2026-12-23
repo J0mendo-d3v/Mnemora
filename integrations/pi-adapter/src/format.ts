@@ -1,5 +1,6 @@
 import type { AdapterConfig } from './config';
 import type { CaptureSnapshot, Verdict } from './contracts';
+import { redactText } from './redact';
 
 export const TRUNCATION_LIMIT_BYTES = 16 * 1024;
 export const PENDING_RECOMMENDATION_CHARS = 200;
@@ -73,6 +74,12 @@ export function clipText(text: string, maxChars: number): string {
   if (collapsed.length <= maxChars) return collapsed;
   if (maxChars <= 1) return collapsed.slice(0, Math.max(0, maxChars));
   return `${collapsed.slice(0, maxChars - 1)}…`;
+}
+
+// Proposal free text (including evidence excerpts) is redacted before the
+// shared CRLF/lone-CR/terminal sanitization and clipping.
+export function clipProposalText(text: string, maxChars: number): string {
+  return clipText(redactText(text).text, maxChars);
 }
 
 export function failureText(prefix: string, kind: string, hint?: string): string {

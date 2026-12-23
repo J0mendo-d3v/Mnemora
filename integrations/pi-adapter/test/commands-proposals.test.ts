@@ -46,6 +46,30 @@ function sampleDecision(status: string, changed: string[] = ['mem-old', 'mem-new
 }
 
 describe('/mnemora:review', () => {
+  it('shows sanitized evidence excerpts in pending proposals', async () => {
+    const excerpt = `quote win\r\nline safe\rEVIL ${ESCAPE} sk-abcdefghijklmnopqrstuvwx`;
+    const proposal = sampleProposal({
+      operations: [
+        { op: 'create', content: 'fact from evidence', kind: 'fact', excerpt },
+        { op: 'reinforce', memory_id: 'mem-1', version_id: 'v1', reason: 'more', excerpt: 'second excerpt' },
+      ],
+    });
+    const { host, ctx } = setupCommands({
+      configure: (fake) => {
+        fake.handlers.listProposals = async () => ({ ok: true, value: { proposals: [proposal] } });
+      },
+    });
+
+    await runCommand(host, 'mnemora:review', '', ctx);
+
+    const text = notifiedText(ctx);
+    expect(text).toContain('excerpt: quote win line safe?EVIL red? [REDACTED]');
+    expect(text).toContain('excerpt: second excerpt');
+    expect(text).not.toContain('sk-abcdefghijklmnopqrstuvwx');
+    expect(text).not.toContain('\r');
+    expect(text).not.toContain('\u001b');
+  });
+
   it('lists pending proposals with sanitized summary, origin and operations', async () => {
     const { host, client, ctx } = setupCommands({
       configure: (fake) => {
@@ -149,6 +173,33 @@ describe('/mnemora:apply', () => {
     expect(pending.forceRefreshCalls).toBe(1);
     expect(notifiedText(ctx)).toContain('proposal prop-1: APPLIED');
     expect(notifiedText(ctx)).toContain('2 changed');
+  });
+
+  it('shows sanitized evidence excerpts in the confirmation', async () => {
+    const proposal = sampleProposal({
+      operations: [
+        {
+          op: 'create',
+          content: 'fact with evidence',
+          kind: 'fact',
+          excerpt: `win\r\nline safe\rEVIL ${ESCAPE} sk-abcdefghijklmnopqrstuvwx`,
+        },
+      ],
+    });
+    const { host, ctx } = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getProposal = async () => ({ ok: true, value: proposal });
+        fake.handlers.applyProposal = async () => ({ ok: true, value: sampleDecision('APPLIED') });
+      },
+    });
+
+    await runCommand(host, 'mnemora:apply', 'prop-1', ctx);
+
+    const message = ctx.ui.confirms[0]?.message ?? '';
+    expect(message).toContain('excerpt=win line safe?EVIL red? [REDACTED]');
+    expect(message).not.toContain('sk-abcdefghijklmnopqrstuvwx');
+    expect(message).not.toContain('\r');
+    expect(message).not.toContain('\u001b');
   });
 
   it('shows every effect-bearing operation field sanitized in the confirmation', async () => {
@@ -457,6 +508,126 @@ describe('/mnemora:history', () => {
     throwing.client.throwAll = true;
     await expect(
       runCommand(throwing.host, 'mnemora:history', 'database', throwing.ctx),
+    ).resolves.toBeUndefined();
+    expect(notifiedText(throwing.ctx)).toContain('failed: unexpected');
+  });
+});
+
+
+describe('/mnemora:delete-origin', () => {
+  const originResponse = {
+    session_id: 'sess-1',
+    tenant_id: 'default',
+    project_id: 'proj',
+    deleted_memory_ids: ['mem-1'],
+    kept_memory_ids: ['mem-2'],
+    removed_evidence: 2,
+    removed_sources: 2,
+    updated_proposals: 1,
+    updated_verdicts: 1,
+    removed_verdict_evidence: 1,
+    removed_supersede_rows: 1,
+    audit_event_id: 'audit-1',
+  };
+
+  it('validates arguments, UI and enabled state before any client call', async () => {
+    const invalid = setupCommands();
+    for (const args of ['', '   ', 'sess-1', '../bad reason', 'sk-abcdefghijklmnopqrstuvwx reason']) {
+      await runCommand(invalid.host, 'mnemora:delete-origin', args, invalid.ctx);
+    }
+    expect(invalid.client.calls).toEqual([]);
+    expect(invalid.ctx.ui.confirms).toEqual([]);
+    expect(notifiedText(invalid.ctx)).toContain(
+      'usage: /mnemora:delete-origin <session-id> <reason...>',
+    );
+
+    const longReason = setupCommands();
+    await runCommand(
+      longReason.host,
+      'mnemora:delete-origin',
+      `sess-1 ${'r'.repeat(1001)}`,
+      longReason.ctx,
+    );
+    expect(longReason.client.calls).toEqual([]);
+    expect(notifiedText(longReason.ctx)).toContain('at most 1000 characters');
+
+    const noUi = setupCommands({ context: { hasUI: false } });
+    await runCommand(noUi.host, 'mnemora:delete-origin', 'sess-1 cleanup', noUi.ctx);
+    expect(noUi.client.calls).toEqual([]);
+    expect(noUi.ctx.ui.confirms).toEqual([]);
+    expect(notifiedText(noUi.ctx)).toContain('cancelled');
+
+    const disabled = setupCommands({ env: { MNEMORA_ADAPTER_MODE: 'off' } });
+    await runCommand(disabled.host, 'mnemora:delete-origin', 'sess-1 cleanup', disabled.ctx);
+    expect(disabled.client.calls).toEqual([]);
+    expect(disabled.ctx.ui.confirms).toEqual([]);
+    expect(notifiedText(disabled.ctx)).toContain('disabled');
+  });
+
+  it('confirms with sanitized effect fields and deletes by origin once', async () => {
+    const { host, client, pending, ctx } = setupCommands({
+      configure: (fake) => {
+        fake.handlers.deleteMemoryOrigin = async () => ({ ok: true, value: originResponse });
+      },
+    });
+
+    await runCommand(
+      host,
+      'mnemora:delete-origin',
+      `sess-1 cleanup ${ESCAPE}`,
+      ctx,
+    );
+
+    expect(ctx.ui.confirms).toHaveLength(1);
+    const confirm = ctx.ui.confirms[0];
+    expect(confirm?.title).toBe('Confirm delete by origin');
+    expect(confirm?.message).toContain('Session: sess-1');
+    expect(confirm?.message).toContain('Reason: cleanup red?');
+    expect(confirm?.message).toContain('Action: DELETE ORIGIN');
+    expect(confirm?.message).not.toContain('\u001b');
+    expect(confirm?.message).not.toContain('\x07');
+
+    const calls = client.callsOf('deleteMemoryOrigin');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.[0]).toBe('sess-1');
+    expect(calls[0]?.[1]).toBe('human');
+    expect(typeof calls[0]?.[2]).toBe('string');
+    expect(String(calls[0]?.[2]).length).toBeGreaterThan(0);
+    expect(calls[0]?.[3]).toBe(`cleanup ${ESCAPE}`);
+    expect(pending.forceRefreshCalls).toBe(1);
+    const text = notifiedText(ctx);
+    expect(text).toContain('origin sess-1: 1 deleted, 1 kept');
+    expect(text).toContain('2 evidence removed');
+    expect(text).toContain('audit-1');
+  });
+
+  it('cancels on denial, reports client failures and never throws', async () => {
+    const denied = setupCommands();
+    denied.ctx.ui.answer = false;
+    await runCommand(denied.host, 'mnemora:delete-origin', 'sess-1 cleanup', denied.ctx);
+    expect(denied.ctx.ui.confirms).toHaveLength(1);
+    expect(denied.client.callsOf('deleteMemoryOrigin')).toEqual([]);
+    expect(notifiedText(denied.ctx)).toContain('cancelled');
+
+    const unavailable = setupCommands();
+    await runCommand(unavailable.host, 'mnemora:delete-origin', 'sess-1 cleanup', unavailable.ctx);
+    expect(notifiedText(unavailable.ctx)).toContain('failed: unavailable');
+
+    const forbidden = setupCommands({
+      configure: (fake) => {
+        fake.handlers.deleteMemoryOrigin = async () => ({
+          ok: false,
+          error: { kind: 'forbidden', message: 'forbidden', status: 403, retryAfterMs: null },
+        });
+      },
+    });
+    await runCommand(forbidden.host, 'mnemora:delete-origin', 'sess-1 cleanup', forbidden.ctx);
+    expect(notifiedText(forbidden.ctx)).toContain('failed: forbidden');
+
+    const throwing = setupCommands();
+    throwing.client.throwAll = true;
+    await expect(
+      runCommand(throwing.host, 'mnemora:delete-origin', 'sess-1 cleanup', throwing.ctx),
     ).resolves.toBeUndefined();
     expect(notifiedText(throwing.ctx)).toContain('failed: unexpected');
   });
