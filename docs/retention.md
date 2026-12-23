@@ -48,6 +48,12 @@ memories are removed. One `memory.delete_by_origin` audit row records counts and
 memory ids without storing removed text; idempotent replays are stored in
 `memory_origin_delete_idempotency` and write nothing new.
 
+The CLI `mnemora memory delete-origin` and the Pi human command
+`/mnemora:delete-origin` invoke this route. Both require explicit human
+confirmation (a typed session id in the CLI, `ctx.ui.confirm` in Pi) and are
+not agent tools. The CLI sends `X-Mnemora-Human` when a human credential is
+configured; the Pi adapter never reads or sends that credential.
+
 There is no recovered data or history in the live database after this
 transaction except the retained metadata listed below.
 

@@ -73,7 +73,12 @@ its own source and evidence rows, even when the reference string matches.
 The excerpt is review material, not context: it is exposed in proposal
 operations (`create`, `supersede` and `reinforce` carry an optional `excerpt`)
 so a person can review the supporting text, and it is stored with the applied
-evidence. It is never included in `GET /v1/memory/search`,
+evidence. Review surfaces show the excerpt in Pi `/mnemora:review` and the
+`/mnemora:apply` confirmation, and in the CLI `mnemora proposals list` and
+`mnemora proposals show` output. Displayed proposal text, including excerpts,
+passes the surface sanitization (CRLF normalization, lone-CR neutralization,
+terminal escape removal and credential redaction). It is never included in
+`GET /v1/memory/search`,
 `GET /v1/memory/{id}` or context packages, and never written to audit or
 lineage event payloads. Evidence counts used by the Advisor (for example the
 two-origin requirement for HIGH confidence) count distinct session origins,
@@ -241,6 +246,14 @@ contributed to one project. It is a human action: the route requires
 destructive memory routes. The request body is `actor` (1-128 chars), `reason`
 (1-1000 chars) and `idempotency_key`; all are trimmed, reject blank or
 credential-like text with `422`, and reject unknown fields.
+
+The CLI exposes it as
+`mnemora memory delete-origin SESSION --project P --reason TEXT [--yes]`
+(sends `X-Mnemora-Human` when configured and asks for the session id to be
+typed unless `--yes` is passed). The Pi adapter exposes it as the human command
+`/mnemora:delete-origin <session-id> <reason...>`, which requires an interactive
+confirmation and never registers an agent tool; like the other Pi decision
+commands it neither reads nor sends the human credential.
 
 Behavior, scoped to the effective tenant and required `project_id`:
 
@@ -412,6 +425,7 @@ leave the validated backend URL.
 | `mnemora memory history TOPIC --project P` | `GET /v1/memory/history?topic_key=&project_id=` |
 | `mnemora memory promote\|deprecate\|mark-uncertain ID --project P --reason TEXT` | `POST /v1/memory/{id}/{action}?project_id=` |
 | `mnemora memory delete ID --project P --reason TEXT [--yes]` | `POST /v1/memory/{id}/approvals?project_id=` then `DELETE /v1/memory/{id}?project_id=` |
+| `mnemora memory delete-origin SESSION --project P --reason TEXT [--yes]` | `DELETE /v1/memory/origin/{session_id}?project_id=` |
 | `mnemora proposals list [--project P] [--status S]` | `GET /v1/memory/proposals?project_id=&status=` |
 | `mnemora proposals show ID` | `GET /v1/memory/proposals/{id}` |
 | `mnemora proposals apply ID` | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/apply?project_id=` |
@@ -443,10 +457,12 @@ Credentials follow the backend settings: the API credential comes from
 `MNEMORA_API_TOKEN` or `<data dir>/api-token` and is sent as
 `Authorization: Bearer`; the human credential comes from `MNEMORA_HUMAN_TOKEN` or
 `<data dir>/human-token` and is sent as `X-Mnemora-Human` only for the reserved
-human actions (`apply`, `reject`, `promote`, `deprecate`, `mark-uncertain` and
-`delete`, including its approval step). Credential values are never printed.
-`mnemora memory delete` asks for the memory id to be typed unless `--yes` is
-passed, then records the approval and performs the delete in sequence.
+human actions (`apply`, `reject`, `promote`, `deprecate`, `mark-uncertain`,
+`delete`, including its approval step, and `delete-origin`). Credential values
+are never printed. `mnemora memory delete` asks for the memory id to be typed
+unless `--yes` is passed, then records the approval and performs the delete in
+sequence. `mnemora memory delete-origin` asks for the session id to be typed
+unless `--yes` is passed, then sends the delete-by-origin request.
 
 ## Reviewable proposals (S5)
 

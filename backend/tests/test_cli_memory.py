@@ -744,3 +744,160 @@ def test_url_option_works_before_and_after_subcommand(
         code, _out, err = _run(argv, data_dir=data_dir)
         assert code == 0, err
     assert len(recorder.requests) == 4
+
+
+def _origin_delete_response() -> dict[str, Any]:
+    return {
+        "session_id": "session-1",
+        "tenant_id": "default",
+        "project_id": "proj-1",
+        "deleted_memory_ids": ["mem-1"],
+        "kept_memory_ids": ["mem-2"],
+        "removed_evidence": 2,
+        "removed_sources": 2,
+        "updated_proposals": 1,
+        "updated_verdicts": 1,
+        "removed_verdict_evidence": 1,
+        "removed_supersede_rows": 1,
+        "audit_event_id": "audit-1",
+    }
+
+
+def test_memory_delete_origin_cancels_when_confirmation_does_not_match(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+
+    code, out, err = _run(
+        [
+            "memory",
+            "delete-origin",
+            "session-1",
+            "--project",
+            "proj-1",
+            "--reason",
+            "cleanup",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+        stdin_text="wrong-session\n",
+    )
+
+    assert code == 1
+    assert out == ""
+    assert "session-1" in err
+    assert recorder.requests == []
+    _assert_no_secrets(out + err)
+
+
+def test_memory_delete_origin_typed_confirmation_sends_human_delete(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    response = _origin_delete_response()
+    recorder.enqueue(200, response)
+
+    code, out, err = _run(
+        [
+            "memory",
+            "delete-origin",
+            "session-1",
+            "--project",
+            "proj-1",
+            "--reason",
+            "cleanup",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+        stdin_text="session-1\n",
+    )
+
+    assert code == 0, err
+    assert "session-1" in err
+    assert len(recorder.requests) == 1
+    request = recorder.requests[0]
+    assert request.method == "DELETE"
+    assert request.path == "/v1/memory/origin/session-1"
+    assert request.query == {"project_id": ["proj-1"]}
+    assert request.headers["authorization"] == f"Bearer {API_TOKEN}"
+    assert request.headers["x-mnemora-human"] == HUMAN_TOKEN
+    body = request.json_body()
+    assert body["actor"]
+    assert body["reason"] == "cleanup"
+    assert body["idempotency_key"]
+    assert "deleted origin session-1: 1 deleted, 1 kept" in out
+    assert "mem-1" in out
+    assert "mem-2" in out
+    assert "audit-1" in out
+    _assert_no_secrets(out + err)
+
+
+def test_memory_delete_origin_yes_skips_confirmation_and_emits_json(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    response = _origin_delete_response()
+    recorder.enqueue(200, response)
+
+    code, out, err = _run(
+        [
+            "memory",
+            "delete-origin",
+            "session-1",
+            "--project",
+            "proj-1",
+            "--reason",
+            "cleanup",
+            "--yes",
+            "--json",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+    )
+
+    assert code == 0, err
+    assert err == ""
+    assert [request.method for request in recorder.requests] == ["DELETE"]
+    assert recorder.requests[0].headers["x-mnemora-human"] == HUMAN_TOKEN
+    assert json.loads(out) == response
+    _assert_no_secrets(out + err)
+
+
+def test_memory_delete_origin_requires_session_and_reason(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+
+    missing_reason_code, missing_reason_out, missing_reason_err = _run(
+        ["memory", "delete-origin", "session-1", "--project", "proj-1", "--url", url],
+        data_dir=data_dir,
+    )
+    assert missing_reason_code == 1
+    assert missing_reason_out == ""
+    assert "--reason" in missing_reason_err
+
+    missing_session_code, missing_session_out, missing_session_err = _run(
+        ["memory", "delete-origin", "--project", "proj-1", "--reason", "cleanup", "--url", url],
+        data_dir=data_dir,
+    )
+    assert missing_session_code == 1
+    assert missing_session_out == ""
+    assert "session" in missing_session_err
+    assert recorder.requests == []
+    _assert_no_secrets(
+        missing_reason_out + missing_reason_err + missing_session_out + missing_session_err
+    )

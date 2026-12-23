@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from memory_api_support import connection, payload
+from memory_api_support import connection, curator, payload
 from mnemora.api import create_app
 from mnemora.config.settings import Settings
+from mnemora.memory.enums import Confidence, MemoryType
+from mnemora.memory.ingest import IngestRequest
+from mnemora.memory.normalization import content_hash
 
 API_TOKEN = "fixture-api-token-1234"
 HUMAN_TOKEN = "fixture-human-token-1234"
@@ -630,3 +635,136 @@ def test_delete_by_origin_removes_merged_excerpt_from_destination_memory(
     with connection(tmp_settings) as conn:
         rows = conn.execute("SELECT excerpt FROM memory_evidence").fetchall()
     assert "merged quote" not in json.dumps([tuple(row) for row in rows])
+
+
+def test_delete_by_origin_cannot_delete_another_tenants_origin_memories(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    default_memory = _ingest(
+        client,
+        "Default tenant origin fact",
+        key="tenant-default",
+        session_id="session-1",
+        artifact_ref="artifact-default",
+    )
+    other_content = "Other tenant origin fact"
+    with curator(tmp_settings) as service:
+        other = service.ingest(
+            IngestRequest(
+                tenant_id="tenant-b",
+                project_id="proj-1",
+                memory_type=MemoryType.PROJECT_MEMORY,
+                content=other_content,
+                content_hash=content_hash(other_content),
+                actor="developer",
+                session_id="session-1",
+                harness="pi",
+                event_type="observation",
+                confidence=Confidence.HIGH,
+                source_type="session",
+                artifact_ref="artifact-b",
+                evidence_type="artifact",
+                evidence_refs=("artifact-b",),
+                excerpt="tenant b excerpt",
+                observed_at=datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),
+                idempotency_key="tenant-b-ingest",
+            )
+        )
+    other_id = other.memory_id
+
+    response = _origin_delete(client, "session-1", key="origin-tenant-scope")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["tenant_id"] == "default"
+    assert body["deleted_memory_ids"] == [default_memory]
+    assert other_id not in body["deleted_memory_ids"]
+    assert other_id not in body["kept_memory_ids"]
+    with connection(tmp_settings) as conn:
+        item = conn.execute(
+            "SELECT tenant_id, state, current_version_id FROM memory_items WHERE id = ?",
+            (other_id,),
+        ).fetchone()
+        assert item is not None
+        assert item["tenant_id"] == "tenant-b"
+        assert item["state"] == "CANDIDATE"
+        assert item["current_version_id"] is not None
+        for table, column in (
+            ("memory_versions", "memory_id"),
+            ("memory_sources", "memory_id"),
+            ("memory_evidence", "memory_id"),
+        ):
+            count = conn.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE {column} = ?", (other_id,)
+            ).fetchone()
+            assert count is not None and int(count[0]) >= 1, table
+        evidence = conn.execute(
+            "SELECT excerpt FROM memory_evidence WHERE memory_id = ?", (other_id,)
+        ).fetchone()
+        assert evidence is not None and evidence["excerpt"] == "tenant b excerpt"
+
+
+def test_delete_by_origin_recomputes_verdict_output_hash_after_scrub(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    content = "unique hash quote from session one"
+    memory = _ingest(
+        client,
+        content,
+        key="hash-quote",
+        session_id="session-1",
+        artifact_ref="artifact-hash",
+        kind="constraint",
+    )
+    _promote(client, memory)
+    verdict_id = _evaluate(client, f"Should we keep {content}?")
+
+    before = client.get(f"/v1/advisor/verdicts/{verdict_id}", params={"project_id": "proj-1"})
+    assert before.status_code == 200, before.text
+    before_body = before.json()
+    before_hash = str(before_body["output_hash"])
+    before_expected = hashlib.sha256(
+        json.dumps(
+            before_body["dictamen"],
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    assert before_hash == before_expected
+
+    response = _origin_delete(client, "session-1", key="origin-verdict-hash")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["updated_verdicts"] >= 1
+    after = client.get(f"/v1/advisor/verdicts/{verdict_id}", params={"project_id": "proj-1"})
+    assert after.status_code == 200, after.text
+    after_body = after.json()
+    assert content not in json.dumps(after_body)
+    assert "[REDACTED]" in json.dumps(after_body)
+    after_expected = hashlib.sha256(
+        json.dumps(
+            after_body["dictamen"],
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    assert after_body["output_hash"] == after_expected
+    assert after_body["output_hash"] != before_hash
+    with connection(tmp_settings) as conn:
+        row = conn.execute(
+            "SELECT dictamen, output_hash FROM advisor_verdicts WHERE id = ?",
+            (verdict_id,),
+        ).fetchone()
+        assert row is not None
+        stored_expected = hashlib.sha256(
+            json.dumps(
+                json.loads(str(row["dictamen"])),
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode("utf-8")
+        ).hexdigest()
+        assert str(row["output_hash"]) == stored_expected
+        assert str(row["output_hash"]) == after_body["output_hash"]

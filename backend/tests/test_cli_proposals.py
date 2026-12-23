@@ -394,3 +394,67 @@ def test_proposals_connection_failure_exits_2_with_doctor_hint(tmp_path: Path) -
     assert out == ""
     assert "mnemora doctor" in err
     _assert_no_secrets(out + err)
+
+
+def test_proposals_show_renders_sanitized_evidence_excerpts(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    proposal = _proposal()
+    proposal["operations"] = [
+        {
+            "op": "create",
+            "content": "fact from evidence",
+            "excerpt": (
+                "quote win\r\nline safe\rEVIL \x1b[31mred\x1b[0m sk-abcdefghijklmnopqrstuvwx"
+            ),
+        },
+        {"op": "reinforce", "excerpt": None},
+    ]
+    recorder.enqueue(200, proposal)
+
+    code, out, err = _run(
+        ["proposals", "show", "prop-1", "--url", url],
+        data_dir=data_dir,
+    )
+
+    assert code == 0, err
+    assert err == ""
+    assert "prop-1 [PENDING] agent" in out
+    assert "excerpt: quote win line safe?EVIL red [REDACTED]" in out
+    assert "\r" not in out
+    assert "\x1b" not in out
+    assert "sk-abcdefghijklmnopqrstuvwx" not in out
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_list_renders_sanitized_evidence_excerpts(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    proposal = _proposal("prop-2")
+    proposal["operations"] = [
+        {
+            "op": "create",
+            "content": "fact from evidence",
+            "excerpt": "list quote\r\nnext line\rEVIL sk-abcdefghijklmnopqrstuvwx",
+        }
+    ]
+    recorder.enqueue(200, {"proposals": [proposal]})
+
+    code, out, err = _run(
+        ["proposals", "list", "--project", "proj-1", "--url", url],
+        data_dir=data_dir,
+    )
+
+    assert code == 0, err
+    assert err == ""
+    assert "prop-2  PENDING  agent  review memory changes" in out
+    assert "excerpt: list quote next line?EVIL [REDACTED]" in out
+    assert "\r" not in out
+    assert "sk-abcdefghijklmnopqrstuvwx" not in out
+    _assert_no_secrets(out + err)
