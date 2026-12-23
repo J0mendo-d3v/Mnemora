@@ -1,0 +1,23 @@
+{
+  "additionalProperties": false,
+  "description": "Request body for applying one pending proposal.",
+  "properties": {
+    "actor": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Actor",
+      "type": "string"
+    },
+    "idempotency_key": {
+      "minLength": 1,
+      "title": "Idempotency Key",
+      "type": "string"
+    }
+  },
+  "required": [
+    "actor",
+    "idempotency_key"
+  ],
+  "title": "ProposalDecisionRequest",
+  "type": "object"
+}

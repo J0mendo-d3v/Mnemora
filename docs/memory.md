@@ -290,3 +290,66 @@ user text into a safe FTS5 query over `memory_fts`:
   requested filter scope ordered by creation time and memory id so context is
   not empty; `GET /v1/memory/search` still returns an empty result list when no
   term matches.
+
+## Reviewable proposals (S5)
+
+`memory_proposals` stores grouped memory changes awaiting a decision. A proposal
+keeps `origin` (`agent`, `reflect`, `rationale` or `human`), `status`
+(`PENDING`, `APPLIED`, `REJECTED`, `STALE`), a short `summary`, a JSON array of
+`operations` (1 to 20) and the `base_versions` map `memory_id -> version_id`
+that it read when drafted. It also keeps the internal `base_states` snapshot
+used to detect state or validity changes before applying. Offsets and metadata
+only are audited; operation text is never copied to audit rows.
+
+Operations: `create` (a new `CANDIDATE` memory), `supersede` (close a current
+memory at `since` and create its `ACTIVE` replacement with a `valid_from`,
+`superseded_by` link and audit), `reinforce` (add an evidence reference and a
+lineage event without changing state), `merge` (copy source evidence to the
+target and deprecate the sources), `deprecate` (move a memory to `DEPRECATED`)
+and `promote` (move a `CANDIDATE`/`UNCERTAIN` memory to `ACTIVE`). Every
+free-text field (`summary`, `content`, `topic_key`, `reason`, references and
+actor fields) passes the shared secret filter and rejects credential-like text
+with `422` before storage; nothing is written on rejection.
+
+Routes:
+
+| Route                                   | Effect                                                         |
+| --------------------------------------- | -------------------------------------------------------------- |
+| `POST /v1/memory/proposals`             | Draft a proposal (`201`)                                       |
+| `GET /v1/memory/proposals`              | List proposals with optional `project_id` and `status` filters |
+| `GET /v1/memory/proposals/{id}`         | Read one proposal                                              |
+| `POST /v1/memory/proposals/{id}/apply`  | Apply every operation in one transaction                       |
+| `POST /v1/memory/proposals/{id}/reject` | Reject with an optional reason                                 |
+
+All routes use the same bearer-token authentication and server-side tenant
+authority as the other memory routes. Drafting verifies that every referenced memory
+exists in the tenant/project scope and that the supplied version is the current
+one; missing references return `404` and no proposal is stored.
+
+Applying re-reads every referenced memory first. If its current version,
+state, validity closing (`valid_to`) or `superseded_by` link differs from the
+drafted snapshot, nothing is applied: the proposal becomes `STALE`, an audit
+row with action `memory.proposal_stale` is written, and the response returns
+`409` naming the memory whose base changed. When two proposals touch the same
+memory, the first apply wins and the second turns `STALE`. Otherwise all
+operations run inside one Curator transaction: a failing operation rolls back
+every memory change, decision row and audit row, and the proposal stays
+`PENDING`. New versions created by apply are indexed for embeddings on a
+best-effort basis like ingest.
+
+Apply and reject are idempotent per `(tenant_id, project_id, idempotency_key)`.
+Replaying the same key returns the original `200` response and writes nothing
+new. A decided proposal cannot be decided again with another outcome or a new
+key (`409`). Reject never changes memory state and records `decided_by`,
+`decided_at`, the optional reason and an audit row with action
+`memory.proposal_rejected`.
+
+Audit actions for the proposal itself are `memory.proposal_created`,
+`memory.proposal_applied`, `memory.proposal_rejected` and
+`memory.proposal_stale`; each row uses `subject_type = 'memory_proposal'` and a
+payload with the proposal id, operation names and (for reject) the reason.
+
+Physical delete of a memory also invalidates every proposal that references it:
+the proposal becomes `REJECTED`, its operations and base maps are cleared, its
+summary is replaced with a fixed neutral marker, and its decision rows are
+removed so no dangling memory id or leftover memory text remains stored.

@@ -1,0 +1,683 @@
+{
+  "$defs": {
+    "Confidence": {
+      "description": "Confidence level, a dimension separate from memory state.",
+      "enum": [
+        "LOW",
+        "MEDIUM",
+        "HIGH",
+        "VERIFIED"
+      ],
+      "title": "Confidence",
+      "type": "string"
+    },
+    "CreateOperation": {
+      "additionalProperties": false,
+      "description": "Create a new memory candidate.",
+      "properties": {
+        "actor": {
+          "default": "proposal",
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Actor",
+          "type": "string"
+        },
+        "applies_to": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Applies To"
+        },
+        "artifact_ref": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Artifact Ref"
+        },
+        "confidence": {
+          "$ref": "#/$defs/Confidence",
+          "default": "MEDIUM"
+        },
+        "content": {
+          "minLength": 1,
+          "title": "Content",
+          "type": "string"
+        },
+        "event_type": {
+          "default": "observation",
+          "minLength": 1,
+          "title": "Event Type",
+          "type": "string"
+        },
+        "evidence_refs": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "evidence_type": {
+          "default": "artifact",
+          "minLength": 1,
+          "title": "Evidence Type",
+          "type": "string"
+        },
+        "harness": {
+          "default": "proposal",
+          "minLength": 1,
+          "title": "Harness",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/MemoryKind",
+          "default": "fact"
+        },
+        "memory_type": {
+          "$ref": "#/$defs/MemoryType",
+          "default": "PROJECT_MEMORY"
+        },
+        "op": {
+          "const": "create",
+          "title": "Op",
+          "type": "string"
+        },
+        "session_id": {
+          "default": "proposal",
+          "minLength": 1,
+          "title": "Session Id",
+          "type": "string"
+        },
+        "source_type": {
+          "default": "session",
+          "minLength": 1,
+          "title": "Source Type",
+          "type": "string"
+        },
+        "timestamp": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timestamp"
+        },
+        "topic_key": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Topic Key"
+        }
+      },
+      "required": [
+        "content",
+        "op"
+      ],
+      "title": "CreateOperation",
+      "type": "object"
+    },
+    "DeprecateOperation": {
+      "additionalProperties": false,
+      "description": "Deprecate one memory.",
+      "properties": {
+        "memory_id": {
+          "minLength": 1,
+          "title": "Memory Id",
+          "type": "string"
+        },
+        "op": {
+          "const": "deprecate",
+          "title": "Op",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "version_id": {
+          "minLength": 1,
+          "title": "Version Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "memory_id",
+        "version_id",
+        "reason",
+        "op"
+      ],
+      "title": "DeprecateOperation",
+      "type": "object"
+    },
+    "MemoryKind": {
+      "description": "Kinds a memory can carry; `fact` is the default for older rows.",
+      "enum": [
+        "fact",
+        "decision",
+        "constraint",
+        "convention",
+        "gotcha",
+        "dead_end",
+        "preference"
+      ],
+      "title": "MemoryKind",
+      "type": "string"
+    },
+    "MemoryType": {
+      "description": "Supported memory scopes/types.",
+      "enum": [
+        "PROJECT_MEMORY",
+        "PERSONAL_GLOBAL_KNOWLEDGE",
+        "USER_MEMORY"
+      ],
+      "title": "MemoryType",
+      "type": "string"
+    },
+    "MergeOperation": {
+      "additionalProperties": false,
+      "description": "Reinforce a target memory and retire the source memories merged into it.",
+      "properties": {
+        "memory_id": {
+          "minLength": 1,
+          "title": "Memory Id",
+          "type": "string"
+        },
+        "op": {
+          "const": "merge",
+          "title": "Op",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/MergeSource"
+          },
+          "minItems": 1,
+          "title": "Sources",
+          "type": "array"
+        },
+        "version_id": {
+          "minLength": 1,
+          "title": "Version Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "memory_id",
+        "version_id",
+        "reason",
+        "op",
+        "sources"
+      ],
+      "title": "MergeOperation",
+      "type": "object"
+    },
+    "MergeSource": {
+      "additionalProperties": false,
+      "description": "One source memory merged into a target memory.",
+      "properties": {
+        "memory_id": {
+          "minLength": 1,
+          "title": "Memory Id",
+          "type": "string"
+        },
+        "version_id": {
+          "minLength": 1,
+          "title": "Version Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "memory_id",
+        "version_id"
+      ],
+      "title": "MergeSource",
+      "type": "object"
+    },
+    "PromoteOperation": {
+      "additionalProperties": false,
+      "description": "Promote one CANDIDATE memory to ACTIVE.",
+      "properties": {
+        "memory_id": {
+          "minLength": 1,
+          "title": "Memory Id",
+          "type": "string"
+        },
+        "op": {
+          "const": "promote",
+          "title": "Op",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "version_id": {
+          "minLength": 1,
+          "title": "Version Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "memory_id",
+        "version_id",
+        "reason",
+        "op"
+      ],
+      "title": "PromoteOperation",
+      "type": "object"
+    },
+    "ProposalOperation": {
+      "discriminator": {
+        "mapping": {
+          "create": "#/$defs/CreateOperation",
+          "deprecate": "#/$defs/DeprecateOperation",
+          "merge": "#/$defs/MergeOperation",
+          "promote": "#/$defs/PromoteOperation",
+          "reinforce": "#/$defs/ReinforceOperation",
+          "supersede": "#/$defs/SupersedeOperation"
+        },
+        "propertyName": "op"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/CreateOperation"
+        },
+        {
+          "$ref": "#/$defs/SupersedeOperation"
+        },
+        {
+          "$ref": "#/$defs/PromoteOperation"
+        },
+        {
+          "$ref": "#/$defs/DeprecateOperation"
+        },
+        {
+          "$ref": "#/$defs/ReinforceOperation"
+        },
+        {
+          "$ref": "#/$defs/MergeOperation"
+        }
+      ]
+    },
+    "ProposalOrigin": {
+      "description": "Who or what drafted a proposal.",
+      "enum": [
+        "agent",
+        "reflect",
+        "rationale",
+        "human"
+      ],
+      "title": "ProposalOrigin",
+      "type": "string"
+    },
+    "ProposalResponse": {
+      "description": "Public representation of one stored proposal.",
+      "properties": {
+        "base_versions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Base Versions",
+          "type": "object"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "decided_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Decided At"
+        },
+        "decided_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Decided By"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "operations": {
+          "items": {
+            "$ref": "#/$defs/ProposalOperation"
+          },
+          "title": "Operations",
+          "type": "array"
+        },
+        "origin": {
+          "$ref": "#/$defs/ProposalOrigin"
+        },
+        "project_id": {
+          "minLength": 1,
+          "title": "Project Id",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ProposalStatus"
+        },
+        "summary": {
+          "minLength": 1,
+          "title": "Summary",
+          "type": "string"
+        },
+        "tenant_id": {
+          "minLength": 1,
+          "title": "Tenant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "tenant_id",
+        "project_id",
+        "origin",
+        "status",
+        "summary",
+        "operations",
+        "base_versions",
+        "created_at"
+      ],
+      "title": "ProposalResponse",
+      "type": "object"
+    },
+    "ProposalStatus": {
+      "description": "Proposal lifecycle status.",
+      "enum": [
+        "PENDING",
+        "APPLIED",
+        "REJECTED",
+        "STALE"
+      ],
+      "title": "ProposalStatus",
+      "type": "string"
+    },
+    "ReinforceOperation": {
+      "additionalProperties": false,
+      "description": "Add evidence and a lineage event to one memory without changing state.",
+      "properties": {
+        "evidence_ref": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Evidence Ref"
+        },
+        "evidence_type": {
+          "default": "artifact",
+          "minLength": 1,
+          "title": "Evidence Type",
+          "type": "string"
+        },
+        "memory_id": {
+          "minLength": 1,
+          "title": "Memory Id",
+          "type": "string"
+        },
+        "op": {
+          "const": "reinforce",
+          "title": "Op",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "version_id": {
+          "minLength": 1,
+          "title": "Version Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "memory_id",
+        "version_id",
+        "reason",
+        "op"
+      ],
+      "title": "ReinforceOperation",
+      "type": "object"
+    },
+    "SupersedeOperation": {
+      "additionalProperties": false,
+      "description": "Replace one current memory with a new valid fact.",
+      "properties": {
+        "actor": {
+          "default": "proposal",
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Actor",
+          "type": "string"
+        },
+        "applies_to": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Applies To"
+        },
+        "artifact_ref": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Artifact Ref"
+        },
+        "confidence": {
+          "$ref": "#/$defs/Confidence",
+          "default": "MEDIUM"
+        },
+        "content": {
+          "minLength": 1,
+          "title": "Content",
+          "type": "string"
+        },
+        "event_type": {
+          "default": "observation",
+          "minLength": 1,
+          "title": "Event Type",
+          "type": "string"
+        },
+        "evidence_refs": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "evidence_type": {
+          "default": "artifact",
+          "minLength": 1,
+          "title": "Evidence Type",
+          "type": "string"
+        },
+        "harness": {
+          "default": "proposal",
+          "minLength": 1,
+          "title": "Harness",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/MemoryKind",
+          "default": "fact"
+        },
+        "memory_id": {
+          "minLength": 1,
+          "title": "Memory Id",
+          "type": "string"
+        },
+        "memory_type": {
+          "$ref": "#/$defs/MemoryType",
+          "default": "PROJECT_MEMORY"
+        },
+        "op": {
+          "const": "supersede",
+          "title": "Op",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "session_id": {
+          "default": "proposal",
+          "minLength": 1,
+          "title": "Session Id",
+          "type": "string"
+        },
+        "since": {
+          "format": "date-time",
+          "title": "Since",
+          "type": "string"
+        },
+        "source_type": {
+          "default": "session",
+          "minLength": 1,
+          "title": "Source Type",
+          "type": "string"
+        },
+        "timestamp": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timestamp"
+        },
+        "topic_key": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Topic Key"
+        },
+        "version_id": {
+          "minLength": 1,
+          "title": "Version Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "content",
+        "op",
+        "memory_id",
+        "version_id",
+        "since",
+        "reason"
+      ],
+      "title": "SupersedeOperation",
+      "type": "object"
+    }
+  },
+  "description": "Response contract for `GET /v1/memory/proposals`.",
+  "properties": {
+    "proposals": {
+      "items": {
+        "$ref": "#/$defs/ProposalResponse"
+      },
+      "title": "Proposals",
+      "type": "array"
+    }
+  },
+  "required": [
+    "proposals"
+  ],
+  "title": "ProposalListResponse",
+  "type": "object"
+}

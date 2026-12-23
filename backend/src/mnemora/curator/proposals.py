@@ -1,0 +1,127 @@
+"""Deterministic helpers for drafting and translating memory proposals (S5)."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import cast
+
+from mnemora.ingestion.sanitization import ensure_no_secrets
+from mnemora.memory.entities import MemoryItem, ensure_memory_scope
+from mnemora.memory.errors import MemoryValidationError
+from mnemora.memory.ingest import IngestRequest
+from mnemora.memory.kinds import normalize_applies_to_terms
+from mnemora.memory.normalization import content_hash, normalize_content
+from mnemora.memory.validity import canonical_utc_text
+from mnemora.proposals.models import (
+    CreateFields,
+    MemoryProposal,
+    ProposalDecisionResult,
+    ProposalOperation,
+    referenced_memory_versions,
+)
+
+
+def memory_snapshot(item: MemoryItem) -> str:
+    """Serialize the mutable memory facts a proposal depends on."""
+    valid_to = "" if item.valid_to is None else canonical_utc_text(item.valid_to)
+    return f"{item.state.value}|{valid_to}|{item.superseded_by or ''}"
+
+
+def operation_names(operations: tuple[ProposalOperation, ...]) -> list[str]:
+    """Return the operation discriminators in proposal order."""
+    return [operation.op for operation in operations]
+
+
+def proposal_references_memory(proposal: MemoryProposal, memory_id: str) -> bool:
+    """Return True when any stored operation or base version names the memory."""
+    if memory_id in proposal.base_versions:
+        return True
+    return any(
+        referenced == memory_id
+        for operation in proposal.operations
+        for referenced, _version in referenced_memory_versions(operation)
+    )
+
+
+def build_ingest_request(
+    operation: CreateFields,
+    *,
+    proposal: MemoryProposal,
+    index: int,
+    observed_at: datetime,
+) -> IngestRequest:
+    """Translate one create-like proposal operation into a Curator request."""
+    refs = tuple(operation.evidence_refs)
+    terms = normalize_applies_to_terms(operation.applies_to)
+    ensure_no_secrets(
+        (
+            operation.content,
+            operation.actor,
+            operation.session_id,
+            operation.harness,
+            operation.topic_key,
+            operation.artifact_ref,
+            *(terms or ()),
+            *refs,
+        )
+    )
+    ensure_memory_scope(operation.memory_type, proposal.project_id)
+    normalized = normalize_content(operation.content)
+    if not normalized:
+        raise MemoryValidationError("content is empty after normalization")
+    return IngestRequest(
+        tenant_id=proposal.tenant_id,
+        project_id=proposal.project_id,
+        memory_type=operation.memory_type,
+        content=operation.content.strip(),
+        content_hash=content_hash(normalized),
+        actor=operation.actor,
+        session_id=operation.session_id,
+        harness=operation.harness,
+        event_type=operation.event_type,
+        confidence=operation.confidence,
+        source_type=operation.source_type,
+        artifact_ref=operation.artifact_ref,
+        evidence_type=operation.evidence_type,
+        evidence_refs=refs,
+        observed_at=observed_at,
+        idempotency_key=f"proposal:{proposal.id}:{index}",
+        kind=operation.kind,
+        topic_key=operation.topic_key,
+        valid_from=None,
+        applies_to=terms,
+    )
+
+
+def result_to_json(result: ProposalDecisionResult) -> str:
+    """Serialize a decision result for idempotent replay."""
+    payload = {
+        "proposal": result.proposal.model_dump(mode="json"),
+        "changed_memory_ids": list(result.changed_memory_ids),
+        "stale_memory_id": result.stale_memory_id,
+    }
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def result_from_json(value: object) -> ProposalDecisionResult:
+    """Parse a stored decision result back into its typed model."""
+    raw = json.loads(str(value))
+    if not isinstance(raw, dict):
+        raise ValueError("stored decision result must be a JSON object")
+    mapping = cast(dict[str, object], raw)
+    proposal = MemoryProposal.model_validate(mapping.get("proposal"))
+    raw_changed = mapping.get("changed_memory_ids", [])
+    changed = (
+        tuple(str(item) for item in cast(list[object], raw_changed))
+        if isinstance(raw_changed, list)
+        else ()
+    )
+    raw_stale = mapping.get("stale_memory_id")
+    stale_id = None if raw_stale is None else str(raw_stale)
+    return ProposalDecisionResult(
+        proposal=proposal,
+        changed_memory_ids=changed,
+        stale_memory_id=stale_id,
+        replayed=True,
+    )

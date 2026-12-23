@@ -1,0 +1,37 @@
+{
+  "additionalProperties": false,
+  "description": "Request body for rejecting one pending proposal with an optional reason.",
+  "properties": {
+    "actor": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Actor",
+      "type": "string"
+    },
+    "idempotency_key": {
+      "minLength": 1,
+      "title": "Idempotency Key",
+      "type": "string"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "maxLength": 1000,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reason"
+    }
+  },
+  "required": [
+    "actor",
+    "idempotency_key"
+  ],
+  "title": "ProposalRejectRequest",
+  "type": "object"
+}
