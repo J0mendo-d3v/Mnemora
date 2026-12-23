@@ -151,6 +151,69 @@ describe('/mnemora:apply', () => {
     expect(notifiedText(ctx)).toContain('2 changed');
   });
 
+  it('shows every effect-bearing operation field sanitized in the confirmation', async () => {
+    const proposal = sampleProposal({
+      operations: [
+        {
+          op: 'merge',
+          memory_id: 'mem-target',
+          version_id: 'v2',
+          content: `merged content ${ESCAPE}`,
+          kind: 'decision',
+          topic_key: `database ${ESCAPE}`,
+          applies_to: ['src/**', `api${ESCAPE}`],
+          since: '2026-03-01T00:00:00Z',
+          reason: 'consolidate',
+          evidence_refs: ['ev-1'],
+          sources: [
+            { memory_id: 'mem-src-1', version_id: 'v1' },
+            { memory_id: 'mem-src-2', version_id: 'v2' },
+          ],
+        },
+      ],
+    });
+    const { host, ctx } = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getProposal = async () => ({ ok: true, value: proposal });
+        fake.handlers.applyProposal = async () => ({ ok: true, value: sampleDecision('APPLIED') });
+      },
+    });
+
+    await runCommand(host, 'mnemora:apply', 'prop-1', ctx);
+
+    const message = ctx.ui.confirms[0]?.message ?? '';
+    expect(message).toContain(`content=merged content red?`);
+    expect(message).toContain('kind=decision');
+    expect(message).toContain('topic_key=database red?');
+    expect(message).toContain('applies_to=[src/**, apired?]');
+    expect(message).toContain('since=2026-03-01T00:00:00Z');
+    expect(message).toContain('evidence_refs=[ev-1]');
+    expect(message).toContain('sources=[mem-src-1@v1, mem-src-2@v2]');
+    expect(message).not.toContain('\u001b');
+    expect(message).not.toContain('\x07');
+  });
+
+  it('reports unshown operations explicitly instead of dropping them silently', async () => {
+    const operations = Array.from({ length: 25 }, (_, index) => ({
+      op: 'create',
+      memory_id: `mem-${index}`,
+    }));
+    const { host, ctx } = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getProposal = async () => ({
+          ok: true,
+          value: sampleProposal({ operations }),
+        });
+      },
+    });
+    ctx.ui.answer = false;
+
+    await runCommand(host, 'mnemora:apply', 'prop-1', ctx);
+
+    const message = ctx.ui.confirms[0]?.message ?? '';
+    expect(message).toContain('+5 more operations');
+  });
+
   it('sends nothing when confirmation is denied or the proposal is not pending', async () => {
     const denied = setupCommands({
       configure: (fake) => {

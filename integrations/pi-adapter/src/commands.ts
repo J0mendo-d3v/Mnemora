@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { MnemoraClient } from './client';
 import { describeConfig, type AdapterConfig } from './config';
-import type { DecisionOutcome, MemoryProposal } from './contracts';
+import type { DecisionOutcome, MemoryProposal, ProposalOperation } from './contracts';
 import {
   clipText,
   disabledFailureText,
@@ -60,6 +60,7 @@ const HUMAN_ACTOR = 'human';
 const MAX_TOPIC_CHARS = 200;
 const MAX_PROPOSAL_SUMMARY_CHARS = 200;
 const MAX_PROPOSAL_OPERATION_CHARS = 160;
+const MAX_CONFIRM_OPERATIONS = 20;
 const MAX_HISTORY_CONTENT_CHARS = 200;
 
 function isEnabled(config: AdapterConfig): boolean {
@@ -268,6 +269,52 @@ function formatProposalOperations(proposal: MemoryProposal): string[] {
   });
 }
 
+function formatOperationFieldList(values: readonly string[]): string {
+  return `[${values.map((value) => clipText(value, 80)).join(', ')}]`;
+}
+
+function formatConfirmationOperation(operation: ProposalOperation): string {
+  const fields: string[] = [];
+  if (operation.memory_id !== undefined) fields.push(`memory_id=${clipText(operation.memory_id, 128)}`);
+  if (operation.version_id !== undefined) fields.push(`version_id=${clipText(operation.version_id, 128)}`);
+  if (operation.content !== undefined) fields.push(`content=${clipText(operation.content, MAX_PROPOSAL_OPERATION_CHARS)}`);
+  if (operation.kind !== undefined) fields.push(`kind=${clipText(operation.kind, 64)}`);
+  if (operation.topic_key !== undefined) {
+    const topic = operation.topic_key === null ? 'null' : clipText(operation.topic_key, 128);
+    fields.push(`topic_key=${topic}`);
+  }
+  if (operation.applies_to !== undefined) {
+    const value =
+      operation.applies_to === null
+        ? 'null'
+        : formatOperationFieldList(operation.applies_to);
+    fields.push(`applies_to=${clipText(value, MAX_PROPOSAL_OPERATION_CHARS)}`);
+  }
+  if (operation.since !== undefined) fields.push(`since=${clipText(operation.since, 64)}`);
+  if (operation.reason !== undefined) fields.push(`reason=${clipText(operation.reason, 100)}`);
+  if (operation.evidence_refs !== undefined) {
+    const value = clipText(formatOperationFieldList(operation.evidence_refs), MAX_PROPOSAL_OPERATION_CHARS);
+    fields.push(`evidence_refs=${value}`);
+  }
+  if (operation.sources !== undefined) {
+    const sources = operation.sources.map((source) =>
+      clipText(`${source.memory_id}@${source.version_id}`, 128),
+    );
+    const value = clipText(`[${sources.join(', ')}]`, MAX_PROPOSAL_OPERATION_CHARS);
+    fields.push(`sources=${value}`);
+  }
+  const tail = fields.length === 0 ? '' : ` ${fields.join(' ')}`;
+  return `  - ${operation.op}${tail}`;
+}
+
+function formatConfirmationOperations(proposal: MemoryProposal): string[] {
+  const shown = proposal.operations.slice(0, MAX_CONFIRM_OPERATIONS);
+  const lines = shown.map(formatConfirmationOperation);
+  const remaining = proposal.operations.length - shown.length;
+  if (remaining > 0) lines.push(`  +${remaining} more operations`);
+  return lines;
+}
+
 function formatProposalSummary(proposal: MemoryProposal): string {
   return [
     `- ${proposal.id} [${proposal.origin}] ${proposal.created_at}: ` +
@@ -337,7 +384,7 @@ function decisionConfirmationMessage(
     `Origin: ${proposal.origin}`,
     `Summary: ${clipText(proposal.summary, MAX_PROPOSAL_SUMMARY_CHARS)}`,
     `Operations: ${operationNames(proposal)}`,
-    ...formatProposalOperations(proposal),
+    ...formatConfirmationOperations(proposal),
   ];
   if (action === 'reject') {
     lines.push(`Reason: ${reason === '' ? '(none)' : clipText(reason, 200)}`);
