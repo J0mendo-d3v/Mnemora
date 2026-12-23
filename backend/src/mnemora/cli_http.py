@@ -20,6 +20,16 @@ _DEFAULT_TIMEOUT_SECONDS = 10.0
 _MIN_TOKEN_LENGTH = 16
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _WHITESPACE_OR_CONTROL = re.compile(r"[\s\x00-\x1f\x7f-\x9f]")
+_ANSI_ESCAPE = re.compile(
+    r"\x1b(?:"
+    r"\][^\x07\x1b]*(?:\x07|\x1b\\)"
+    r"|\[[0-?]*[ -/]*[@-~]"
+    r"|[PX^_][^\x1b]*(?:\x1b\\)"
+    r"|[ -/]*[@-~]"
+    r")"
+)
+_TERMINAL_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_TERMINAL_STREAM_CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
 class CliConfigError(Exception):
@@ -37,6 +47,18 @@ class CliHttpError(Exception):
         super().__init__(detail)
         self.status = status
         self.detail = detail
+
+
+def sanitize_terminal_text(value: object) -> str:
+    """Strip terminal escape sequences and neutralize remaining control characters."""
+    text = "" if value is None else str(value)
+    text = _ANSI_ESCAPE.sub("", text)
+    return _TERMINAL_CONTROL_CHARACTERS.sub("?", text)
+
+
+def sanitize_terminal_stream_text(text: str) -> str:
+    """Sanitize CLI output while preserving the line breaks and tabs it emits."""
+    return _TERMINAL_STREAM_CONTROL_CHARACTERS.sub("?", _ANSI_ESCAPE.sub("", text))
 
 
 def _validate_token(value: str, *, env_name: str) -> str:
@@ -279,4 +301,6 @@ __all__ = [
     "load_local_token",
     "resolve_backend_url",
     "resolve_project",
+    "sanitize_terminal_stream_text",
+    "sanitize_terminal_text",
 ]

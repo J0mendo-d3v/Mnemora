@@ -6,6 +6,7 @@ import argparse
 import contextlib
 import errno
 import http.client
+import io
 import json
 import os
 import secrets
@@ -18,7 +19,8 @@ from pathlib import Path
 from typing import TextIO, cast
 
 import mnemora
-from mnemora import cli_memory
+from mnemora import cli_code, cli_memory
+from mnemora.cli_http import sanitize_terminal_stream_text
 from mnemora.config.settings import API_TOKEN_FILENAME, HUMAN_TOKEN_FILENAME
 
 DEFAULT_HOST = "127.0.0.1"
@@ -38,6 +40,23 @@ ProbePort = Callable[[str, int], tuple[str, str]]
 
 class PiSettingsError(Exception):
     """Raised when the Pi settings file cannot be read or parsed."""
+
+
+class _SanitizingWriter(io.TextIOBase):
+    """Strip terminal escape sequences from CLI output without touching line breaks."""
+
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        self._stream.write(sanitize_terminal_stream_text(text))
+        return len(text)
+
+    def flush(self) -> None:
+        self._stream.flush()
 
 
 def default_settings_path() -> Path:
@@ -290,6 +309,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers.add_parser("doctor", help="run read-only installation checks")
     cli_memory.add_subcommands(subparsers)
+    cli_code.add_subcommands(subparsers)
     return parser
 
 
@@ -451,16 +471,28 @@ def main(
             return exc.code
         return _EXIT_FAILURE if exc.code else _EXIT_OK
 
-    if args.command not in {"memory", "proposals"} and args.url is not None:
-        print("mnemora: --url is only supported by the memory and proposals commands", file=err)
+    if args.command not in {"memory", "proposals", "code"} and args.url is not None:
+        print(
+            "mnemora: --url is only supported by the memory, proposals and code commands",
+            file=err,
+        )
         return _EXIT_USAGE
     if args.command in {"memory", "proposals"}:
         resolved_data = default_data_dir() if data_dir is None else data_dir
         return cli_memory.run_command(
             args,
-            stdout=out,
-            stderr=err,
+            stdout=cast(TextIO, _SanitizingWriter(out)),
+            stderr=cast(TextIO, _SanitizingWriter(err)),
             stdin=inp,
+            data_dir=resolved_data,
+        )
+    if args.command == "code":
+        resolved_data = default_data_dir() if data_dir is None else data_dir
+        return cli_code.run_command(
+            args,
+            stdout=cast(TextIO, _SanitizingWriter(out)),
+            stderr=cast(TextIO, _SanitizingWriter(err)),
+            env=os.environ,
             data_dir=resolved_data,
         )
     if args.command == "version":

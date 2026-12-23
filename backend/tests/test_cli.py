@@ -711,7 +711,7 @@ def test_doctor_unusable_data_dir_fails(tmp_path: Path, blocked_path: str) -> No
     assert fail_lines[0].startswith("FAIL data-dir:")
 
 
-def test_help_lists_memory_and_proposals_commands() -> None:
+def test_help_lists_memory_proposals_and_code_commands() -> None:
     out, err = _streams()
 
     code = cli.main(["--help"], stdout=out, stderr=err)
@@ -721,6 +721,7 @@ def test_help_lists_memory_and_proposals_commands() -> None:
     assert err.getvalue() == ""
     assert "memory" in text
     assert "proposals" in text
+    assert "code" in text
     assert "--url" in text
 
 
@@ -965,4 +966,6 @@ def test_url_option_rejected_for_other_commands() -> None:
         )
         assert code == 2
         assert out.getvalue() == ""
-        assert "--url is only supported by the memory and proposals commands" in err.getvalue()
+        assert (
+            "--url is only supported by the memory, proposals and code commands" in err.getvalue()
+        )
