@@ -328,12 +328,13 @@ user text into a safe FTS5 query over `memory_fts`:
 
 ## CLI commands (S5)
 
-The `mnemora` CLI exposes the memory lifecycle and proposal review over HTTP using
-only the standard library. The backend URL defaults to `http://127.0.0.1:8000`
-and can be set with `--url` or `MNEMORA_URL`; `--url` is accepted only by `memory`
-and `proposals`. Non-loopback URLs are refused unless `MNEMORA_ALLOW_REMOTE=1` is set
-with an HTTPS URL and an API token. The CLI ignores proxy environment variables and
-refuses redirects, so credentials never leave the validated backend URL.
+The `mnemora` CLI exposes the memory lifecycle, proposal review and code project
+management over HTTP using only the standard library. The backend URL defaults to
+`http://127.0.0.1:8000` and can be set with `--url` or `MNEMORA_URL`; `--url` is
+accepted only by `memory`, `proposals` and `code`. Non-loopback URLs are refused
+unless `MNEMORA_ALLOW_REMOTE=1` is set with an HTTPS URL and an API token. The CLI
+ignores proxy environment variables and refuses redirects, so credentials never
+leave the validated backend URL.
 
 | Command | HTTP request |
 | --- | --- |
@@ -347,17 +348,28 @@ refuses redirects, so credentials never leave the validated backend URL.
 | `mnemora proposals show ID` | `GET /v1/memory/proposals/{id}` |
 | `mnemora proposals apply ID` | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/apply?project_id=` |
 | `mnemora proposals reject ID [--reason TEXT]` | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/reject?project_id=` |
+| `mnemora code register ROOT --project P [--language LANG ...] [--extra-ignore PATTERN ...]` | `PUT /v1/projects/{project}/code` |
+| `mnemora code index --project P` | `POST /v1/projects/{project}/code/index` |
+| `mnemora code sync --project P` | `POST /v1/projects/{project}/code/sync` |
+| `mnemora code status --project P` | `GET /v1/projects/{project}/code/status` |
 
 `memory list` reuses the existing read-only, project-scoped, paginated
 `GET /v1/console/memories` route. `proposals apply` and `reject` first read the
-proposal to obtain its `project_id` before calling the decision route.
+proposal to obtain its `project_id` before calling the decision route. The `code`
+commands reuse the existing `/v1/projects/{project_id}/code` routes: `register`
+sends the authorized root plus optional `languages` and `extra_ignores` when those
+flags are given, `index` and `sync` start the synchronous runs, and `status` shows
+freshness and the last run. Code commands send only the API credential, never the
+human credential.
 
 `--project` falls back to `MNEMORA_PROJECT_ID`; when both are unset the command
 exits with an error asking for `--project` and does not derive an id from the
 working directory. Output is compact human text by default; `--json` prints the
-backend JSON response. Exit codes are `0` on success, `1` for usage or HTTP errors
-(the server's `detail` is shown without credentials) and `2` for connection
-failures with a message pointing to `mnemora doctor`.
+backend JSON response. Terminal escape sequences from server data are stripped
+from all CLI output and control characters other than line breaks and tabs are
+neutralized. Exit codes are `0` on success, `1` for usage or HTTP errors (the
+server's `detail` is shown without credentials) and `2` for connection failures
+with a message pointing to `mnemora doctor`.
 
 Credentials follow the backend settings: the API credential comes from
 `MNEMORA_API_TOKEN` or `<data dir>/api-token` and is sent as

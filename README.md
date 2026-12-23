@@ -104,12 +104,13 @@ uv tool uninstall mnemora-backend
 
 ### CLI
 
-The `mnemora` CLI includes `memory` and `proposals` command groups that talk to a
-running backend over HTTP. The backend URL defaults to `http://127.0.0.1:8000`
-and can be overridden with `--url` or `MNEMORA_URL`; `--url` is accepted only by
-`memory` and `proposals`. Non-loopback URLs are refused unless `MNEMORA_ALLOW_REMOTE=1`
-is set with an HTTPS URL and an API token. The CLI ignores proxy environment variables
-and refuses HTTP redirects, so credentials go only to the validated backend URL.
+The `mnemora` CLI includes `memory`, `proposals` and `code` command groups that
+talk to a running backend over HTTP. The backend URL defaults to
+`http://127.0.0.1:8000` and can be overridden with `--url` or `MNEMORA_URL`;
+`--url` is accepted only by `memory`, `proposals` and `code`. Non-loopback URLs are
+refused unless `MNEMORA_ALLOW_REMOTE=1` is set with an HTTPS URL and an API token.
+The CLI ignores proxy environment variables and refuses HTTP redirects, so
+credentials go only to the validated backend URL.
 
 ```bash
 mnemora memory list --project demo
@@ -125,12 +126,19 @@ mnemora proposals list --project demo --status PENDING
 mnemora proposals show <id>
 mnemora proposals apply <id>
 mnemora proposals reject <id> --reason "not enough evidence"
+
+mnemora code register /abs/path/to/project --project demo --language python
+mnemora code index --project demo
+mnemora code sync --project demo
+mnemora code status --project demo
 ```
 
 Every command prints compact human-readable text by default and the backend JSON
-response with `--json`. `--project` falls back to `MNEMORA_PROJECT_ID`; when both
-are unset the command exits with an error asking for `--project` instead of
-deriving an id from the working directory.
+response with `--json`; terminal escape sequences from server data are stripped
+from output and control characters other than line breaks and tabs are
+neutralized. `--project` falls back to `MNEMORA_PROJECT_ID`; when both are unset
+the command exits with an error asking for `--project` instead of deriving an id
+from the working directory.
 
 The CLI reads credentials the same way as the backend: the API credential comes
 from `MNEMORA_API_TOKEN` or `<data dir>/api-token`, and the human credential from
@@ -138,7 +146,7 @@ from `MNEMORA_API_TOKEN` or `<data dir>/api-token`, and the human credential fro
 printed. `X-Mnemora-Human` is sent only for human-only actions: proposal apply and
 reject, memory promote, deprecate, mark-uncertain and delete (approval followed by
 deletion). `mnemora memory delete` requires typing the memory id to confirm unless
-`--yes` is passed.
+`--yes` is passed. The `code` commands use only the API credential.
 
 Exit codes are `0` on success, `1` for usage or HTTP errors (the server's detail is
 printed without credentials), and `2` when the backend cannot be reached (the
