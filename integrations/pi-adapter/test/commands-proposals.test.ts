@@ -70,6 +70,41 @@ describe('/mnemora:review', () => {
     expect(text).not.toContain('\u001b');
   });
 
+  it('redacts credentials in summary, content and reason while leaving ordinary content intact', async () => {
+    const secret = 'sk-abcdefghijklmnopqrstuvwx';
+    const ordinaryId = '123e4567-e89b-12d3-a456-426614174000';
+    const ordinaryLongWord = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const ordinaryProse = 'The service retries 3 times over 12 minutes and uses 2 workers.';
+    const proposal = sampleProposal({
+      summary: `update database ${secret}`,
+      operations: [
+        {
+          op: 'supersede',
+          memory_id: 'mem-old',
+          version_id: 'v1',
+          content: `keep ${ordinaryId} ${ordinaryLongWord} ${ordinaryProse}`,
+          kind: 'decision',
+          reason: `migration decided password: hunter2hunter2 for ${secret}`,
+        },
+      ],
+    });
+    const { host, ctx } = setupCommands({
+      configure: (fake) => {
+        fake.handlers.listProposals = async () => ({ ok: true, value: { proposals: [proposal] } });
+      },
+    });
+
+    await runCommand(host, 'mnemora:review', '', ctx);
+
+    const text = notifiedText(ctx);
+    expect(text).toContain('[REDACTED]');
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain('hunter2hunter2');
+    expect(text).toContain(ordinaryId);
+    expect(text).toContain(ordinaryLongWord);
+    expect(text).toContain(ordinaryProse);
+  });
+
   it('lists pending proposals with sanitized summary, origin and operations', async () => {
     const { host, client, ctx } = setupCommands({
       configure: (fake) => {
@@ -200,6 +235,37 @@ describe('/mnemora:apply', () => {
     expect(message).not.toContain('sk-abcdefghijklmnopqrstuvwx');
     expect(message).not.toContain('\r');
     expect(message).not.toContain('\u001b');
+  });
+
+  it('redacts summary, content and reason in the confirmation without touching ordinary content', async () => {
+    const secret = 'sk-abcdefghijklmnopqrstuvwx';
+    const ordinaryProse = 'The service retries 3 times over 12 minutes and uses 2 workers.';
+    const proposal = sampleProposal({
+      summary: `review ${secret}`,
+      operations: [
+        {
+          op: 'create',
+          content: `keep ${ordinaryProse}`,
+          kind: 'fact',
+          reason: 'token=supersecretvalue',
+        },
+      ],
+    });
+    const { host, ctx } = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getProposal = async () => ({ ok: true, value: proposal });
+        fake.handlers.applyProposal = async () => ({ ok: true, value: sampleDecision('APPLIED') });
+      },
+    });
+
+    await runCommand(host, 'mnemora:apply', 'prop-1', ctx);
+
+    const message = ctx.ui.confirms[0]?.message ?? '';
+    expect(message).toContain('Summary: review [REDACTED]');
+    expect(message).toContain('reason=[REDACTED]');
+    expect(message).toContain(`content=keep ${ordinaryProse}`);
+    expect(message).not.toContain(secret);
+    expect(message).not.toContain('supersecretvalue');
   });
 
   it('shows every effect-bearing operation field sanitized in the confirmation', async () => {
@@ -386,6 +452,27 @@ describe('/mnemora:reject', () => {
     expect(rejectCalls[0]?.[3]).toBe('not enough evidence');
     expect(pending.forceRefreshCalls).toBe(1);
     expect(notifiedText(ctx)).toContain('proposal prop-1: REJECTED');
+  });
+
+  it('redacts summary and reason in the reject confirmation', async () => {
+    const secret = 'sk-abcdefghijklmnopqrstuvwx';
+    const proposal = sampleProposal({ summary: `cleanup ${secret}` });
+    const { host, ctx } = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getProposal = async () => ({ ok: true, value: proposal });
+        fake.handlers.rejectProposal = async () => ({
+          ok: true,
+          value: sampleDecision('REJECTED', []),
+        });
+      },
+    });
+
+    await runCommand(host, 'mnemora:reject', `prop-1 not needed ${secret}`, ctx);
+
+    const message = ctx.ui.confirms[0]?.message ?? '';
+    expect(message).toContain('Summary: cleanup [REDACTED]');
+    expect(message).toContain('Reason: not needed [REDACTED]');
+    expect(message).not.toContain(secret);
   });
 
   it('cancels on denial, reports conflict and never throws unexpectedly', async () => {
@@ -593,12 +680,50 @@ describe('/mnemora:delete-origin', () => {
     expect(calls[0]?.[1]).toBe('human');
     expect(typeof calls[0]?.[2]).toBe('string');
     expect(String(calls[0]?.[2]).length).toBeGreaterThan(0);
-    expect(calls[0]?.[3]).toBe(`cleanup ${ESCAPE}`);
+    const confirmedReason = confirm?.message
+      .split('\n')
+      .find((line) => line.startsWith('Reason: '))
+      ?.slice('Reason: '.length);
+    expect(confirmedReason).toBe('cleanup red?');
+    expect(calls[0]?.[3]).toBe(confirmedReason);
     expect(pending.forceRefreshCalls).toBe(1);
     const text = notifiedText(ctx);
     expect(text).toContain('origin sess-1: 1 deleted, 1 kept');
     expect(text).toContain('2 evidence removed');
     expect(text).toContain('audit-1');
+  });
+
+  it('refuses reasons over the displayed limit or with credential-like text before any call', async () => {
+    const overLimit = setupCommands();
+    await runCommand(
+      overLimit.host,
+      'mnemora:delete-origin',
+      `sess-1 ${'r'.repeat(201)}`,
+      overLimit.ctx,
+    );
+    expect(overLimit.ctx.ui.confirms).toEqual([]);
+    expect(overLimit.client.calls).toEqual([]);
+    expect(notifiedText(overLimit.ctx)).toContain('reason must be at most 200 characters');
+
+    const credential = setupCommands();
+    const secretReason = 'cleanup sk-abcdefghijklmnopqrstuvwx';
+    await runCommand(
+      credential.host,
+      'mnemora:delete-origin',
+      `sess-1 ${secretReason}`,
+      credential.ctx,
+    );
+    expect(credential.ctx.ui.confirms).toEqual([]);
+    expect(credential.client.calls).toEqual([]);
+    expect(notifiedText(credential.ctx)).toContain('reason must not contain credential-like text');
+    expect(notifiedText(credential.ctx)).not.toContain('sk-abcdefghijklmnopqrstuvwx');
+  });
+
+  it('documents the reason rules in the command help', () => {
+    const { host } = setupCommands();
+    const command = host.commands.find((entry) => entry.name === 'mnemora:delete-origin');
+    expect(command?.definition.description).toContain('200 characters');
+    expect(command?.definition.description).toContain('credential-like');
   });
 
   it('cancels on denial, reports client failures and never throws', async () => {

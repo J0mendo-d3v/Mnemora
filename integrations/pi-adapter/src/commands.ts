@@ -14,7 +14,7 @@ import {
 } from './format';
 import type { ArgumentCompletionItem, CommandDefinition, PiContext, PiHost } from './host';
 import type { PendingHandle } from './pending';
-import { looksLikeSecret } from './redact';
+import { looksLikeSecret, redactText } from './redact';
 import { readSessionId } from './tools/session';
 import { isValidId, MAX_REASON_CHARS } from './tools/validate';
 import { safeNotify } from './tools/result';
@@ -61,6 +61,7 @@ const HISTORY_USAGE = 'usage: /mnemora:history <topic>';
 const DELETE_ORIGIN_USAGE = 'usage: /mnemora:delete-origin <session-id> <reason...>';
 const HUMAN_ACTOR = 'human';
 const MAX_TOPIC_CHARS = 200;
+const MAX_DELETE_ORIGIN_REASON_CHARS = 200;
 const MAX_PROPOSAL_SUMMARY_CHARS = 200;
 const MAX_PROPOSAL_OPERATION_CHARS = 160;
 const MAX_PROPOSAL_EXCERPT_CHARS = 500;
@@ -637,6 +638,18 @@ async function handleDeleteOrigin(
     safeNotify(ctx, `reason must be at most ${MAX_REASON_CHARS} characters`, 'warning');
     return;
   }
+  if (reason.length > MAX_DELETE_ORIGIN_REASON_CHARS) {
+    safeNotify(
+      ctx,
+      `reason must be at most ${MAX_DELETE_ORIGIN_REASON_CHARS} characters`,
+      'warning',
+    );
+    return;
+  }
+  if (redactText(reason).redactions > 0) {
+    safeNotify(ctx, 'reason must not contain credential-like text', 'warning');
+    return;
+  }
   if (!isEnabled(deps.config)) {
     safeNotify(ctx, disabledFailureText('mnemora:delete-origin', deps.config), 'error');
     return;
@@ -645,10 +658,11 @@ async function handleDeleteOrigin(
     safeNotify(ctx, 'delete-origin cancelled: interactive confirmation required', 'warning');
     return;
   }
+  const confirmedReason = clipProposalText(reason, MAX_DELETE_ORIGIN_REASON_CHARS);
   const message = sanitizeTerminalText(
     [
       `Session: ${clipProposalText(sessionId, 128)}`,
-      `Reason: ${clipProposalText(reason, 200)}`,
+      `Reason: ${confirmedReason}`,
       'Effect: permanently removes memories and evidence whose only origin is this session; shared memories are kept.',
       'Action: DELETE ORIGIN',
     ].join('\n'),
@@ -667,7 +681,7 @@ async function handleDeleteOrigin(
       sessionId,
       HUMAN_ACTOR,
       randomUUID(),
-      reason,
+      confirmedReason,
     );
   } catch {
     safeNotify(ctx, 'mnemora:delete-origin failed: unexpected', 'error');
@@ -781,7 +795,9 @@ export function registerCommands(host: PiHost, deps: CommandDeps): void {
   });
   host.registerCommand('mnemora:delete-origin', {
     description:
-      'Delete everything that came from one session after human confirmation: /mnemora:delete-origin <session-id> <reason...>',
+      'Delete everything that came from one session after human confirmation: ' +
+      '/mnemora:delete-origin <session-id> <reason...> ' +
+      '(reason at most 200 characters, no credential-like text; confirmed verbatim)',
     handler: wrap('mnemora:delete-origin', deps, (args, ctx) =>
       handleDeleteOrigin(args, ctx, deps),
     ),
