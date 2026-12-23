@@ -533,6 +533,17 @@ unchanged and stays human-only through the credential-gated apply and reject
 routes; the auto-apply path is an internal service call with server-authoritative
 tenant and project scope, not an HTTP route or agent tool.
 
+Evidence created by a proposal operation inherits server-assigned trust; it is
+never taken from the proposal payload. A `reinforce` operation sets the new
+evidence row's trust to the minimum trust of the evidence rows already attached
+to the reinforced memory (`USER` > `AGENT` > `UNTRUSTED`; a mixed set yields the
+least trusted value), and a `supersede` proposal operation applies the same
+minimum from the previous memory to the replacement memory and its evidence. A
+`create` operation has no cited source evidence and stays `UNTRUSTED`, and any
+operation on a memory with no cited evidence creates `UNTRUSTED` evidence. This
+keeps later proposals over an already-trusted memory eligible for Tier 2 while
+never raising trust above the cited evidence.
+
 ### Undo inside the veto window (S16)
 
 `CuratorService.undo_tier2_proposal` reverts an `AUTO_APPLIED` proposal as a
@@ -548,6 +559,31 @@ the target memory changed after auto-apply (reusing the apply staleness check),
 the inverse rows are missing or invalid, or the actor is blank or the
 `system:tier2` system actor. The inverse ledger itself remains append-only and
 is never deleted by undo.
+
+Undo does not overwrite the auto-apply `decided_at` or `decided_by` on the
+proposal row: those keep the original system actor and time (the veto-window
+anchor and auto-apply audit identity). The human undo actor and time are stored
+on the idempotent decision row (action `reject`) and on the
+`memory.proposal_reverted` audit event, whose payload also carries the original
+`applied_at` and `applied_by`. There is no separate reverted-at/reverted-by
+column on `memory_proposals` (no migration is added for this); the decision and
+audit rows are the authoritative record of the undo.
+
+### Tier 2 review digest (S16)
+
+`CuratorService.list_tier2_digest(tenant_id=..., project_id=..., limit=...)` is a
+read-only, tenant/project-scoped query over `AUTO_APPLIED` proposals whose
+veto-window end is either still in the future or within a bounded recent-past
+lookback of seven days (`TIER2_DIGEST_RECENT_PAST`). It writes nothing and audits
+nothing. Each entry carries the proposal id, summary, operations, the distinct
+server-assigned evidence trust values of the referenced memories' evidence,
+applied-at, window-end and `undo_available` (`now < window_end`). Entries are
+ordered newest applied first with the proposal id ascending as tie-break. Page
+size defaults to 20 entries (`DEFAULT_TIER2_DIGEST_LIMIT`) and is capped at 100
+(`MAX_TIER2_DIGEST_LIMIT`); out-of-range limits raise a proposal validation
+error and write nothing. All free text (summary and operation free-text fields)
+passes the shared credential redaction before being returned; structural fields
+such as ids, operation names and timestamps are preserved.
 
 ## Reviewable proposals (S5)
 

@@ -9,6 +9,7 @@ from typing import cast
 
 from mnemora.ingestion.sanitization import ensure_no_secrets
 from mnemora.memory.entities import MemoryItem, ensure_memory_scope
+from mnemora.memory.enums import SourceTrust
 from mnemora.memory.errors import MemoryValidationError
 from mnemora.memory.ingest import IngestRequest
 from mnemora.memory.kinds import normalize_applies_to_terms
@@ -23,6 +24,20 @@ from mnemora.proposals.models import (
     operations_from_json,
     operations_to_json,
     referenced_memory_versions,
+)
+from mnemora.security import SECRET_PATTERNS, redact_secret_spans
+
+_STRUCTURAL_OPERATION_KEYS = frozenset(
+    {
+        "op",
+        "memory_id",
+        "version_id",
+        "memory_type",
+        "kind",
+        "confidence",
+        "since",
+        "timestamp",
+    }
 )
 
 
@@ -60,6 +75,38 @@ def proposal_originates_from_session(proposal: MemoryProposal, session_id: str) 
     )
 
 
+def _redact_free_text(value: str) -> str:
+    redacted, _ = redact_secret_spans(value, SECRET_PATTERNS, REDACTED_MARKER)
+    return redacted
+
+
+def _redact_operation_value(value: object, *, key: str | None = None) -> object:
+    if isinstance(value, str):
+        if key in _STRUCTURAL_OPERATION_KEYS:
+            return value
+        return _redact_free_text(value)
+    if isinstance(value, list):
+        return [_redact_operation_value(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            str(item_key): _redact_operation_value(item_value, key=str(item_key))
+            for item_key, item_value in value.items()
+        }
+    return value
+
+
+def redact_proposal_free_text(proposal: MemoryProposal) -> MemoryProposal:
+    """Return a copy with credential-like spans redacted from all free text."""
+    raw_operations = json.loads(operations_to_json(proposal.operations))
+    redacted_operations = operations_from_json(
+        json.dumps(_redact_operation_value(raw_operations), ensure_ascii=False)
+    )
+    summary = _redact_free_text(proposal.summary)
+    if summary == proposal.summary and redacted_operations == proposal.operations:
+        return proposal
+    return proposal.model_copy(update={"summary": summary, "operations": redacted_operations})
+
+
 def scrub_proposal_text(
     proposal: MemoryProposal, targets: Sequence[str]
 ) -> tuple[MemoryProposal, bool] | None:
@@ -92,6 +139,7 @@ def build_ingest_request(
     proposal: MemoryProposal,
     index: int,
     observed_at: datetime,
+    source_trust: SourceTrust = SourceTrust.UNTRUSTED,
 ) -> IngestRequest:
     """Translate one create-like proposal operation into a Curator request."""
     refs = tuple(operation.evidence_refs)
@@ -135,6 +183,7 @@ def build_ingest_request(
         topic_key=operation.topic_key,
         valid_from=None,
         applies_to=terms,
+        source_trust=source_trust,
     )
 
 

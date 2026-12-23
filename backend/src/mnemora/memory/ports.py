@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 from mnemora.audit.ports import AuditEventRepository
@@ -179,6 +180,15 @@ class MemoryProposalRepository(Protocol):
         tenant_id: str,
         project_id: str | None,
         status: ProposalStatus | None,
+    ) -> list[MemoryProposal]: ...
+
+    def list_auto_applied_for_scope(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        not_before: datetime,
+        limit: int,
     ) -> list[MemoryProposal]: ...
 
 

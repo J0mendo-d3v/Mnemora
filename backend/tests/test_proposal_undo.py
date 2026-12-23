@@ -57,6 +57,20 @@ TENANT = "default"
 HUMAN = "human-reviewer"
 
 
+class MutableClock:
+    def __init__(self, current: datetime = NOW) -> None:
+        self.current = current
+
+    def __call__(self) -> datetime:
+        return self.current
+
+    def set(self, value: datetime) -> None:
+        self.current = value
+
+    def advance(self, delta: timedelta) -> None:
+        self.current = self.current + delta
+
+
 @pytest.fixture
 def db(tmp_path: Path) -> Iterator[sqlite3.Connection]:
     connection = connect(tmp_path / "undo.db", busy_timeout_ms=1000)
@@ -163,7 +177,7 @@ def _reinforce_proposal(
 def _enabled(
     db: sqlite3.Connection,
     *,
-    clock: datetime | None = None,
+    clock: MutableClock | None = None,
     window: timedelta = DEFAULT_VETO_WINDOW,
     overrides: dict[tuple[str, str], timedelta] | None = None,
     enabled: list[tuple[str, str]] | None = None,
@@ -176,7 +190,7 @@ def _enabled(
     return CuratorService(
         SqliteMemoryUnitOfWork(db),
         tier2_config=config,
-        clock=(lambda: clock) if clock is not None else None,
+        clock=clock if clock is not None else MutableClock(NOW),
     )
 
 
@@ -225,7 +239,8 @@ def _item_row(connection: sqlite3.Connection, memory_id: str) -> tuple[object, .
 def test_undo_restores_exact_prior_state_and_audits_the_human_actor(
     db: sqlite3.Connection,
 ) -> None:
-    curator = _enabled(db, clock=NOW)
+    clock = MutableClock(NOW)
+    curator = _enabled(db, clock=clock)
     memory_id = _ingest(curator, "trusted fact")
     curator.promote(memory_id, actor="reviewer")
     item_before = _item_row(db, memory_id)
@@ -233,8 +248,12 @@ def test_undo_restores_exact_prior_state_and_audits_the_human_actor(
 
     proposal = _reinforce_proposal(curator, db, memory_id)
     assert proposal.status is ProposalAutomationStatus.AUTO_APPLIED
+    applied_at = proposal.decided_at
+    assert applied_at is not None
+    assert proposal.decided_by == TIER2_SYSTEM_ACTOR
     assert len(_evidence_ids(db, memory_id)) == len(evidence_before) + 1
 
+    clock.advance(timedelta(minutes=5))
     result = curator.undo_tier2_proposal(
         proposal.id,
         tenant_id=TENANT,
@@ -243,20 +262,29 @@ def test_undo_restores_exact_prior_state_and_audits_the_human_actor(
     )
 
     assert result.proposal.status is ProposalAutomationStatus.REVERTED
-    assert result.proposal.decided_by == HUMAN
+    assert result.proposal.decided_at == applied_at
+    assert result.proposal.decided_by == TIER2_SYSTEM_ACTOR
     assert result.changed_memory_ids == (memory_id,)
     assert _item_row(db, memory_id) == item_before
     assert _evidence_ids(db, memory_id) == evidence_before
     stored = db.execute(
-        "SELECT status, decided_by FROM memory_proposals WHERE id = ?", (proposal.id,)
+        "SELECT status, decided_by, decided_at FROM memory_proposals WHERE id = ?",
+        (proposal.id,),
     ).fetchone()
-    assert stored is not None and tuple(stored) == ("REVERTED", HUMAN)
+    assert stored is not None
+    assert tuple(stored) == (
+        "REVERTED",
+        TIER2_SYSTEM_ACTOR,
+        canonical_utc_text(NOW),
+    )
     reverted = [row for row in _audits(db) if row["action"] == "memory.proposal_reverted"]
     assert len(reverted) == 1
     assert reverted[0]["actor"] == HUMAN
     assert reverted[0]["subject_type"] == "memory_proposal"
     assert reverted[0]["subject_id"] == proposal.id
     assert reverted[0]["payload"]["reverted_memory_ids"] == [memory_id]
+    assert reverted[0]["payload"]["applied_at"] == canonical_utc_text(NOW)
+    assert reverted[0]["payload"]["applied_by"] == TIER2_SYSTEM_ACTOR
     decision = db.execute(
         "SELECT action, idempotency_key, actor FROM memory_proposal_decisions "
         "WHERE idempotency_key = ?",
@@ -269,7 +297,7 @@ def test_undo_restores_exact_prior_state_and_audits_the_human_actor(
 def test_undo_rolls_back_everything_on_failure(
     db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    curator = _enabled(db, clock=NOW)
+    curator = _enabled(db)
     memory_id = _ingest(curator, "trusted fact to roll back")
     proposal = _reinforce_proposal(curator, db, memory_id)
     evidence_after_apply = _evidence_ids(db, memory_id)
@@ -302,15 +330,13 @@ def test_undo_rolls_back_everything_on_failure(
 
 
 def test_undo_refuses_after_veto_window_expires(db: sqlite3.Connection) -> None:
-    clock = [NOW]
-    curator = _enabled(db, clock=clock[0], window=timedelta(minutes=5))
-    # Bind the mutable clock through a lambda after construction as well.
-    curator._clock = lambda: clock[0]
+    clock = MutableClock(NOW)
+    curator = _enabled(db, clock=clock, window=timedelta(minutes=5))
     memory_id = _ingest(curator, "trusted fact with a window")
     proposal = _reinforce_proposal(curator, db, memory_id)
     evidence_after_apply = _evidence_ids(db, memory_id)
 
-    clock[0] = NOW + timedelta(minutes=5)
+    clock.set(NOW + timedelta(minutes=5))
 
     with pytest.raises(ProposalConflictError, match="veto window"):
         curator.undo_tier2_proposal(
@@ -329,18 +355,17 @@ def test_undo_refuses_after_veto_window_expires(db: sqlite3.Connection) -> None:
 
 
 def test_undo_per_project_veto_window_override_applies(db: sqlite3.Connection) -> None:
-    clock = [NOW]
+    clock = MutableClock(NOW)
     curator = _enabled(
         db,
-        clock=clock[0],
+        clock=clock,
         window=timedelta(minutes=10),
         overrides={(TENANT, PROJECT): timedelta(minutes=2)},
     )
-    curator._clock = lambda: clock[0]
     memory_id = _ingest(curator, "trusted fact with override")
     proposal = _reinforce_proposal(curator, db, memory_id)
 
-    clock[0] = NOW + timedelta(minutes=2)
+    clock.set(NOW + timedelta(minutes=2))
     with pytest.raises(ProposalConflictError, match="veto window"):
         curator.undo_tier2_proposal(
             proposal.id,
@@ -350,10 +375,45 @@ def test_undo_per_project_veto_window_override_applies(db: sqlite3.Connection) -
         )
 
 
+def test_undo_per_project_override_inside_and_past_limit(db: sqlite3.Connection) -> None:
+    clock = MutableClock(NOW)
+    curator = _enabled(
+        db,
+        clock=clock,
+        window=timedelta(minutes=10),
+        overrides={(TENANT, PROJECT): timedelta(minutes=2)},
+    )
+    first_memory_id = _ingest(
+        curator, "trusted fact with override inside", key="first", session_id="session-1"
+    )
+    second_memory_id = _ingest(
+        curator, "trusted fact with override past", key="second", session_id="session-2"
+    )
+    first = _reinforce_proposal(curator, db, first_memory_id, evidence_ref="ref-first")
+    second = _reinforce_proposal(curator, db, second_memory_id, evidence_ref="ref-second")
+
+    clock.set(NOW + timedelta(minutes=2) - timedelta(seconds=1))
+    reverted = curator.undo_tier2_proposal(
+        first.id,
+        tenant_id=TENANT,
+        project_id=PROJECT,
+        actor=HUMAN,
+    )
+    assert reverted.proposal.status is ProposalAutomationStatus.REVERTED
+
+    clock.set(NOW + timedelta(minutes=2) + timedelta(seconds=1))
+    with pytest.raises(ProposalConflictError, match="veto window"):
+        curator.undo_tier2_proposal(
+            second.id,
+            tenant_id=TENANT,
+            project_id=PROJECT,
+            actor=HUMAN,
+        )
+
+
 def test_undo_is_idempotent_per_deterministic_key(db: sqlite3.Connection) -> None:
-    clock = [NOW]
-    curator = _enabled(db, clock=clock[0])
-    curator._clock = lambda: clock[0]
+    clock = MutableClock(NOW)
+    curator = _enabled(db, clock=clock)
     memory_id = _ingest(curator, "trusted fact to undo twice")
     proposal = _reinforce_proposal(curator, db, memory_id)
 
@@ -372,7 +432,7 @@ def test_undo_is_idempotent_per_deterministic_key(db: sqlite3.Connection) -> Non
             "memory_proposal_inverses",
         )
     }
-    clock[0] = NOW + timedelta(days=365)
+    clock.set(NOW + timedelta(days=365))
 
     replay = curator.undo_tier2_proposal(
         proposal.id,
@@ -384,15 +444,57 @@ def test_undo_is_idempotent_per_deterministic_key(db: sqlite3.Connection) -> Non
     assert first.proposal.status is ProposalAutomationStatus.REVERTED
     assert replay.replayed is True
     assert replay.proposal.status is ProposalAutomationStatus.REVERTED
+    assert replay.proposal.decided_at == NOW
+    assert replay.proposal.decided_by == TIER2_SYSTEM_ACTOR
     assert replay.changed_memory_ids == first.changed_memory_ids
     for table, expected in counts.items():
         assert _count(db, table) == expected
 
 
+def test_undo_of_already_reverted_proposal_is_refused_without_replay_record(
+    db: sqlite3.Connection,
+) -> None:
+    clock = MutableClock(NOW)
+    curator = _enabled(db, clock=clock)
+    memory_id = _ingest(curator, "trusted fact already reverted")
+    proposal = _reinforce_proposal(curator, db, memory_id)
+    curator.undo_tier2_proposal(
+        proposal.id,
+        tenant_id=TENANT,
+        project_id=PROJECT,
+        actor=HUMAN,
+    )
+    db.execute(
+        "DELETE FROM memory_proposal_decisions WHERE idempotency_key = ?",
+        (tier2_undo_key(TENANT, PROJECT, proposal.id),),
+    )
+    counts_before = {
+        table: _count(db, table)
+        for table in ("memory_evidence", "memory_proposal_decisions", "audit_events")
+    }
+
+    with pytest.raises(ProposalConflictError, match="AUTO_APPLIED"):
+        curator.undo_tier2_proposal(
+            proposal.id,
+            tenant_id=TENANT,
+            project_id=PROJECT,
+            actor=HUMAN,
+        )
+
+    for table, expected in counts_before.items():
+        assert _count(db, table) == expected
+    stored = db.execute(
+        "SELECT status, decided_at, decided_by FROM memory_proposals WHERE id = ?",
+        (proposal.id,),
+    ).fetchone()
+    assert stored is not None
+    assert tuple(stored) == ("REVERTED", canonical_utc_text(NOW), TIER2_SYSTEM_ACTOR)
+
+
 def test_undo_refuses_when_target_memory_changed_after_auto_apply(
     db: sqlite3.Connection,
 ) -> None:
-    curator = _enabled(db, clock=NOW)
+    curator = _enabled(db)
     memory_id = _ingest(curator, "trusted fact that changes later")
     proposal = _reinforce_proposal(curator, db, memory_id)
     evidence_after_apply = _evidence_ids(db, memory_id)
@@ -418,7 +520,7 @@ def test_undo_refuses_when_target_memory_changed_after_auto_apply(
 def test_undo_refuses_when_target_evidence_changed_after_auto_apply(
     db: sqlite3.Connection,
 ) -> None:
-    curator = _enabled(db, clock=NOW)
+    curator = _enabled(db)
     memory_id = _ingest(curator, "trusted fact with later evidence", key="base")
     proposal = _reinforce_proposal(curator, db, memory_id)
     _ingest(
@@ -445,10 +547,10 @@ def test_undo_refuses_when_proposal_is_not_auto_applied(db: sqlite3.Connection) 
     curator = CuratorService(
         SqliteMemoryUnitOfWork(db),
         tier2_config=Tier2AutoApplyConfig.from_pairs([(TENANT, PROJECT)]),
-        clock=lambda: NOW,
+        clock=MutableClock(NOW),
     )
     memory_id = _ingest(curator, "trusted fact pending")
-    disabled = CuratorService(SqliteMemoryUnitOfWork(db), clock=lambda: NOW)
+    disabled = CuratorService(SqliteMemoryUnitOfWork(db), clock=MutableClock(NOW))
     proposal = _reinforce_proposal(disabled, db, memory_id)
     assert proposal.status is ProposalStatus.PENDING
     evidence_before = _evidence_ids(db, memory_id)
@@ -469,7 +571,7 @@ def test_undo_refuses_when_proposal_is_not_auto_applied(db: sqlite3.Connection) 
 
 
 def test_undo_refuses_the_system_actor_and_blank_actor(db: sqlite3.Connection) -> None:
-    curator = _enabled(db, clock=NOW)
+    curator = _enabled(db)
     memory_id = _ingest(curator, "trusted fact system actor")
     proposal = _reinforce_proposal(curator, db, memory_id)
     evidence_after_apply = _evidence_ids(db, memory_id)
@@ -491,7 +593,7 @@ def test_undo_refuses_the_system_actor_and_blank_actor(db: sqlite3.Connection) -
 
 
 def test_undo_is_scoped_by_tenant_and_project(db: sqlite3.Connection) -> None:
-    curator = _enabled(db, clock=NOW)
+    curator = _enabled(db)
     memory_id = _ingest(curator, "tenant scoped fact")
     proposal = _reinforce_proposal(curator, db, memory_id)
     evidence_after_apply = _evidence_ids(db, memory_id)
@@ -513,7 +615,7 @@ def test_undo_is_scoped_by_tenant_and_project(db: sqlite3.Connection) -> None:
 
 
 def test_undo_refuses_when_inverse_rows_are_missing(db: sqlite3.Connection) -> None:
-    curator = _enabled(db, clock=NOW)
+    curator = _enabled(db)
     memory_id = _ingest(curator, "trusted fact without inverses")
     proposal = _reinforce_proposal(curator, db, memory_id)
     evidence_after_apply = _evidence_ids(db, memory_id)
@@ -539,7 +641,7 @@ def test_undo_refuses_when_inverse_rows_are_missing(db: sqlite3.Connection) -> N
 def test_auto_apply_reclassifies_current_evidence_and_keeps_pending(
     db: sqlite3.Connection,
 ) -> None:
-    disabled = CuratorService(SqliteMemoryUnitOfWork(db), clock=lambda: NOW)
+    disabled = CuratorService(SqliteMemoryUnitOfWork(db), clock=MutableClock(NOW))
     memory_id = _ingest(disabled, "fact whose evidence changes", key="initial")
     proposal = _reinforce_proposal(disabled, db, memory_id)
     assert proposal.tier is ProposalTier.TIER_2
@@ -554,7 +656,7 @@ def test_auto_apply_reclassifies_current_evidence_and_keeps_pending(
     evidence_before = _evidence_ids(db, memory_id)
     events_before = _count(db, "memory_events")
 
-    enabled = _enabled(db, clock=NOW)
+    enabled = _enabled(db)
     with pytest.raises(ProposalConflictError, match="no longer classifies"):
         enabled.auto_apply_tier2_proposal(
             proposal.id,
@@ -574,7 +676,7 @@ def test_auto_apply_reclassifies_current_evidence_and_keeps_pending(
 def test_create_proposal_reclassification_flip_leaves_pending(
     db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    curator = _enabled(db, clock=NOW)
+    curator = _enabled(db)
     memory_id = _ingest(curator, "trusted fact with changing classification")
     evidence_before = _evidence_ids(db, memory_id)
     tiers = iter((ProposalTier.TIER_2, ProposalTier.TIER_3))
@@ -600,7 +702,7 @@ def test_create_proposal_reclassification_flip_leaves_pending(
 def test_classifier_failure_logs_warning_with_error_type_only(
     db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    curator = _enabled(db, clock=NOW)
+    curator = _enabled(db)
     memory_id = _ingest(curator, "trusted fact whose classifier fails")
 
     def fail(*args: object, **kwargs: object) -> ProposalTier:
@@ -643,7 +745,7 @@ def test_pure_classifier_failure_logs_warning_with_error_type_only() -> None:
 def test_decision_and_preference_stay_tier_3_in_service(
     db: sqlite3.Connection, kind: MemoryKind
 ) -> None:
-    curator = _enabled(db, clock=NOW)
+    curator = _enabled(db)
     content = f"protected {kind.value} memory"
     memory_id = _ingest(curator, content, key="first", session_id="session-1", kind=kind)
     curator.promote(memory_id, actor="reviewer")
@@ -693,9 +795,8 @@ def test_veto_window_config_has_default_bounds_and_per_project_override() -> Non
 
 
 def test_auto_apply_stores_clock_time_used_by_undo_window(db: sqlite3.Connection) -> None:
-    clock = [NOW]
-    curator = _enabled(db, clock=clock[0])
-    curator._clock = lambda: clock[0]
+    clock = MutableClock(NOW)
+    curator = _enabled(db, clock=clock)
     memory_id = _ingest(curator, "clocked fact")
     proposal = _reinforce_proposal(curator, db, memory_id)
 
@@ -705,7 +806,7 @@ def test_auto_apply_stores_clock_time_used_by_undo_window(db: sqlite3.Connection
     assert stored is not None
     assert str(stored[0]) == canonical_utc_text(NOW)
 
-    clock[0] = NOW + DEFAULT_VETO_WINDOW - timedelta(seconds=1)
+    clock.set(NOW + DEFAULT_VETO_WINDOW - timedelta(seconds=1))
     result = curator.undo_tier2_proposal(
         proposal.id,
         tenant_id=TENANT,
@@ -713,3 +814,5 @@ def test_auto_apply_stores_clock_time_used_by_undo_window(db: sqlite3.Connection
         actor=HUMAN,
     )
     assert result.proposal.status is ProposalAutomationStatus.REVERTED
+    assert result.proposal.decided_at == NOW
+    assert result.proposal.decided_by == TIER2_SYSTEM_ACTOR

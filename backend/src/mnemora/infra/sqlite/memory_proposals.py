@@ -168,6 +168,32 @@ class SqliteMemoryProposalRepository(MemoryWriteRepository):
         ).fetchall()
         return [_proposal_from_row(row) for row in rows]
 
+    def list_auto_applied_for_scope(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        not_before: datetime,
+        limit: int,
+    ) -> list[MemoryProposal]:
+        rows = self.connection.execute(
+            f"""
+            SELECT {_PROPOSAL_COLUMNS} FROM memory_proposals
+            WHERE tenant_id = ? AND project_id = ? AND status = ?
+              AND decided_at IS NOT NULL AND decided_at >= ?
+            ORDER BY decided_at DESC, id ASC
+            LIMIT ?
+            """,
+            (
+                tenant_id,
+                project_id,
+                ProposalAutomationStatus.AUTO_APPLIED.value,
+                _datetime_text(not_before),
+                limit,
+            ),
+        ).fetchall()
+        return [_proposal_from_row(row) for row in rows]
+
 
 def _parse_proposal_status(value: object) -> ProposalStatus | ProposalAutomationStatus:
     text = str(value)

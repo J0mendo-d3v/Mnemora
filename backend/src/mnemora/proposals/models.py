@@ -16,7 +16,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from mnemora.ingestion.sanitization import contains_secret_like
-from mnemora.memory.enums import Confidence, MemoryKind, MemoryType
+from mnemora.memory.enums import Confidence, MemoryKind, MemoryType, SourceTrust
 from mnemora.memory.ingest import MAX_EXCERPT_CHARS
 from mnemora.memory.kinds import normalize_applies_to_terms
 from mnemora.proposals.enums import (
@@ -284,6 +284,32 @@ class ProposalInverse(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
+class Tier2DigestEntry(BaseModel):
+    """One auto-applied Tier 2 proposal in the human review digest (S16)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    proposal_id: str = Field(min_length=1)
+    summary: str
+    operations: tuple[ProposalOperation, ...]
+    evidence_trust: tuple[SourceTrust, ...]
+    applied_at: datetime
+    window_end: datetime
+    undo_available: bool
+
+
+class Tier2Digest(BaseModel):
+    """Read-only, bounded digest of auto-applied Tier 2 proposals (S16)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    tenant_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    generated_at: datetime
+    limit: int = Field(ge=1)
+    entries: tuple[Tier2DigestEntry, ...]
+
+
 def operations_to_json(operations: Sequence[ProposalOperation]) -> str:
     """Serialize proposal operations deterministically for storage."""
     return json.dumps(
@@ -334,6 +360,8 @@ __all__ = [
     "ProposalOperation",
     "ReinforceOperation",
     "SupersedeOperation",
+    "Tier2Digest",
+    "Tier2DigestEntry",
     "base_versions_from_json",
     "base_versions_to_json",
     "ensure_proposal_text_safe",

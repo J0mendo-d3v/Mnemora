@@ -1,20 +1,26 @@
 """Curator service: the only writer of memory content and state (spec 7.3, D5)."""
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from uuid import uuid4
 
 import structlog
 
 from mnemora.audit.models import AuditEvent
-from mnemora.config.tiering import Tier2AutoApplyConfig
+from mnemora.config.tiering import (
+    DEFAULT_TIER2_DIGEST_LIMIT,
+    MAX_TIER2_DIGEST_LIMIT,
+    TIER2_DIGEST_RECENT_PAST,
+    Tier2AutoApplyConfig,
+)
 from mnemora.curator.proposals import (
     build_ingest_request,
     memory_snapshot,
     operation_names,
     proposal_originates_from_session,
     proposal_references_any_memory,
+    redact_proposal_free_text,
     result_from_json,
     result_to_json,
     scrub_proposal_text,
@@ -77,6 +83,8 @@ from mnemora.proposals.models import (
     ProposalOperation,
     ReinforceOperation,
     SupersedeOperation,
+    Tier2Digest,
+    Tier2DigestEntry,
     referenced_memory_versions,
 )
 from mnemora.proposals.tiering import (
@@ -118,6 +126,28 @@ ORIGIN_DELETE_AUDIT_ACTION = "memory.delete_by_origin"
 ORIGIN_EVIDENCE_REMOVED_EVENT = "MEMORY_ORIGIN_EVIDENCE_REMOVED"
 
 logger = structlog.get_logger("mnemora.curator.service")
+
+_SOURCE_TRUST_RANK: dict[SourceTrust, int] = {
+    SourceTrust.UNTRUSTED: 0,
+    SourceTrust.AGENT: 1,
+    SourceTrust.USER: 2,
+}
+
+
+def minimum_source_trust(values: Iterable[SourceTrust | str | None]) -> SourceTrust:
+    """Return the least trusted cited value, or UNTRUSTED when nothing is cited."""
+    resolved: list[SourceTrust] = []
+    for value in values:
+        if isinstance(value, SourceTrust):
+            resolved.append(value)
+            continue
+        try:
+            resolved.append(SourceTrust(str(value)))
+        except (TypeError, ValueError):
+            resolved.append(SourceTrust.UNTRUSTED)
+    if not resolved:
+        return SourceTrust.UNTRUSTED
+    return min(resolved, key=lambda trust: _SOURCE_TRUST_RANK[trust])
 
 
 def _evidence_refs(request: IngestRequest) -> tuple[str, ...]:
@@ -1783,18 +1813,16 @@ class CuratorService:
                 proposal_id=proposal.id,
             )
             self._validate_tier2_inverses(proposal, inverse_rows)
+            applied_by = proposal.decided_by
             reverted_memory_ids = self._revert_tier2_inverses(
                 repos,
                 proposal=proposal,
                 inverse_rows=inverse_rows,
             )
-            updated = proposal.model_copy(
-                update={
-                    "status": ProposalAutomationStatus.REVERTED,
-                    "decided_at": now,
-                    "decided_by": normalized_actor,
-                }
-            )
+            # Keep the original auto-apply time and actor on the proposal row:
+            # they remain the veto-window anchor and the auto-apply audit trail.
+            # The human undo actor and time live on the decision row and audit.
+            updated = proposal.model_copy(update={"status": ProposalAutomationStatus.REVERTED})
             repos.proposals.update(updated)
             result = ProposalDecisionResult(
                 proposal=updated,
@@ -1827,6 +1855,8 @@ class CuratorService:
                             "operations": operation_names(proposal.operations),
                             "reverted_memory_ids": reverted_memory_ids,
                             "tier": ProposalTier.TIER_2.value,
+                            "applied_at": canonical_utc_text(applied_at),
+                            "applied_by": applied_by,
                         },
                         "created_at": now,
                     }
@@ -1890,9 +1920,7 @@ class CuratorService:
             ]
             expected = sorted(expected_additions.get(memory_id, []))
             actual = sorted(
-                (row.reference, row.evidence_type)
-                for row in unexpected
-                if row.source_id is None and row.source_trust is SourceTrust.UNTRUSTED
+                (row.reference, row.evidence_type) for row in unexpected if row.source_id is None
             )
             if len(actual) != len(unexpected) or actual != expected:
                 raise ProposalStaleError(memory_id)
@@ -1947,6 +1975,86 @@ class CuratorService:
             if value != expected_value:
                 raise ProposalStaleError(item.id)
         return {str(value) for value in raw_evidence_ids}
+
+    def list_tier2_digest(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        limit: int = DEFAULT_TIER2_DIGEST_LIMIT,
+    ) -> Tier2Digest:
+        """List auto-applied Tier 2 proposals still inside or recently past the window."""
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ProposalValidationError("tenant_id is required")
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise ProposalValidationError("project_id is required")
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or limit < 1
+            or limit > MAX_TIER2_DIGEST_LIMIT
+        ):
+            raise ProposalValidationError(f"limit must be between 1 and {MAX_TIER2_DIGEST_LIMIT}")
+        now = self._now()
+        window = self._tier2_config.veto_window_for(tenant_id, project_id)
+        not_before = now - window - TIER2_DIGEST_RECENT_PAST
+        entries: list[Tier2DigestEntry] = []
+        with self._unit_of_work.transaction(self._capability) as repos:
+            proposals = repos.proposals.list_auto_applied_for_scope(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                not_before=not_before,
+                limit=limit,
+            )
+            for proposal in proposals:
+                if proposal.decided_at is None:
+                    continue
+                applied_at = as_utc(proposal.decided_at)
+                window_end = applied_at + window
+                redacted = redact_proposal_free_text(proposal)
+                entries.append(
+                    Tier2DigestEntry(
+                        proposal_id=proposal.id,
+                        summary=redacted.summary,
+                        operations=redacted.operations,
+                        evidence_trust=self._digest_evidence_trust(repos, proposal),
+                        applied_at=applied_at,
+                        window_end=window_end,
+                        undo_available=now < window_end,
+                    )
+                )
+        return Tier2Digest(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            generated_at=now,
+            limit=limit,
+            entries=tuple(entries),
+        )
+
+    def _digest_evidence_trust(
+        self,
+        repos: MemoryRepositories,
+        proposal: MemoryProposal,
+    ) -> tuple[SourceTrust, ...]:
+        trusts: set[SourceTrust] = set()
+        seen: set[str] = set()
+        for operation in proposal.operations:
+            for memory_id, _version_id in referenced_memory_versions(operation):
+                if memory_id in seen:
+                    continue
+                seen.add(memory_id)
+                item = repos.items.get(memory_id)
+                if (
+                    item is None
+                    or item.tenant_id != proposal.tenant_id
+                    or item.project_id != proposal.project_id
+                ):
+                    continue
+                for row in repos.evidence.list_for_memory(memory_id):
+                    if row.tenant_id != proposal.tenant_id or row.project_id != proposal.project_id:
+                        continue
+                    trusts.add(row.source_trust)
+        return tuple(sorted(trusts, key=lambda trust: trust.value))
 
     def list_proposals(
         self,
@@ -2290,13 +2398,15 @@ class CuratorService:
             observed_at = (
                 operation.timestamp if operation.timestamp is not None else operation.since
             )
+            item = self._proposal_item(repos, operation.memory_id, proposal)
+            inherited_trust = self._inherited_evidence_trust(repos, item.id)
             request = build_ingest_request(
                 operation,
                 proposal=proposal,
                 index=index,
                 observed_at=observed_at,
+                source_trust=inherited_trust,
             )
-            item = self._proposal_item(repos, operation.memory_id, proposal)
             supersede_result, version = self._apply_supersede(
                 repos,
                 item=item,
@@ -2335,6 +2445,10 @@ class CuratorService:
             return self._apply_merge(repos, proposal, operation, actor)
         raise ProposalValidationError(f"unsupported operation {operation!r}")
 
+    def _inherited_evidence_trust(self, repos: MemoryRepositories, memory_id: str) -> SourceTrust:
+        rows = repos.evidence.list_for_memory(memory_id)
+        return minimum_source_trust(row.source_trust for row in rows)
+
     def _apply_reinforce(
         self,
         repos: MemoryRepositories,
@@ -2346,6 +2460,7 @@ class CuratorService:
         now = self._now()
         refs: list[str] = []
         if operation.evidence_ref is not None:
+            inherited_trust = self._inherited_evidence_trust(repos, item.id)
             repos.evidence.add(
                 MemoryEvidence(
                     tenant_id=item.tenant_id,
@@ -2355,7 +2470,7 @@ class CuratorService:
                     evidence_type=operation.evidence_type,
                     reference=operation.evidence_ref,
                     excerpt=operation.excerpt,
-                    source_trust=SourceTrust.UNTRUSTED,
+                    source_trust=inherited_trust,
                     created_at=now,
                 )
             )

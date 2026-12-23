@@ -18,6 +18,9 @@ from types import MappingProxyType
 DEFAULT_VETO_WINDOW = timedelta(hours=24)
 MIN_VETO_WINDOW = timedelta(minutes=1)
 MAX_VETO_WINDOW = timedelta(days=30)
+DEFAULT_TIER2_DIGEST_LIMIT = 20
+MAX_TIER2_DIGEST_LIMIT = 100
+TIER2_DIGEST_RECENT_PAST = timedelta(days=7)
 
 
 def _validated_window(value: timedelta, *, field_name: str) -> timedelta:
