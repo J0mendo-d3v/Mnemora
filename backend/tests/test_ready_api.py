@@ -33,6 +33,7 @@ def test_ready_reports_database_and_latest_migrations_without_auth(
     assert ready.json() == {
         "status": "ready",
         "migrations": len(discover_migrations()),
+        "human_credential": "not configured",
     }
     assert "Retry-After" not in ready.headers
     assert health.status_code == 200

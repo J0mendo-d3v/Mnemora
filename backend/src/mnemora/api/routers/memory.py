@@ -11,6 +11,7 @@ from mnemora.api.auth import (
     AUTH_ERROR_RESPONSES,
     get_effective_tenant,
     require_api_token,
+    require_human_credential,
 )
 from mnemora.api.dependencies import (
     MemoryServices,
@@ -187,6 +188,7 @@ def ingest_memory(
     "/{memory_id}/promote",
     response_model=MemoryMaintenanceResponse,
     responses=MAINTENANCE_ERROR_RESPONSES,
+    dependencies=[Depends(require_human_credential)],
 )
 def promote_memory(
     memory_id: Annotated[str, Path(min_length=1)],
@@ -209,6 +211,7 @@ def promote_memory(
     "/{memory_id}/mark-uncertain",
     response_model=MemoryMaintenanceResponse,
     responses=MAINTENANCE_ERROR_RESPONSES,
+    dependencies=[Depends(require_human_credential)],
 )
 def mark_memory_uncertain(
     memory_id: Annotated[str, Path(min_length=1)],
@@ -231,6 +234,7 @@ def mark_memory_uncertain(
     "/{memory_id}/deprecate",
     response_model=MemoryMaintenanceResponse,
     responses=MAINTENANCE_ERROR_RESPONSES,
+    dependencies=[Depends(require_human_credential)],
 )
 def deprecate_memory(
     memory_id: Annotated[str, Path(min_length=1)],
@@ -254,6 +258,7 @@ def deprecate_memory(
     status_code=201,
     response_model=MemoryApprovalResponse,
     responses=APPROVAL_ERROR_RESPONSES,
+    dependencies=[Depends(require_human_credential)],
 )
 def approve_memory_delete(
     memory_id: Annotated[str, Path(min_length=1)],
@@ -292,6 +297,7 @@ def approve_memory_delete(
     "/{memory_id}",
     response_model=MemoryDeleteResponse,
     responses=DELETE_ERROR_RESPONSES,
+    dependencies=[Depends(require_human_credential)],
 )
 def delete_memory(
     memory_id: Annotated[str, Path(min_length=1)],

@@ -3357,6 +3357,8 @@ export interface components {
      * @description Readiness payload when the database and migrations are healthy.
      */
     ReadyResponse: {
+      /** Human Credential */
+      human_credential?: string | null;
       /** Migrations */
       migrations: number;
       /**

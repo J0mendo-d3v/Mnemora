@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TextIO, cast
 
 import mnemora
-from mnemora.config.settings import API_TOKEN_FILENAME
+from mnemora.config.settings import API_TOKEN_FILENAME, HUMAN_TOKEN_FILENAME
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
@@ -156,9 +156,9 @@ def _run_subprocess(argv: Sequence[str]) -> int:
     return int(completed.returncode)
 
 
-def _ensure_local_api_token(data_dir: Path) -> Path:
-    """Create an owner-only local API token once when none exists."""
-    token_path = data_dir / API_TOKEN_FILENAME
+def _ensure_local_token(data_dir: Path, filename: str) -> Path:
+    """Create an owner-only local token once when none exists."""
+    token_path = data_dir / filename
     if token_path.exists():
         return token_path
     if not data_dir.exists():
@@ -173,6 +173,11 @@ def _ensure_local_api_token(data_dir: Path) -> Path:
         os.fchmod(handle.fileno(), 0o600)
         handle.write(token + "\n")
     return token_path
+
+
+def _ensure_local_api_token(data_dir: Path) -> Path:
+    """Create an owner-only local API token once when none exists."""
+    return _ensure_local_token(data_dir, API_TOKEN_FILENAME)
 
 
 def _is_number(value: object) -> bool:
@@ -305,13 +310,18 @@ def _cmd_setup_pi(
         print(shlex.join([_PI_EXECUTABLE, "install", source]), file=stdout)
         return _EXIT_OK
 
-    if os.environ.get("MNEMORA_API_TOKEN") is None:
+    for env_name, filename, label in (
+        ("MNEMORA_API_TOKEN", API_TOKEN_FILENAME, "API"),
+        ("MNEMORA_HUMAN_TOKEN", HUMAN_TOKEN_FILENAME, "human"),
+    ):
+        if os.environ.get(env_name) is not None:
+            continue
         try:
-            _ensure_local_api_token(data_dir)
+            _ensure_local_token(data_dir, filename)
         except OSError as exc:
             detail = exc.strerror or str(exc)
             print(
-                f"mnemora setup pi: cannot create local API token in {data_dir}: {detail}",
+                f"mnemora setup pi: cannot create local {label} token in {data_dir}: {detail}",
                 file=stderr,
             )
             return _EXIT_FAILURE

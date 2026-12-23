@@ -8,6 +8,7 @@ from mnemora.api.auth import (
     AUTH_ERROR_RESPONSES,
     get_effective_tenant,
     require_api_token,
+    require_human_credential,
 )
 from mnemora.api.dependencies import (
     MemoryServices,
@@ -155,6 +156,7 @@ def get_proposal(
     "/{proposal_id}/apply",
     response_model=ProposalDecisionResponse,
     responses=PROPOSAL_ERROR_RESPONSES,
+    dependencies=[Depends(require_human_credential)],
 )
 def apply_proposal(
     proposal_id: Annotated[str, Path(min_length=1)],
@@ -193,6 +195,7 @@ def apply_proposal(
     "/{proposal_id}/reject",
     response_model=ProposalDecisionResponse,
     responses=PROPOSAL_ERROR_RESPONSES,
+    dependencies=[Depends(require_human_credential)],
 )
 def reject_proposal(
     proposal_id: Annotated[str, Path(min_length=1)],

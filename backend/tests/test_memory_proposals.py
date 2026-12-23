@@ -1,19 +1,24 @@
-"""Acceptance tests for reviewable proposals (T12, S5, S12)."""
+"""Acceptance tests for reviewable proposals and the human credential (T12, S5, S12)."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from memory_api_support import connection, payload
+from mnemora import cli
 from mnemora.api import create_app
 from mnemora.config.settings import Settings
 
 SECRET = "sk-abcdefghijklmnopqrstuvwx"
+API_TOKEN = "fixture-api-token-1234"
+HUMAN_TOKEN = "fixture-human-token-1234"
 
 
 @pytest.fixture
@@ -32,6 +37,7 @@ def _ingest(
     topic_key: str | None = None,
     applies_to: list[str] | None = None,
     valid_from: str | None = None,
+    headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     body: dict[str, object] = payload(
         content=content,
@@ -44,12 +50,12 @@ def _ingest(
         body["applies_to"] = applies_to
     if valid_from is not None:
         body["valid_from"] = valid_from
-    response = client.post("/v1/memory/ingest", json=body)
+    response = client.post("/v1/memory/ingest", json=body, headers=headers)
     assert response.status_code == 201, response.text
     return dict(response.json())
 
 
-def _promote(client: TestClient, memory_id: str) -> None:
+def _promote(client: TestClient, memory_id: str, *, headers: dict[str, str] | None = None) -> None:
     response = client.post(
         f"/v1/memory/{memory_id}/promote",
         params={"project_id": "proj-1"},
@@ -58,6 +64,7 @@ def _promote(client: TestClient, memory_id: str) -> None:
             "reason": "reviewed",
             "idempotency_key": f"promote-{memory_id}",
         },
+        headers=headers,
     )
     assert response.status_code == 200, response.text
 
@@ -71,10 +78,13 @@ def _detail(client: TestClient, memory_id: str) -> dict[str, Any]:
     return dict(response.json())
 
 
-def _version_id(client: TestClient, memory_id: str) -> str:
+def _version_id(
+    client: TestClient, memory_id: str, *, headers: dict[str, str] | None = None
+) -> str:
     response = client.get(
         f"/v1/memory/{memory_id}",
         params={"project_id": "proj-1"},
+        headers=headers,
     )
     assert response.status_code == 200, response.text
     return str(response.json()["version_id"])
@@ -98,8 +108,10 @@ def _proposal_body(
 def _create_proposal(
     client: TestClient,
     body: dict[str, object],
+    *,
+    headers: dict[str, str] | None = None,
 ):
-    return client.post("/v1/memory/proposals", json=body)
+    return client.post("/v1/memory/proposals", json=body, headers=headers)
 
 
 def _decision(
@@ -110,6 +122,7 @@ def _decision(
     actor: str = "human-reviewer",
     key: str = "decision-key-1",
     reason: str | None = None,
+    headers: dict[str, str] | None = None,
 ):
     body: dict[str, object] = {"actor": actor, "idempotency_key": key}
     if reason is not None:
@@ -118,6 +131,7 @@ def _decision(
         f"/v1/memory/proposals/{proposal_id}/{action}",
         params={"project_id": "proj-1"},
         json=body,
+        headers=headers,
     )
 
 
@@ -739,3 +753,346 @@ def test_physical_delete_purges_text_and_invalidates_referenced_proposals(
         assert decisions == 0
     kept_fetched = client.get(f"/v1/memory/proposals/{kept_id}", params={"project_id": "proj-1"})
     assert kept_fetched.json()["status"] == "PENDING"
+
+
+def _auth_headers(*, human: bool = False, api: bool = True) -> dict[str, str]:
+    headers: dict[str, str] = {}
+    if api:
+        headers["Authorization"] = f"Bearer {API_TOKEN}"
+    if human:
+        headers["X-Mnemora-Human"] = HUMAN_TOKEN
+    return headers
+
+
+def test_agent_api_token_cannot_decide_and_human_credential_can(
+    tmp_path: Path, tmp_settings: Settings
+) -> None:
+    settings = Settings(
+        database_path=tmp_path / "auth-proposals.db",
+        sqlite_busy_timeout_ms=1000,
+        allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver"],
+        api_token=API_TOKEN,
+        human_token=HUMAN_TOKEN,
+    )
+    app = create_app(settings)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        candidate = _ingest(
+            client,
+            "human credential target",
+            key="auth-target",
+            headers=_auth_headers(),
+        )["memory_id"]
+        version = _version_id(client, str(candidate), headers=_auth_headers())
+        created = _create_proposal(
+            client,
+            _proposal_body(
+                {
+                    "op": "promote",
+                    "memory_id": candidate,
+                    "version_id": version,
+                    "reason": "approve",
+                }
+            ),
+            headers=_auth_headers(),
+        )
+        assert created.status_code == 201, created.text
+        proposal_id = str(created.json()["id"])
+
+        for missing_headers in (
+            _auth_headers(),
+            {"Authorization": f"Bearer {API_TOKEN}", "X-Mnemora-Human": "wrong-human-token-1234"},
+        ):
+            denied = _decision(
+                client, proposal_id, "apply", key="agent-apply", headers=missing_headers
+            )
+            assert denied.status_code == 403, denied.text
+            assert denied.json() == {"detail": "human action requires the human credential"}
+            pending = client.get(
+                f"/v1/memory/proposals/{proposal_id}",
+                params={"project_id": "proj-1"},
+                headers=_auth_headers(),
+            )
+            assert pending.json()["status"] == "PENDING"
+            assert _memory_state(settings, str(candidate)) == "CANDIDATE"
+            with connection(settings) as conn:
+                decisions = int(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM memory_proposal_decisions WHERE proposal_id = ?",
+                        (proposal_id,),
+                    ).fetchone()[0]
+                )
+            assert decisions == 0
+
+        for action, payload_body in (
+            ("promote", {"actor": "agent", "reason": "r", "idempotency_key": "k1"}),
+            ("mark-uncertain", {"actor": "agent", "reason": "r", "idempotency_key": "k2"}),
+            ("deprecate", {"actor": "agent", "reason": "r", "idempotency_key": "k3"}),
+            ("approvals", {"actor": "agent", "reason": "r"}),
+        ):
+            denied_route = client.post(
+                f"/v1/memory/{candidate}/{action}",
+                params={"project_id": "proj-1"},
+                json=payload_body,
+                headers=_auth_headers(),
+            )
+            assert denied_route.status_code == 403, (action, denied_route.text)
+            assert denied_route.json() == {"detail": "human action requires the human credential"}
+            assert _memory_state(settings, str(candidate)) == "CANDIDATE"
+        with connection(settings) as conn:
+            audits = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM audit_events WHERE subject_id = ?",
+                    (candidate,),
+                ).fetchone()[0]
+            )
+            approvals = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM memory_approvals WHERE memory_id = ?",
+                    (candidate,),
+                ).fetchone()[0]
+            )
+        assert audits == 0
+        assert approvals == 0
+
+        approved = _decision(
+            client,
+            proposal_id,
+            "apply",
+            key="human-apply",
+            headers=_auth_headers(human=True),
+        )
+        assert approved.status_code == 200, approved.text
+        assert _memory_state(settings, str(candidate)) == "ACTIVE"
+
+        second = _ingest(
+            client, "human reject target", key="auth-target-2", headers=_auth_headers()
+        )["memory_id"]
+        second_version = _version_id(client, str(second), headers=_auth_headers())
+        rejected_proposal = _create_proposal(
+            client,
+            _proposal_body(
+                {
+                    "op": "promote",
+                    "memory_id": second,
+                    "version_id": second_version,
+                    "reason": "approve",
+                }
+            ),
+            headers=_auth_headers(),
+        )
+        rejected_id = str(rejected_proposal.json()["id"])
+        denied_reject = _decision(
+            client, rejected_id, "reject", key="agent-reject", headers=_auth_headers()
+        )
+        assert denied_reject.status_code == 403
+        assert denied_reject.json() == {"detail": "human action requires the human credential"}
+        rejected_pending = client.get(
+            f"/v1/memory/proposals/{rejected_id}",
+            params={"project_id": "proj-1"},
+            headers=_auth_headers(),
+        )
+        assert rejected_pending.json()["status"] == "PENDING"
+        human_reject = _decision(
+            client,
+            rejected_id,
+            "reject",
+            key="human-reject",
+            headers=_auth_headers(human=True),
+        )
+        assert human_reject.status_code == 200, human_reject.text
+
+        delete_target = _ingest(
+            client, "human delete target", key="auth-target-3", headers=_auth_headers()
+        )["memory_id"]
+        denied_approval = client.post(
+            f"/v1/memory/{delete_target}/approvals",
+            params={"project_id": "proj-1"},
+            json={"actor": "agent", "reason": "delete request"},
+            headers=_auth_headers(),
+        )
+        assert denied_approval.status_code == 403
+        assert denied_approval.json() == {"detail": "human action requires the human credential"}
+        human_approval = client.post(
+            f"/v1/memory/{delete_target}/approvals",
+            params={"project_id": "proj-1"},
+            json={"actor": "human-reviewer", "reason": "delete request"},
+            headers=_auth_headers(human=True),
+        )
+        assert human_approval.status_code == 201, human_approval.text
+        denied_delete = client.request(
+            "DELETE",
+            f"/v1/memory/{delete_target}",
+            params={"project_id": "proj-1"},
+            json={
+                "approval_id": human_approval.json()["approval_id"],
+                "idempotency_key": "agent-delete",
+            },
+            headers=_auth_headers(),
+        )
+        assert denied_delete.status_code == 403
+        assert denied_delete.json() == {"detail": "human action requires the human credential"}
+        assert _memory_state(settings, str(delete_target)) == "CANDIDATE"
+        human_delete = client.request(
+            "DELETE",
+            f"/v1/memory/{delete_target}",
+            params={"project_id": "proj-1"},
+            json={
+                "approval_id": human_approval.json()["approval_id"],
+                "idempotency_key": "human-delete",
+            },
+            headers=_auth_headers(human=True),
+        )
+        assert human_delete.status_code == 200, human_delete.text
+        assert _memory_state(settings, str(delete_target)) == "DELETED"
+
+
+def test_without_human_token_api_token_suffices_and_ready_warns(tmp_path: Path) -> None:
+    settings = Settings(
+        database_path=tmp_path / "old-install.db",
+        sqlite_busy_timeout_ms=1000,
+        allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver"],
+        api_token=API_TOKEN,
+    )
+    app = create_app(settings)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        ready = client.get("/ready")
+        assert ready.status_code == 200, ready.text
+        assert ready.json()["human_credential"] == "not configured"
+        candidate = _ingest(client, "legacy install memory", key="legacy", headers=_auth_headers())[
+            "memory_id"
+        ]
+        _promote(client, str(candidate), headers=_auth_headers())
+        assert _memory_state(settings, str(candidate)) == "ACTIVE"
+
+    configured = Settings(
+        database_path=tmp_path / "configured.db",
+        sqlite_busy_timeout_ms=1000,
+        allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver"],
+        api_token=API_TOKEN,
+        human_token=HUMAN_TOKEN,
+    )
+    app = create_app(configured)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        ready = client.get("/ready")
+        assert ready.status_code == 200, ready.text
+        assert ready.json()["human_credential"] is None
+
+
+def test_setup_creates_human_token_0600_never_printed_and_settings_load_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+
+    monkeypatch.delenv("MNEMORA_API_TOKEN", raising=False)
+    monkeypatch.delenv("MNEMORA_HUMAN_TOKEN", raising=False)
+    data_dir = tmp_path / "data"
+    out, err = io.StringIO(), io.StringIO()
+    code = cli.main(
+        ["setup", "pi"],
+        stdout=out,
+        stderr=err,
+        which=lambda _name: "/usr/bin/pi",
+        run_command=lambda _argv: 0,
+        settings_path=tmp_path / "settings.json",
+        data_dir=data_dir,
+    )
+    assert code == 0
+    human_path = data_dir / "human-token"
+    api_path = data_dir / "api-token"
+    assert human_path.is_file()
+    assert api_path.is_file()
+    assert human_path.stat().st_mode & 0o777 == 0o600
+    assert api_path.stat().st_mode & 0o777 == 0o600
+    human = human_path.read_text(encoding="utf-8").strip()
+    api = api_path.read_text(encoding="utf-8").strip()
+    assert len(human) >= 16
+    assert human != api
+    combined = out.getvalue() + err.getvalue()
+    assert human not in combined
+    assert api not in combined
+    settings = Settings(database_path=data_dir / "mnemora.db", sqlite_busy_timeout_ms=1000)
+    assert settings.human_token == human
+    assert settings.api_token == api
+
+
+def test_human_credential_uses_constant_time_comparison(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hmac
+
+    settings = Settings(
+        database_path=tmp_path / "constant-human.db",
+        sqlite_busy_timeout_ms=1000,
+        allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver"],
+        api_token=API_TOKEN,
+        human_token=HUMAN_TOKEN,
+    )
+    calls: list[tuple[bytes | str, bytes | str]] = []
+    real_compare = hmac.compare_digest
+
+    def spy(left: bytes | str, right: bytes | str) -> bool:
+        calls.append((left, right))
+        return real_compare(left, right)
+
+    monkeypatch.setattr("mnemora.api.auth.hmac.compare_digest", spy)
+    app = create_app(settings)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        candidate = _ingest(
+            client, "constant time target", key="constant-time", headers=_auth_headers()
+        )["memory_id"]
+        denied = client.post(
+            f"/v1/memory/{candidate}/promote",
+            params={"project_id": "proj-1"},
+            json={"actor": "agent", "reason": "r", "idempotency_key": "ct-1"},
+            headers={
+                "Authorization": f"Bearer {API_TOKEN}",
+                "X-Mnemora-Human": "wrong-h-token-1234",
+            },
+        )
+        assert denied.status_code == 403
+        calls.clear()
+        allowed = client.post(
+            f"/v1/memory/{candidate}/promote",
+            params={"project_id": "proj-1"},
+            json={"actor": "human-reviewer", "reason": "r", "idempotency_key": "ct-2"},
+            headers=_auth_headers(human=True),
+        )
+        assert allowed.status_code == 200, allowed.text
+    assert (HUMAN_TOKEN.encode(), HUMAN_TOKEN.encode()) in calls
+
+
+def test_human_token_settings_validate_env_and_load_local_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("MNEMORA_HUMAN_TOKEN", raising=False)
+    monkeypatch.delenv("MNEMORA_API_TOKEN", raising=False)
+    blank_message = (
+        "MNEMORA_HUMAN_TOKEN is set but empty; unset it to run without authentication "
+        "or provide a token of at least 16 characters"
+    )
+    for value in ("", "   ", "\t\n "):
+        monkeypatch.setenv("MNEMORA_HUMAN_TOKEN", value)
+        with pytest.raises(ValidationError) as error:
+            Settings(database_path=tmp_path / "blank.db")
+        assert blank_message in str(error.value)
+    monkeypatch.setenv("MNEMORA_HUMAN_TOKEN", "fifteen-chars!!")
+    with pytest.raises(ValidationError) as short_error:
+        Settings(database_path=tmp_path / "short.db")
+    assert "MNEMORA_HUMAN_TOKEN must be at least 16 characters" in str(short_error.value)
+    monkeypatch.setenv("MNEMORA_HUMAN_TOKEN", "human token with spaces")
+    with pytest.raises(ValidationError) as space_error:
+        Settings(database_path=tmp_path / "space.db")
+    assert "MNEMORA_HUMAN_TOKEN must not contain whitespace or control characters" in str(
+        space_error.value
+    )
+    monkeypatch.setenv("MNEMORA_HUMAN_TOKEN", HUMAN_TOKEN)
+    from_env = Settings(database_path=tmp_path / "env.db")
+    assert from_env.human_token == HUMAN_TOKEN
+    monkeypatch.delenv("MNEMORA_HUMAN_TOKEN", raising=False)
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "human-token").write_text(f"{HUMAN_TOKEN}\n", encoding="utf-8")
+    (data_dir / "api-token").write_text(f"{API_TOKEN}\n", encoding="utf-8")
+    from_file = Settings(database_path=data_dir / "mnemora.db", sqlite_busy_timeout_ms=1000)
+    assert from_file.human_token == HUMAN_TOKEN
+    assert from_file.api_token == API_TOKEN

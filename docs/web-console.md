@@ -20,19 +20,23 @@ pnpm --filter @mnemora/web dev
 the loopback interface on port 3000 by default. The console reads its backend
 configuration from the server environment:
 
-| Variable               | Default                 | Notes                                                                                                                                         |
-| ---------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MNEMORA_URL`          | `http://127.0.0.1:8000` | Loopback (`http:` or `https:`) or remote HTTPS; URLs with credentials are refused.                                                            |
-| `MNEMORA_API_TOKEN`    | unset                   | Required when the backend has a token (local generated token or configured); required for remote hosts. Sent only as `Authorization: Bearer`. |
-| `MNEMORA_ALLOW_REMOTE` | unset                   | Must be `1` to reach a non-loopback host.                                                                                                     |
+| Variable               | Default                 | Notes                                                                                                                                                                               |
+| ---------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MNEMORA_URL`          | `http://127.0.0.1:8000` | Loopback (`http:` or `https:`) or remote HTTPS; URLs with credentials are refused.                                                                                                  |
+| `MNEMORA_API_TOKEN`    | unset                   | Required when the backend has a token (local generated token or configured); required for remote hosts. Sent only as `Authorization: Bearer`; falls back to `<data dir>/api-token`. |
+| `MNEMORA_HUMAN_TOKEN`  | unset                   | Human credential for memory decisions. Read from the environment or `<data dir>/human-token` under the same rules; sent only as `X-Mnemora-Human`.                                  |
+| `MNEMORA_ALLOW_REMOTE` | unset                   | Must be `1` to reach a non-loopback host.                                                                                                                                           |
 
-`mnemora setup pi` creates `<data dir>/api-token` (`0600`, never printed) when
-neither `MNEMORA_API_TOKEN` nor a token file exists, and the backend reads that
-file automatically. The web console currently reads only the environment, so
-export the token without printing it:
+`mnemora setup pi` creates `<data dir>/api-token` and `<data dir>/human-token`
+(`0600`, never printed) when the corresponding environment variable and token
+file are absent. The backend and the web console server client read both files
+automatically; the Pi adapter reads only `api-token` and never holds the human
+credential. To override the files with environment variables, export them without
+printing:
 
 ```bash
 export MNEMORA_API_TOKEN="$(cat ~/.local/share/mnemora/api-token)"
+export MNEMORA_HUMAN_TOKEN="$(cat ~/.local/share/mnemora/human-token)"
 ```
 
 Exposing the console beyond loopback requires its own authentication (the
@@ -95,22 +99,26 @@ page is returned.
   because the console has none and forwards the backend token for every
   visitor.
 - **Server-only backend access.** `src/server/backend.ts` reads `MNEMORA_URL`,
-  `MNEMORA_API_TOKEN` and `MNEMORA_ALLOW_REMOTE` only on the server. No client
-  component imports it, no server action exists and no token is exposed through
-  `NEXT_PUBLIC_*`. A source-boundary test scans `src/` for client imports and
-  environment-token references outside `src/server`.
-- **Token handling.** The token is placed only in the `Authorization: Bearer`
-  header of backend requests. It is never logged, persisted, placed in URLs or
-  included in rendered output or error text. Backend errors carry only a typed
-  reason `kind` (`config`, `unavailable`, `timeout`, `oversize`, `schema`,
-  `unauthorized`, `forbidden`, `not_found`, `invalid_request`, `server`, `http`).
-  Unknown or unavailable backends render a clear `Backend no disponible` section
-  with the reason kind only.
+  `MNEMORA_API_TOKEN`, `MNEMORA_HUMAN_TOKEN`, `MNEMORA_ALLOW_REMOTE` and the
+  local `<data dir>/api-token` and `<data dir>/human-token` files only on the
+  server. No client component imports it, no server action exists and no token is
+  exposed through `NEXT_PUBLIC_*`. A source-boundary test scans `src/` for client
+  imports and environment-token references outside `src/server`.
+- **Token handling.** The API token is placed only in the `Authorization: Bearer`
+  header and the human credential only in the `X-Mnemora-Human` header of backend
+  requests. They are read from the environment or the local `0600` files under the
+  same validation rules, never logged, persisted, placed in URLs or included in
+  rendered output or error text. Backend errors carry only a typed reason `kind`
+  (`config`, `unavailable`, `timeout`, `oversize`, `schema`, `unauthorized`,
+  `forbidden`, `not_found`, `invalid_request`, `server`, `http`). Unknown or
+  unavailable backends render a clear `Backend no disponible` section with the
+  reason kind only.
 - **Failure logging.** Every backend failure emits one structured JSON line to
   `console.error` with `endpoint` (path only, no query values), `status`, `kind`,
   `issue_paths` (Zod issue paths only, no response values) and `duration_ms`.
-  The token, `Authorization` header, query values and response bodies are never
-  logged. The logger is injectable in `BackendClient` for tests.
+  The tokens, `Authorization` and `X-Mnemora-Human` headers, query values and
+  response bodies are never logged. The logger is injectable in `BackendClient`
+  for tests.
 - **Read-only behavior.** Requests use the shared GET helper with a 3 second
   timeout and a bounded response size (256 KiB). The only non-GET request is the
   existing read-only code explore query, which its backend contract exposes as

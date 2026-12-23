@@ -1,6 +1,18 @@
 {
   "description": "Readiness payload when the database and migrations are healthy.",
   "properties": {
+    "human_credential": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Human Credential"
+    },
     "migrations": {
       "title": "Migrations",
       "type": "integer"

@@ -13,6 +13,7 @@ from mnemora import __version__
 
 _DEFAULT_DATABASE_PATH = Path.home() / ".local" / "share" / "mnemora" / "mnemora.db"
 API_TOKEN_FILENAME = "api-token"
+HUMAN_TOKEN_FILENAME = "human-token"
 DEFAULT_ALLOWED_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 DEFAULT_CODE_MAX_FILES_PER_PROJECT = 100000
 DEFAULT_CODE_MAX_WALK_ENTRIES = 500000
@@ -23,6 +24,49 @@ _BLANK_API_TOKEN_MESSAGE = (
 )
 _TOKEN_WHITESPACE_MESSAGE = "MNEMORA_API_TOKEN must not contain whitespace or control characters"
 _WHITESPACE_OR_CONTROL_CHARACTERS = re.compile(r"[\s\x00-\x1f\x7f-\x9f]")
+
+
+def _validate_token_value(value: object, *, env_name: str) -> object:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        if not value.strip():
+            if env_name == "MNEMORA_API_TOKEN":
+                raise ValueError(_BLANK_API_TOKEN_MESSAGE)
+            raise ValueError(
+                f"{env_name} is set but empty; unset it to run without authentication "
+                f"or provide a token of at least {_MIN_API_TOKEN_LENGTH} characters"
+            )
+        if _WHITESPACE_OR_CONTROL_CHARACTERS.search(value):
+            if env_name == "MNEMORA_API_TOKEN":
+                raise ValueError(_TOKEN_WHITESPACE_MESSAGE)
+            raise ValueError(f"{env_name} must not contain whitespace or control characters")
+        if len(value) < _MIN_API_TOKEN_LENGTH:
+            raise ValueError(f"{env_name} must be at least {_MIN_API_TOKEN_LENGTH} characters")
+    return value
+
+
+def _read_local_token(path: Path, *, env_name: str) -> str | None:
+    label = "API" if env_name == "MNEMORA_API_TOKEN" else "human"
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        detail = exc.strerror or str(exc)
+        raise ValueError(f"cannot read local {label} token file {path}: {detail}") from exc
+    token = raw.rstrip("\r\n")
+    if not token:
+        raise ValueError(f"local {label} token file {path} is empty; delete it or set {env_name}")
+    if _WHITESPACE_OR_CONTROL_CHARACTERS.search(token):
+        raise ValueError(
+            f"local {label} token file {path} must not contain whitespace or control characters"
+        )
+    if len(token) < _MIN_API_TOKEN_LENGTH:
+        raise ValueError(
+            f"local {label} token file {path} must be at least {_MIN_API_TOKEN_LENGTH} characters"
+        )
+    return token
 
 
 class Settings(BaseSettings):
@@ -36,6 +80,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     tenant_id: str = Field(default="default", min_length=1)
     api_token: str | None = None
+    human_token: str | None = None
     allowed_hosts: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: list(DEFAULT_ALLOWED_HOSTS)
     )
@@ -61,22 +106,22 @@ class Settings(BaseSettings):
         """Return the local API token path in the database data directory."""
         return self.database_path.parent / API_TOKEN_FILENAME
 
+    @property
+    def human_token_file(self) -> Path:
+        """Return the local human credential path in the database data directory."""
+        return self.database_path.parent / HUMAN_TOKEN_FILENAME
+
     @field_validator("api_token", mode="before")
     @classmethod
     def _validate_api_token(cls, value: object) -> object:
         """Reject blank, whitespace/control-bearing or short tokens."""
-        if value is None:
-            return None
-        if isinstance(value, str):
-            if not value.strip():
-                raise ValueError(_BLANK_API_TOKEN_MESSAGE)
-            if _WHITESPACE_OR_CONTROL_CHARACTERS.search(value):
-                raise ValueError(_TOKEN_WHITESPACE_MESSAGE)
-            if len(value) < _MIN_API_TOKEN_LENGTH:
-                raise ValueError(
-                    f"MNEMORA_API_TOKEN must be at least {_MIN_API_TOKEN_LENGTH} characters"
-                )
-        return value
+        return _validate_token_value(value, env_name="MNEMORA_API_TOKEN")
+
+    @field_validator("human_token", mode="before")
+    @classmethod
+    def _validate_human_token(cls, value: object) -> object:
+        """Reject blank, whitespace/control-bearing or short human tokens."""
+        return _validate_token_value(value, env_name="MNEMORA_HUMAN_TOKEN")
 
     @field_validator("allowed_hosts", mode="before")
     @classmethod
@@ -93,32 +138,14 @@ class Settings(BaseSettings):
         return value
 
     @model_validator(mode="after")
-    def _load_local_api_token(self) -> Self:
-        """Load the local token file when no token is configured in the environment."""
-        if self.api_token is not None:
-            return self
-        path = self.api_token_file
-        try:
-            raw = path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            return self
-        except OSError as exc:
-            detail = exc.strerror or str(exc)
-            raise ValueError(f"cannot read local API token file {path}: {detail}") from exc
-        token = raw.rstrip("\r\n")
-        if not token:
-            raise ValueError(
-                f"local API token file {path} is empty; delete it or set MNEMORA_API_TOKEN"
+    def _load_local_tokens(self) -> Self:
+        """Load local token files when no token is configured in the environment."""
+        if self.api_token is None:
+            self.api_token = _read_local_token(self.api_token_file, env_name="MNEMORA_API_TOKEN")
+        if self.human_token is None:
+            self.human_token = _read_local_token(
+                self.human_token_file, env_name="MNEMORA_HUMAN_TOKEN"
             )
-        if _WHITESPACE_OR_CONTROL_CHARACTERS.search(token):
-            raise ValueError(
-                f"local API token file {path} must not contain whitespace or control characters"
-            )
-        if len(token) < _MIN_API_TOKEN_LENGTH:
-            raise ValueError(
-                f"local API token file {path} must be at least {_MIN_API_TOKEN_LENGTH} characters"
-            )
-        self.api_token = token
         return self
 
     @field_validator("idle_shutdown_seconds", mode="before")

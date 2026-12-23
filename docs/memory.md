@@ -77,6 +77,38 @@ Curator is the only writer of memory content and state (spec 7.3). In code:
   forbids other bounded contexts from importing the memory write ports and
   repositories directly.
 
+## Human credential for memory decisions
+
+Deciding about memories is reserved to a person through a second local credential
+that the Pi adapter does not hold. `mnemora setup pi` creates
+`<data dir>/human-token` next to `api-token` with permission `0600` in the `0700`
+data directory, never prints it and keeps an existing file unchanged. Settings
+load it the same way as the API token: `MNEMORA_HUMAN_TOKEN` overrides the file,
+a set but blank value is a configuration error with the same rule and wording as
+`MNEMORA_API_TOKEN`, whitespace or control characters and tokens shorter than 16
+characters are rejected, and comparison uses constant-time `hmac.compare_digest`.
+
+When a human credential is configured, requests to these routes must carry the
+credential in the `X-Mnemora-Human` header in addition to the normal bearer
+token:
+
+- `POST /v1/memory/proposals/{id}/apply` and `POST /v1/memory/proposals/{id}/reject`
+- `POST /v1/memory/{memory_id}/promote`
+- `POST /v1/memory/{memory_id}/mark-uncertain`
+- `POST /v1/memory/{memory_id}/deprecate`
+- `POST /v1/memory/{memory_id}/approvals`
+- `DELETE /v1/memory/{memory_id}`
+
+All other routes keep the normal API authorization. A missing header or a wrong
+value returns `403` with `{"detail": "human action requires the human credential"}`
+and changes nothing; the API bearer token alone never suffices on those routes
+once a human credential is configured. Installations without a human credential
+keep the previous behavior (the API bearer token suffices) and `GET /ready`
+reports `human_credential: "not configured"` so the gap is visible. The web
+console server client reads the same `human-token` file (or
+`MNEMORA_HUMAN_TOKEN`) and sends `X-Mnemora-Human`; the Pi adapter neither reads
+that file nor sends that header.
+
 ## Controlled maintenance API
 
 Non-destructive Curator maintenance operations are exposed under `/v1/memory`:
@@ -91,7 +123,9 @@ Rules:
 
 - Bearer authentication and server-authoritative tenant matching are identical
   to `POST /v1/memory/ingest`; `project_id` is a required query parameter, and
-  the optional `tenant_id` query must match the server tenant.
+  the optional `tenant_id` query must match the server tenant. When a human
+  credential is configured, these routes also require `X-Mnemora-Human` as
+  described under Human credential.
 - Request body: `actor` (1-128 chars), `reason` (1-1000 chars), required
   `idempotency_key` (non-blank, trimmed), and optional `evidence_ref` (1-256
   chars). Surrounding whitespace is trimmed before length validation and
@@ -131,8 +165,9 @@ Destructive deletion is a two-step Curator flow and is exposed under `/v1/memory
 Approval rules:
 
 - Request body: `actor` (1-128 chars) and `reason` (1-1000 chars), with the same
-  trimming, blank rejection, unknown-field rejection, bearer auth and
-  server-authoritative tenant rule as maintenance. `project_id` is required.
+  trimming, blank rejection, unknown-field rejection, bearer auth,
+  human-credential requirement and server-authoritative tenant rule as
+  maintenance. `project_id` is required.
 - Returns `201` with `{"approval_id", "audit_event_id", "memory_id",
 "tenant_id", "project_id", "operation": "DELETE", "actor", "reason",
 "approved_at"}`.
@@ -163,9 +198,9 @@ Delete rules:
   `to_state: "DELETED"`, approval reason and purge counts per store. Neither
   row contains the purged content.
 - The `memory.delete` audit row and the `MEMORY_DELETED` lineage event record
-  the approval's `actor` as the actor. The MVP uses one shared bearer token with
-  no per-user identity or roles, so the approver is also the recorded executor;
-  there is no separate executor identifier today.
+  the approval's `actor` as the actor. The shared credentials identify the API
+  client and the human action gate, not individual users, so the approver is
+  also the recorded executor; there is no separate executor identifier today.
 - A later ingest of the same content creates a new memory id, version 1 and
   fresh lineage; the old `DELETED` tombstone stays terminal.
 
@@ -313,16 +348,19 @@ with `422` before storage; nothing is written on rejection.
 
 Routes:
 
-| Route                                   | Effect                                                         |
-| --------------------------------------- | -------------------------------------------------------------- |
-| `POST /v1/memory/proposals`             | Draft a proposal (`201`)                                       |
-| `GET /v1/memory/proposals`              | List proposals with optional `project_id` and `status` filters |
-| `GET /v1/memory/proposals/{id}`         | Read one proposal                                              |
-| `POST /v1/memory/proposals/{id}/apply`  | Apply every operation in one transaction                       |
-| `POST /v1/memory/proposals/{id}/reject` | Reject with an optional reason                                 |
+| Route                                   | Effect                                                                               |
+| --------------------------------------- | ------------------------------------------------------------------------------------ |
+| `POST /v1/memory/proposals`             | Draft a proposal (`201`)                                                             |
+| `GET /v1/memory/proposals`              | List proposals with optional `project_id` and `status` filters                       |
+| `GET /v1/memory/proposals/{id}`         | Read one proposal                                                                    |
+| `POST /v1/memory/proposals/{id}/apply`  | Apply every operation in one transaction (human credential required when configured) |
+| `POST /v1/memory/proposals/{id}/reject` | Reject with an optional reason (human credential required when configured)           |
 
 All routes use the same bearer-token authentication and server-side tenant
-authority as the other memory routes. Drafting verifies that every referenced memory
+authority as the other memory routes. Applying and rejecting additionally require
+`X-Mnemora-Human` when a human credential is configured; without it or with a
+wrong value they return `403` `{"detail": "human action requires the human
+credential"}` and change nothing. Drafting verifies that every referenced memory
 exists in the tenant/project scope and that the supplied version is the current
 one; missing references return `404` and no proposal is stored.
 

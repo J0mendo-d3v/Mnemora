@@ -145,6 +145,29 @@ No critical finding was identified. All in-scope code gaps (F1-F4) and T4b
 advisories (F8-F11) are fixed with regression tests; remaining findings (F5-F7,
 F12-F13) are documented accepted risks or process follow-ups.
 
+## Human credential for memory decisions (T12, S5)
+
+Deciding about memories is reserved to a person through a second local credential
+that the Pi adapter does not hold. `mnemora setup pi` creates
+`<data dir>/human-token` next to `api-token`, with mode `0600` inside the `0700`
+data directory, without printing either token. Settings load it like the API
+token: `MNEMORA_HUMAN_TOKEN` overrides the file, a set but blank value is a
+configuration error with the same rule and wording as the API token, whitespace
+or control characters and values shorter than 16 characters are rejected, and
+comparison uses `hmac.compare_digest`.
+
+When configured, the `X-Mnemora-Human` request header is required on proposal
+apply and reject, memory promote, mark-uncertain, deprecate, delete-approval and
+delete. A missing header or a wrong value returns `403`
+`{"detail": "human action requires the human credential"}` and changes nothing;
+the API bearer token alone never suffices on those routes. All other routes keep
+the normal bearer authorization. Older installations without a human credential
+keep the previous behavior and `GET /ready` reports
+`human_credential: "not configured"` so the gap is visible. The web console
+server client reads `human-token` under the same rules as its API token and sends
+`X-Mnemora-Human`; the Pi adapter neither reads `human-token` nor sends the
+header, and a regression test asserts that boundary.
+
 ## Exposing the API or web console with authentication
 
 Both services are loopback-only by default. `mnemora serve` binds
@@ -159,13 +182,16 @@ explicitly adds more.
   bind without a token is refused before the socket or database is touched. If
   a reverse proxy or tunnel is used, add its hostname to `MNEMORA_ALLOWED_HOSTS`
   and keep the bearer token required on every `/v1` route; `/health` and
-  `/diagnostics` stay open.
+  `/diagnostics` stay open. Configure `MNEMORA_HUMAN_TOKEN` or keep the `0600`
+  `<data dir>/human-token` file so human-only memory actions require
+  `X-Mnemora-Human`; without it the readiness response reports
+  `human_credential: "not configured"` and the API token alone still suffices.
 - **Web console beyond loopback:** the console has no user authentication of its
-  own and uses the server-side backend token for every visitor. Do not publish
+  own and uses the server-side backend tokens for every visitor. Do not publish
   it directly. Run it behind an authenticating reverse proxy (SSO, mTLS or at
   minimum HTTP Basic auth over HTTPS) and only then start it with an explicit
   non-loopback bind such as `pnpm --filter @mnemora/web -- next start -H 0.0.0.0`.
-  Keep `MNEMORA_API_TOKEN` (or the `0600` token file the console reads when the
-  variable is unset, exported from a secret manager when needed, never
-  `NEXT_PUBLIC_*`) on the server side, and keep the backend host
-  allowlist limited to the proxy host names that are actually needed.
+  Keep `MNEMORA_API_TOKEN` and `MNEMORA_HUMAN_TOKEN` (or the `0600` token files
+  the console reads when the variables are unset, exported from a secret manager
+  when needed, never `NEXT_PUBLIC_*`) on the server side, and keep the backend
+  host allowlist limited to the proxy host names that are actually needed.
