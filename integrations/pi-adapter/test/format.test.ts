@@ -63,6 +63,15 @@ describe('clipText', () => {
     expect(clipped.endsWith('…')).toBe(true);
     expect(clipText(long, 200).startsWith('x'.repeat(199))).toBe(true);
   });
+
+  it('strips terminal escape sequences and neutralizes control characters', () => {
+    const raw = '\u001b[31mred\u001b[0m\u001b]0;title\u0007\u0001ok';
+    expect(clipText(raw, 100)).not.toContain('\u001b');
+    expect(clipText(raw, 100)).not.toContain('\x07');
+    expect(clipText(raw, 100)).toContain('red');
+    expect(clipText(raw, 100)).toContain('ok');
+    expect(truncateText(`\u001b[32mfine\u001b[0m\nnext`)).toBe('fine\nnext');
+  });
 });
 
 describe('formatSnapshotSummary', () => {

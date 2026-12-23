@@ -10,6 +10,7 @@ export class FakePending implements PendingHandle {
   refreshCalls = 0;
   forceRefreshCalls = 0;
   summary: PendingSummary | null = null;
+  review: PendingSummary | null = null;
   verdicts = new Map<string, PendingVerdictSummary>();
   fresh = true;
   onRefresh: ((options: PendingRefreshOptions) => void) | undefined;
@@ -17,6 +18,10 @@ export class FakePending implements PendingHandle {
 
   current(): PendingSummary | null {
     return this.summary;
+  }
+
+  reviewSummary(): PendingSummary | null {
+    return this.review;
   }
 
   verdict(id: string): PendingVerdictSummary | undefined {

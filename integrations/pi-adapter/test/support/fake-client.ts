@@ -13,9 +13,14 @@ import type {
   DecisionOutcome,
   DecisionResponse,
   MemoryDetailResponse,
+  MemoryHistoryResponse,
   MemoryIngestRequest,
   MemoryIngestResponse,
+  MemoryProposal,
   MemorySearchResponse,
+  ProposalDecisionResponse,
+  ProposalListResponse,
+  ProposalStatus,
   ReadyResponse,
   VerdictListResponse,
   VerdictStatus,
@@ -178,6 +183,48 @@ export class FakeClient {
   ): Promise<FakeResult<DecisionResponse>> {
     return this.invoke('advisorDecide', [id, outcome, reason], options) as Promise<
       FakeResult<DecisionResponse>
+    >;
+  }
+
+  listProposals(
+    status: ProposalStatus | null = null,
+    options?: RequestOptions,
+  ): Promise<FakeResult<ProposalListResponse>> {
+    return this.invoke('listProposals', [status], options) as Promise<
+      FakeResult<ProposalListResponse>
+    >;
+  }
+
+  getProposal(id: string, options?: RequestOptions): Promise<FakeResult<MemoryProposal>> {
+    return this.invoke('getProposal', [id], options) as Promise<FakeResult<MemoryProposal>>;
+  }
+
+  applyProposal(
+    id: string,
+    actor: string,
+    idempotencyKey: string,
+    options?: RequestOptions,
+  ): Promise<FakeResult<ProposalDecisionResponse>> {
+    return this.invoke('applyProposal', [id, actor, idempotencyKey], options) as Promise<
+      FakeResult<ProposalDecisionResponse>
+    >;
+  }
+
+  rejectProposal(
+    id: string,
+    actor: string,
+    idempotencyKey: string,
+    reason?: string,
+    options?: RequestOptions,
+  ): Promise<FakeResult<ProposalDecisionResponse>> {
+    return this.invoke('rejectProposal', [id, actor, idempotencyKey, reason], options) as Promise<
+      FakeResult<ProposalDecisionResponse>
+    >;
+  }
+
+  memoryHistory(topicKey: string, options?: RequestOptions): Promise<FakeResult<MemoryHistoryResponse>> {
+    return this.invoke('memoryHistory', [topicKey], options) as Promise<
+      FakeResult<MemoryHistoryResponse>
     >;
   }
 

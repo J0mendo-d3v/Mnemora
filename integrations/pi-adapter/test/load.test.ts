@@ -67,7 +67,7 @@ describe('extension module loading', () => {
     }
 
     expect(host.tools).toHaveLength(4);
-    expect(host.commands).toHaveLength(4);
+    expect(host.commands).toHaveLength(8);
     expect(new Set(host.eventNames())).toEqual(
       new Set([
         'session_start',

@@ -106,6 +106,23 @@ export type Impact = 'LOW' | 'MEDIUM' | 'HIGH' | 'IRREVERSIBLE' | 'LEGAL' | 'PRI
 export type InterventionLevel = 'OBSERVATION' | 'OBJECTION' | 'BLOCK' | 'ESCALATION';
 export type VerdictStatus = 'PROPOSED' | 'ACCEPTED' | 'REJECTED' | 'SUPERSEDED';
 export type DecisionOutcome = 'ACCEPT' | 'REJECT';
+export type ProposalOrigin = 'agent' | 'reflect' | 'rationale' | 'human';
+export type ProposalStatus = 'PENDING' | 'APPLIED' | 'REJECTED' | 'STALE';
+export type ProposalOperationName =
+  | 'create'
+  | 'supersede'
+  | 'reinforce'
+  | 'merge'
+  | 'deprecate'
+  | 'promote';
+export type MemoryKind =
+  | 'fact'
+  | 'decision'
+  | 'constraint'
+  | 'convention'
+  | 'gotcha'
+  | 'dead_end'
+  | 'preference';
 export type ContextItemKind =
   'CONSTRAINT' | 'MEMORY' | 'EVIDENCE' | 'CODE_SYMBOL' | 'DECISION' | 'UNCERTAIN_FACT';
 export type Language = 'python' | 'typescript' | 'tsx' | 'javascript' | 'jsx';
@@ -376,6 +393,63 @@ export interface DecisionResponse {
   readonly created_at: string;
 }
 
+export interface ProposalOperation {
+  readonly op: ProposalOperationName;
+  readonly memory_id?: string;
+  readonly version_id?: string;
+  readonly content?: string;
+  readonly kind?: MemoryKind;
+  readonly topic_key?: string | null;
+  readonly applies_to?: readonly string[] | null;
+  readonly reason?: string;
+  readonly since?: string;
+  readonly evidence_refs?: readonly string[];
+  readonly sources?: readonly { readonly memory_id: string; readonly version_id: string }[];
+}
+
+export interface MemoryProposal {
+  readonly id: string;
+  readonly tenant_id: string;
+  readonly project_id: string;
+  readonly origin: ProposalOrigin;
+  readonly status: ProposalStatus;
+  readonly summary: string;
+  readonly operations: readonly ProposalOperation[];
+  readonly base_versions: Readonly<Record<string, string>>;
+  readonly created_at: string;
+  readonly decided_at: string | null;
+  readonly decided_by: string | null;
+}
+
+export interface ProposalListResponse {
+  readonly proposals: readonly MemoryProposal[];
+}
+
+export interface ProposalDecisionResponse {
+  readonly proposal: MemoryProposal;
+  readonly changed_memory_ids: readonly string[];
+  readonly stale_memory_id: string | null;
+}
+
+export interface MemoryHistoryEntry {
+  readonly memory_id: string;
+  readonly tenant_id: string;
+  readonly project_id: string;
+  readonly kind: MemoryKind;
+  readonly topic_key: string | null;
+  readonly state: MemoryState;
+  readonly content: string | null;
+  readonly valid_from: string | null;
+  readonly valid_to: string | null;
+  readonly superseded_by: string | null;
+  readonly applies_to: readonly string[] | null;
+  readonly suggested_kind: MemoryKind | null;
+}
+
+export interface MemoryHistoryResponse {
+  readonly entries: readonly MemoryHistoryEntry[];
+}
+
 type UnknownRecord = Record<string, unknown>;
 
 function isRecord(value: unknown): value is UnknownRecord {
@@ -427,6 +501,37 @@ const CONTEXT_KINDS = [
   'DECISION',
   'UNCERTAIN_FACT',
 ] as const;
+const PROPOSAL_ORIGINS = ['agent', 'reflect', 'rationale', 'human'] as const;
+const PROPOSAL_STATUSES = ['PENDING', 'APPLIED', 'REJECTED', 'STALE'] as const;
+const PROPOSAL_OPERATIONS = [
+  'create',
+  'supersede',
+  'reinforce',
+  'merge',
+  'deprecate',
+  'promote',
+] as const;
+const MEMORY_KINDS = [
+  'fact',
+  'decision',
+  'constraint',
+  'convention',
+  'gotcha',
+  'dead_end',
+  'preference',
+] as const;
+
+function isStringRecord(value: unknown): value is Readonly<Record<string, string>> {
+  return isRecord(value) && Object.values(value).every(isString);
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || isString(value);
+}
+
+function isNullableStringArray(value: unknown): value is readonly string[] | null {
+  return value === null || isStringArray(value);
+}
 
 export function parseReadyResponse(value: unknown): ReadyResponse | null {
   if (!isRecord(value) || value.status !== 'ready') return null;
@@ -996,4 +1101,148 @@ export function parseDecisionResponse(value: unknown): DecisionResponse | null {
     reason: value.reason,
     created_at: value.created_at,
   };
+}
+
+function parseProposalOperation(value: unknown): ProposalOperation | null {
+  if (!isRecord(value) || !isOneOf(value.op, PROPOSAL_OPERATIONS)) return null;
+  const parsed: Record<string, unknown> = { op: value.op };
+  for (const field of ['memory_id', 'version_id', 'content', 'reason', 'since'] as const) {
+    if (value[field] === undefined) continue;
+    if (!isString(value[field])) return null;
+    parsed[field] = value[field];
+  }
+  if (value.kind !== undefined) {
+    if (!isOneOf(value.kind, MEMORY_KINDS)) return null;
+    parsed.kind = value.kind;
+  }
+  if (value.topic_key !== undefined) {
+    if (!isNullableString(value.topic_key)) return null;
+    parsed.topic_key = value.topic_key;
+  }
+  if (value.applies_to !== undefined) {
+    if (!isNullableStringArray(value.applies_to)) return null;
+    parsed.applies_to = value.applies_to;
+  }
+  if (value.evidence_refs !== undefined) {
+    if (!isStringArray(value.evidence_refs)) return null;
+    parsed.evidence_refs = value.evidence_refs;
+  }
+  if (value.sources !== undefined) {
+    if (!Array.isArray(value.sources)) return null;
+    const sources: { readonly memory_id: string; readonly version_id: string }[] = [];
+    for (const source of value.sources) {
+      if (
+        !isRecord(source) ||
+        !isString(source.memory_id) ||
+        !isString(source.version_id)
+      ) {
+        return null;
+      }
+      sources.push({ memory_id: source.memory_id, version_id: source.version_id });
+    }
+    parsed.sources = sources;
+  }
+  return parsed as unknown as ProposalOperation;
+}
+
+function parseMemoryProposal(value: unknown): MemoryProposal | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.id) ||
+    !isString(value.tenant_id) ||
+    !isString(value.project_id) ||
+    !isOneOf(value.origin, PROPOSAL_ORIGINS) ||
+    !isOneOf(value.status, PROPOSAL_STATUSES) ||
+    !isString(value.summary) ||
+    !Array.isArray(value.operations) ||
+    !isStringRecord(value.base_versions) ||
+    !isString(value.created_at) ||
+    !isNullableString(value.decided_at) ||
+    !isNullableString(value.decided_by)
+  ) {
+    return null;
+  }
+  const operations = parseArray(value.operations, parseProposalOperation);
+  if (operations === null) return null;
+  return {
+    id: value.id,
+    tenant_id: value.tenant_id,
+    project_id: value.project_id,
+    origin: value.origin,
+    status: value.status,
+    summary: value.summary,
+    operations,
+    base_versions: value.base_versions,
+    created_at: value.created_at,
+    decided_at: value.decided_at,
+    decided_by: value.decided_by,
+  };
+}
+
+export function parseProposalResponse(value: unknown): MemoryProposal | null {
+  return parseMemoryProposal(value);
+}
+
+export function parseProposalListResponse(value: unknown): ProposalListResponse | null {
+  if (!isRecord(value)) return null;
+  const proposals = parseArray(value.proposals, parseMemoryProposal);
+  if (proposals === null) return null;
+  return { proposals };
+}
+
+export function parseProposalDecisionResponse(value: unknown): ProposalDecisionResponse | null {
+  if (!isRecord(value)) return null;
+  const proposal = parseMemoryProposal(value.proposal);
+  if (proposal === null) return null;
+  if (!isStringArray(value.changed_memory_ids)) return null;
+  if (!isNullableString(value.stale_memory_id)) return null;
+  return {
+    proposal,
+    changed_memory_ids: value.changed_memory_ids,
+    stale_memory_id: value.stale_memory_id,
+  };
+}
+
+function parseMemoryHistoryEntry(value: unknown): MemoryHistoryEntry | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.memory_id) ||
+    !isString(value.tenant_id) ||
+    !isString(value.project_id) ||
+    !isOneOf(value.kind, MEMORY_KINDS) ||
+    !isNullableString(value.topic_key) ||
+    !isOneOf(value.state, MEMORY_STATES) ||
+    !isNullableString(value.content) ||
+    !isNullableString(value.valid_from) ||
+    !isNullableString(value.valid_to) ||
+    !isNullableString(value.superseded_by) ||
+    !isNullableStringArray(value.applies_to) ||
+    !(
+      value.suggested_kind === null ||
+      isOneOf(value.suggested_kind, MEMORY_KINDS)
+    )
+  ) {
+    return null;
+  }
+  return {
+    memory_id: value.memory_id,
+    tenant_id: value.tenant_id,
+    project_id: value.project_id,
+    kind: value.kind,
+    topic_key: value.topic_key,
+    state: value.state,
+    content: value.content,
+    valid_from: value.valid_from,
+    valid_to: value.valid_to,
+    superseded_by: value.superseded_by,
+    applies_to: value.applies_to,
+    suggested_kind: value.suggested_kind,
+  };
+}
+
+export function parseMemoryHistoryResponse(value: unknown): MemoryHistoryResponse | null {
+  if (!isRecord(value)) return null;
+  const entries = parseArray(value.entries, parseMemoryHistoryEntry);
+  if (entries === null) return null;
+  return { entries };
 }

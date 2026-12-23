@@ -222,8 +222,18 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     }
   }
 
+  function reviewSummary(): PendingSummary | null {
+    if (deps.pending === undefined) return null;
+    try {
+      return deps.pending.reviewSummary();
+    } catch {
+      errors += 1;
+      return null;
+    }
+  }
+
   function applyStatus(next: StatusState, ctx: PiContext): void {
-    const text = footerStatusText(next, pendingSummary());
+    const text = footerStatusText(next, pendingSummary(), reviewSummary());
     const previous = status;
     status = next;
     if (text !== lastStatusText) {

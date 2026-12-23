@@ -1,0 +1,400 @@
+import { describe, expect, it } from 'vitest';
+import { notifiedText, runCommand, setupCommands } from './support/command-fixtures';
+import { sampleTimestamp } from './samples';
+
+const ESCAPE = '\u001b[31mred\u001b[0m\x07';
+
+function sampleProposal(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'prop-1',
+    tenant_id: 'default',
+    project_id: 'proj',
+    origin: 'agent',
+    status: 'PENDING',
+    summary: `update database fact ${ESCAPE}`,
+    operations: [
+      {
+        op: 'supersede',
+        memory_id: 'mem-old',
+        version_id: 'v1',
+        content: `use postgresql ${ESCAPE}`,
+        kind: 'decision',
+        topic_key: 'database',
+        since: '2026-03-01T00:00:00Z',
+        reason: 'migration decided',
+      },
+      { op: 'create', content: 'never use mongodb', kind: 'constraint' },
+    ],
+    base_versions: { 'mem-old': 'v1' },
+    created_at: sampleTimestamp,
+    decided_at: null,
+    decided_by: null,
+    ...overrides,
+  };
+}
+
+function sampleDecision(status: string, changed: string[] = ['mem-old', 'mem-new']) {
+  return {
+    proposal: sampleProposal({
+      status,
+      decided_at: sampleTimestamp,
+      decided_by: 'human',
+    }),
+    changed_memory_ids: changed,
+    stale_memory_id: null,
+  };
+}
+
+describe('/mnemora:review', () => {
+  it('lists pending proposals with sanitized summary, origin and operations', async () => {
+    const { host, client, ctx } = setupCommands({
+      configure: (fake) => {
+        fake.handlers.listProposals = async () => ({
+          ok: true,
+          value: { proposals: [sampleProposal(), sampleProposal({ id: 'prop-2' })] },
+        });
+      },
+    });
+
+    await runCommand(host, 'mnemora:review', '', ctx);
+
+    expect(client.callsOf('listProposals')).toEqual([['PENDING']]);
+    const text = notifiedText(ctx);
+    expect(text).toContain('pending proposals (2 total):');
+    expect(text).toContain('- prop-1 [agent]');
+    expect(text).toContain('update database fact red');
+    expect(text).toContain('supersede mem-old: use postgresql red');
+    expect(text).toContain('create: never use mongodb');
+    expect(text).not.toContain('\u001b');
+    expect(text).not.toContain('\x07');
+  });
+
+  it('reports empty, unavailable, disabled and throwing outcomes', async () => {
+    const empty = setupCommands({
+      configure: (fake) => {
+        fake.handlers.listProposals = async () => ({ ok: true, value: { proposals: [] } });
+      },
+    });
+    await runCommand(empty.host, 'mnemora:review', '', empty.ctx);
+    expect(notifiedText(empty.ctx)).toContain('no pending proposals');
+
+    const unavailable = setupCommands();
+    await runCommand(unavailable.host, 'mnemora:review', '', unavailable.ctx);
+    expect(notifiedText(unavailable.ctx)).toContain('failed: unavailable');
+
+    const disabled = setupCommands({ env: { MNEMORA_ADAPTER_MODE: 'off' } });
+    await runCommand(disabled.host, 'mnemora:review', '', disabled.ctx);
+    expect(disabled.client.calls).toEqual([]);
+    expect(notifiedText(disabled.ctx)).toContain('disabled');
+
+    const throwing = setupCommands();
+    throwing.client.throwAll = true;
+    await expect(
+      runCommand(throwing.host, 'mnemora:review', '', throwing.ctx),
+    ).resolves.toBeUndefined();
+    expect(notifiedText(throwing.ctx)).toContain('failed: unexpected');
+  });
+});
+
+describe('/mnemora:apply', () => {
+  it('requires UI, validates the id and never confirms or calls the client on bad input', async () => {
+    const noUi = setupCommands({ context: { hasUI: false } });
+    await runCommand(noUi.host, 'mnemora:apply', 'prop-1', noUi.ctx);
+    expect(noUi.ctx.ui.confirms).toEqual([]);
+    expect(noUi.client.calls).toEqual([]);
+    expect(notifiedText(noUi.ctx)).toContain('cancelled');
+
+    const invalid = setupCommands();
+    for (const args of ['', '   ', '../bad', '.hidden', `${'a'.repeat(129)}`, 'prop-1 extra']) {
+      await runCommand(invalid.host, 'mnemora:apply', args, invalid.ctx);
+    }
+    expect(invalid.ctx.ui.confirms).toEqual([]);
+    expect(invalid.client.calls).toEqual([]);
+    expect(notifiedText(invalid.ctx)).toContain('usage: /mnemora:apply');
+
+    const disabled = setupCommands({ env: { MNEMORA_ADAPTER_MODE: 'off' } });
+    await runCommand(disabled.host, 'mnemora:apply', 'prop-1', disabled.ctx);
+    expect(disabled.ctx.ui.confirms).toEqual([]);
+    expect(disabled.client.calls).toEqual([]);
+    expect(notifiedText(disabled.ctx)).toContain('disabled');
+  });
+
+  it('fetches the proposal, confirms with sanitized field summary and applies once', async () => {
+    const { host, client, pending, ctx } = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getProposal = async () => ({ ok: true, value: sampleProposal() });
+        fake.handlers.applyProposal = async () => ({ ok: true, value: sampleDecision('APPLIED') });
+      },
+    });
+
+    await runCommand(host, 'mnemora:apply', 'prop-1', ctx);
+
+    expect(client.callsOf('getProposal')).toEqual([['prop-1']]);
+    expect(ctx.ui.confirms).toHaveLength(1);
+    const confirm = ctx.ui.confirms[0];
+    expect(confirm?.message).toContain('Proposal: prop-1');
+    expect(confirm?.message).toContain('Action: APPLY');
+    expect(confirm?.message).toContain('update database fact red');
+    expect(confirm?.message).toContain('supersede, create');
+    expect(confirm?.message).not.toContain('\u001b');
+    expect(confirm?.message).not.toContain('\x07');
+
+    const applyCalls = client.callsOf('applyProposal');
+    expect(applyCalls).toHaveLength(1);
+    expect(applyCalls[0]?.[0]).toBe('prop-1');
+    expect(applyCalls[0]?.[1]).toBe('human');
+    const key = applyCalls[0]?.[2];
+    expect(typeof key).toBe('string');
+    expect(String(key).length).toBeGreaterThan(0);
+    expect(pending.forceRefreshCalls).toBe(1);
+    expect(notifiedText(ctx)).toContain('proposal prop-1: APPLIED');
+    expect(notifiedText(ctx)).toContain('2 changed');
+  });
+
+  it('sends nothing when confirmation is denied or the proposal is not pending', async () => {
+    const denied = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getProposal = async () => ({ ok: true, value: sampleProposal() });
+      },
+    });
+    denied.ctx.ui.answer = false;
+    await runCommand(denied.host, 'mnemora:apply', 'prop-1', denied.ctx);
+    expect(denied.ctx.ui.confirms).toHaveLength(1);
+    expect(denied.client.callsOf('applyProposal')).toEqual([]);
+    expect(denied.pending.forceRefreshCalls).toBe(0);
+    expect(notifiedText(denied.ctx)).toContain('cancelled');
+
+    const applied = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getProposal = async () => ({
+          ok: true,
+          value: sampleProposal({ status: 'APPLIED' }),
+        });
+      },
+    });
+    await runCommand(applied.host, 'mnemora:apply', 'prop-1', applied.ctx);
+    expect(applied.ctx.ui.confirms).toEqual([]);
+    expect(applied.client.callsOf('applyProposal')).toEqual([]);
+    expect(notifiedText(applied.ctx)).toContain('not pending');
+  });
+
+  it('reports fetch errors, conflict, unexpected rejection and refreshes after a decision', async () => {
+    const missing = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getProposal = async () => ({
+          ok: false,
+          error: { kind: 'not_found', message: 'not found', status: 404, retryAfterMs: null },
+        });
+      },
+    });
+    await runCommand(missing.host, 'mnemora:apply', 'prop-1', missing.ctx);
+    expect(missing.ctx.ui.confirms).toEqual([]);
+    expect(missing.client.callsOf('applyProposal')).toEqual([]);
+    expect(notifiedText(missing.ctx)).toContain('failed: not_found');
+
+    const conflict = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getProposal = async () => ({ ok: true, value: sampleProposal() });
+        fake.handlers.applyProposal = async () => ({
+          ok: false,
+          error: { kind: 'conflict', message: 'conflict', status: 409, retryAfterMs: null },
+        });
+      },
+    });
+    await runCommand(conflict.host, 'mnemora:apply', 'prop-1', conflict.ctx);
+    expect(notifiedText(conflict.ctx)).toContain('stale or already decided');
+    expect(conflict.pending.forceRefreshCalls).toBe(1);
+
+    const throwing = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getProposal = async () => {
+          throw new Error('exploded');
+        };
+      },
+    });
+    await expect(
+      runCommand(throwing.host, 'mnemora:apply', 'prop-1', throwing.ctx),
+    ).resolves.toBeUndefined();
+    expect(notifiedText(throwing.ctx)).toContain('failed: unexpected');
+  });
+});
+
+describe('/mnemora:reject', () => {
+  it('validates id and reason before any network call', async () => {
+    const invalid = setupCommands();
+    for (const args of ['', '   ']) {
+      await runCommand(invalid.host, 'mnemora:reject', args, invalid.ctx);
+    }
+    await runCommand(invalid.host, 'mnemora:reject', '../bad reason', invalid.ctx);
+    expect(invalid.ctx.ui.confirms).toEqual([]);
+    expect(invalid.client.calls).toEqual([]);
+    expect(notifiedText(invalid.ctx)).toContain('usage: /mnemora:reject');
+
+    const longReason = setupCommands();
+    await runCommand(
+      longReason.host,
+      'mnemora:reject',
+      `prop-1 ${'r'.repeat(1001)}`,
+      longReason.ctx,
+    );
+    expect(longReason.client.calls).toEqual([]);
+    expect(notifiedText(longReason.ctx)).toContain('at most 1000 characters');
+
+    const noUi = setupCommands({ context: { hasUI: false } });
+    await runCommand(noUi.host, 'mnemora:reject', 'prop-1 no', noUi.ctx);
+    expect(noUi.client.calls).toEqual([]);
+    expect(noUi.ctx.ui.confirms).toEqual([]);
+    expect(notifiedText(noUi.ctx)).toContain('cancelled');
+  });
+
+  it('confirms with the proposal summary and rejects with the optional reason', async () => {
+    const { host, client, pending, ctx } = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getProposal = async () => ({ ok: true, value: sampleProposal() });
+        fake.handlers.rejectProposal = async () => ({
+          ok: true,
+          value: sampleDecision('REJECTED', []),
+        });
+      },
+    });
+
+    await runCommand(host, 'mnemora:reject', 'prop-1 not enough evidence', ctx);
+
+    expect(client.callsOf('getProposal')).toEqual([['prop-1']]);
+    expect(ctx.ui.confirms).toHaveLength(1);
+    expect(ctx.ui.confirms[0]?.message).toContain('Action: REJECT');
+    expect(ctx.ui.confirms[0]?.message).toContain('Reason: not enough evidence');
+    expect(ctx.ui.confirms[0]?.message).not.toContain('\u001b');
+    const rejectCalls = client.callsOf('rejectProposal');
+    expect(rejectCalls).toHaveLength(1);
+    expect(rejectCalls[0]?.[0]).toBe('prop-1');
+    expect(rejectCalls[0]?.[1]).toBe('human');
+    expect(rejectCalls[0]?.[3]).toBe('not enough evidence');
+    expect(pending.forceRefreshCalls).toBe(1);
+    expect(notifiedText(ctx)).toContain('proposal prop-1: REJECTED');
+  });
+
+  it('cancels on denial, reports conflict and never throws unexpectedly', async () => {
+    const denied = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getProposal = async () => ({ ok: true, value: sampleProposal() });
+      },
+    });
+    denied.ctx.ui.answer = false;
+    await runCommand(denied.host, 'mnemora:reject', 'prop-1 because', denied.ctx);
+    expect(denied.client.callsOf('rejectProposal')).toEqual([]);
+    expect(notifiedText(denied.ctx)).toContain('cancelled');
+
+    const conflict = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getProposal = async () => ({ ok: true, value: sampleProposal() });
+        fake.handlers.rejectProposal = async () => ({
+          ok: false,
+          error: { kind: 'conflict', message: 'conflict', status: 409, retryAfterMs: null },
+        });
+      },
+    });
+    await runCommand(conflict.host, 'mnemora:reject', 'prop-1 because', conflict.ctx);
+    expect(notifiedText(conflict.ctx)).toContain('not rejected');
+    expect(conflict.pending.forceRefreshCalls).toBe(1);
+
+    const throwing = setupCommands();
+    throwing.client.throwAll = true;
+    await expect(
+      runCommand(throwing.host, 'mnemora:reject', 'prop-1 because', throwing.ctx),
+    ).resolves.toBeUndefined();
+    expect(notifiedText(throwing.ctx)).toContain('failed: unexpected');
+  });
+});
+
+describe('/mnemora:history', () => {
+  const historyEntry = {
+    memory_id: 'mem-1',
+    tenant_id: 'default',
+    project_id: 'proj',
+    kind: 'decision',
+    topic_key: 'database',
+    state: 'ACTIVE',
+    content: `use postgresql ${ESCAPE}`,
+    valid_from: '2026-03-01T00:00:00Z',
+    valid_to: null,
+    superseded_by: null,
+    applies_to: ['*'],
+    suggested_kind: null,
+  };
+
+  it('prints the ordered topic chain with lifecycle fields and sanitized content', async () => {
+    const { host, client, ctx } = setupCommands({
+      configure: (fake) => {
+        fake.handlers.memoryHistory = async () => ({
+          ok: true,
+          value: {
+            entries: [
+              historyEntry,
+              {
+                ...historyEntry,
+                memory_id: 'mem-2',
+                valid_from: null,
+                valid_to: '2026-03-01T00:00:00Z',
+                superseded_by: 'mem-3',
+                content: null,
+                applies_to: null,
+                suggested_kind: 'fact',
+              },
+            ],
+          },
+        });
+      },
+    });
+
+    await runCommand(host, 'mnemora:history', 'database', ctx);
+
+    expect(client.callsOf('memoryHistory')).toEqual([['database']]);
+    const text = notifiedText(ctx);
+    expect(text).toContain('history for topic "database" (2 entries):');
+    expect(text).toContain('- mem-1 [decision/ACTIVE]');
+    expect(text).toContain('2026-03-01T00:00:00Z -> current');
+    expect(text).toContain('use postgresql red');
+    expect(text).toContain('applies_to: *');
+    expect(text).toContain('- mem-2 [decision/ACTIVE]');
+    expect(text).toContain('start -> 2026-03-01T00:00:00Z');
+    expect(text).toContain('superseded_by=mem-3');
+    expect(text).toContain('suggested_kind=fact');
+    expect(text).toContain('(no content)');
+    expect(text).not.toContain('\u001b');
+    expect(text).not.toContain('\x07');
+  });
+
+  it('validates the topic and reports empty, disabled, errors and rejections', async () => {
+    const invalid = setupCommands();
+    for (const args of ['', '   ', 't'.repeat(201), 'sk-abcdefghijklmnopqrstuvwx']) {
+      await runCommand(invalid.host, 'mnemora:history', args, invalid.ctx);
+    }
+    expect(invalid.client.calls).toEqual([]);
+    expect(notifiedText(invalid.ctx)).toContain('usage: /mnemora:history');
+
+    const empty = setupCommands({
+      configure: (fake) => {
+        fake.handlers.memoryHistory = async () => ({ ok: true, value: { entries: [] } });
+      },
+    });
+    await runCommand(empty.host, 'mnemora:history', 'database', empty.ctx);
+    expect(notifiedText(empty.ctx)).toContain('no history for topic "database"');
+
+    const unavailable = setupCommands();
+    await runCommand(unavailable.host, 'mnemora:history', 'database', unavailable.ctx);
+    expect(notifiedText(unavailable.ctx)).toContain('failed: unavailable');
+
+    const disabled = setupCommands({ env: { MNEMORA_ADAPTER_MODE: 'off' } });
+    await runCommand(disabled.host, 'mnemora:history', 'database', disabled.ctx);
+    expect(disabled.client.calls).toEqual([]);
+    expect(notifiedText(disabled.ctx)).toContain('disabled');
+
+    const throwing = setupCommands();
+    throwing.client.throwAll = true;
+    await expect(
+      runCommand(throwing.host, 'mnemora:history', 'database', throwing.ctx),
+    ).resolves.toBeUndefined();
+    expect(notifiedText(throwing.ctx)).toContain('failed: unexpected');
+  });
+});
