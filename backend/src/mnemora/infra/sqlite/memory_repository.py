@@ -19,6 +19,7 @@ from mnemora.memory.entities import (
 from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
 from mnemora.memory.errors import DuplicateMemoryError, MemoryNotFoundError
 from mnemora.memory.kinds import applies_to_from_json, applies_to_to_json
+from mnemora.memory.redaction import scrub_text
 from mnemora.memory.validity import canonical_utc_text, parse_utc_text
 
 _ITEM_COLUMNS = (
@@ -380,6 +381,27 @@ class SqliteMemoryEvidenceRepository(MemoryWriteRepository):
             f"DELETE FROM memory_evidence WHERE id IN ({placeholders})", tuple(unique_ids)
         )
         return max(cursor.rowcount, 0)
+
+    def scrub_excerpts(self, *, tenant_id: str, project_id: str, texts: Sequence[str]) -> int:
+        self._require_write()
+        if not texts:
+            return 0
+        rows = self.connection.execute(
+            "SELECT id, excerpt FROM memory_evidence "
+            "WHERE tenant_id = ? AND project_id = ? AND excerpt IS NOT NULL",
+            (tenant_id, project_id),
+        ).fetchall()
+        changed = 0
+        for row in rows:
+            excerpt = str(row["excerpt"])
+            scrubbed = scrub_text(excerpt, texts)
+            if scrubbed != excerpt:
+                self.connection.execute(
+                    "UPDATE memory_evidence SET excerpt = ? WHERE id = ?",
+                    (scrubbed, str(row["id"])),
+                )
+                changed += 1
+        return changed
 
 
 class SqliteMemoryEventRepository(MemoryWriteRepository):

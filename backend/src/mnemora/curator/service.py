@@ -550,6 +550,7 @@ class CuratorService:
                     continue
                 sources = repos.sources.list_for_memory(memory_id)
                 evidence_rows = repos.evidence.list_for_memory(memory_id)
+                source_sessions = {source.id: source.session_id for source in sources}
                 origin_source_ids = {
                     source.id for source in sources if source.session_id == session_id
                 }
@@ -557,7 +558,10 @@ class CuratorService:
                     row for row in evidence_rows if row.source_id in origin_source_ids
                 ]
                 other_evidence = [
-                    row for row in evidence_rows if row.source_id not in origin_source_ids
+                    row
+                    for row in evidence_rows
+                    if row.source_id is not None
+                    and source_sessions.get(row.source_id) not in (None, session_id)
                 ]
                 other_sources = [source for source in sources if source.session_id != session_id]
                 if item.state is MemoryState.DELETED:
@@ -778,9 +782,14 @@ class CuratorService:
                 )
                 updated_proposals += 1
             elif texts:
-                scrubbed, changed = scrub_proposal_text(proposal, texts)
+                scrubbed = scrub_proposal_text(proposal, texts)
+                if scrubbed is None:
+                    self._invalidate_proposal(repos, proposal, decided_at=decided_at, actor=actor)
+                    updated_proposals += 1
+                    continue
+                updated_proposal, changed = scrubbed
                 if changed:
-                    repos.proposals.update(scrubbed)
+                    repos.proposals.update(updated_proposal)
                     updated_proposals += 1
         updated_verdicts = (
             repos.verdict_cleanup.scrub_text(
@@ -791,6 +800,12 @@ class CuratorService:
             if texts
             else 0
         )
+        if texts:
+            repos.evidence.scrub_excerpts(  # type: ignore[attr-defined]
+                tenant_id=tenant_id,
+                project_id=project_id,
+                texts=texts,
+            )
         removed_verdict_evidence = 0
         for memory_id in deleted_memory_ids:
             removed_verdict_evidence += repos.verdict_cleanup.delete_evidence_for_memory(

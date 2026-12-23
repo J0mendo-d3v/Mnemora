@@ -13,7 +13,7 @@ from mnemora.memory.errors import MemoryValidationError
 from mnemora.memory.ingest import IngestRequest
 from mnemora.memory.kinds import normalize_applies_to_terms
 from mnemora.memory.normalization import content_hash, normalize_content
-from mnemora.memory.redaction import scrub_json_value, scrub_text
+from mnemora.memory.redaction import REDACTED_MARKER, scrub_text
 from mnemora.memory.validity import canonical_utc_text
 from mnemora.proposals.models import (
     CreateFields,
@@ -62,22 +62,28 @@ def proposal_originates_from_session(proposal: MemoryProposal, session_id: str) 
 
 def scrub_proposal_text(
     proposal: MemoryProposal, targets: Sequence[str]
-) -> tuple[MemoryProposal, bool]:
-    """Remove deleted text from a proposal summary and operations JSON."""
+) -> tuple[MemoryProposal, bool] | None:
+    """Remove deleted text from a proposal summary and free-text operation fields."""
     raw_operations = json.loads(operations_to_json(proposal.operations))
-    scrubbed_operations = scrub_json_value(raw_operations, targets)
-    operations = (
-        operations_from_json(json.dumps(scrubbed_operations, ensure_ascii=False))
-        if scrubbed_operations != raw_operations
-        else proposal.operations
-    )
-    summary = scrub_text(proposal.summary, targets)
+    changed = False
+    for item in raw_operations:
+        for field in ("content", "topic_key", "reason", "excerpt"):
+            value = item.get(field)
+            if isinstance(value, str):
+                cleaned = scrub_text(value, targets).replace(REDACTED_MARKER, "*")
+                if cleaned != value:
+                    item[field] = cleaned
+                    changed = True
+    operations = proposal.operations
+    if changed:
+        try:
+            operations = operations_from_json(json.dumps(raw_operations, ensure_ascii=False))
+        except ValueError:
+            return None
+    summary = scrub_text(proposal.summary, targets).replace(REDACTED_MARKER, "*")
     if operations == proposal.operations and summary == proposal.summary:
         return proposal, False
-    return (
-        proposal.model_copy(update={"summary": summary or "[REDACTED]", "operations": operations}),
-        True,
-    )
+    return proposal.model_copy(update={"summary": summary, "operations": operations}), True
 
 
 def build_ingest_request(

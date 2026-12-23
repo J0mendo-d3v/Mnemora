@@ -540,3 +540,93 @@ def test_single_physical_delete_scrubs_verdicts_and_unreferenced_proposal_quotes
     assert fetched_proposal.status_code == 200, fetched_proposal.text
     assert content not in json.dumps(fetched_proposal.json())
     assert "legacy excerpt quote" not in json.dumps(fetched_proposal.json())
+
+
+def test_delete_by_origin_keeps_proposal_with_structural_op(client: TestClient) -> None:
+    memory = _ingest(client, "create", key="literal-op", session_id="session-1")
+    proposal = _proposal(
+        client,
+        [{"op": "create", "content": "unrelated fact", "kind": "fact"}],
+        summary="unrelated proposal",
+    )
+    assert proposal.status_code == 201, proposal.text
+    proposal_id = str(proposal.json()["id"])
+
+    response = _origin_delete(client, "session-1")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["deleted_memory_ids"] == [memory]
+    kept = client.get(f"/v1/memory/proposals/{proposal_id}", params={"project_id": "proj-1"})
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["status"] == "PENDING"
+    assert kept.json()["operations"][0]["op"] == "create"
+
+
+def test_delete_by_origin_ignores_null_source_reinforce_evidence(
+    client: TestClient,
+) -> None:
+    memory = _ingest(client, "origin fact", key="o1", session_id="session-1", excerpt="q1")
+    reinforced = _proposal(
+        client,
+        [
+            {
+                "op": "reinforce",
+                "memory_id": memory,
+                "version_id": _version_id(client, memory),
+                "reason": "more evidence",
+                "evidence_ref": "proposal-ref",
+                "excerpt": "proposal quote",
+            }
+        ],
+        summary="reinforce origin memory",
+    )
+    assert reinforced.status_code == 201, reinforced.text
+    applied = client.post(
+        f"/v1/memory/proposals/{reinforced.json()['id']}/apply",
+        params={"project_id": "proj-1"},
+        json={"actor": "reviewer", "idempotency_key": "apply-reinforce"},
+    )
+    assert applied.status_code == 200, applied.text
+
+    response = _origin_delete(client, "session-1")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["deleted_memory_ids"] == [memory]
+    assert response.json()["kept_memory_ids"] == []
+    assert client.get(f"/v1/memory/{memory}", params={"project_id": "proj-1"}).status_code == 404
+
+
+def test_delete_by_origin_removes_merged_excerpt_from_destination_memory(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    source = _ingest(client, "src fact", key="m1", session_id="session-1", excerpt="merged quote")
+    target = _ingest(client, "dst fact", key="m2", session_id="session-2", artifact_ref="t2")
+    merged = _proposal(
+        client,
+        [
+            {
+                "op": "merge",
+                "memory_id": target,
+                "version_id": _version_id(client, target),
+                "sources": [{"memory_id": source, "version_id": _version_id(client, source)}],
+                "reason": "same fact",
+            }
+        ],
+        summary="merge duplicate",
+    )
+    assert merged.status_code == 201, merged.text
+    applied = client.post(
+        f"/v1/memory/proposals/{merged.json()['id']}/apply",
+        params={"project_id": "proj-1"},
+        json={"actor": "reviewer", "idempotency_key": "apply-merge"},
+    )
+    assert applied.status_code == 200, applied.text
+
+    response = _origin_delete(client, "session-1")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["deleted_memory_ids"] == [source]
+    assert client.get(f"/v1/memory/{target}", params={"project_id": "proj-1"}).status_code == 200
+    with connection(tmp_settings) as conn:
+        rows = conn.execute("SELECT excerpt FROM memory_evidence").fetchall()
+    assert "merged quote" not in json.dumps([tuple(row) for row in rows])
