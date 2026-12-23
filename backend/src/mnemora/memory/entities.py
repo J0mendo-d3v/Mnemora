@@ -189,3 +189,16 @@ class MemorySupersedeRecord(_FrozenEntity):
     actor: str = Field(min_length=1)
     state: MemoryState = MemoryState.ACTIVE
     created_at: datetime = Field(default_factory=_utc_now)
+
+
+class MemoryOriginDeleteRecord(_FrozenEntity):
+    """Stored origin-delete result replayed for a repeated idempotency key."""
+
+    tenant_id: str = Field(default="default", min_length=1)
+    project_id: str = Field(min_length=1)
+    session_id: str = Field(min_length=1)
+    idempotency_key: str = Field(min_length=1)
+    actor: str = Field(min_length=1)
+    reason: str = Field(min_length=1)
+    result_json: str = Field(min_length=2)
+    created_at: datetime = Field(default_factory=_utc_now)

@@ -8,7 +8,7 @@ from mnemora.ingestion.sanitization import ensure_no_secrets
 from mnemora.memory.entities import ensure_memory_scope
 from mnemora.memory.enums import Confidence, MemoryKind, MemoryType
 from mnemora.memory.errors import MemoryValidationError
-from mnemora.memory.ingest import IngestRequest, IngestResult
+from mnemora.memory.ingest import MAX_EXCERPT_CHARS, IngestRequest, IngestResult
 from mnemora.memory.kinds import normalize_applies_to_terms
 from mnemora.memory.normalization import content_hash, normalize_content
 from mnemora.memory.ports import CuratorPort
@@ -36,6 +36,7 @@ class IngestionGateway:
             artifact_ref=observation.artifact_ref,
             evidence_type=observation.evidence_type,
             evidence_refs=observation.evidence_refs,
+            excerpt=observation.excerpt,
             idempotency_key=observation.idempotency_key,
             kind=observation.kind,
             topic_key=observation.topic_key,
@@ -61,6 +62,7 @@ class IngestionGateway:
         artifact_ref: str | None,
         evidence_type: str,
         evidence_refs: Iterable[str],
+        excerpt: str | None = None,
         idempotency_key: str,
         kind: MemoryKind = MemoryKind.FACT,
         topic_key: str | None = None,
@@ -69,6 +71,11 @@ class IngestionGateway:
     ) -> IngestRequest:
         """Validate, redact-check, normalize and hash one new memory payload."""
         refs = tuple(evidence_refs)
+        cleaned_excerpt = excerpt.strip() if excerpt is not None else None
+        if cleaned_excerpt == "":
+            raise MemoryValidationError("excerpt is empty after trimming")
+        if cleaned_excerpt is not None and len(cleaned_excerpt) > MAX_EXCERPT_CHARS:
+            raise MemoryValidationError(f"excerpt must be at most {MAX_EXCERPT_CHARS} characters")
         try:
             terms = normalize_applies_to_terms(applies_to)
         except ValueError as exc:
@@ -82,6 +89,7 @@ class IngestionGateway:
                 idempotency_key,
                 artifact_ref,
                 topic_key,
+                cleaned_excerpt,
                 *(terms or ()),
                 *refs,
             )
@@ -105,6 +113,7 @@ class IngestionGateway:
             artifact_ref=artifact_ref,
             evidence_type=evidence_type,
             evidence_refs=refs,
+            excerpt=cleaned_excerpt,
             observed_at=timestamp,
             idempotency_key=idempotency_key,
             kind=kind,

@@ -98,6 +98,20 @@
       "title": "Evidence Type",
       "type": "string"
     },
+    "excerpt": {
+      "anyOf": [
+        {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Excerpt"
+    },
     "harness": {
       "minLength": 1,
       "title": "Harness",

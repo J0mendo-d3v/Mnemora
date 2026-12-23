@@ -59,6 +59,26 @@ Consequences:
 - Non-deleted duplicates still reuse the existing item and only append new
   sources/evidence when needed.
 
+## Textual evidence excerpts (S6)
+
+Ingestion and supersede accept an optional `excerpt` field of at most 500
+characters. The excerpt passes the shared secret filter before any write; credential-like or
+over-length text returns `422` and stores nothing. Non-blank excerpts are
+trimmed and stored on every created `memory_evidence` row (the column existed
+in the lineage schema but was previously unused). Duplicate ingestion adds
+evidence per distinct session: the same session repeating the same reference
+writes no new evidence row, while another session backing the same memory adds
+its own source and evidence rows, even when the reference string matches.
+
+The excerpt is review material, not context: it is exposed in proposal
+operations (`create`, `supersede` and `reinforce` carry an optional `excerpt`)
+so a person can review the supporting text, and it is stored with the applied
+evidence. It is never included in `GET /v1/memory/search`,
+`GET /v1/memory/{id}` or context packages, and never written to audit or
+lineage event payloads. Evidence counts used by the Advisor (for example the
+two-origin requirement for HIGH confidence) count distinct session origins,
+not repeated references or source rows from the same session.
+
 ## Curator-only writes
 
 Curator is the only writer of memory content and state (spec 7.3). In code:
@@ -98,6 +118,7 @@ token:
 - `POST /v1/memory/{memory_id}/deprecate`
 - `POST /v1/memory/{memory_id}/approvals`
 - `DELETE /v1/memory/{memory_id}`
+- `DELETE /v1/memory/origin/{session_id}`
 
 All other routes keep the normal API authorization. A missing header or a wrong
 value returns `403` with `{"detail": "human action requires the human credential"}`
@@ -186,8 +207,13 @@ Delete rules:
   `{"detail": "delete consent required"}` and changes nothing. Blank or missing
   fields return `422` and change nothing.
 - On success the state becomes terminal `DELETED` and, in the **same SQLite
-  transaction**, the memory's content, versions, sources, evidence, embedding
-  vectors, unshared embedding cache entries and FTS row are physically deleted.
+  transaction**, the memory's content, versions, sources, evidence rows
+  (including excerpts), embedding vectors, unshared embedding cache entries and
+  FTS row are physically deleted. proposals that reference the memory are
+  invalidated with empty operations and a neutral summary, other proposals and
+  stored Advisor verdicts that quote the deleted content or excerpts are
+  redacted, Advisor evidence rows that point at the memory are removed, and
+  supersede idempotency rows that reference it are deleted.
   The response is `200` with `{"memory_id", "tenant_id", "project_id",
 "state": "DELETED", "approval_id"}`.
 - Retrying the same delete with the same `approval_id` and `idempotency_key`
@@ -206,6 +232,48 @@ Delete rules:
 
 See [`retention.md`](retention.md) for the exact list of purged stores,
 retained metadata, audit evidence, backups and retention windows.
+
+## Delete by origin (S6)
+
+`DELETE /v1/memory/origin/{session_id}?project_id=` removes everything a session
+contributed to one project. It is a human action: the route requires
+`X-Mnemora-Human` when a human credential is configured, like the other
+destructive memory routes. The request body is `actor` (1-128 chars), `reason`
+(1-1000 chars) and `idempotency_key`; all are trimmed, reject blank or
+credential-like text with `422`, and reject unknown fields.
+
+Behavior, scoped to the effective tenant and required `project_id`:
+
+- A memory with evidence or a source from another session is kept; only the
+  targeted session's evidence rows and source rows are deleted.
+- A memory whose only origin is the targeted session is physically deleted with
+  the same tombstones and purge as `DELETE /v1/memory/{memory_id}` (versions,
+  sources, evidence excerpts, FTS, vectors, unreferenced embedding cache).
+  A later ingest can recreate the content as a new memory.
+- Text removed for the origin (excerpts of dropped evidence and the content of
+  physically deleted memories) is removed from proposals (`operations` JSON and
+  `summary`); proposals referencing a deleted memory or drafted with the
+  session's `session_id` are invalidated, and proposals that merely quote the
+  removed text have it replaced with `[REDACTED]`. Stored Advisor verdicts that
+  quote the removed text are redacted and their `output_hash` recomputed;
+  Advisor evidence rows pointing at deleted memories are removed. Supersede
+  idempotency rows that reference deleted memories are deleted.
+- `memory_events` records `MEMORY_DELETED` for each physically deleted memory
+  and `MEMORY_ORIGIN_EVIDENCE_REMOVED` for kept memories whose origin evidence
+  was dropped. One append-only `audit_events` row with action
+  `memory.delete_by_origin` records the session, reason, deleted and kept memory
+  ids and purge counts; no removed text is stored in audit payloads.
+- The response `200` reports `session_id`, `tenant_id`, `project_id`,
+  `deleted_memory_ids`, `kept_memory_ids`, `removed_evidence`,
+  `removed_sources`, `updated_proposals`, `updated_verdicts`,
+  `removed_verdict_evidence`, `removed_supersede_rows` and `audit_event_id`.
+- Results are idempotent per `(tenant_id, project_id, idempotency_key)` in
+  `memory_origin_delete_idempotency` (migration
+  `0018_memory_origin_delete.sql` also indexes session and evidence-source
+  lookup). Replaying the same request returns the stored response and writes
+  nothing new; reusing the key for another session, actor or reason returns
+  `409` and changes nothing. Unknown sessions return `200` with empty id lists
+  and zero counts, still audited once.
 
 ## Maintenance transitions and `DELETED`
 
@@ -392,12 +460,12 @@ only are audited; operation text is never copied to audit rows.
 
 Operations: `create` (a new `CANDIDATE` memory), `supersede` (close a current
 memory at `since` and create its `ACTIVE` replacement with a `valid_from`,
-`superseded_by` link and audit), `reinforce` (add an evidence reference and a
+`superseded_by` link and audit), `reinforce` (add an evidence reference, optional excerpt and a
 lineage event without changing state), `merge` (copy source evidence to the
 target and deprecate the sources), `deprecate` (move a memory to `DEPRECATED`)
 and `promote` (move a `CANDIDATE`/`UNCERTAIN` memory to `ACTIVE`). Every
-free-text field (`summary`, `content`, `topic_key`, `reason`, references and
-actor fields) passes the shared secret filter and rejects credential-like text
+free-text field (`summary`, `content`, `topic_key`, `reason`, references,
+`excerpt` and actor fields) passes the shared secret filter and rejects credential-like text
 with `422` before storage; nothing is written on rejection.
 
 Routes:
@@ -445,3 +513,6 @@ Physical delete of a memory also invalidates every proposal that references it:
 the proposal becomes `REJECTED`, its operations and base maps are cleared, its
 summary is replaced with a fixed neutral marker, and its decision rows are
 removed so no dangling memory id or leftover memory text remains stored.
+Proposals that quote the deleted text without referencing the memory are
+redacted in place, and stored Advisor verdicts quoting it are redacted as
+described under Delete by origin.

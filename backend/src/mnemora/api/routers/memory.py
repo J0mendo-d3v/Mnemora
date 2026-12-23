@@ -31,6 +31,8 @@ from mnemora.api.schemas import (
     MemoryIngestResponse,
     MemoryMaintenanceRequest,
     MemoryMaintenanceResponse,
+    MemoryOriginDeleteRequest,
+    MemoryOriginDeleteResponse,
     MemorySearchResponse,
     MemorySupersedeRequest,
     MemorySupersedeResponse,
@@ -330,6 +332,55 @@ def delete_memory(
     )
 
 
+@router.delete(
+    "/origin/{session_id}",
+    response_model=MemoryOriginDeleteResponse,
+    responses={
+        **DELETE_ERROR_RESPONSES,
+        409: {
+            "model": ErrorResponse,
+            "description": "Idempotency key already used for a different delete-by-origin request",
+        },
+    },
+    dependencies=[Depends(require_human_credential)],
+)
+def delete_memory_origin(
+    session_id: Annotated[str, Path(min_length=1, max_length=200)],
+    payload: MemoryOriginDeleteRequest,
+    tenant_id: EffectiveTenant,
+    project_id: Annotated[str, Query(min_length=1)],
+    services: MemoryServicesDep,
+) -> MemoryOriginDeleteResponse:
+    """Delete everything that came from one session in the requested scope."""
+    try:
+        result = services.curator.delete_by_origin(
+            session_id,
+            actor=payload.actor,
+            reason=payload.reason,
+            idempotency_key=payload.idempotency_key,
+            tenant_id=tenant_id,
+            project_id=project_id,
+        )
+    except MemoryValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except MemoryIdempotencyConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return MemoryOriginDeleteResponse(
+        session_id=result.session_id,
+        tenant_id=result.tenant_id,
+        project_id=result.project_id,
+        deleted_memory_ids=list(result.deleted_memory_ids),
+        kept_memory_ids=list(result.kept_memory_ids),
+        removed_evidence=result.removed_evidence,
+        removed_sources=result.removed_sources,
+        updated_proposals=result.updated_proposals,
+        updated_verdicts=result.updated_verdicts,
+        removed_verdict_evidence=result.removed_verdict_evidence,
+        removed_supersede_rows=result.removed_supersede_rows,
+        audit_event_id=result.audit_event_id,
+    )
+
+
 @router.get(
     "/search",
     response_model=MemorySearchResponse,
@@ -452,6 +503,7 @@ def supersede_memory(
             artifact_ref=payload.artifact_ref,
             evidence_type=payload.evidence_type,
             evidence_refs=payload.evidence_refs,
+            excerpt=payload.excerpt,
             idempotency_key=payload.idempotency_key,
             kind=payload.kind,
             topic_key=payload.topic_key,

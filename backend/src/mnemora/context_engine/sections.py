@@ -102,6 +102,7 @@ def build_memory_item(
             memory_id=candidate.memory_id,
             version_id=candidate.version_id,
             source_ids=resolved.source_ids,
+            origin_keys=resolved.origin_keys,
             evidence_ids=resolved.evidence_ids,
             event_id=resolved.event_id,
         ),

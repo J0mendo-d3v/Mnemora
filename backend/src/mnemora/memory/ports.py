@@ -1,5 +1,6 @@
 """Repository ports for the memory context (hexagonal boundary)."""
 
+from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol
@@ -13,6 +14,7 @@ from mnemora.memory.entities import (
     MemoryIdempotencyRecord,
     MemoryItem,
     MemoryOperationIdempotencyRecord,
+    MemoryOriginDeleteRecord,
     MemorySource,
     MemorySupersedeRecord,
     MemoryVersion,
@@ -63,7 +65,13 @@ class MemorySourceRepository(Protocol):
 
     def list_for_memory(self, memory_id: str) -> list[MemorySource]: ...
 
+    def list_for_session(
+        self, *, tenant_id: str, project_id: str, session_id: str
+    ) -> list[MemorySource]: ...
+
     def delete_for_memory(self, memory_id: str) -> int: ...
+
+    def delete_for_ids(self, source_ids: Sequence[str]) -> int: ...
 
 
 class MemoryEvidenceRepository(Protocol):
@@ -74,6 +82,8 @@ class MemoryEvidenceRepository(Protocol):
     def list_for_memory(self, memory_id: str) -> list[MemoryEvidence]: ...
 
     def delete_for_memory(self, memory_id: str) -> int: ...
+
+    def delete_for_ids(self, evidence_ids: Sequence[str]) -> int: ...
 
 
 class MemoryEventRepository(Protocol):
@@ -172,6 +182,26 @@ class MemoryProposalRepository(Protocol):
     ) -> list[MemoryProposal]: ...
 
 
+class MemoryOriginDeleteRepository(Protocol):
+    """Persistence port for delete-by-origin idempotency results."""
+
+    def get(
+        self, *, tenant_id: str, project_id: str, idempotency_key: str
+    ) -> MemoryOriginDeleteRecord | None: ...
+
+    def add(self, record: MemoryOriginDeleteRecord) -> None: ...
+
+
+class MemoryVerdictCleanupRepository(Protocol):
+    """Curator-owned cleanup of advisor verdicts that quote deleted memory text."""
+
+    def scrub_text(self, *, tenant_id: str, project_id: str, texts: Sequence[str]) -> int: ...
+
+    def delete_evidence_for_memory(
+        self, *, tenant_id: str, project_id: str, memory_id: str
+    ) -> int: ...
+
+
 class MemoryProposalDecisionRepository(Protocol):
     """Persistence port for idempotent proposal decisions (S5)."""
 
@@ -196,11 +226,13 @@ class MemoryRepositories:
     idempotency: IdempotencyRepository
     operation_idempotency: MemoryOperationIdempotencyRepository
     supersede: MemorySupersedeRepository
+    origin_delete: MemoryOriginDeleteRepository
     proposals: MemoryProposalRepository
     proposal_decisions: MemoryProposalDecisionRepository
     approvals: MemoryApprovalRepository
     search_index: MemoryIndexRepository
     embeddings: MemoryEmbeddingCleanupRepository
+    verdict_cleanup: MemoryVerdictCleanupRepository
     audit: AuditEventRepository
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import datetime
 from typing import cast
 
@@ -12,12 +13,15 @@ from mnemora.memory.errors import MemoryValidationError
 from mnemora.memory.ingest import IngestRequest
 from mnemora.memory.kinds import normalize_applies_to_terms
 from mnemora.memory.normalization import content_hash, normalize_content
+from mnemora.memory.redaction import scrub_json_value, scrub_text
 from mnemora.memory.validity import canonical_utc_text
 from mnemora.proposals.models import (
     CreateFields,
     MemoryProposal,
     ProposalDecisionResult,
     ProposalOperation,
+    operations_from_json,
+    operations_to_json,
     referenced_memory_versions,
 )
 
@@ -44,6 +48,38 @@ def proposal_references_memory(proposal: MemoryProposal, memory_id: str) -> bool
     )
 
 
+def proposal_references_any_memory(proposal: MemoryProposal, memory_ids: Sequence[str]) -> bool:
+    """Return True when the proposal references any of the given memory ids."""
+    return any(proposal_references_memory(proposal, memory_id) for memory_id in memory_ids)
+
+
+def proposal_originates_from_session(proposal: MemoryProposal, session_id: str) -> bool:
+    """Return True when a create-like operation was drafted from the session."""
+    return any(
+        getattr(operation, "session_id", None) == session_id for operation in proposal.operations
+    )
+
+
+def scrub_proposal_text(
+    proposal: MemoryProposal, targets: Sequence[str]
+) -> tuple[MemoryProposal, bool]:
+    """Remove deleted text from a proposal summary and operations JSON."""
+    raw_operations = json.loads(operations_to_json(proposal.operations))
+    scrubbed_operations = scrub_json_value(raw_operations, targets)
+    operations = (
+        operations_from_json(json.dumps(scrubbed_operations, ensure_ascii=False))
+        if scrubbed_operations != raw_operations
+        else proposal.operations
+    )
+    summary = scrub_text(proposal.summary, targets)
+    if operations == proposal.operations and summary == proposal.summary:
+        return proposal, False
+    return (
+        proposal.model_copy(update={"summary": summary or "[REDACTED]", "operations": operations}),
+        True,
+    )
+
+
 def build_ingest_request(
     operation: CreateFields,
     *,
@@ -62,6 +98,7 @@ def build_ingest_request(
             operation.harness,
             operation.topic_key,
             operation.artifact_ref,
+            operation.excerpt,
             *(terms or ()),
             *refs,
         )
@@ -85,6 +122,7 @@ def build_ingest_request(
         artifact_ref=operation.artifact_ref,
         evidence_type=operation.evidence_type,
         evidence_refs=refs,
+        excerpt=operation.excerpt,
         observed_at=observed_at,
         idempotency_key=f"proposal:{proposal.id}:{index}",
         kind=operation.kind,

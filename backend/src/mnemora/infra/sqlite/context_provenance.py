@@ -32,6 +32,7 @@ class SqliteMemoryProvenanceReader(Repository):
         if not unique_ids:
             return {}
         sources: dict[str, list[str]] = {memory_id: [] for memory_id in unique_ids}
+        origins: dict[str, list[str]] = {memory_id: [] for memory_id in unique_ids}
         evidence: dict[str, list[EvidenceRecord]] = {memory_id: [] for memory_id in unique_ids}
         events: dict[str, str] = {}
         with translate_storage_errors():
@@ -40,14 +41,22 @@ class SqliteMemoryProvenanceReader(Repository):
                 placeholders = _placeholders(len(chunk))
                 for row in self.connection.execute(
                     f"""
-                    SELECT id, memory_id FROM memory_sources
+                    SELECT id, memory_id, session_id FROM memory_sources
                     WHERE tenant_id = ? AND project_id IN (?, '*')
                       AND memory_id IN ({placeholders})
                     ORDER BY memory_id, id
                     """,
                     (tenant_id, project_id, *chunk),
                 ).fetchall():
-                    sources[str(row["memory_id"])].append(str(row["id"]))
+                    memory_id = str(row["memory_id"])
+                    source_id = str(row["id"])
+                    sources[memory_id].append(source_id)
+                    session_id = row["session_id"]
+                    origin_key = (
+                        f"session:{session_id}" if session_id is not None else f"source:{source_id}"
+                    )
+                    if origin_key not in origins[memory_id]:
+                        origins[memory_id].append(origin_key)
                 for row in self.connection.execute(
                     f"""
                     SELECT id, memory_id, evidence_type, reference FROM memory_evidence
@@ -78,6 +87,7 @@ class SqliteMemoryProvenanceReader(Repository):
             memory_id: MemoryProvenance(
                 memory_id=memory_id,
                 source_ids=tuple(sources[memory_id]),
+                origin_keys=tuple(origins[memory_id]),
                 evidence=tuple(evidence[memory_id]),
                 event_id=events.get(memory_id),
             )

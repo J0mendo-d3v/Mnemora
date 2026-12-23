@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from datetime import datetime
 from typing import ClassVar, cast
 
@@ -265,10 +266,34 @@ class SqliteMemorySourceRepository(MemoryWriteRepository):
         ).fetchall()
         return [_source_from_row(row) for row in rows]
 
+    def list_for_session(
+        self, *, tenant_id: str, project_id: str, session_id: str
+    ) -> list[MemorySource]:
+        rows = self.connection.execute(
+            f"""
+            SELECT {_SOURCE_COLUMNS} FROM memory_sources
+            WHERE tenant_id = ? AND project_id = ? AND session_id = ?
+            ORDER BY created_at, rowid
+            """,
+            (tenant_id, project_id, session_id),
+        ).fetchall()
+        return [_source_from_row(row) for row in rows]
+
     def delete_for_memory(self, memory_id: str) -> int:
         self._require_write()
         cursor = self.connection.execute(
             "DELETE FROM memory_sources WHERE memory_id = ?", (memory_id,)
+        )
+        return max(cursor.rowcount, 0)
+
+    def delete_for_ids(self, source_ids: Sequence[str]) -> int:
+        self._require_write()
+        unique_ids = sorted(set(source_ids))
+        if not unique_ids:
+            return 0
+        placeholders = ", ".join("?" for _ in unique_ids)
+        cursor = self.connection.execute(
+            f"DELETE FROM memory_sources WHERE id IN ({placeholders})", tuple(unique_ids)
         )
         return max(cursor.rowcount, 0)
 
@@ -342,6 +367,17 @@ class SqliteMemoryEvidenceRepository(MemoryWriteRepository):
         self._require_write()
         cursor = self.connection.execute(
             "DELETE FROM memory_evidence WHERE memory_id = ?", (memory_id,)
+        )
+        return max(cursor.rowcount, 0)
+
+    def delete_for_ids(self, evidence_ids: Sequence[str]) -> int:
+        self._require_write()
+        unique_ids = sorted(set(evidence_ids))
+        if not unique_ids:
+            return 0
+        placeholders = ", ".join("?" for _ in unique_ids)
+        cursor = self.connection.execute(
+            f"DELETE FROM memory_evidence WHERE id IN ({placeholders})", tuple(unique_ids)
         )
         return max(cursor.rowcount, 0)
 

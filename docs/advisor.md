@@ -92,8 +92,9 @@ Confidence:
 
 - `decide_confidence`: LOW by default; MEDIUM needs two active items, HIGH needs
   three plus checks.
-- `high_confidence_supported`: HIGH also needs two sources, no heavy opponent
-  and fresh context.
+- `high_confidence_supported`: HIGH also needs two distinct session origins
+  (evidence counts by distinct session, not by repeated references or source
+  rows of the same session), no heavy opponent and fresh context.
 - `context_is_fresh`: Fresh when every packaged item is unmarked or SYNCED.
 
 ## Persistence and audit (S9, D6)

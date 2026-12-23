@@ -3654,6 +3654,19 @@
             "title": "Evidence Type",
             "type": "string"
           },
+          "excerpt": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excerpt"
+          },
           "harness": {
             "default": "proposal",
             "minLength": 1,
@@ -3784,6 +3797,19 @@
             "minLength": 1,
             "title": "Evidence Type",
             "type": "string"
+          },
+          "excerpt": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excerpt"
           },
           "harness": {
             "default": "proposal",
@@ -4763,6 +4789,19 @@
             "title": "Evidence Type",
             "type": "string"
           },
+          "excerpt": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excerpt"
+          },
           "harness": {
             "minLength": 1,
             "title": "Harness",
@@ -4968,6 +5007,115 @@
         "title": "MemoryMaintenanceResponse",
         "type": "object"
       },
+      "MemoryOriginDeleteRequest": {
+        "additionalProperties": false,
+        "description": "Request body for deleting everything that came from one session.",
+        "properties": {
+          "actor": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Actor",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "actor",
+          "reason",
+          "idempotency_key"
+        ],
+        "title": "MemoryOriginDeleteRequest",
+        "type": "object"
+      },
+      "MemoryOriginDeleteResponse": {
+        "description": "Response body for an audited delete-by-origin operation.",
+        "properties": {
+          "audit_event_id": {
+            "minLength": 1,
+            "title": "Audit Event Id",
+            "type": "string"
+          },
+          "deleted_memory_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Deleted Memory Ids",
+            "type": "array"
+          },
+          "kept_memory_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Kept Memory Ids",
+            "type": "array"
+          },
+          "project_id": {
+            "minLength": 1,
+            "title": "Project Id",
+            "type": "string"
+          },
+          "removed_evidence": {
+            "title": "Removed Evidence",
+            "type": "integer"
+          },
+          "removed_sources": {
+            "title": "Removed Sources",
+            "type": "integer"
+          },
+          "removed_supersede_rows": {
+            "title": "Removed Supersede Rows",
+            "type": "integer"
+          },
+          "removed_verdict_evidence": {
+            "title": "Removed Verdict Evidence",
+            "type": "integer"
+          },
+          "session_id": {
+            "minLength": 1,
+            "title": "Session Id",
+            "type": "string"
+          },
+          "tenant_id": {
+            "minLength": 1,
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "updated_proposals": {
+            "title": "Updated Proposals",
+            "type": "integer"
+          },
+          "updated_verdicts": {
+            "title": "Updated Verdicts",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_id",
+          "tenant_id",
+          "project_id",
+          "deleted_memory_ids",
+          "kept_memory_ids",
+          "removed_evidence",
+          "removed_sources",
+          "updated_proposals",
+          "updated_verdicts",
+          "removed_verdict_evidence",
+          "removed_supersede_rows",
+          "audit_event_id"
+        ],
+        "title": "MemoryOriginDeleteResponse",
+        "type": "object"
+      },
       "MemoryScope": {
         "description": "Visibility scope of a memory result: the target project or global.",
         "enum": [
@@ -5128,6 +5276,19 @@
             "minLength": 1,
             "title": "Evidence Type",
             "type": "string"
+          },
+          "excerpt": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excerpt"
           },
           "harness": {
             "default": "api",
@@ -6095,6 +6256,19 @@
             "title": "Evidence Type",
             "type": "string"
           },
+          "excerpt": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excerpt"
+          },
           "memory_id": {
             "minLength": 1,
             "title": "Memory Id",
@@ -6269,6 +6443,19 @@
             "title": "Evidence Type",
             "type": "string"
           },
+          "excerpt": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excerpt"
+          },
           "harness": {
             "default": "proposal",
             "minLength": 1,
@@ -6424,6 +6611,19 @@
             "minLength": 1,
             "title": "Evidence Type",
             "type": "string"
+          },
+          "excerpt": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excerpt"
           },
           "harness": {
             "default": "proposal",
@@ -9088,6 +9288,163 @@
           }
         ],
         "summary": "Ingest Memory",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/v1/memory/origin/{session_id}": {
+      "delete": {
+        "description": "Delete everything that came from one session in the requested scope.",
+        "operationId": "delete_memory_origin_v1_memory_origin__session_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryOriginDeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryOriginDeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed or delete consent missing"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Memory not found in scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Idempotency key already used for a different delete-by-origin request"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid delete input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Memory storage is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Memory Origin",
         "tags": [
           "memory"
         ]
