@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { registerCommands } from '../src/commands';
 import { installLifecycleCapture } from '../src/lifecycle';
-import { footerStatusText, PendingTracker } from '../src/pending';
+import { footerStatusText, PendingTracker, type PendingSummary } from '../src/pending';
 import { FakeTime } from './fake-time';
 import { FakeClient, unavailable } from './support/fake-client';
 import { FakeContext, FakeHost } from './support/fake-host';
@@ -398,14 +398,15 @@ describe('PendingTracker review proposal count', () => {
   });
 
   it('keeps the verdict summary when proposal refresh fails and still updates review count', async () => {
-    const { tracker } = setup((fake) => {
+    const verdictOnly = setup((fake) => {
       fake.handlers.advisorListVerdicts = async () => ({
         ok: true,
         value: sampleVerdictListWith(2, 2),
       });
     });
-    await tracker.refresh();
-    expect(tracker.reviewSummary()).toBeNull();
+    await verdictOnly.tracker.refresh();
+    expect(verdictOnly.tracker.current()).toEqual({ count: 2, display: '2' });
+    expect(verdictOnly.tracker.reviewSummary()).toBeNull();
 
     const proposalOnly = setup((fake) => {
       fake.handlers.listProposals = async () => ({
@@ -416,6 +417,100 @@ describe('PendingTracker review proposal count', () => {
     await proposalOnly.tracker.refresh();
     expect(proposalOnly.tracker.reviewSummary()).toEqual({ count: 2, display: '2' });
     expect(proposalOnly.client.callsOf('listProposals')).toEqual([['PENDING']]);
+  });
+
+  it('keeps the last known review count when proposals succeed once and then fail', async () => {
+    let proposalsOk = true;
+    let verdictTotal = 2;
+    const { time, tracker } = setup((fake) => {
+      fake.handlers.advisorListVerdicts = async () => ({
+        ok: true,
+        value: sampleVerdictListWith(verdictTotal, verdictTotal),
+      });
+      fake.handlers.listProposals = async () =>
+        proposalsOk
+          ? { ok: true, value: { proposals: [{ id: 'prop-1' }, { id: 'prop-2' }] } }
+          : unavailable();
+    });
+    await tracker.refresh();
+    expect(tracker.reviewSummary()).toEqual({ count: 2, display: '2' });
+
+    proposalsOk = false;
+    verdictTotal = 4;
+    await time.advance(10_000);
+    await tracker.refresh();
+    expect(tracker.current()).toEqual({ count: 4, display: '4' });
+    expect(tracker.reviewSummary()).toEqual({ count: 2, display: '2' });
+  });
+
+  it('keeps the last known verdict count when verdicts fail while proposals succeed', async () => {
+    let verdictsOk = true;
+    let proposalCount = 1;
+    const { time, tracker } = setup((fake) => {
+      fake.handlers.advisorListVerdicts = async () =>
+        verdictsOk
+          ? { ok: true, value: sampleVerdictListWith(2, 2) }
+          : unavailable();
+      fake.handlers.listProposals = async () => ({
+        ok: true,
+        value: {
+          proposals: Array.from({ length: proposalCount }, (_, index) => ({
+            id: `prop-${index + 1}`,
+          })),
+        },
+      });
+    });
+    await tracker.refresh();
+    expect(tracker.current()).toEqual({ count: 2, display: '2' });
+    expect(tracker.reviewSummary()).toEqual({ count: 1, display: '1' });
+
+    verdictsOk = false;
+    proposalCount = 3;
+    await time.advance(10_000);
+    await tracker.refresh();
+    expect(tracker.current()).toEqual({ count: 2, display: '2' });
+    expect(tracker.reviewSummary()).toEqual({ count: 3, display: '3' });
+  });
+});
+
+describe('PendingTracker change notification', () => {
+  it('passes only the verdict summary and fires only when the verdict count changes', async () => {
+    let verdictsOk = false;
+    const verdictTotal = 1;
+    let proposalCount = 2;
+    const { time, tracker } = setup((fake) => {
+      fake.handlers.advisorListVerdicts = async () =>
+        verdictsOk
+          ? { ok: true, value: sampleVerdictListWith(verdictTotal, verdictTotal) }
+          : unavailable();
+      fake.handlers.listProposals = async () => ({
+        ok: true,
+        value: {
+          proposals: Array.from({ length: proposalCount }, (_, index) => ({
+            id: `prop-${index + 1}`,
+          })),
+        },
+      });
+    });
+    const seen: (PendingSummary | null)[] = [];
+    tracker.subscribe((summary) => {
+      seen.push(summary);
+    });
+
+    await tracker.refresh();
+    expect(seen).toEqual([]);
+    expect(tracker.reviewSummary()).toEqual({ count: 2, display: '2' });
+
+    verdictsOk = true;
+    await time.advance(10_000);
+    await tracker.refresh();
+    expect(seen).toEqual([{ count: verdictTotal, display: String(verdictTotal) }]);
+
+    proposalCount = 3;
+    await time.advance(10_000);
+    await tracker.refresh();
+    expect(seen).toEqual([{ count: verdictTotal, display: String(verdictTotal) }]);
+    expect(tracker.reviewSummary()).toEqual({ count: 3, display: '3' });
   });
 });
 
@@ -453,6 +548,33 @@ describe('lifecycle review proposal footer', () => {
     await time.flush();
 
     expect(ctx.ui.statusTexts().at(-1)).toBe('mnemora: pending 3 · review 2');
+  });
+
+  it('updates the footer when only the proposal count changes', async () => {
+    const { host, time, client, tracker, ctx } = setupLifecycle();
+    let proposalCount = 1;
+    client.handlers.advisorListVerdicts = async () => ({
+      ok: true,
+      value: sampleVerdictListWith(0, 0),
+    });
+    client.handlers.listProposals = async () => ({
+      ok: true,
+      value: {
+        proposals: Array.from({ length: proposalCount }, (_, index) => ({
+          id: `prop-${index + 1}`,
+        })),
+      },
+    });
+
+    await host.emit('session_start', { reason: 'startup' }, ctx);
+    await time.flush();
+    expect(ctx.ui.statusTexts().at(-1)).toBe('mnemora: review 1');
+
+    proposalCount = 3;
+    await tracker.refresh({ force: true });
+    await time.flush();
+    expect(ctx.ui.statusTexts().at(-1)).toBe('mnemora: review 3');
+    expect(ctx.ui.notifications).toEqual([]);
   });
 });
 

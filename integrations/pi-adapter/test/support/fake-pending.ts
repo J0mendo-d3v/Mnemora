@@ -15,6 +15,7 @@ export class FakePending implements PendingHandle {
   fresh = true;
   onRefresh: ((options: PendingRefreshOptions) => void) | undefined;
   private readonly listeners = new Set<PendingListener>();
+  private readonly changeListeners = new Set<() => void>();
 
   current(): PendingSummary | null {
     return this.summary;
@@ -46,9 +47,17 @@ export class FakePending implements PendingHandle {
     };
   }
 
+  subscribeChange(listener: () => void): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
+  }
+
   setSummary(summary: PendingSummary | null): void {
     this.summary = summary;
     for (const listener of this.listeners) listener(summary);
+    for (const listener of this.changeListeners) listener();
   }
 
   setVerdict(verdict: PendingVerdictSummary, fresh = true): void {

@@ -5,6 +5,7 @@ import {
   errorKindFromReason,
   formatSnapshotSummary,
   formatVerdictLine,
+  sanitizeTerminalText,
   TRUNCATION_LIMIT_BYTES,
   truncateText,
   utf8ByteLength,
@@ -71,6 +72,22 @@ describe('clipText', () => {
     expect(clipText(raw, 100)).toContain('red');
     expect(clipText(raw, 100)).toContain('ok');
     expect(truncateText(`\u001b[32mfine\u001b[0m\nnext`)).toBe('fine\nnext');
+  });
+});
+
+describe('sanitizeTerminalText', () => {
+  it('normalizes CRLF to LF and neutralizes bare CR and other controls', () => {
+    expect(sanitizeTerminalText('first\r\nsecond')).toBe('first\nsecond');
+    expect(sanitizeTerminalText('a\u001b[31mb\u001b[0m\r\nc')).toBe('ab\nc');
+    expect(sanitizeTerminalText('safe\rEVIL')).toBe('safe?EVIL');
+    expect(sanitizeTerminalText('safe\rEVIL')).not.toContain('\r');
+    expect(sanitizeTerminalText('a\x0bb\x0cc\x08d\x0ae\tf\x7fg')).toBe(
+      'a?b?c?d\ne\tf?g',
+    );
+    expect(truncateText('win\r\nline')).toBe('win\nline');
+    expect(truncateText('safe\rEVIL')).toBe('safe?EVIL');
+    expect(clipText('win\r\nline', 100)).toBe('win line');
+    expect(clipText('safe\rEVIL', 100)).toBe('safe?EVIL');
   });
 });
 

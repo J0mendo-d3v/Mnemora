@@ -50,6 +50,7 @@ export interface PendingHandle {
   hasFreshSummary(): boolean;
   refresh(options?: PendingRefreshOptions): Promise<PendingSummary | null>;
   subscribe(listener: PendingListener): () => void;
+  subscribeChange(listener: () => void): () => void;
 }
 
 export interface PendingTrackerOptions {
@@ -91,6 +92,7 @@ export class PendingTracker implements PendingHandle {
   private inflight: Promise<PendingSummary | null> | null = null;
   private followUp: Promise<PendingSummary | null> | null = null;
   private readonly listeners = new Set<PendingListener>();
+  private readonly changeListeners = new Set<() => void>();
 
   constructor(options: PendingTrackerOptions) {
     this.client = options.client;
@@ -121,6 +123,13 @@ export class PendingTracker implements PendingHandle {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
+    };
+  }
+
+  subscribeChange(listener: () => void): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
     };
   }
 
@@ -234,16 +243,25 @@ export class PendingTracker implements PendingHandle {
       this.loadVerdicts(),
       this.loadProposals(),
     ]);
-    if (verdicts.changed || proposals.changed) {
-      this.notify(this.summary ?? this.review ?? { count: 0, display: '0' });
-    }
+    if (verdicts.changed) this.notify(this.summary);
+    if (verdicts.changed || proposals.changed) this.notifyChange();
     return { ok: verdicts.ok, summary: this.summary };
   }
 
-  private notify(summary: PendingSummary): void {
+  private notify(summary: PendingSummary | null): void {
     for (const listener of this.listeners) {
       try {
         listener(summary);
+      } catch {
+        // A listener must never break a refresh.
+      }
+    }
+  }
+
+  private notifyChange(): void {
+    for (const listener of this.changeListeners) {
+      try {
+        listener();
       } catch {
         // A listener must never break a refresh.
       }

@@ -191,9 +191,10 @@ still registering the disabled command/tool responses.
   character boundary plus the `[truncated: N bytes omitted; narrow the request]`
   pointer line), `clipText`, `sanitizeTerminalText` (strips terminal escape
   sequences and neutralizes control characters from server-derived text while
-  preserving emitted line breaks and tabs), concise failure text, verdict and
-  snapshot formatters. `truncateText` and `clipText` sanitize their input, so
-  every command notification and clipped server field is safe to display.
+  normalizing CRLF to LF, neutralizing bare CR, and preserving emitted line
+  breaks and tabs), concise failure text, verdict and snapshot formatters.
+  `truncateText` and `clipText` sanitize their input, so every command
+  notification and clipped server field is safe to display.
 - `src/pending.ts`: `PendingTracker`, the single owner of the footer review
   counts: the pending Advisor verdict count (`advisorListVerdicts('PROPOSED',
   100)`) and the pending proposal count (`listProposals('PENDING')`). It keeps

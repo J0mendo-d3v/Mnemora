@@ -635,7 +635,7 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
 
   if (deps.pending !== undefined) {
     try {
-      deps.pending.subscribe(() => {
+      deps.pending.subscribeChange(() => {
         if (lastCtx !== null && status !== null) refreshStatus(lastCtx);
       });
     } catch {

@@ -5,7 +5,8 @@ export const TRUNCATION_LIMIT_BYTES = 16 * 1024;
 export const PENDING_RECOMMENDATION_CHARS = 200;
 
 // Terminal escape sequences and control characters from server text must never
-// reach the UI; line breaks and tabs emitted by the adapter stay intact.
+// reach the UI; CRLF is normalized to LF, bare CR and other controls are
+// neutralized, and line breaks and tabs stay intact.
 const ANSI_ESCAPE = new RegExp(
   '\\x1b(?:' +
     '\\][^\\x07\\x1b]*(?:\\x07|\\x1b\\\\)' +
@@ -18,7 +19,10 @@ const ANSI_ESCAPE = new RegExp(
 const TERMINAL_CONTROL_CHARACTERS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 
 export function sanitizeTerminalText(text: string): string {
-  return text.replace(ANSI_ESCAPE, '').replace(TERMINAL_CONTROL_CHARACTERS, '?');
+  return text
+    .replace(/\r\n/g, '\n')
+    .replace(ANSI_ESCAPE, '')
+    .replace(TERMINAL_CONTROL_CHARACTERS, '?');
 }
 
 function codePointBytes(codePoint: number): number {
