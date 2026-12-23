@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
+from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType, SourceTrust
 from mnemora.memory.errors import InvalidMemoryScopeError
 from mnemora.memory.kinds import normalize_applies_to_terms
 
@@ -54,6 +54,7 @@ class MemoryItem(_FrozenEntity):
     valid_to: datetime | None = None
     superseded_by: str | None = Field(default=None, min_length=1)
     applies_to: tuple[str, ...] | None = None
+    source_trust: SourceTrust = SourceTrust.UNTRUSTED
 
     @field_validator("applies_to")
     @classmethod
@@ -116,6 +117,7 @@ class MemoryEvidence(_FrozenEntity):
     evidence_type: str = Field(min_length=1)
     reference: str = Field(min_length=1)
     excerpt: str | None = None
+    source_trust: SourceTrust = SourceTrust.UNTRUSTED
     created_at: datetime = Field(default_factory=_utc_now)
 
 

@@ -88,12 +88,15 @@ class ProposalResponse(BaseModel):
     @classmethod
     def from_proposal(cls, proposal: MemoryProposal) -> ProposalResponse:
         """Map the stored entity to its public contract."""
+        status = proposal.status
+        if not isinstance(status, ProposalStatus):
+            raise ValueError(f"unsupported proposal status {status.value!r}")
         return cls(
             id=proposal.id,
             tenant_id=proposal.tenant_id,
             project_id=proposal.project_id,
             origin=proposal.origin,
-            status=proposal.status,
+            status=status,
             summary=proposal.summary,
             operations=proposal.operations,
             base_versions=proposal.base_versions,

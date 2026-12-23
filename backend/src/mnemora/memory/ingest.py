@@ -4,7 +4,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
+from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType, SourceTrust
 from mnemora.memory.kinds import normalize_applies_to_terms
 
 MAX_EXCERPT_CHARS = 500
@@ -36,6 +36,7 @@ class IngestRequest(BaseModel):
     topic_key: str | None = Field(default=None, min_length=1)
     valid_from: datetime | None = None
     applies_to: tuple[str, ...] | None = None
+    source_trust: SourceTrust = SourceTrust.UNTRUSTED
 
     @field_validator("applies_to")
     @classmethod

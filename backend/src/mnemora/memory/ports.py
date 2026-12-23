@@ -22,7 +22,7 @@ from mnemora.memory.entities import (
 from mnemora.memory.enums import MemoryState, MemoryType
 from mnemora.memory.ingest import IngestRequest, IngestResult
 from mnemora.proposals.enums import ProposalStatus
-from mnemora.proposals.models import MemoryProposal, ProposalDecisionRecord
+from mnemora.proposals.models import MemoryProposal, ProposalDecisionRecord, ProposalInverse
 
 
 class MemoryItemRepository(Protocol):
@@ -214,6 +214,22 @@ class MemoryProposalDecisionRepository(Protocol):
     def delete_for_proposal(self, proposal_id: str) -> int: ...
 
 
+class MemoryProposalInverseRepository(Protocol):
+    """Persistence port for append-only proposal inverse snapshots (S16)."""
+
+    def add(self, inverse: ProposalInverse) -> None: ...
+
+    def list_for_proposal(
+        self, *, tenant_id: str, project_id: str, proposal_id: str
+    ) -> list[ProposalInverse]: ...
+
+    def list_for_memory(
+        self, *, tenant_id: str, project_id: str, memory_id: str
+    ) -> list[ProposalInverse]: ...
+
+    def delete_for_proposal(self, *, tenant_id: str, project_id: str, proposal_id: str) -> int: ...
+
+
 @dataclass(frozen=True)
 class MemoryRepositories:
     """All memory repositories bound to one open transaction."""
@@ -229,6 +245,7 @@ class MemoryRepositories:
     origin_delete: MemoryOriginDeleteRepository
     proposals: MemoryProposalRepository
     proposal_decisions: MemoryProposalDecisionRepository
+    proposal_inverses: MemoryProposalInverseRepository
     approvals: MemoryApprovalRepository
     search_index: MemoryIndexRepository
     embeddings: MemoryEmbeddingCleanupRepository

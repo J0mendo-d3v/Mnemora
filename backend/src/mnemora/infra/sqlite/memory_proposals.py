@@ -9,11 +9,17 @@ from typing import ClassVar, Literal, cast
 
 from mnemora.infra.sqlite.memory_authorization import MemoryWriteRepository
 from mnemora.memory.validity import canonical_utc_text, parse_utc_text
-from mnemora.proposals.enums import ProposalOrigin, ProposalStatus
+from mnemora.proposals.enums import (
+    ProposalAutomationStatus,
+    ProposalOrigin,
+    ProposalStatus,
+    ProposalTier,
+)
 from mnemora.proposals.errors import ProposalNotFoundError
 from mnemora.proposals.models import (
     MemoryProposal,
     ProposalDecisionRecord,
+    ProposalInverse,
     base_versions_from_json,
     base_versions_to_json,
     operations_from_json,
@@ -21,12 +27,16 @@ from mnemora.proposals.models import (
 )
 
 _PROPOSAL_COLUMNS = (
-    "id, tenant_id, project_id, origin, status, summary, operations, base_versions, "
+    "id, tenant_id, project_id, origin, status, tier, summary, operations, base_versions, "
     "base_states, created_at, decided_at, decided_by"
 )
 _DECISION_COLUMNS = (
     "id, tenant_id, project_id, proposal_id, action, idempotency_key, status, actor, "
     "reason, stale_memory_id, result_json, created_at"
+)
+_INVERSE_COLUMNS = (
+    "id, tenant_id, project_id, proposal_id, operation_index, operation_name, "
+    "memory_id, before_snapshot, created_at"
 )
 
 
@@ -48,6 +58,17 @@ def _optional_datetime(value: object) -> datetime | None:
 
 def _states_to_json(states: dict[str, str]) -> str:
     return json.dumps(states, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _snapshot_to_json(snapshot: dict[str, object]) -> str:
+    return json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _snapshot_from_json(value: object) -> dict[str, object]:
+    raw = json.loads(str(value))
+    if not isinstance(raw, dict):
+        raise ValueError("stored before_snapshot must be a JSON object")
+    return cast(dict[str, object], raw)
 
 
 def _states_from_json(value: object) -> dict[str, str]:
@@ -72,7 +93,7 @@ class SqliteMemoryProposalRepository(MemoryWriteRepository):
         self.connection.execute(
             f"""
             INSERT INTO memory_proposals ({_PROPOSAL_COLUMNS})
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 proposal.id,
@@ -80,6 +101,7 @@ class SqliteMemoryProposalRepository(MemoryWriteRepository):
                 proposal.project_id,
                 proposal.origin.value,
                 proposal.status.value,
+                proposal.tier.value,
                 proposal.summary,
                 operations_to_json(proposal.operations),
                 base_versions_to_json(proposal.base_versions),
@@ -102,12 +124,13 @@ class SqliteMemoryProposalRepository(MemoryWriteRepository):
         cursor = self.connection.execute(
             """
             UPDATE memory_proposals
-            SET status = ?, summary = ?, operations = ?, base_versions = ?,
+            SET status = ?, tier = ?, summary = ?, operations = ?, base_versions = ?,
                 base_states = ?, decided_at = ?, decided_by = ?
             WHERE id = ?
             """,
             (
                 proposal.status.value,
+                proposal.tier.value,
                 proposal.summary,
                 operations_to_json(proposal.operations),
                 base_versions_to_json(proposal.base_versions),
@@ -146,13 +169,22 @@ class SqliteMemoryProposalRepository(MemoryWriteRepository):
         return [_proposal_from_row(row) for row in rows]
 
 
+def _parse_proposal_status(value: object) -> ProposalStatus | ProposalAutomationStatus:
+    text = str(value)
+    try:
+        return ProposalStatus(text)
+    except ValueError:
+        return ProposalAutomationStatus(text)
+
+
 def _proposal_from_row(row: sqlite3.Row) -> MemoryProposal:
     return MemoryProposal(
         id=str(row["id"]),
         tenant_id=str(row["tenant_id"]),
         project_id=str(row["project_id"]),
         origin=ProposalOrigin(str(row["origin"])),
-        status=ProposalStatus(str(row["status"])),
+        status=_parse_proposal_status(row["status"]),
+        tier=ProposalTier(int(row["tier"])),
         summary=str(row["summary"]),
         operations=operations_from_json(row["operations"]),
         base_versions=base_versions_from_json(row["base_versions"]),
@@ -210,6 +242,83 @@ class SqliteMemoryProposalDecisionRepository(MemoryWriteRepository):
             (proposal_id,),
         )
         return max(cursor.rowcount, 0)
+
+
+class SqliteMemoryProposalInverseRepository(MemoryWriteRepository):
+    """SQLite persistence for append-only `memory_proposal_inverses` rows."""
+
+    tables: ClassVar[tuple[str, ...]] = ("memory_proposal_inverses",)
+
+    def add(self, inverse: ProposalInverse) -> None:
+        self._require_write()
+        self.connection.execute(
+            f"""
+            INSERT INTO memory_proposal_inverses ({_INVERSE_COLUMNS})
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                inverse.id,
+                inverse.tenant_id,
+                inverse.project_id,
+                inverse.proposal_id,
+                inverse.operation_index,
+                inverse.operation_name,
+                inverse.memory_id,
+                _snapshot_to_json(inverse.before_snapshot),
+                _datetime_text(inverse.created_at),
+            ),
+        )
+
+    def list_for_proposal(
+        self, *, tenant_id: str, project_id: str, proposal_id: str
+    ) -> list[ProposalInverse]:
+        rows = self.connection.execute(
+            f"""
+            SELECT {_INVERSE_COLUMNS} FROM memory_proposal_inverses
+            WHERE tenant_id = ? AND project_id = ? AND proposal_id = ?
+            ORDER BY operation_index, rowid
+            """,
+            (tenant_id, project_id, proposal_id),
+        ).fetchall()
+        return [_inverse_from_row(row) for row in rows]
+
+    def list_for_memory(
+        self, *, tenant_id: str, project_id: str, memory_id: str
+    ) -> list[ProposalInverse]:
+        rows = self.connection.execute(
+            f"""
+            SELECT {_INVERSE_COLUMNS} FROM memory_proposal_inverses
+            WHERE tenant_id = ? AND project_id = ? AND memory_id = ?
+            ORDER BY created_at, rowid
+            """,
+            (tenant_id, project_id, memory_id),
+        ).fetchall()
+        return [_inverse_from_row(row) for row in rows]
+
+    def delete_for_proposal(self, *, tenant_id: str, project_id: str, proposal_id: str) -> int:
+        self._require_write()
+        cursor = self.connection.execute(
+            """
+            DELETE FROM memory_proposal_inverses
+            WHERE tenant_id = ? AND project_id = ? AND proposal_id = ?
+            """,
+            (tenant_id, project_id, proposal_id),
+        )
+        return max(cursor.rowcount, 0)
+
+
+def _inverse_from_row(row: sqlite3.Row) -> ProposalInverse:
+    return ProposalInverse(
+        id=str(row["id"]),
+        tenant_id=str(row["tenant_id"]),
+        project_id=str(row["project_id"]),
+        proposal_id=str(row["proposal_id"]),
+        operation_index=int(row["operation_index"]),
+        operation_name=str(row["operation_name"]),
+        memory_id=_optional_text(row["memory_id"]),
+        before_snapshot=_snapshot_from_json(row["before_snapshot"]),
+        created_at=parse_utc_text(str(row["created_at"])),
+    )
 
 
 def _decision_from_row(row: sqlite3.Row) -> ProposalDecisionRecord:

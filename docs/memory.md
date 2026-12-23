@@ -464,6 +464,31 @@ unless `--yes` is passed, then records the approval and performs the delete in
 sequence. `mnemora memory delete-origin` asks for the session id to be typed
 unless `--yes` is passed, then sends the delete-by-origin request.
 
+## Source trust and proposal inverses (S16)
+
+Migration `0019_memory_trust.sql` adds a server-assigned `source_trust`
+(`USER`, `AGENT` or `UNTRUSTED`) to `memory_items` and `memory_evidence`. The
+column is constrained by a CHECK and defaults to `UNTRUSTED` so memories and
+evidence stored before the migration can never be treated as trusted. The value
+is readable on the memory item and evidence read models and is never accepted
+from a request payload: client-supplied trust fields are ignored or rejected,
+and the server derives trust from the ingestion channel. Human, CLI and console
+writes map to `USER`; agent tool and agent adapter writes map to `AGENT`; tool
+output, web and unknown or invalid channels map to `UNTRUSTED`. The HTTP ingest
+and supersede routes are server-side agent-adapter channels, so a caller cannot
+raise its trust by spoofing a request field.
+
+`memory_proposals` gains a `tier` column (`2` or `3`, default `3` so existing
+and unclassified drafts stay human-only) and the `AUTO_APPLIED`, `VETOED` and
+`REVERTED` statuses. `memory_proposal_inverses` stores one append-only
+before-snapshot per proposal operation, scoped by tenant and project with
+foreign keys to the proposal and optional memory. Inserts verify the tenant and
+project scope, updates are rejected, and deletes are allowed only as cleanup
+for a proposal invalidated by memory deletion; deleting a memory or an origin
+invalidates its proposals and clears their inverse rows, and any inverse
+snapshot quoting removed text is invalidated rather than retained. No tier
+classifier, automatic apply or undo behavior is enabled by this schema.
+
 ## Reviewable proposals (S5)
 
 `memory_proposals` stores grouped memory changes awaiting a decision. A proposal

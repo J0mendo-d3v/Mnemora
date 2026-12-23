@@ -32,7 +32,7 @@ from mnemora.memory.entities import (
     MemoryVersion,
     ensure_memory_scope,
 )
-from mnemora.memory.enums import MemoryState
+from mnemora.memory.enums import MemoryState, SourceTrust
 from mnemora.memory.errors import (
     InvalidMemoryTransitionError,
     MemoryConsentRequiredError,
@@ -48,6 +48,7 @@ from mnemora.memory.ingest import (
 )
 from mnemora.memory.kinds import suggest_memory_kind
 from mnemora.memory.ports import MemoryRepositories, MemoryUnitOfWork, MemoryVersionIndexer
+from mnemora.memory.redaction import scrub_json_value
 from mnemora.memory.transitions import EVENT_TYPES, ensure_transition
 from mnemora.memory.validity import as_utc, canonical_utc_text
 from mnemora.proposals.enums import ProposalOrigin, ProposalStatus
@@ -741,6 +742,7 @@ class CuratorService:
             project_id=proposal.project_id,
             origin=proposal.origin,
             status=ProposalStatus.REJECTED,
+            tier=proposal.tier,
             summary=PROPOSAL_INVALIDATED_SUMMARY,
             operations=(),
             base_versions={},
@@ -751,6 +753,11 @@ class CuratorService:
         )
         repos.proposals.update(updated)
         repos.proposal_decisions.delete_for_proposal(proposal.id)
+        repos.proposal_inverses.delete_for_proposal(
+            tenant_id=proposal.tenant_id,
+            project_id=proposal.project_id,
+            proposal_id=proposal.id,
+        )
 
     def _cleanup_deleted_content(
         self,
@@ -771,8 +778,22 @@ class CuratorService:
         )
         updated_proposals = 0
         for proposal in proposals:
-            if proposal_references_any_memory(proposal, deleted_memory_ids) or (
-                session_id is not None and proposal_originates_from_session(proposal, session_id)
+            inverse_rows = repos.proposal_inverses.list_for_proposal(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                proposal_id=proposal.id,
+            )
+            inverse_quotes_deleted_text = bool(texts) and any(
+                scrub_json_value(row.before_snapshot, texts) != row.before_snapshot
+                for row in inverse_rows
+            )
+            if (
+                proposal_references_any_memory(proposal, deleted_memory_ids)
+                or (
+                    session_id is not None
+                    and proposal_originates_from_session(proposal, session_id)
+                )
+                or inverse_quotes_deleted_text
             ):
                 self._invalidate_proposal(
                     repos,
@@ -841,6 +862,7 @@ class CuratorService:
             topic_key=resolved_topic_key,
             valid_from=resolved_valid_from,
             applies_to=request.applies_to,
+            source_trust=request.source_trust,
         )
         # The item is inserted before its version because current_version_id
         # references memory_versions(id); the link is set right after.
@@ -890,6 +912,7 @@ class CuratorService:
                     evidence_type=request.evidence_type,
                     reference=ref,
                     excerpt=request.excerpt,
+                    source_trust=request.source_trust,
                     created_at=observed_at,
                 )
             )
@@ -1154,6 +1177,7 @@ class CuratorService:
                     evidence_type=request.evidence_type,
                     reference=ref,
                     excerpt=request.excerpt,
+                    source_trust=request.source_trust,
                     created_at=observed_at,
                 )
             )
@@ -1825,6 +1849,7 @@ class CuratorService:
                     evidence_type=operation.evidence_type,
                     reference=operation.evidence_ref,
                     excerpt=operation.excerpt,
+                    source_trust=SourceTrust.UNTRUSTED,
                     created_at=now,
                 )
             )
@@ -1874,6 +1899,7 @@ class CuratorService:
                         evidence_type=evidence.evidence_type,
                         reference=evidence.reference,
                         excerpt=evidence.excerpt,
+                        source_trust=evidence.source_trust,
                         created_at=now,
                     )
                 )

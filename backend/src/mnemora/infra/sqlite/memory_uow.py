@@ -14,6 +14,7 @@ from mnemora.infra.sqlite.memory_embeddings import SqliteMemoryEmbeddingCleanup
 from mnemora.infra.sqlite.memory_index import SqliteMemoryIndexRepository
 from mnemora.infra.sqlite.memory_proposals import (
     SqliteMemoryProposalDecisionRepository,
+    SqliteMemoryProposalInverseRepository,
     SqliteMemoryProposalRepository,
 )
 from mnemora.infra.sqlite.memory_repository import (
@@ -316,6 +317,9 @@ class SqliteMemoryUnitOfWork:
                 ),
                 proposals=SqliteMemoryProposalRepository(self._connection, capability=capability),
                 proposal_decisions=SqliteMemoryProposalDecisionRepository(
+                    self._connection, capability=capability
+                ),
+                proposal_inverses=SqliteMemoryProposalInverseRepository(
                     self._connection, capability=capability
                 ),
                 approvals=SqliteMemoryApprovalRepository(self._connection, capability=capability),

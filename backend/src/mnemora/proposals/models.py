@@ -19,7 +19,12 @@ from mnemora.ingestion.sanitization import contains_secret_like
 from mnemora.memory.enums import Confidence, MemoryKind, MemoryType
 from mnemora.memory.ingest import MAX_EXCERPT_CHARS
 from mnemora.memory.kinds import normalize_applies_to_terms
-from mnemora.proposals.enums import ProposalOrigin, ProposalStatus
+from mnemora.proposals.enums import (
+    ProposalAutomationStatus,
+    ProposalOrigin,
+    ProposalStatus,
+    ProposalTier,
+)
 
 MAX_PROPOSAL_OPERATIONS = 20
 MAX_SUMMARY_CHARS = 1000
@@ -212,7 +217,8 @@ class MemoryProposal(BaseModel):
     tenant_id: str = Field(default="default", min_length=1)
     project_id: str = Field(min_length=1)
     origin: ProposalOrigin = ProposalOrigin.AGENT
-    status: ProposalStatus = ProposalStatus.PENDING
+    status: ProposalStatus | ProposalAutomationStatus = ProposalStatus.PENDING
+    tier: ProposalTier = ProposalTier.TIER_3
     summary: str = Field(min_length=1, max_length=MAX_SUMMARY_CHARS)
     operations: tuple[ProposalOperation, ...] = Field(max_length=MAX_PROPOSAL_OPERATIONS)
     base_versions: dict[str, str] = Field(default_factory=dict)
@@ -262,6 +268,22 @@ class ProposalDecisionResult(BaseModel):
     replayed: bool = False
 
 
+class ProposalInverse(BaseModel):
+    """One append-only before-snapshot for a proposal operation (S16)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str = Field(default_factory=lambda: str(uuid4()), min_length=1)
+    tenant_id: str = Field(default="default", min_length=1)
+    project_id: str = Field(min_length=1)
+    proposal_id: str = Field(min_length=1)
+    operation_index: int = Field(ge=0)
+    operation_name: str = Field(min_length=1)
+    memory_id: str | None = Field(default=None, min_length=1)
+    before_snapshot: dict[str, object] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
 def operations_to_json(operations: Sequence[ProposalOperation]) -> str:
     """Serialize proposal operations deterministically for storage."""
     return json.dumps(
@@ -308,6 +330,7 @@ __all__ = [
     "PromoteOperation",
     "ProposalDecisionRecord",
     "ProposalDecisionResult",
+    "ProposalInverse",
     "ProposalOperation",
     "ReinforceOperation",
     "SupersedeOperation",
