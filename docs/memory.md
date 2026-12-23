@@ -253,7 +253,9 @@ The CLI exposes it as
 typed unless `--yes` is passed). The Pi adapter exposes it as the human command
 `/mnemora:delete-origin <session-id> <reason...>`, which requires an interactive
 confirmation and never registers an agent tool; like the other Pi decision
-commands it neither reads nor sends the human credential.
+commands it neither reads nor sends the human credential. The Pi
+`/mnemora:delete-origin` reason is limited to 200 characters, must not contain
+credential-like text, and is confirmed verbatim.
 
 Behavior, scoped to the effective tenant and required `project_id`:
 

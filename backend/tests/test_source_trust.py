@@ -143,7 +143,9 @@ def test_client_supplied_trust_is_ignored_and_server_assigns_trust(
     assert evidence and {row.source_trust for row in evidence} == {SourceTrust.AGENT}
 
 
-def test_client_supplied_invalid_trust_is_ignored(client: TestClient) -> None:
+def test_client_supplied_invalid_trust_is_ignored(
+    client: TestClient, tmp_settings: Settings
+) -> None:
     response = client.post(
         "/v1/memory/ingest",
         json=payload(
@@ -154,6 +156,15 @@ def test_client_supplied_invalid_trust_is_ignored(client: TestClient) -> None:
     )
 
     assert response.status_code == 201, response.text
+    memory_id = str(response.json()["memory_id"])
+    conn = connect(tmp_settings.database_path, busy_timeout_ms=1000)
+    try:
+        item = SqliteMemoryItemRepository(conn).get(memory_id)
+        evidence = SqliteMemoryEvidenceRepository(conn).list_for_memory(memory_id)
+    finally:
+        conn.close()
+    assert item is not None and item.source_trust is SourceTrust.AGENT
+    assert evidence and {row.source_trust for row in evidence} == {SourceTrust.AGENT}
 
 
 def test_client_supplied_proposal_tier_is_rejected(client: TestClient) -> None:

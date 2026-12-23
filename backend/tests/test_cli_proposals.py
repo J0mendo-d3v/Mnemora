@@ -430,6 +430,38 @@ def test_proposals_show_renders_sanitized_evidence_excerpts(
     _assert_no_secrets(out + err)
 
 
+def test_proposals_show_redacts_fake_pem_and_clips_long_excerpts(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    proposal = _proposal()
+    proposal["operations"] = [
+        {
+            "op": "create",
+            "content": "fact from evidence",
+            "excerpt": (
+                "-----BEGIN PRIVATE KEY-----\nMIIBfake\n-----END PRIVATE KEY-----" + "L" * 600
+            ),
+        }
+    ]
+    recorder.enqueue(200, proposal)
+
+    code, out, err = _run(
+        ["proposals", "show", "prop-1", "--url", url],
+        data_dir=data_dir,
+    )
+
+    assert code == 0, err
+    assert err == ""
+    assert "[REDACTED]" in out
+    assert "MIIBfake" not in out
+    assert "-----BEGIN" not in out
+    assert "…" in out
+    _assert_no_secrets(out + err)
+
+
 def test_proposals_list_renders_sanitized_evidence_excerpts(
     server: tuple[Recorder, str], tmp_path: Path
 ) -> None:

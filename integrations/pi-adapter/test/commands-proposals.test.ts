@@ -48,10 +48,13 @@ function sampleDecision(status: string, changed: string[] = ['mem-old', 'mem-new
 describe('/mnemora:review', () => {
   it('shows sanitized evidence excerpts in pending proposals', async () => {
     const excerpt = `quote win\r\nline safe\rEVIL ${ESCAPE} sk-abcdefghijklmnopqrstuvwx`;
+    const pemExcerpt =
+      '-----BEGIN PRIVATE KEY-----\nMIIBfake\n-----END PRIVATE KEY-----';
     const proposal = sampleProposal({
       operations: [
         { op: 'create', content: 'fact from evidence', kind: 'fact', excerpt },
         { op: 'reinforce', memory_id: 'mem-1', version_id: 'v1', reason: 'more', excerpt: 'second excerpt' },
+        { op: 'create', content: 'fact from pem evidence', kind: 'fact', excerpt: pemExcerpt },
       ],
     });
     const { host, ctx } = setupCommands({
@@ -65,6 +68,9 @@ describe('/mnemora:review', () => {
     const text = notifiedText(ctx);
     expect(text).toContain('excerpt: quote win line safe?EVIL red? [REDACTED]');
     expect(text).toContain('excerpt: second excerpt');
+    expect(text).toContain('(excerpt: [REDACTED])');
+    expect(text).not.toContain('BEGIN PRIVATE KEY');
+    expect(text).not.toContain('MIIBfake');
     expect(text).not.toContain('sk-abcdefghijklmnopqrstuvwx');
     expect(text).not.toContain('\r');
     expect(text).not.toContain('\u001b');
