@@ -488,8 +488,42 @@ foreign keys to the proposal and optional memory. Inserts verify the tenant and
 project scope, updates are rejected, and deletes are allowed only as cleanup
 for a proposal invalidated by memory deletion; deleting a memory or an origin
 invalidates its proposals and clears their inverse rows, and any inverse
-snapshot quoting removed text is invalidated rather than retained. No tier
-classifier, automatic apply or undo behavior is enabled by this schema.
+snapshot quoting removed text is invalidated rather than retained. The schema
+alone enables no behavior; tiering and automatic apply are described next, and
+undo through the stored inverse is not enabled yet.
+
+## Proposal tiering and Tier 2 auto-apply (S16)
+
+The server classifies every proposal with a pure, deterministic function
+(`mnemora.proposals.tiering.classify_proposal_tier`) that never calls a language
+model. It reads the proposal operations plus the server-assigned source trust
+and session origin of all evidence attached to the referenced memories. A
+proposal is Tier 2 only when every operation is `reinforce` (a
+confidence-neutral, state-preserving change), every referenced memory item and
+every evidence row is `USER` or `AGENT`, each reinforced memory has evidence,
+and a `decision` or `preference` has at least two distinct evidence origins.
+Everything else is Tier 3, including any `UNTRUSTED` or legacy row (the
+migration backfills `UNTRUSTED`), supersede, deprecate, delete, merge, promote
+or create, missing evidence, unknown operation kinds and classifier errors. The
+tier is computed by the server when the proposal is created and persisted;
+clients cannot declare it.
+
+Automatic apply sits behind `Tier2AutoApplyConfig`, a per-project switch keyed
+by `(tenant_id, project_id)` that is empty (disabled) by default. The veto
+window length is not configured yet. When a project is enabled and a newly
+created proposal classifies as Tier 2, the service applies it in one Curator
+transaction through the existing apply path with the system actor
+`system:tier2`, a deterministic idempotency key derived from the tenant,
+project and proposal id, proposal status `AUTO_APPLIED`, an audit event
+`memory.proposal_auto_applied` attributed to that actor, and one before-snapshot
+row per operation in `memory_proposal_inverses` written before any memory
+change. A failed auto-apply rolls the transaction back and leaves the proposal
+`PENDING` for a human, with no inverse rows, decision row or partial memory
+change. Replaying the same tier decision returns the stored result and writes
+nothing new. Tier 3 behavior is unchanged and stays human-only through the
+credential-gated apply and reject routes; the auto-apply path is an internal
+service call with server-authoritative tenant and project scope, not an HTTP
+route or agent tool.
 
 ## Reviewable proposals (S5)
 
