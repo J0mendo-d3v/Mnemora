@@ -147,6 +147,16 @@ def _extract_detail(raw: bytes, status: int) -> str:
     return f"HTTP {status}"
 
 
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Never follow redirects; every 3xx must stay an HTTP error."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _RefuseRedirects())
+
+
 class ApiClient:
     """Small stdlib HTTP client for the Mnemora memory and proposal endpoints."""
 
@@ -221,12 +231,15 @@ class ApiClient:
                 url = f"{url}?{urllib.parse.urlencode(pairs)}"
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=_DEFAULT_TIMEOUT_SECONDS) as response:
+            with _OPENER.open(request, timeout=_DEFAULT_TIMEOUT_SECONDS) as response:
                 raw = response.read()
                 status = int(response.status)
         except urllib.error.HTTPError as exc:
             raw = exc.read()
-            detail = self._redact(_extract_detail(raw, exc.code))
+            if 300 <= exc.code < 400:
+                detail = "backend answered with a redirect; refusing to follow it"
+            else:
+                detail = self._redact(_extract_detail(raw, exc.code))
             raise CliHttpError(int(exc.code), detail) from exc
         except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
             reason = self._describe_connection_error(exc)

@@ -330,8 +330,10 @@ user text into a safe FTS5 query over `memory_fts`:
 
 The `mnemora` CLI exposes the memory lifecycle and proposal review over HTTP using
 only the standard library. The backend URL defaults to `http://127.0.0.1:8000`
-and can be set with `--url` or `MNEMORA_URL`. Non-loopback URLs are refused unless
-`MNEMORA_ALLOW_REMOTE=1` is set with an HTTPS URL and an API token.
+and can be set with `--url` or `MNEMORA_URL`; `--url` is accepted only by `memory`
+and `proposals`. Non-loopback URLs are refused unless `MNEMORA_ALLOW_REMOTE=1` is set
+with an HTTPS URL and an API token. The CLI ignores proxy environment variables and
+refuses redirects, so credentials never leave the validated backend URL.
 
 | Command | HTTP request |
 | --- | --- |

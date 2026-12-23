@@ -106,8 +106,10 @@ uv tool uninstall mnemora-backend
 
 The `mnemora` CLI includes `memory` and `proposals` command groups that talk to a
 running backend over HTTP. The backend URL defaults to `http://127.0.0.1:8000`
-and can be overridden with `--url` or `MNEMORA_URL`. Non-loopback URLs are refused
-unless `MNEMORA_ALLOW_REMOTE=1` is set with an HTTPS URL and an API token.
+and can be overridden with `--url` or `MNEMORA_URL`; `--url` is accepted only by
+`memory` and `proposals`. Non-loopback URLs are refused unless `MNEMORA_ALLOW_REMOTE=1`
+is set with an HTTPS URL and an API token. The CLI ignores proxy environment variables
+and refuses HTTP redirects, so credentials go only to the validated backend URL.
 
 ```bash
 mnemora memory list --project demo

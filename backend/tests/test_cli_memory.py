@@ -82,6 +82,8 @@ def _recording_server() -> Iterator[tuple[Recorder, str]]:
             raw = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
+            if status in {301, 302, 303, 307, 308}:
+                self.send_header("Location", str(payload))
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             with contextlib.suppress(OSError):
@@ -679,3 +681,66 @@ def test_memory_credentials_from_env_override_files_without_printing(
     assert OTHER_TOKEN not in out + err
     assert API_TOKEN not in out + err
     assert HUMAN_TOKEN not in out + err
+
+
+def test_memory_redirect_is_refused_without_forwarding_credentials(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    with _recording_server() as (target, target_url):
+        data_dir = tmp_path / "data"
+        _write_token(data_dir, "api-token", API_TOKEN)
+        _write_token(data_dir, "human-token", HUMAN_TOKEN)
+        recorder.enqueue(302, f"{target_url}/v1/memory/mem-1/promote?project_id=proj-1")
+        code, out, err = _run(
+            ["memory", "promote", "mem-1", "--project", "proj-1", "--reason", "r", "--url", url],
+            data_dir=data_dir,
+        )
+    assert (code, out) == (1, "")
+    assert "HTTP 302: backend answered with a redirect; refusing to follow it" in err
+    assert len(recorder.requests) == 1
+    assert recorder.requests[0].headers["authorization"] == f"Bearer {API_TOKEN}"
+    assert recorder.requests[0].headers["x-mnemora-human"] == HUMAN_TOKEN
+    assert target.requests == []
+    _assert_no_secrets(out + err)
+
+
+def test_memory_client_ignores_environment_proxy(
+    server: tuple[Recorder, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorder, url = server
+    with _recording_server() as (proxy, proxy_url):
+        proxy.default_response = (502, {"detail": "proxy must not be used"})
+        monkeypatch.setenv("HTTP_PROXY", proxy_url)
+        monkeypatch.setenv("http_proxy", proxy_url)
+        monkeypatch.delenv("NO_PROXY", raising=False)
+        monkeypatch.delenv("no_proxy", raising=False)
+        recorder.default_response = (200, {"limit": 20, "offset": 0, "results": []})
+        data_dir = tmp_path / "data"
+        _write_token(data_dir, "api-token", API_TOKEN)
+        code, out, err = _run(
+            ["memory", "list", "--project", "proj-1", "--url", url], data_dir=data_dir
+        )
+    assert code == 0, err
+    assert (out, err) == ("no memories found\n", "")
+    assert len(recorder.requests) == 1
+    assert recorder.requests[0].headers["authorization"] == f"Bearer {API_TOKEN}"
+    assert proxy.requests == []
+
+
+def test_url_option_works_before_and_after_subcommand(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    base = ["--project", "proj-1"]
+    for argv in (
+        ["--url", url, "memory", "list", *base],
+        ["memory", "list", *base, "--url", url],
+        ["--url", url, "proposals", "list", *base],
+        ["proposals", "list", *base, "--url", url],
+    ):
+        code, _out, err = _run(argv, data_dir=data_dir)
+        assert code == 0, err
+    assert len(recorder.requests) == 4
