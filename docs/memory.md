@@ -326,6 +326,46 @@ user text into a safe FTS5 query over `memory_fts`:
   not empty; `GET /v1/memory/search` still returns an empty result list when no
   term matches.
 
+## CLI commands (S5)
+
+The `mnemora` CLI exposes the memory lifecycle and proposal review over HTTP using
+only the standard library. The backend URL defaults to `http://127.0.0.1:8000`
+and can be set with `--url` or `MNEMORA_URL`. Non-loopback URLs are refused unless
+`MNEMORA_ALLOW_REMOTE=1` is set with an HTTPS URL and an API token.
+
+| Command | HTTP request |
+| --- | --- |
+| `mnemora memory list [--project P] [--state S] [--limit N]` | `GET /v1/console/memories?project_id=&state=&limit=` |
+| `mnemora memory show ID --project P` | `GET /v1/memory/{id}?project_id=` |
+| `mnemora memory search QUERY --project P [--as-of DATE] [--state S]` | `GET /v1/memory/search?q=&project_id=&as_of=&states=` |
+| `mnemora memory history TOPIC --project P` | `GET /v1/memory/history?topic_key=&project_id=` |
+| `mnemora memory promote\|deprecate\|mark-uncertain ID --project P --reason TEXT` | `POST /v1/memory/{id}/{action}?project_id=` |
+| `mnemora memory delete ID --project P --reason TEXT [--yes]` | `POST /v1/memory/{id}/approvals?project_id=` then `DELETE /v1/memory/{id}?project_id=` |
+| `mnemora proposals list [--project P] [--status S]` | `GET /v1/memory/proposals?project_id=&status=` |
+| `mnemora proposals show ID` | `GET /v1/memory/proposals/{id}` |
+| `mnemora proposals apply ID` | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/apply?project_id=` |
+| `mnemora proposals reject ID [--reason TEXT]` | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/reject?project_id=` |
+
+`memory list` reuses the existing read-only, project-scoped, paginated
+`GET /v1/console/memories` route. `proposals apply` and `reject` first read the
+proposal to obtain its `project_id` before calling the decision route.
+
+`--project` falls back to `MNEMORA_PROJECT_ID`; when both are unset the command
+exits with an error asking for `--project` and does not derive an id from the
+working directory. Output is compact human text by default; `--json` prints the
+backend JSON response. Exit codes are `0` on success, `1` for usage or HTTP errors
+(the server's `detail` is shown without credentials) and `2` for connection
+failures with a message pointing to `mnemora doctor`.
+
+Credentials follow the backend settings: the API credential comes from
+`MNEMORA_API_TOKEN` or `<data dir>/api-token` and is sent as
+`Authorization: Bearer`; the human credential comes from `MNEMORA_HUMAN_TOKEN` or
+`<data dir>/human-token` and is sent as `X-Mnemora-Human` only for the reserved
+human actions (`apply`, `reject`, `promote`, `deprecate`, `mark-uncertain` and
+`delete`, including its approval step). Credential values are never printed.
+`mnemora memory delete` asks for the memory id to be typed unless `--yes` is
+passed, then records the approval and performs the delete in sequence.
+
 ## Reviewable proposals (S5)
 
 `memory_proposals` stores grouped memory changes awaiting a decision. A proposal

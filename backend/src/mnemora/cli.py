@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TextIO, cast
 
 import mnemora
+from mnemora import cli_memory
 from mnemora.config.settings import API_TOKEN_FILENAME, HUMAN_TOKEN_FILENAME
 
 DEFAULT_HOST = "127.0.0.1"
@@ -261,6 +262,11 @@ def build_parser() -> argparse.ArgumentParser:
         version=f"mnemora {mnemora.__version__}",
         help="print the installed Mnemora version and exit",
     )
+    parser.add_argument(
+        "--url",
+        default=None,
+        help="Mnemora backend base URL (default: MNEMORA_URL or http://127.0.0.1:8000)",
+    )
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("version", help="print the installed Mnemora version")
 
@@ -283,6 +289,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     subparsers.add_parser("doctor", help="run read-only installation checks")
+    cli_memory.add_subcommands(subparsers)
     return parser
 
 
@@ -423,6 +430,7 @@ def main(
     *,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
+    stdin: TextIO | None = None,
     serve_entry: ServeEntry | None = None,
     which: Which | None = None,
     run_command: RunCommand | None = None,
@@ -433,6 +441,7 @@ def main(
     """Run the CLI and return the process exit code."""
     out = sys.stdout if stdout is None else stdout
     err = sys.stderr if stderr is None else stderr
+    inp = sys.stdin if stdin is None else stdin
     parser = build_parser()
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -442,6 +451,15 @@ def main(
             return exc.code
         return _EXIT_FAILURE if exc.code else _EXIT_OK
 
+    if args.command in {"memory", "proposals"}:
+        resolved_data = default_data_dir() if data_dir is None else data_dir
+        return cli_memory.run_command(
+            args,
+            stdout=out,
+            stderr=err,
+            stdin=inp,
+            data_dir=resolved_data,
+        )
     if args.command == "version":
         return _cmd_version(out)
     if args.command == "serve":

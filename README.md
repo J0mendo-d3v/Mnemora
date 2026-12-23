@@ -102,6 +102,46 @@ pi remove git:github.com/J0mendo-d3v/Mnemora
 uv tool uninstall mnemora-backend
 ```
 
+### CLI
+
+The `mnemora` CLI includes `memory` and `proposals` command groups that talk to a
+running backend over HTTP. The backend URL defaults to `http://127.0.0.1:8000`
+and can be overridden with `--url` or `MNEMORA_URL`. Non-loopback URLs are refused
+unless `MNEMORA_ALLOW_REMOTE=1` is set with an HTTPS URL and an API token.
+
+```bash
+mnemora memory list --project demo
+mnemora memory show <id> --project demo
+mnemora memory search "deploy database" --project demo --as-of 2026-01-01
+mnemora memory history database --project demo
+mnemora memory promote <id> --project demo --reason "reviewed"
+mnemora memory deprecate <id> --project demo --reason "obsolete"
+mnemora memory mark-uncertain <id> --project demo --reason "needs confirmation"
+mnemora memory delete <id> --project demo --reason "cleanup"
+
+mnemora proposals list --project demo --status PENDING
+mnemora proposals show <id>
+mnemora proposals apply <id>
+mnemora proposals reject <id> --reason "not enough evidence"
+```
+
+Every command prints compact human-readable text by default and the backend JSON
+response with `--json`. `--project` falls back to `MNEMORA_PROJECT_ID`; when both
+are unset the command exits with an error asking for `--project` instead of
+deriving an id from the working directory.
+
+The CLI reads credentials the same way as the backend: the API credential comes
+from `MNEMORA_API_TOKEN` or `<data dir>/api-token`, and the human credential from
+`MNEMORA_HUMAN_TOKEN` or `<data dir>/human-token`. Neither credential is ever
+printed. `X-Mnemora-Human` is sent only for human-only actions: proposal apply and
+reject, memory promote, deprecate, mark-uncertain and delete (approval followed by
+deletion). `mnemora memory delete` requires typing the memory id to confirm unless
+`--yes` is passed.
+
+Exit codes are `0` on success, `1` for usage or HTTP errors (the server's detail is
+printed without credentials), and `2` when the backend cannot be reached (the
+message points to `mnemora doctor`).
+
 ### From a clone (contributors)
 
 Prerequisites: `uv` with Python 3.12, Node.js 22, pnpm and, optionally, Pi.

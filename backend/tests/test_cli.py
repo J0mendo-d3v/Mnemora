@@ -711,6 +711,19 @@ def test_doctor_unusable_data_dir_fails(tmp_path: Path, blocked_path: str) -> No
     assert fail_lines[0].startswith("FAIL data-dir:")
 
 
+def test_help_lists_memory_and_proposals_commands() -> None:
+    out, err = _streams()
+
+    code = cli.main(["--help"], stdout=out, stderr=err)
+
+    text = out.getvalue()
+    assert code == 0
+    assert err.getvalue() == ""
+    assert "memory" in text
+    assert "proposals" in text
+    assert "--url" in text
+
+
 def test_packaged_sql_migrations_are_package_data() -> None:
     from importlib.resources import files
 
