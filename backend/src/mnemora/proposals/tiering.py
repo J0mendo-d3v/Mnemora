@@ -12,8 +12,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+import structlog
+
 from mnemora.memory.enums import MemoryKind, SourceTrust
 from mnemora.proposals.enums import ProposalTier
+
+logger = structlog.get_logger("mnemora.proposals.tiering")
 
 TIER2_OPERATIONS: frozenset[str] = frozenset({"reinforce"})
 TRUSTED_SOURCE_TRUSTS: frozenset[SourceTrust] = frozenset({SourceTrust.USER, SourceTrust.AGENT})
@@ -47,7 +51,11 @@ def classify_proposal_tier(
     """Return Tier 2 only when every S16 condition holds; otherwise Tier 3."""
     try:
         return _classify(operations, evidence=evidence, memories=memories)
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "proposal.tier_classification_failed",
+            error_type=type(exc).__name__,
+        )
         return ProposalTier.TIER_3
 
 

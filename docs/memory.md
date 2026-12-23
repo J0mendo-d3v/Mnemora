@@ -489,8 +489,8 @@ project scope, updates are rejected, and deletes are allowed only as cleanup
 for a proposal invalidated by memory deletion; deleting a memory or an origin
 invalidates its proposals and clears their inverse rows, and any inverse
 snapshot quoting removed text is invalidated rather than retained. The schema
-alone enables no behavior; tiering and automatic apply are described next, and
-undo through the stored inverse is not enabled yet.
+alone enables no behavior; tiering, automatic apply and undo through the stored
+inverse are described next.
 
 ## Proposal tiering and Tier 2 auto-apply (S16)
 
@@ -500,30 +500,54 @@ model. It reads the proposal operations plus the server-assigned source trust
 and session origin of all evidence attached to the referenced memories. A
 proposal is Tier 2 only when every operation is `reinforce` (a
 confidence-neutral, state-preserving change), every referenced memory item and
-every evidence row is `USER` or `AGENT`, each reinforced memory has evidence,
-and a `decision` or `preference` has at least two distinct evidence origins.
-Everything else is Tier 3, including any `UNTRUSTED` or legacy row (the
-migration backfills `UNTRUSTED`), supersede, deprecate, delete, merge, promote
-or create, missing evidence, unknown operation kinds and classifier errors. The
-tier is computed by the server when the proposal is created and persisted;
-clients cannot declare it.
+every evidence row is `USER` or `AGENT`, and each reinforced memory has evidence.
+The pure classifier also models a hypothetical multi-origin rule for a
+`decision` or `preference`, but the service fails closed in this unit: a
+proposal that references a `decision` or `preference` memory is always Tier 3
+because independent origin attestation is future work. Everything else is Tier
+3, including any `UNTRUSTED` or legacy row (the migration backfills
+`UNTRUSTED`), supersede, deprecate, delete, merge, promote or create, missing
+evidence, unknown operation kinds and classifier errors. The tier is computed
+by the server when the proposal is created and persisted; clients cannot declare
+it. A classifier exception falls back to Tier 3 and logs a warning event
+(`proposal.tier_classification_failed`) carrying only the error type, never
+memory content or excerpts.
 
 Automatic apply sits behind `Tier2AutoApplyConfig`, a per-project switch keyed
-by `(tenant_id, project_id)` that is empty (disabled) by default. The veto
-window length is not configured yet. When a project is enabled and a newly
-created proposal classifies as Tier 2, the service applies it in one Curator
-transaction through the existing apply path with the system actor
-`system:tier2`, a deterministic idempotency key derived from the tenant,
-project and proposal id, proposal status `AUTO_APPLIED`, an audit event
-`memory.proposal_auto_applied` attributed to that actor, and one before-snapshot
-row per operation in `memory_proposal_inverses` written before any memory
-change. A failed auto-apply rolls the transaction back and leaves the proposal
-`PENDING` for a human, with no inverse rows, decision row or partial memory
-change. Replaying the same tier decision returns the stored result and writes
-nothing new. Tier 3 behavior is unchanged and stays human-only through the
-credential-gated apply and reject routes; the auto-apply path is an internal
-service call with server-authoritative tenant and project scope, not an HTTP
-route or agent tool.
+by `(tenant_id, project_id)` that is empty (disabled) by default. Each project
+also has a veto-window length (`veto_window`, documented default 24 hours, with
+optional per-project `veto_windows` overrides, validated between 1 minute and 30
+days). Before applying, the service re-runs the classifier on the current
+evidence; if the proposal no longer classifies as Tier 2 it stays `PENDING` and
+nothing is applied. When a project is enabled and a newly created proposal
+classifies as Tier 2, the service applies it in one Curator transaction through
+the existing apply path with the system actor `system:tier2`, a deterministic
+idempotency key derived from the tenant, project and proposal id, proposal
+status `AUTO_APPLIED`, an audit event `memory.proposal_auto_applied` attributed
+to that actor, and one before-snapshot row per operation in
+`memory_proposal_inverses` written before any memory change. A failed auto-apply
+rolls the transaction back and leaves the proposal `PENDING` for a human, with
+no inverse rows, decision row or partial memory change. Replaying the same tier
+decision returns the stored result and writes nothing new. Tier 3 behavior is
+unchanged and stays human-only through the credential-gated apply and reject
+routes; the auto-apply path is an internal service call with server-authoritative
+tenant and project scope, not an HTTP route or agent tool.
+
+### Undo inside the veto window (S16)
+
+`CuratorService.undo_tier2_proposal` reverts an `AUTO_APPLIED` proposal as a
+human actor while the veto window is open. The window starts at the auto-apply
+time stored on the proposal (`decided_at`) and is measured on the server with an
+injectable clock. Undo is all-or-nothing in one Curator transaction, restores the
+memory item and evidence to the stored `memory_proposal_inverses` before-snapshot,
+sets the proposal status to `REVERTED`, records a `memory.proposal_reverted` audit
+event naming the human actor, and replays idempotently per deterministic undo key
+(`tier2-undo:<tenant>:<project>:<proposal>`). It refuses with a domain error and
+writes nothing when the window has expired, the proposal is not `AUTO_APPLIED`,
+the target memory changed after auto-apply (reusing the apply staleness check),
+the inverse rows are missing or invalid, or the actor is blank or the
+`system:tier2` system actor. The inverse ledger itself remains append-only and
+is never deleted by undo.
 
 ## Reviewable proposals (S5)
 
