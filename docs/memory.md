@@ -827,20 +827,29 @@ included `items` (each with its short `ref`, `memory_id`, kind, content,
 
 ```text
 Mnemora · proyecto tienda · 5 vigentes, 2 por revisar
-[c1] constraint  No usar MongoDB
-[d4] decision    PostgreSQL por pgvector (desde 2026-11)
+[c9f3a1] constraint  No usar MongoDB
+[d7b2e4] decision    PostgreSQL por pgvector (desde 2026-11)
 Detalle: mnemora_memory get <id>
 ```
 
-The short reference shown in brackets (for example `c1` or `d4`) resolves to
-the included memory through `GET /v1/memory/{memory_id}` or
-`mnemora_memory get <id>` in the same tenant and project, alongside normal
-memory-id lookup. The
-footer is emitted only when at least one item is included; the header is always
-returned with the current and pending counts. Each included item carries the
-project or global scope, and the text is presented as project data: the header
-names the project and the caller injects the block as data, never as an
-instruction.
+The short reference shown in brackets (for example `c9f3a1` or `d7b2e4`) is
+derived from the memory id, not from the item's position: the kind's initial
+letter followed by the first six lowercase hex characters of the id, extended
+by one character at a time while that prefix collides with another memory
+visible to the tenant, project or global scope (approved, currently valid and
+in scope). Because it comes from the id, a ref stays valid when unrelated
+memories are added, approved or deleted. A ref resolves to the included memory
+through `GET /v1/memory/{memory_id}` or `mnemora_memory get <id>` in the same
+tenant and project, alongside normal memory-id lookup, but only among memories
+visible to that scope: a ref that matches none (for example a deleted or
+superseded memory) or more than one visible memory returns `404` instead of
+resolving to a different memory. Resolution stays behind
+`MNEMORA_SESSION_INDEX=1`; when the flag is off the route returns `404` and refs
+are not resolved. The footer is emitted only when at least one item is
+included; the header is always returned with the current and pending counts.
+Each included item carries the project or global scope, and the text is
+presented as project data: the header names the project and the caller injects
+the block as data, never as an instruction.
 
 ### Pi adapter injection
 
@@ -862,5 +871,10 @@ budget, or the response is malformed, the hook returns no message and the
 session continues without an index and without an error shown to the agent.
 The index is injected at most once per session; after a compaction the adapter
 re-shows it on the next `before_agent_start`, then suppresses duplicates again.
-The adapter stays observer-only: it registers no new agent tool and makes no
-write call for the index.
+A retryable failure (timeout, network error, 5xx or malformed response) restores
+the pending state so the next `before_agent_start` retries, bounded to at most
+three attempts per session or per compaction so a down backend cannot add the
+request-timeout delay to every prompt; the `404` `session index disabled`
+response stays terminal for the session and is never retried. The adapter stays
+observer-only: it registers no new agent tool and makes no write call for the
+index.

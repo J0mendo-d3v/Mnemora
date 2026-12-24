@@ -13,7 +13,7 @@ from mnemora.retrieval.models import (
 from mnemora.retrieval.ports import MemoryRetrievalPort
 from mnemora.retrieval.session_index import build_session_index
 
-_SESSION_INDEX_REF = re.compile(r"^[a-z][0-9]+$")
+_SESSION_INDEX_REF = re.compile(r"^([a-z])([0-9a-f-]{6,})$")
 
 
 class RetrievalService:
@@ -44,18 +44,19 @@ class RetrievalService:
             and self._session_index_enabled
             and tenant_id is not None
             and project_id is not None
-            and _SESSION_INDEX_REF.fullmatch(memory_id)
         ):
-            source = self._port.session_index(tenant_id=tenant_id, project_id=project_id)
-            index = build_session_index(
-                tenant_id=tenant_id,
-                project_id=project_id,
-                source=source,
-            )
-            entry = next((item for item in index.items if item.ref == memory_id), None)
-            if entry is not None:
-                retrieved = self._port.get_by_id(entry.memory_id)
-                resolved_global_ref = retrieved is not None and retrieved.item.project_id == "*"
+            match = _SESSION_INDEX_REF.fullmatch(memory_id)
+            if match is not None:
+                kind_initial, prefix = match.groups()
+                resolved_id = self._port.resolve_session_index_ref(
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    kind_initial=kind_initial,
+                    prefix=prefix,
+                )
+                if resolved_id is not None:
+                    retrieved = self._port.get_by_id(resolved_id)
+                    resolved_global_ref = retrieved is not None and retrieved.item.project_id == "*"
         if retrieved is None:
             return None
         if tenant_id is not None and retrieved.item.tenant_id != tenant_id:

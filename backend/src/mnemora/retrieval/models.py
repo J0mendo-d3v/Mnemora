@@ -116,6 +116,7 @@ class SessionIndexSource(BaseModel):
     current_count: int = Field(ge=0)
     candidate_count: int = Field(ge=0)
     rows: tuple[SessionIndexRow, ...] = ()
+    visible_ids: tuple[str, ...] = ()
 
 
 class SessionIndexItem(BaseModel):

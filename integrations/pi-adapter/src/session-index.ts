@@ -12,6 +12,7 @@ import { REDACTION_MARKER, redactText } from './redact';
 import type { Timer } from './time';
 
 export const SESSION_INDEX_CHAR_LIMIT = 1500;
+export const SESSION_INDEX_MAX_ATTEMPTS = 3;
 export const SESSION_INDEX_CUSTOM_TYPE = 'mnemora-session-index';
 export const SESSION_INDEX_BLOCK_START = '<mnemora_session_index>';
 export const SESSION_INDEX_BLOCK_END = '</mnemora_session_index>';
@@ -91,29 +92,36 @@ function readSessionId(ctx: PiContext): string | null {
   }
 }
 
-async function fetchIndexWithinBudget(
-  deps: SessionIndexDeps,
-): Promise<MemorySessionIndexResponse | null> {
+type FetchOutcome =
+  | { readonly kind: 'ok'; readonly value: MemorySessionIndexResponse }
+  | { readonly kind: 'retryable' }
+  | { readonly kind: 'terminal' };
+
+async function fetchIndexWithinBudget(deps: SessionIndexDeps): Promise<FetchOutcome> {
   const controller = new AbortController();
   let started = false;
   let handle: unknown;
   try {
-    const timeout = new Promise<null>((resolve) => {
+    const timeout = new Promise<FetchOutcome>((resolve) => {
       handle = deps.timer.setTimeout(() => {
         controller.abort();
-        resolve(null);
+        resolve({ kind: 'retryable' });
       }, deps.config.limits.requestTimeoutMs);
       started = true;
     });
     const request = Promise.resolve()
       .then(() => deps.client.memorySessionIndex({ signal: controller.signal }))
-      .then(
-        (result) => (result.ok ? result.value : null),
-        () => null,
-      );
+      .then((result): FetchOutcome => {
+        if (result.ok) return { kind: 'ok', value: result.value };
+        if (result.error.status === 404) return { kind: 'terminal' };
+        if (result.error.kind === 'unavailable' || result.error.kind === 'protocol') {
+          return { kind: 'retryable' };
+        }
+        return { kind: 'terminal' };
+      }, (): FetchOutcome => ({ kind: 'retryable' }));
     return await Promise.race([request, timeout]);
   } catch {
-    return null;
+    return { kind: 'retryable' };
   } finally {
     if (started) deps.timer.clearTimeout(handle);
   }
@@ -121,17 +129,22 @@ async function fetchIndexWithinBudget(
 
 export function createSessionIndex(deps: SessionIndexDeps): SessionIndexController {
   let trackedSessionId: string | null = null;
-  let attempted = false;
+  let delivered = false;
   let reshow = false;
+  let attempts = 0;
+  let terminal = false;
 
   function reset(): void {
     trackedSessionId = null;
-    attempted = false;
+    delivered = false;
     reshow = false;
+    attempts = 0;
+    terminal = false;
   }
 
   function markCompacted(): void {
     reshow = true;
+    attempts = 0;
   }
 
   async function beforeAgentStart(
@@ -142,16 +155,26 @@ export function createSessionIndex(deps: SessionIndexDeps): SessionIndexControll
     const sessionId = readSessionId(ctx);
     if (sessionId !== null && sessionId !== trackedSessionId) {
       trackedSessionId = sessionId;
-      attempted = false;
+      delivered = false;
       reshow = false;
+      attempts = 0;
+      terminal = false;
     }
-    if (attempted && !reshow) return undefined;
-    attempted = true;
-    reshow = false;
+    if (terminal) return undefined;
+    if (delivered && !reshow) return undefined;
+    if (attempts >= SESSION_INDEX_MAX_ATTEMPTS) return undefined;
+    attempts += 1;
 
-    const index = await fetchIndexWithinBudget(deps);
-    if (index === null) return undefined;
-    const content = renderSessionIndexContent(index.text, deps.config.token);
+    const outcome = await fetchIndexWithinBudget(deps);
+    if (outcome.kind === 'terminal') {
+      terminal = true;
+      return undefined;
+    }
+    if (outcome.kind === 'retryable') return undefined;
+    delivered = true;
+    reshow = false;
+    attempts = 0;
+    const content = renderSessionIndexContent(outcome.value.text, deps.config.token);
     if (content === null) return undefined;
     return {
       message: {

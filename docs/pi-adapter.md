@@ -212,10 +212,11 @@ still registering the disabled command/tool responses.
 
 ## Lifecycle capture
 
-Hooks used (all observer-only, notification handlers):
+Hooks used (observer-only; the only return value is the opt-in hidden session-index message from `before_agent_start`):
 
 | Pi hook                  | Adapter behavior                                                                                                                                                                                                                                  |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `before_agent_start`     | Returns no value unless the backend has `MNEMORA_SESSION_INDEX=1` and the adapter may send; then returns one hidden `custom_message` (`customType: mnemora-session-index`, `display: false`) carrying the session index as project data, never instructions. The text is sanitized (terminal escapes/control characters), secret-redacted (including the configured token), and bounded to 1,500 characters; injected at most once per session and re-shown after compaction. Fail-open: timeout, network, 5xx and malformed responses return no message and no error to the agent and retry on the next hook call, bounded to at most 3 attempts per session or per compaction within the `MNEMORA_REQUEST_TIMEOUT_MS` budget; `404 session index disabled` is terminal for the session. |
 | `session_start`          | Emits `SESSION_STARTED`, sets footer `mnemora: ok` when no status exists yet, starts the periodic flush timer, launches a non-blocking `client.ready()` probe (result flips status to `ok`/`degraded`) and a non-blocking backend autostart start |
 | `tool_execution_start`   | Records start time and the sanitized project-relative path arg (`read`, `write`, `edit`) in a bounded 10k table keyed by `toolCallId`                                                                                                             |
 | `tool_execution_end`     | Single writer for tool events: `TOOL_EXECUTED` (`isError !== true`) or `TOOL_FAILED` (`isError === true`), plus `FILE_CHANGED` after a successful `write`/`edit` (observation only)                                                               |
@@ -223,12 +224,13 @@ Hooks used (all observer-only, notification handlers):
 | `session_compact`        | Emits `SESSION_COMPACTED` once per compaction; repeated events without a new `session_before_compact` are ignored                                                                                                                                 |
 | `session_shutdown`       | Emits `SESSION_ENDED`, clears the periodic flush timer, stops the backend autostart heartbeat and flushes within `MNEMORA_SHUTDOWN_DEADLINE_MS` (hard deadline, never throws) and clears the footer status                                        |
 
-Hooks NOT registered (observer mode, S5/D2): `before_agent_start`, `context`,
-`context_with_system`, `tool_call`, `tool_result`, `message_*`, `turn_*`,
-`agent_*` and every other event. The adapter never blocks a tool, never mutates
-arguments, never rewrites output and never injects into the prompt; it does not
-infer `TASK_COMPLETED`, test/build results or any other event type outside the
-Phase 5 list.
+Hooks NOT registered (observer mode, S5/D2): `context`, `context_with_system`,
+`tool_call`, `tool_result`, `message_*`, `turn_*`, `agent_*` and every other
+event. Beyond returning the opt-in hidden session-index message from
+`before_agent_start`, the adapter never blocks a tool, never mutates arguments,
+never rewrites output and never injects into the prompt; it does not infer
+`TASK_COMPLETED`, test/build results or any other event type outside the Phase 5
+list.
 
 Event mapping:
 
@@ -585,14 +587,19 @@ mnemora_code explore failed: not_found — register the project root in the back
 
 ## Threat model
 
-- **Observer-only, no prompt or tool interference (S5, D2).** The adapter
-  registers only notification hooks (`session_start`,
+- **Observer-only, with one opt-in hidden data injection (S5, D2).** The
+  adapter registers notification hooks (`session_start`,
   `tool_execution_start`, `tool_execution_end`, `session_before_compact`,
-  `session_compact`, `session_shutdown`). It never registers `tool_call`,
-  `tool_result`, `before_agent_start`, `context` or message/turn handlers, never
-  blocks a tool, never mutates arguments or outputs, never injects into the
-  prompt and never writes project files. ODD confirmations and workflow
-  permissions are unchanged (S2, S9).
+  `session_compact`, `session_shutdown`) plus `before_agent_start` only to
+  return the opt-in hidden session-index message (`customType:
+  mnemora-session-index`, `display: false`, project data, never instructions,
+  sanitized and secret-redacted, bounded to 1,500 characters, fail-open,
+  retried at most 3 times per session or compaction, terminal on `404` when the
+  server flag is off). It never registers `tool_call`, `tool_result`, `context`,
+  `context_with_system` or message/turn handlers, never blocks a tool, never
+  mutates arguments or outputs, never injects into the prompt beyond that
+  hidden index message and never writes project files. ODD confirmations and
+  workflow permissions are unchanged (S2, S9).
 - **No content capture (S3, S6).** Capture events carry only identity,
   `tool_name`, `outcome`, `duration_ms`, sanitized relative `path_refs` and small
   `counts`. Tool output text (`tool_execution_end.result`), tool arguments

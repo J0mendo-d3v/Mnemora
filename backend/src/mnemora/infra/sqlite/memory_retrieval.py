@@ -1,6 +1,8 @@
 """SQLite FTS5 retrieval adapter with BM25 ranking and scoped filters (D6, D7)."""
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import ClassVar
 
 from mnemora.code_intel.index_ports import Clock, SystemClock
@@ -22,6 +24,22 @@ from mnemora.retrieval.models import (
     SessionIndexSource,
 )
 from mnemora.retrieval.query import build_memory_query, coverage_ranking
+
+
+@contextmanager
+def _read_snapshot(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """Hold one deferred read transaction so the index reads share a WAL snapshot."""
+    if connection.in_transaction:
+        yield connection
+        return
+    connection.execute("BEGIN")
+    try:
+        yield connection
+    except BaseException:
+        connection.execute("ROLLBACK")
+        raise
+    else:
+        connection.execute("COMMIT")
 
 
 class SqliteMemoryRetrievalRepository(Repository):
@@ -105,9 +123,39 @@ class SqliteMemoryRetrievalRepository(Repository):
             return None
         return RetrievedMemory(item=item, version=version)
 
-    def session_index(self, *, tenant_id: str, project_id: str) -> SessionIndexSource:
+    def resolve_session_index_ref(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        kind_initial: str,
+        prefix: str,
+    ) -> str | None:
         now_text = canonical_utc_text(self._clock.now())
         with translate_storage_errors():
+            rows = self.connection.execute(
+                """
+                SELECT m.id AS memory_id
+                FROM memory_items AS m
+                WHERE m.tenant_id = ?
+                  AND (m.project_id = ? OR m.project_id = '*')
+                  AND m.state = 'ACTIVE'
+                  AND m.valid_to IS NULL
+                  AND (m.valid_from IS NULL OR m.valid_from <= ?)
+                  AND m.current_version_id IS NOT NULL
+                  AND substr(m.kind, 1, 1) = ?
+                  AND substr(m.id, 1, ?) = ?
+                LIMIT 2
+                """,
+                (tenant_id, project_id, now_text, kind_initial, len(prefix), prefix),
+            ).fetchall()
+        if len(rows) != 1:
+            return None
+        return str(rows[0]["memory_id"])
+
+    def session_index(self, *, tenant_id: str, project_id: str) -> SessionIndexSource:
+        now_text = canonical_utc_text(self._clock.now())
+        with translate_storage_errors(), _read_snapshot(self.connection):
             current_row = self.connection.execute(
                 """
                 SELECT COUNT(*) FROM memory_items
@@ -156,6 +204,19 @@ class SqliteMemoryRetrievalRepository(Repository):
                 """,
                 (tenant_id, project_id, now_text),
             ).fetchall()
+            visible_rows = self.connection.execute(
+                """
+                SELECT id FROM memory_items
+                WHERE tenant_id = ?
+                  AND (project_id = ? OR project_id = '*')
+                  AND state = 'ACTIVE'
+                  AND valid_to IS NULL
+                  AND (valid_from IS NULL OR valid_from <= ?)
+                  AND current_version_id IS NOT NULL
+                ORDER BY id
+                """,
+                (tenant_id, project_id, now_text),
+            ).fetchall()
         return SessionIndexSource(
             current_count=0 if current_row is None else int(current_row[0]),
             candidate_count=0 if candidate_row is None else int(candidate_row[0]),
@@ -175,6 +236,7 @@ class SqliteMemoryRetrievalRepository(Repository):
                 )
                 for row in rows
             ),
+            visible_ids=tuple(str(row["id"]) for row in visible_rows),
         )
 
     def history_by_topic_key(

@@ -6,12 +6,13 @@ import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
 
 from memory_api_support import connection as app_connection
-from memory_api_support import payload
+from memory_api_support import delete_with_consent, payload
 from mnemora.api import create_app
 from mnemora.config.settings import Settings
 from mnemora.config.tiering import Tier2AutoApplyConfig
@@ -22,6 +23,7 @@ from mnemora.infra.sqlite.memory_uow import SqliteMemoryUnitOfWork
 from mnemora.infra.sqlite.migrations import apply_migrations
 from mnemora.ingestion.gateway import IngestionGateway
 from mnemora.ingestion.observation import Observation
+from mnemora.memory import entities as memory_entities
 from mnemora.memory.enums import Confidence, IngestionChannel, MemoryKind, MemoryType
 from mnemora.memory.ingest import IngestRequest
 from mnemora.memory.normalization import content_hash
@@ -97,44 +99,66 @@ def _ingest(
     return result
 
 
-def _service(connection: sqlite3.Connection, clock: MutableClock | None = None) -> RetrievalService:
+def _service(
+    connection: sqlite3.Connection,
+    clock: MutableClock | None = None,
+    *,
+    session_index_enabled: bool = False,
+) -> RetrievalService:
     repository = SqliteMemoryRetrievalRepository(connection, clock=clock or MutableClock())
-    return RetrievalService(repository)
+    return RetrievalService(repository, session_index_enabled=session_index_enabled)
+
+
+def _short_ref(memory_id: str, kind: MemoryKind) -> str:
+    return f"{kind.value[0]}{memory_id[:6]}"
 
 
 def test_session_index_renders_ordered_index_with_counts_and_footer(
     connection: sqlite3.Connection, curator_service: CuratorService
 ) -> None:
-    _ingest(curator_service, "No usar MongoDB", key="constraint", kind=MemoryKind.CONSTRAINT)
-    _ingest(
+    constraint = _ingest(
+        curator_service, "No usar MongoDB", key="constraint", kind=MemoryKind.CONSTRAINT
+    )
+    decision = _ingest(
         curator_service,
         "PostgreSQL por pgvector",
         key="decision",
         kind=MemoryKind.DECISION,
         valid_from=datetime(2026, 11, 1, tzinfo=UTC),
     )
-    _ingest(curator_service, "Cuidado con migraciones", key="gotcha", kind=MemoryKind.GOTCHA)
-    _ingest(curator_service, "La base usa WAL", key="fact")
-    _ingest(curator_service, "Formato ISO", key="convention", kind=MemoryKind.CONVENTION)
+    gotcha = _ingest(
+        curator_service, "Cuidado con migraciones", key="gotcha", kind=MemoryKind.GOTCHA
+    )
+    fact = _ingest(curator_service, "La base usa WAL", key="fact")
+    convention = _ingest(
+        curator_service, "Formato ISO", key="convention", kind=MemoryKind.CONVENTION
+    )
     _ingest(curator_service, "candidato uno", key="candidate-1", active=False)
     _ingest(curator_service, "candidato dos", key="candidate-2", active=False)
 
     index = _service(connection).session_index(tenant_id="default", project_id="proj-1")
 
+    expected_refs = [
+        _short_ref(constraint.memory_id, MemoryKind.CONSTRAINT),
+        _short_ref(decision.memory_id, MemoryKind.DECISION),
+        _short_ref(gotcha.memory_id, MemoryKind.GOTCHA),
+        _short_ref(fact.memory_id, MemoryKind.FACT),
+        _short_ref(convention.memory_id, MemoryKind.CONVENTION),
+    ]
     assert index.text == "\n".join(
         [
             "Mnemora · proyecto proj-1 · 5 vigentes, 2 por revisar",
-            "[c1] constraint  No usar MongoDB",
-            "[d2] decision    PostgreSQL por pgvector (desde 2026-11)",
-            "[g3] gotcha      Cuidado con migraciones",
-            "[f4] fact        La base usa WAL",
-            "[c5] convention  Formato ISO",
+            f"[{expected_refs[0]}] constraint  No usar MongoDB",
+            f"[{expected_refs[1]}] decision    PostgreSQL por pgvector (desde 2026-11)",
+            f"[{expected_refs[2]}] gotcha      Cuidado con migraciones",
+            f"[{expected_refs[3]}] fact        La base usa WAL",
+            f"[{expected_refs[4]}] convention  Formato ISO",
             "Detalle: mnemora_memory get <id>",
         ]
     )
     assert index.current_count == 5
     assert index.candidate_count == 2
-    assert [item.ref for item in index.items] == ["c1", "d2", "g3", "f4", "c5"]
+    assert [item.ref for item in index.items] == expected_refs
     assert all(item.memory_id for item in index.items)
     assert "candidato uno" not in index.text
     assert "candidato dos" not in index.text
@@ -389,13 +413,26 @@ def test_memory_detail_short_ref_respects_session_index_flag(
 ) -> None:
     settings = _settings(tmp_path, session_index=session_index)
     calls: list[tuple[str, str]] = []
-    original = SqliteMemoryRetrievalRepository.session_index
+    original = SqliteMemoryRetrievalRepository.resolve_session_index_ref
 
-    def _spy(self, *, tenant_id: str, project_id: str):
+    def _spy(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        kind_initial: str,
+        prefix: str,
+    ):
         calls.append((tenant_id, project_id))
-        return original(self, tenant_id=tenant_id, project_id=project_id)
+        return original(
+            self,
+            tenant_id=tenant_id,
+            project_id=project_id,
+            kind_initial=kind_initial,
+            prefix=prefix,
+        )
 
-    monkeypatch.setattr(SqliteMemoryRetrievalRepository, "session_index", _spy)
+    monkeypatch.setattr(SqliteMemoryRetrievalRepository, "resolve_session_index_ref", _spy)
     with TestClient(create_app(settings), base_url="http://127.0.0.1") as client:
         project_id = _approved_api(
             client, "restricción real", key="flag-project", kind="constraint"
@@ -473,7 +510,7 @@ def test_session_index_api_is_off_by_default_and_enabled_by_setting(
         assert body["current_count"] == 1
         assert body["candidate_count"] == 1
         assert body["items"][0]["memory_id"] == memory_id
-        assert body["items"][0]["ref"] == "c1"
+        assert body["items"][0]["ref"] == f"c{memory_id[:6]}"
 
         detail_by_ref = client.get(
             f"/v1/memory/{body['items'][0]['ref']}", params={"project_id": "proj-1"}
@@ -495,3 +532,159 @@ def test_session_index_api_is_off_by_default_and_enabled_by_setting(
         with app_connection(_settings(tmp_path, session_index=True)) as conn:
             count_row = conn.execute("SELECT COUNT(*) FROM memory_items").fetchone()
         assert count_row is not None and int(count_row[0]) == 2
+
+
+def test_short_ref_is_stable_across_unrelated_add_approve_and_delete(
+    connection: sqlite3.Connection, curator_service: CuratorService
+) -> None:
+    service = _service(connection, session_index_enabled=True)
+    target = _ingest(
+        curator_service, "No usar MongoDB", key="stable-target", kind=MemoryKind.CONSTRAINT
+    )
+    initial = service.session_index(tenant_id="default", project_id="proj-1")
+    ref = next(item.ref for item in initial.items if item.memory_id == target.memory_id)
+    assert ref == _short_ref(target.memory_id, MemoryKind.CONSTRAINT)
+
+    def _target_ref() -> str:
+        index = service.session_index(tenant_id="default", project_id="proj-1")
+        return next(item.ref for item in index.items if item.memory_id == target.memory_id)
+
+    unrelated = _ingest(curator_service, "memoria agregada", key="unrelated", active=False)
+    assert _target_ref() == ref
+    curator_service.promote(unrelated.memory_id, actor="reviewer", project_id="proj-1")
+    assert _target_ref() == ref
+    retrieved = service.get_by_id(ref, tenant_id="default", project_id="proj-1")
+    assert retrieved is not None and retrieved.item.id == target.memory_id
+    delete_with_consent(curator_service, unrelated.memory_id)
+    assert _target_ref() == ref
+    retrieved = service.get_by_id(ref, tenant_id="default", project_id="proj-1")
+    assert retrieved is not None and retrieved.item.id == target.memory_id
+
+
+def test_short_ref_to_deleted_or_superseded_memory_returns_404(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, session_index=True)
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as client:
+        deleted_id = _approved_api(client, "memoria temporal", key="deleted-ref")
+        previous_id = _approved_api(
+            client,
+            "la base es MySQL",
+            key="superseded-ref",
+            kind="decision",
+            topic_key="database",
+        )
+        with app_connection(settings) as conn:
+            index = _service(conn).session_index(tenant_id="default", project_id="proj-1")
+        refs = {item.memory_id: item.ref for item in index.items}
+        deleted_ref = refs[deleted_id]
+        previous_ref = refs[previous_id]
+        superseded = client.post(
+            f"/v1/memory/{previous_id}/supersede",
+            params={"project_id": "proj-1"},
+            json={
+                "content": "la base es PostgreSQL",
+                "kind": "decision",
+                "topic_key": "database",
+                "actor": "reviewer",
+                "since": "2026-11-01T00:00:00+00:00",
+                "reason": "migration",
+                "idempotency_key": "supersede-ref",
+            },
+        )
+        assert superseded.status_code == 200, superseded.text
+        with app_connection(settings) as conn:
+            delete_with_consent(CuratorService(SqliteMemoryUnitOfWork(conn)), deleted_id)
+        for ref in (deleted_ref, previous_ref):
+            response = client.get(f"/v1/memory/{ref}", params={"project_id": "proj-1"})
+            assert response.status_code == 404, response.text
+            assert response.json() == {"detail": "memory not found"}
+
+
+def test_ambiguous_short_ref_returns_404_and_rendered_refs_extend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path, session_index=True)
+    pending_ids = iter(
+        [
+            UUID("abcdef12-1111-4000-8000-000000000001"),
+            UUID("abcdef21-2222-4000-8000-000000000002"),
+        ]
+    )
+    armed: dict[str, UUID | None] = {"next": None}
+    counter = {"value": 0}
+
+    def fake_uuid4() -> UUID:
+        if armed["next"] is not None:
+            value = armed["next"]
+            armed["next"] = None
+            return value
+        counter["value"] += 1
+        return UUID(f"e0000000-0000-4000-8000-{counter['value']:012d}")
+
+    monkeypatch.setattr(memory_entities, "uuid4", fake_uuid4)
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as client:
+        with app_connection(settings) as conn:
+            curator = CuratorService(SqliteMemoryUnitOfWork(conn))
+            armed["next"] = next(pending_ids)
+            first = _ingest(
+                curator,
+                "primera restricción",
+                key="amb-1",
+                active=False,
+                kind=MemoryKind.CONSTRAINT,
+            )
+            armed["next"] = next(pending_ids)
+            second = _ingest(
+                curator,
+                "segunda restricción",
+                key="amb-2",
+                active=False,
+                kind=MemoryKind.CONSTRAINT,
+            )
+            curator.promote(first.memory_id, actor="reviewer", project_id="proj-1")
+            curator.promote(second.memory_id, actor="reviewer", project_id="proj-1")
+            index = _service(conn).session_index(tenant_id="default", project_id="proj-1")
+        refs = {item.memory_id: item.ref for item in index.items}
+        assert refs[first.memory_id] == "cabcdef1"
+        assert refs[second.memory_id] == "cabcdef2"
+        ambiguous = client.get("/v1/memory/cabcdef", params={"project_id": "proj-1"})
+        assert ambiguous.status_code == 404, ambiguous.text
+        assert ambiguous.json() == {"detail": "memory not found"}
+        for ref, memory_id in (
+            (refs[first.memory_id], first.memory_id),
+            (refs[second.memory_id], second.memory_id),
+        ):
+            response = client.get(f"/v1/memory/{ref}", params={"project_id": "proj-1"})
+            assert response.status_code == 200, response.text
+            assert response.json()["memory_id"] == memory_id
+
+
+def test_session_index_counts_and_rows_share_one_read_snapshot(tmp_path: Path) -> None:
+    database = tmp_path / "atomic-index.db"
+    reader = connect(database, busy_timeout_ms=1000)
+    writer = connect(database, busy_timeout_ms=1000)
+    try:
+        apply_migrations(reader)
+        seed = CuratorService(SqliteMemoryUnitOfWork(reader))
+        original = _ingest(seed, "memoria existente", key="existing")
+        triggered = {"value": False}
+
+        def interleave(sql: str) -> None:
+            if not triggered["value"] and "COUNT(*)" in sql and "state = 'CANDIDATE'" in sql:
+                triggered["value"] = True
+                concurrent = CuratorService(SqliteMemoryUnitOfWork(writer))
+                _ingest(concurrent, "memoria concurrente", key="concurrent")
+
+        reader.set_trace_callback(interleave)
+        index = _service(reader).session_index(tenant_id="default", project_id="proj-1")
+        reader.set_trace_callback(None)
+
+        assert triggered["value"] is True
+        assert index.current_count == 1
+        assert index.candidate_count == 0
+        assert [item.memory_id for item in index.items] == [original.memory_id]
+        assert "memoria concurrente" not in index.text
+        assert index.text.startswith("Mnemora · proyecto proj-1 · 1 vigentes, 0 por revisar")
+        assert len(index.items) == 1
+    finally:
+        reader.close()
+        writer.close()

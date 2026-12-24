@@ -18,6 +18,7 @@ from mnemora.security.scanning import redact_secret_spans
 from mnemora.security.secret_rules_generated import SECRET_PATTERNS
 
 SESSION_INDEX_CHAR_LIMIT = 1500
+SESSION_INDEX_REF_PREFIX_LENGTH = 6
 SESSION_INDEX_FOOTER = "Detalle: mnemora_memory get <id>"
 SESSION_INDEX_REDACTION_MARKER = "[REDACTED]"
 SESSION_INDEX_KIND_ORDER: dict[MemoryKind, int] = {
@@ -39,6 +40,19 @@ def _render_content(content: str, valid_from: datetime | None, scope: MemoryScop
     if scope is MemoryScope.GLOBAL:
         rendered = f"[global] {rendered}"
     return rendered
+
+
+def _ref_prefix_length(memory_id: str, visible_ids: tuple[str, ...]) -> int:
+    length = min(SESSION_INDEX_REF_PREFIX_LENGTH, len(memory_id))
+    others = [other for other in visible_ids if other != memory_id]
+    while length < len(memory_id) and any(other[:length] == memory_id[:length] for other in others):
+        length += 1
+    return length
+
+
+def _stable_ref(kind: MemoryKind, memory_id: str, visible_ids: tuple[str, ...]) -> str:
+    length = _ref_prefix_length(memory_id, visible_ids)
+    return f"{kind.value[0]}{memory_id[:length]}"
 
 
 def build_session_index(
@@ -68,12 +82,13 @@ def build_session_index(
         source.rows,
         key=lambda row: SESSION_INDEX_KIND_ORDER.get(row.kind, 3),
     )
+    visible_ids = source.visible_ids or tuple(row.memory_id for row in source.rows)
     footer_cost = 1 + len(SESSION_INDEX_FOOTER)
     lines = [header]
     items: list[SessionIndexItem] = []
     used = len(header)
-    for position, row in enumerate(ordered, start=1):
-        ref = f"{row.kind.value[0]}{position}"
+    for row in ordered:
+        ref = _stable_ref(row.kind, row.memory_id, visible_ids)
         content = _render_content(row.content, row.valid_from, row.scope)
         line = f"[{ref}] {row.kind.value:<12}{content}"
         next_used = used + 1 + len(line)
@@ -108,5 +123,6 @@ __all__ = [
     "SESSION_INDEX_FOOTER",
     "SESSION_INDEX_KIND_ORDER",
     "SESSION_INDEX_REDACTION_MARKER",
+    "SESSION_INDEX_REF_PREFIX_LENGTH",
     "build_session_index",
 ]

@@ -346,6 +346,142 @@ describe('session index injection (S8)', () => {
     expect(content.length).toBeLessThanOrEqual(1500);
   });
 
+  it('retries after a transient failure and then injects on the next hook call', async () => {
+    let calls = 0;
+    const { host, ctx, time, indexRequests } = setup({
+      sessionIndex: () => {
+        calls += 1;
+        return calls === 1
+          ? jsonResponse({ detail: 'service unavailable' }, 503)
+          : jsonResponse(sampleIndex);
+      },
+    });
+    await startSession(host, ctx, time);
+
+    const first = await host.emitResults(
+      'before_agent_start',
+      { messageType: 'user', prompt: 'one' },
+      ctx,
+    );
+    const second = await host.emitResults(
+      'before_agent_start',
+      { messageType: 'user', prompt: 'two' },
+      ctx,
+    );
+    const third = await host.emitResults(
+      'before_agent_start',
+      { messageType: 'user', prompt: 'three' },
+      ctx,
+    );
+
+    expect(resultMessage(first)).toBeUndefined();
+    expect(resultMessage(second)).toBeDefined();
+    expect(resultMessage(third)).toBeUndefined();
+    expect(indexRequests()).toHaveLength(2);
+    expect(ctx.ui.notifications).toEqual([]);
+    expect(host.handlerErrors).toEqual([]);
+  });
+
+  it('bounds retryable fetch attempts for one session to three', async () => {
+    const { host, ctx, time, indexRequests } = setup({
+      sessionIndex: () => jsonResponse({ detail: 'service unavailable' }, 503),
+    });
+    await startSession(host, ctx, time);
+
+    for (let call = 0; call < 5; call += 1) {
+      const results = await host.emitResults(
+        'before_agent_start',
+        { messageType: 'user', prompt: `prompt ${call}` },
+        ctx,
+      );
+      expect(resultMessage(results)).toBeUndefined();
+    }
+
+    expect(indexRequests()).toHaveLength(3);
+    expect(ctx.ui.notifications).toEqual([]);
+    expect(host.handlerErrors).toEqual([]);
+  });
+
+  it('treats the disabled 404 as terminal for the session, even after compaction', async () => {
+    const { host, ctx, time, indexRequests } = setup({
+      sessionIndex: () => jsonResponse({ detail: 'session index disabled' }, 404),
+    });
+    await startSession(host, ctx, time);
+
+    for (let call = 0; call < 3; call += 1) {
+      const results = await host.emitResults(
+        'before_agent_start',
+        { messageType: 'user', prompt: `prompt ${call}` },
+        ctx,
+      );
+      expect(resultMessage(results)).toBeUndefined();
+    }
+    await host.emit('session_before_compact', { reason: 'manual', willRetry: false }, ctx);
+    await host.emit(
+      'session_compact',
+      { reason: 'manual', fromExtension: false, willRetry: false },
+      ctx,
+    );
+    const afterCompact = await host.emitResults(
+      'before_agent_start',
+      { messageType: 'user', prompt: 'after' },
+      ctx,
+    );
+
+    expect(resultMessage(afterCompact)).toBeUndefined();
+    expect(indexRequests()).toHaveLength(1);
+    expect(host.handlerErrors).toEqual([]);
+  });
+
+  it('retries the post-compaction re-show after a failed fetch', async () => {
+    let calls = 0;
+    const { host, ctx, time, indexRequests } = setup({
+      sessionIndex: () => {
+        calls += 1;
+        if (calls === 2) return jsonResponse({ detail: 'service unavailable' }, 503);
+        return jsonResponse(sampleIndex);
+      },
+    });
+    await startSession(host, ctx, time);
+    expect(
+      resultMessage(
+        await host.emitResults('before_agent_start', { messageType: 'user', prompt: 'one' }, ctx),
+      ),
+    ).toBeDefined();
+
+    await host.emit('session_before_compact', { reason: 'manual', willRetry: false }, ctx);
+    await host.emit(
+      'session_compact',
+      { reason: 'manual', fromExtension: false, willRetry: false },
+      ctx,
+    );
+
+    const failedReshow = await host.emitResults(
+      'before_agent_start',
+      { messageType: 'user', prompt: 'two' },
+      ctx,
+    );
+    const retriedReshow = await host.emitResults(
+      'before_agent_start',
+      { messageType: 'user', prompt: 'three' },
+      ctx,
+    );
+    const suppressed = await host.emitResults(
+      'before_agent_start',
+      { messageType: 'user', prompt: 'four' },
+      ctx,
+    );
+
+    expect(resultMessage(failedReshow)).toBeUndefined();
+    const message = resultMessage(retriedReshow);
+    expect(message).toBeDefined();
+    expect(message?.display).toBe(false);
+    expect(String(message?.content)).toContain('[c1] constraint  No usar MongoDB');
+    expect(resultMessage(suppressed)).toBeUndefined();
+    expect(indexRequests()).toHaveLength(3);
+    expect(host.handlerErrors).toEqual([]);
+  });
+
   it('does not call the endpoint or register an agent tool while the adapter is off', async () => {
     const { host, ctx, time, indexRequests } = setup({
       sessionIndex: () => jsonResponse(sampleIndex),
