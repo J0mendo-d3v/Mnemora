@@ -157,8 +157,9 @@ or control characters and values shorter than 16 characters are rejected, and
 comparison uses `hmac.compare_digest`.
 
 When configured, the `X-Mnemora-Human` request header is required on proposal
-apply and reject, memory promote, mark-uncertain, deprecate, delete-approval and
-delete. A missing header or a wrong value returns `403`
+apply, reject and undo, proposal Tier 2 configuration, memory promote,
+mark-uncertain, deprecate, delete-approval, delete and delete by origin. A
+missing header or a wrong value returns `403`
 `{"detail": "human action requires the human credential"}` and changes nothing;
 the API bearer token alone never suffices on those routes. All other routes keep
 the normal bearer authorization. Older installations without a human credential

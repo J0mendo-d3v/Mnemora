@@ -1,4 +1,4 @@
-"""Minimal Engram-style command-line interface for Mnemora (S15)."""
+"""Mnemora command-line interface: serve, setup, doctor and the HTTP command groups (S15)."""
 
 from __future__ import annotations
 

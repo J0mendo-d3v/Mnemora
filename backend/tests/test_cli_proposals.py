@@ -1355,3 +1355,14 @@ def test_proposals_help_lists_digest_undo_and_tier2_config(
         text = out.getvalue()
         for item in expected:
             assert item in text, (argv, item, text)
+
+
+def test_proposals_review_help_documents_evidence_excerpts(
+    tmp_path: Path,
+) -> None:
+    for argv in (["proposals", "list", "--help"], ["proposals", "show", "--help"]):
+        out, err = _streams()
+        code = cli.main(argv, stdout=out, stderr=err, stdin=io.StringIO(""), data_dir=tmp_path)
+        assert code == 0, err.getvalue()
+        text = out.getvalue()
+        assert "excerpt" in text.lower(), (argv, text)
