@@ -1,5 +1,13 @@
-import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { HarnessModel, HarnessScopedModel, PiContext, ThinkingLevel } from './host';
@@ -31,6 +39,28 @@ export interface ModelSelection {
 }
 
 export type ModelProfiles = Partial<Record<ModelRole, ModelSelection>>;
+
+// A corrupt adapter config file is reported instead of silently reset to empty:
+// the loader returns what it could read plus the file it could not trust.
+export interface LoadedModelProfiles {
+  readonly profiles: ModelProfiles;
+  readonly corrupt: boolean;
+}
+
+// Atomic config write: a unique temp file in the same directory, flushed, then
+// renamed over the target so a crash never leaves a truncated config behind.
+function writeFileAtomic(target: string, contents: string): void {
+  mkdirSync(dirname(target), { recursive: true });
+  const temp = `${target}.${process.pid}.${randomUUID()}.tmp`;
+  const fd = openSync(temp, 'wx', 0o600);
+  try {
+    writeFileSync(fd, contents, { encoding: 'utf8' });
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(temp, target);
+}
 
 export interface ModelCatalogueEntry {
   readonly provider: string;
@@ -137,21 +167,31 @@ function parseSelection(raw: unknown): ModelSelection | null {
   return { model, thinking };
 }
 
-export function loadModelProfiles(env: Record<string, string | undefined>): ModelProfiles {
+export function loadModelProfiles(env: Record<string, string | undefined>): LoadedModelProfiles {
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(modelProfilesPath(env), 'utf8'));
-  } catch {
-    return {};
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    return { profiles: {}, corrupt: code !== 'ENOENT' };
   }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {};
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return { profiles: {}, corrupt: true };
+  }
   const record = raw as Record<string, unknown>;
   const profiles: Partial<Record<ModelRole, ModelSelection>> = {};
-  for (const role of MODEL_ROLES) {
-    const parsed = parseSelection(record[role]);
-    if (parsed !== null) profiles[role] = parsed;
+  let corrupt = false;
+  for (const key of Object.keys(record)) {
+    if (!(MODEL_ROLES as readonly string[]).includes(key)) corrupt = true;
   }
-  return profiles;
+  for (const role of MODEL_ROLES) {
+    if (record[role] === undefined) continue;
+    const parsed = parseSelection(record[role]);
+    // A key-carrying or malformed row is reported, never trusted or echoed.
+    if (parsed === null) corrupt = true;
+    else profiles[role] = parsed;
+  }
+  return { profiles, corrupt };
 }
 
 export function saveModelProfiles(
@@ -169,11 +209,7 @@ export function saveModelProfiles(
     }
     payload[role] = parsed;
   }
-  mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(target, `${JSON.stringify(payload, null, 2)}\n`, {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
+  writeFileAtomic(target, `${JSON.stringify(payload, null, 2)}\n`);
 }
 
 export function formatModelProfiles(profiles: ModelProfiles): string {
@@ -212,22 +248,26 @@ export function isModelConfirmed(
   env: Record<string, string | undefined>,
   provider: string,
   model: string,
-): boolean {
+): { readonly confirmed: boolean; readonly corrupt: boolean } {
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(modelConsentPath(env), 'utf8'));
-  } catch {
-    return false;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    return { confirmed: false, corrupt: code !== 'ENOENT' };
   }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return false;
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return { confirmed: false, corrupt: true };
+  }
   const entries = (raw as Record<string, unknown>).confirmations;
-  if (!Array.isArray(entries)) return false;
+  if (!Array.isArray(entries)) return { confirmed: false, corrupt: true };
   const digest = disclosureDigest();
-  return entries.some((entry) => {
+  const confirmed = entries.some((entry) => {
     if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return false;
     const record = entry as Record<string, unknown>;
     return record.disclosure === digest && record.provider === provider && record.model === model;
   });
+  return { confirmed, corrupt: false };
 }
 
 export function recordModelConfirmation(
@@ -266,8 +306,7 @@ export function recordModelConfirmation(
     existing.push({ provider, model });
   }
   const digest = disclosureDigest();
-  mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(
+  writeFileAtomic(
     target,
     `${JSON.stringify(
       {
@@ -280,6 +319,5 @@ export function recordModelConfirmation(
       null,
       2,
     )}\n`,
-    { encoding: 'utf8', mode: 0o600 },
   );
 }

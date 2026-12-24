@@ -220,7 +220,12 @@ still registering the disabled command/tool responses.
   keys), the catalogue read from the harness model registry or the session's scoped
   models, the supported-level and clamping rules, and the one-time disclosure consent
   store `<XDG_CONFIG_HOME>/mnemora/model-consent.json` bound to the exact disclosure
-  digest.
+  digest. Both files are written atomically (a unique temp file in the same directory,
+  flushed and renamed over the target, mode `0600`) so a failed or interrupted write
+  never leaves a truncated config. A file that exists but cannot be parsed, has an
+  unknown role or carries a key-like or malformed row is reported as corrupt
+  (`models config corrupt` / `consent config corrupt`) instead of being silently reset
+  to empty; nothing is saved, confirmed or sent until the file is fixed or removed.
 
 ## Lifecycle capture
 
@@ -521,6 +526,34 @@ output goes through `ctx.ui.notify` and is bounded by the same 16 KiB
 | `/mnemora:tier2 show                              | enable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | disable [window-seconds]`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Shows the project Tier 2 configuration, or changes it after interactive confirmation. `enable` and `disable` require `ctx.hasUI` and a positive `ctx.ui.confirm` naming the project and the effective veto window; when the window argument is omitted the command first reads the saved configuration (defaulting to 86400 when none exists) so the saved window is preserved, and refuses to mutate when that read fails. The window must be an integer between 60 and 2592000 seconds. |
 | `/mnemora:models [show]`                          | Shows the saved selection (`curator` and `consultant` rows) or opens one selection flow with a row per role. Each row picks a model among those registered in Pi (the session's scoped models when present, otherwise the available catalogue) and then a reasoning effort limited to the levels the chosen model supports, clamping an unsupported level to the nearest one; a scoped model that pins a thinking level keeps that level (no effort prompt, saved as pinned). The chosen row `role -> {model, thinking}` is saved to adapter configuration after an interactive confirmation; an empty row means that role has no model. Requires `ctx.hasUI`; missing catalogue, cancelled or denied selection, unknown model, credential-like model references and malformed or key-carrying config files change nothing and send no request. The selection is never written to the memory database and carries no provider keys.                                                                                                                                                                                                                                                                                            |
 | `/mnemora:curate <memory-id>`                     | Validates one memory id, then requires enabled sending (in inert mode it sends nothing, calls no model and reports `mnemora:curate failed: disabled (<reason>)`), then runs the curator model once with the chosen curator model: with no curator choice it reports `curator model off`; an unregistered model reports `not registered in Pi`. The first use requires a positive `ctx.ui.confirm` naming the provider and model and stating that the memory under review, a few related candidates and up to 5 evidence excerpts of up to 500 characters each leave the machine, recorded once in adapter configuration bound to that disclosure. It fetches the bounded request (`requestCuratorModelContext`), refuses locally when any outbound text looks like a secret, calls the harness model once through the model registry with the chosen reasoning effort (never retried silently), discards any answer that is not JSON matching the fixed schema and the sent candidate ids, and submits only the validated draft (`submitCuratorModelDraft`) as pending proposals, then triggers a non-blocking forced review refresh. It never applies, rejects or deletes anything and never reads the human credential file. |
+
+### Curator model hardening
+
+The harness model call of `/mnemora:curate` is bounded in time and tokens and
+reports provider failures distinctly from an invalid answer:
+
+- **Deadline and abort.** One harness model call carries an abort signal and a
+  30 s deadline; the timer is cleared on every outcome. A stalled call is aborted
+  at the deadline and reports `curator model timed out after 30s; nothing stored`,
+  submits no draft and is never retried.
+- **Output token cap.** The `maxTokens` cap is 512 plus a reasoning allowance per
+  effort (off 0, minimal 256, low 512, medium 1024, high 2048, xhigh 4096, max 8192),
+  so reasoning and the JSON answer both fit; a non-reasoning model keeps 512.
+- **Provider errors.** A provider stop reason `error` reports
+  `curator model provider error: <text>; nothing stored` with the provider text
+  credential-redacted, terminal escapes and control characters neutralized and
+  clipped to 200 characters; `aborted` reports
+  `curator model call aborted; nothing stored`. Both are distinct from
+  `invalid model response discarded; nothing stored`, and none of them stores
+  anything.
+- **Atomic configuration writes.** `models.json` and `model-consent.json` are
+  written to a unique temp file in the same directory, flushed and renamed over
+  the target, mode `0600`.
+- **Corrupt configuration.** A file that exists but cannot be parsed, has an
+  unknown role or carries a key-like or malformed row is reported
+  (`models config corrupt: fix or remove models.json` /
+  `consent config corrupt: fix or remove model-consent.json`) instead of being
+  silently reset; nothing is saved, confirmed, sent or called until it is fixed.
 
 ### Decision authority is human-only
 
@@ -844,7 +877,9 @@ needed, appended to, and truncated once before a spawn when larger than 1 MiB),
 and the model selection and one-time disclosure files
 `<XDG_CONFIG_HOME>/mnemora/models.json` and `<XDG_CONFIG_HOME>/mnemora/model-consent.json`
 (written by `/mnemora:models` and the first `/mnemora:curate`, mode 0600, never
-carrying provider keys).
+carrying provider keys). Both files are written atomically (a temp file in the same
+directory, flushed and renamed over the target) and a corrupt file is reported
+instead of silently reset to empty.
 
 | Variable                         | Default                 | Notes                                                                                                 |
 | -------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------- |
