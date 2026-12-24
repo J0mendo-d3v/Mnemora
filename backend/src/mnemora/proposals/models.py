@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from mnemora.ingestion.sanitization import contains_secret_like
 from mnemora.memory.enums import Confidence, MemoryKind, MemoryType
+from mnemora.memory.ingest import MAX_EXCERPT_CHARS
 from mnemora.memory.kinds import normalize_applies_to_terms
 from mnemora.proposals.enums import ProposalOrigin, ProposalStatus
 
@@ -61,6 +62,7 @@ class CreateFields(_FrozenOperation):
     artifact_ref: str | None = Field(default=None, min_length=1, max_length=MAX_EVIDENCE_REF_CHARS)
     evidence_type: str = Field(default="artifact", min_length=1)
     evidence_refs: tuple[str, ...] = ()
+    excerpt: str | None = Field(default=None, min_length=1, max_length=MAX_EXCERPT_CHARS)
     timestamp: datetime | None = None
 
     @field_validator(
@@ -73,6 +75,7 @@ class CreateFields(_FrozenOperation):
         "source_type",
         "artifact_ref",
         "evidence_type",
+        "excerpt",
     )
     @classmethod
     def _free_text_no_secret(cls, value: str | None) -> str | None:
@@ -141,8 +144,9 @@ class ReinforceOperation(_ReferencedOperation):
     op: Literal["reinforce"]
     evidence_ref: str | None = Field(default=None, min_length=1, max_length=MAX_EVIDENCE_REF_CHARS)
     evidence_type: str = Field(default="artifact", min_length=1)
+    excerpt: str | None = Field(default=None, min_length=1, max_length=MAX_EXCERPT_CHARS)
 
-    @field_validator("evidence_ref", "evidence_type")
+    @field_validator("evidence_ref", "evidence_type", "excerpt")
     @classmethod
     def _optional_text_no_secret(cls, value: str | None) -> str | None:
         return _no_secret(value)

@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from datetime import datetime
 from typing import ClassVar, cast
 
@@ -18,6 +19,7 @@ from mnemora.memory.entities import (
 from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
 from mnemora.memory.errors import DuplicateMemoryError, MemoryNotFoundError
 from mnemora.memory.kinds import applies_to_from_json, applies_to_to_json
+from mnemora.memory.redaction import scrub_text
 from mnemora.memory.validity import canonical_utc_text, parse_utc_text
 
 _ITEM_COLUMNS = (
@@ -265,10 +267,34 @@ class SqliteMemorySourceRepository(MemoryWriteRepository):
         ).fetchall()
         return [_source_from_row(row) for row in rows]
 
+    def list_for_session(
+        self, *, tenant_id: str, project_id: str, session_id: str
+    ) -> list[MemorySource]:
+        rows = self.connection.execute(
+            f"""
+            SELECT {_SOURCE_COLUMNS} FROM memory_sources
+            WHERE tenant_id = ? AND project_id = ? AND session_id = ?
+            ORDER BY created_at, rowid
+            """,
+            (tenant_id, project_id, session_id),
+        ).fetchall()
+        return [_source_from_row(row) for row in rows]
+
     def delete_for_memory(self, memory_id: str) -> int:
         self._require_write()
         cursor = self.connection.execute(
             "DELETE FROM memory_sources WHERE memory_id = ?", (memory_id,)
+        )
+        return max(cursor.rowcount, 0)
+
+    def delete_for_ids(self, source_ids: Sequence[str]) -> int:
+        self._require_write()
+        unique_ids = sorted(set(source_ids))
+        if not unique_ids:
+            return 0
+        placeholders = ", ".join("?" for _ in unique_ids)
+        cursor = self.connection.execute(
+            f"DELETE FROM memory_sources WHERE id IN ({placeholders})", tuple(unique_ids)
         )
         return max(cursor.rowcount, 0)
 
@@ -344,6 +370,38 @@ class SqliteMemoryEvidenceRepository(MemoryWriteRepository):
             "DELETE FROM memory_evidence WHERE memory_id = ?", (memory_id,)
         )
         return max(cursor.rowcount, 0)
+
+    def delete_for_ids(self, evidence_ids: Sequence[str]) -> int:
+        self._require_write()
+        unique_ids = sorted(set(evidence_ids))
+        if not unique_ids:
+            return 0
+        placeholders = ", ".join("?" for _ in unique_ids)
+        cursor = self.connection.execute(
+            f"DELETE FROM memory_evidence WHERE id IN ({placeholders})", tuple(unique_ids)
+        )
+        return max(cursor.rowcount, 0)
+
+    def scrub_excerpts(self, *, tenant_id: str, project_id: str, texts: Sequence[str]) -> int:
+        self._require_write()
+        if not texts:
+            return 0
+        rows = self.connection.execute(
+            "SELECT id, excerpt FROM memory_evidence "
+            "WHERE tenant_id = ? AND project_id = ? AND excerpt IS NOT NULL",
+            (tenant_id, project_id),
+        ).fetchall()
+        changed = 0
+        for row in rows:
+            excerpt = str(row["excerpt"])
+            scrubbed = scrub_text(excerpt, texts)
+            if scrubbed != excerpt:
+                self.connection.execute(
+                    "UPDATE memory_evidence SET excerpt = ? WHERE id = ?",
+                    (scrubbed, str(row["id"])),
+                )
+                changed += 1
+        return changed
 
 
 class SqliteMemoryEventRepository(MemoryWriteRepository):

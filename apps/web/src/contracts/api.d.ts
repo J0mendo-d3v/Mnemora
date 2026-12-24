@@ -364,6 +364,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/memory/origin/{session_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Delete Memory Origin
+     * @description Delete everything that came from one session in the requested scope.
+     */
+    delete: operations['delete_memory_origin_v1_memory_origin__session_id__delete'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/memory/proposals': {
     parameters: {
       query?: never;
@@ -2394,6 +2414,8 @@ export interface components {
        * @default artifact
        */
       evidence_type: string;
+      /** Excerpt */
+      excerpt?: string | null;
       /**
        * Harness
        * @default proposal
@@ -2456,6 +2478,8 @@ export interface components {
        * @default artifact
        */
       evidence_type: string;
+      /** Excerpt */
+      excerpt?: string | null;
       /**
        * Harness
        * @default proposal
@@ -2872,6 +2896,8 @@ export interface components {
        * @default artifact
        */
       evidence_type: string;
+      /** Excerpt */
+      excerpt?: string | null;
       /** Harness */
       harness: string;
       /** Idempotency Key */
@@ -2950,6 +2976,48 @@ export interface components {
       tenant_id: string;
     };
     /**
+     * MemoryOriginDeleteRequest
+     * @description Request body for deleting everything that came from one session.
+     */
+    MemoryOriginDeleteRequest: {
+      /** Actor */
+      actor: string;
+      /** Idempotency Key */
+      idempotency_key: string;
+      /** Reason */
+      reason: string;
+    };
+    /**
+     * MemoryOriginDeleteResponse
+     * @description Response body for an audited delete-by-origin operation.
+     */
+    MemoryOriginDeleteResponse: {
+      /** Audit Event Id */
+      audit_event_id: string;
+      /** Deleted Memory Ids */
+      deleted_memory_ids: string[];
+      /** Kept Memory Ids */
+      kept_memory_ids: string[];
+      /** Project Id */
+      project_id: string;
+      /** Removed Evidence */
+      removed_evidence: number;
+      /** Removed Sources */
+      removed_sources: number;
+      /** Removed Supersede Rows */
+      removed_supersede_rows: number;
+      /** Removed Verdict Evidence */
+      removed_verdict_evidence: number;
+      /** Session Id */
+      session_id: string;
+      /** Tenant Id */
+      tenant_id: string;
+      /** Updated Proposals */
+      updated_proposals: number;
+      /** Updated Verdicts */
+      updated_verdicts: number;
+    };
+    /**
      * MemoryScope
      * @description Visibility scope of a memory result: the target project or global.
      * @enum {string}
@@ -3019,6 +3087,8 @@ export interface components {
        * @default artifact
        */
       evidence_type: string;
+      /** Excerpt */
+      excerpt?: string | null;
       /**
        * Harness
        * @default api
@@ -3386,6 +3456,8 @@ export interface components {
        * @default artifact
        */
       evidence_type: string;
+      /** Excerpt */
+      excerpt?: string | null;
       /** Memory Id */
       memory_id: string;
       /**
@@ -3481,6 +3553,8 @@ export interface components {
        * @default artifact
        */
       evidence_type: string;
+      /** Excerpt */
+      excerpt?: string | null;
       /**
        * Harness
        * @default proposal
@@ -3554,6 +3628,8 @@ export interface components {
        * @default artifact
        */
       evidence_type: string;
+      /** Excerpt */
+      excerpt?: string | null;
       /**
        * Harness
        * @default proposal
@@ -5069,6 +5145,94 @@ export interface operations {
         };
       };
       /** @description Invalid input or secret-looking content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  delete_memory_origin_v1_memory_origin__session_id__delete: {
+    parameters: {
+      query: {
+        project_id: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        session_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MemoryOriginDeleteRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MemoryOriginDeleteResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed or delete consent missing */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory not found in scope */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Idempotency key already used for a different delete-by-origin request */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid delete input */
       422: {
         headers: {
           [name: string]: unknown;

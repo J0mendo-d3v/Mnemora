@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from mnemora.ingestion.observation import Observation
 from mnemora.ingestion.sanitization import contains_secret_like
 from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
+from mnemora.memory.ingest import MAX_EXCERPT_CHARS
 from mnemora.memory.kinds import normalize_applies_to_terms
 from mnemora.retrieval.models import MemoryHistoryEntry, MemorySearchResult
 
@@ -133,6 +134,41 @@ class MemoryDeleteResponse(BaseModel):
     approval_id: str = Field(min_length=1)
 
 
+MAX_ORIGIN_SESSION_CHARS = 200
+
+
+class MemoryOriginDeleteRequest(BaseModel):
+    """Request body for deleting everything that came from one session."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    actor: str = Field(min_length=1, max_length=MAX_MAINTENANCE_ACTOR_CHARS)
+    reason: str = Field(min_length=1, max_length=MAX_MAINTENANCE_REASON_CHARS)
+    idempotency_key: str = Field(min_length=1)
+
+    @field_validator("actor", "reason", "idempotency_key")
+    @classmethod
+    def _no_secret_text(cls, value: str) -> str:
+        return _reject_secret_text(value) or ""
+
+
+class MemoryOriginDeleteResponse(BaseModel):
+    """Response body for an audited delete-by-origin operation."""
+
+    session_id: str = Field(min_length=1)
+    tenant_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    deleted_memory_ids: list[str]
+    kept_memory_ids: list[str]
+    removed_evidence: int
+    removed_sources: int
+    updated_proposals: int
+    updated_verdicts: int
+    removed_verdict_evidence: int
+    removed_supersede_rows: int
+    audit_event_id: str = Field(min_length=1)
+
+
 MAX_TOPIC_KEY_CHARS = 200
 
 
@@ -162,6 +198,7 @@ class MemorySupersedeRequest(BaseModel):
     artifact_ref: str | None = None
     evidence_refs: tuple[str, ...] = ()
     evidence_type: str = Field(default="artifact", min_length=1)
+    excerpt: str | None = Field(default=None, min_length=1, max_length=MAX_EXCERPT_CHARS)
     since: datetime
     reason: str = Field(min_length=1, max_length=MAX_MAINTENANCE_REASON_CHARS)
     idempotency_key: str = Field(min_length=1)

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Verdict } from '../src/contracts';
 import {
+  clipProposalText,
   clipText,
   errorKindFromReason,
   formatSnapshotSummary,
@@ -72,6 +73,26 @@ describe('clipText', () => {
     expect(clipText(raw, 100)).toContain('red');
     expect(clipText(raw, 100)).toContain('ok');
     expect(truncateText(`\u001b[32mfine\u001b[0m\nnext`)).toBe('fine\nnext');
+  });
+});
+
+describe('clipProposalText', () => {
+  it('redacts credentials before clipping', () => {
+    const secret = `${'s'}${'k-'}${'a'.repeat(20)}`;
+    expect(clipProposalText(`note ${secret} tail`, 200)).toBe('note [REDACTED] tail');
+    expect(clipProposalText(`config password=${'p'.repeat(12)}`, 200)).toBe('config [REDACTED]');
+  });
+
+  it('leaves ordinary ids, long words and prose with numbers unchanged', () => {
+    const ordinary = [
+      '123e4567-e89b-12d3-a456-426614174000',
+      'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      'supercalifragilisticexpialidocious',
+      'The service retries 3 times over 12 minutes and uses 2 workers.',
+    ];
+    for (const text of ordinary) {
+      expect(clipProposalText(text, 200)).toBe(text);
+    }
   });
 });
 

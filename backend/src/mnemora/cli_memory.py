@@ -11,12 +11,14 @@ from pathlib import Path
 from typing import Any, TextIO, cast
 from uuid import uuid4
 
+from mnemora.capture.redaction import redact_text
 from mnemora.cli_http import (
     ApiClient,
     CliConfigError,
     CliConnectionError,
     CliHttpError,
     resolve_project,
+    sanitize_terminal_stream_text,
 )
 
 _EXIT_OK = 0
@@ -24,6 +26,9 @@ _EXIT_FAILURE = 1
 _EXIT_CONNECTION = 2
 _ACTOR = "mnemora-cli"
 _URL_HELP = "Mnemora backend base URL (default: MNEMORA_URL or http://127.0.0.1:8000)"
+_MAX_PROPOSAL_SUMMARY_CHARS = 1000
+_MAX_PROPOSAL_OPERATION_CHARS = 160
+_MAX_PROPOSAL_EXCERPT_CHARS = 500
 
 
 def _add_url(parser: argparse.ArgumentParser) -> None:
@@ -107,6 +112,25 @@ def add_subcommands(subparsers: Any) -> None:
     _add_json(memory_delete)
     _add_url(memory_delete)
 
+    memory_delete_origin = memory_sub.add_parser(
+        "delete-origin",
+        help="delete everything that came from one session with consent",
+    )
+    memory_delete_origin.add_argument("session_id", nargs="?")
+    _add_project(memory_delete_origin)
+    memory_delete_origin.add_argument(
+        "--reason",
+        default=None,
+        help="audited reason for deleting the session origin",
+    )
+    memory_delete_origin.add_argument(
+        "--yes",
+        action="store_true",
+        help="skip the typed session id confirmation",
+    )
+    _add_json(memory_delete_origin)
+    _add_url(memory_delete_origin)
+
     proposals = subparsers.add_parser(
         "proposals",
         help="review and decide on memory proposals",
@@ -165,6 +189,17 @@ def _object_list(value: object) -> list[dict[str, object]]:
 
 def _text(value: object) -> str:
     return "" if value is None else str(value)
+
+
+def _clip_proposal_text(value: object, *, max_chars: int) -> str:
+    text = redact_text(_text(value)).text.replace("\r\n", "\n")
+    sanitized = sanitize_terminal_stream_text(text)
+    collapsed = " ".join(sanitized.split())
+    if len(collapsed) <= max_chars:
+        return collapsed
+    if max_chars <= 1:
+        return collapsed[: max(0, max_chars)]
+    return f"{collapsed[: max_chars - 1]}…"
 
 
 def _emit_json(stdout: TextIO, payload: object) -> None:
@@ -240,17 +275,66 @@ def _render_delete(stdout: TextIO, payload: object) -> None:
     )
 
 
+def _render_origin_delete(stdout: TextIO, payload: object) -> None:
+    item = _require_object(payload, what="origin delete")
+    deleted = (
+        [
+            str(entry)
+            for entry in cast(list[object], item.get("deleted_memory_ids"))
+            if isinstance(entry, str)
+        ]
+        if isinstance(item.get("deleted_memory_ids"), list)
+        else []
+    )
+    kept = (
+        [
+            str(entry)
+            for entry in cast(list[object], item.get("kept_memory_ids"))
+            if isinstance(entry, str)
+        ]
+        if isinstance(item.get("kept_memory_ids"), list)
+        else []
+    )
+    print(
+        f"deleted origin {_text(item.get('session_id'))}: {len(deleted)} deleted, {len(kept)} kept",
+        file=stdout,
+    )
+    print(f"deleted memories: {', '.join(deleted) or 'none'}", file=stdout)
+    print(f"kept memories: {', '.join(kept) or 'none'}", file=stdout)
+    print(
+        f"removed evidence={_text(item.get('removed_evidence'))} "
+        f"sources={_text(item.get('removed_sources'))} "
+        f"proposals={_text(item.get('updated_proposals'))} "
+        f"verdicts={_text(item.get('updated_verdicts'))} "
+        f"verdict_evidence={_text(item.get('removed_verdict_evidence'))} "
+        f"supersede_rows={_text(item.get('removed_supersede_rows'))}",
+        file=stdout,
+    )
+    print(f"audit: {_text(item.get('audit_event_id'))}", file=stdout)
+
+
 def _render_proposal_list(stdout: TextIO, payload: object) -> None:
     proposals = _object_list(_require_object(payload, what="proposals").get("proposals"))
     if not proposals:
         print("no proposals found", file=stdout)
         return
     for proposal in proposals:
+        summary = _clip_proposal_text(
+            proposal.get("summary"), max_chars=_MAX_PROPOSAL_SUMMARY_CHARS
+        )
         print(
             f"{_text(proposal.get('id'))}  {_text(proposal.get('status'))}  "
-            f"{_text(proposal.get('origin'))}  {_text(proposal.get('summary'))}",
+            f"{_text(proposal.get('origin'))}  {summary}",
             file=stdout,
         )
+        for operation in _object_list(proposal.get("operations")):
+            excerpt = operation.get("excerpt")
+            if isinstance(excerpt, str) and excerpt:
+                print(
+                    f"  {_text(operation.get('op'))} excerpt: "
+                    f"{_clip_proposal_text(excerpt, max_chars=_MAX_PROPOSAL_EXCERPT_CHARS)}",
+                    file=stdout,
+                )
 
 
 def _render_proposal(stdout: TextIO, payload: object) -> None:
@@ -261,10 +345,23 @@ def _render_proposal(stdout: TextIO, payload: object) -> None:
         file=stdout,
     )
     print(f"project: {_text(proposal.get('project_id'))}", file=stdout)
-    print(f"summary: {_text(proposal.get('summary'))}", file=stdout)
+    summary = _clip_proposal_text(proposal.get("summary"), max_chars=_MAX_PROPOSAL_SUMMARY_CHARS)
+    print(f"summary: {summary}", file=stdout)
     print("operations:", file=stdout)
     for operation in _object_list(proposal.get("operations")):
-        print(f"  - {_text(operation.get('op'))}", file=stdout)
+        line = f"  - {_text(operation.get('op'))}"
+        content = operation.get("content")
+        if isinstance(content, str) and content:
+            line += f": {_clip_proposal_text(content, max_chars=_MAX_PROPOSAL_OPERATION_CHARS)}"
+        reason = operation.get("reason")
+        if isinstance(reason, str) and reason:
+            line += f" (reason: {_clip_proposal_text(reason, max_chars=100)})"
+        excerpt = operation.get("excerpt")
+        if isinstance(excerpt, str) and excerpt:
+            line += (
+                f" (excerpt: {_clip_proposal_text(excerpt, max_chars=_MAX_PROPOSAL_EXCERPT_CHARS)})"
+            )
+        print(line, file=stdout)
 
 
 def _render_decision(stdout: TextIO, payload: object) -> None:
@@ -451,6 +548,44 @@ def _memory_delete(
     return _EXIT_OK
 
 
+def _memory_delete_origin(
+    args: argparse.Namespace,
+    *,
+    stdout: TextIO,
+    stderr: TextIO,
+    stdin: TextIO,
+    env: Mapping[str, str],
+    data_dir: Path,
+) -> int:
+    session_id = _require_value(cast(str | None, args.session_id), name="session id")
+    project = resolve_project(cast(str | None, args.project), env=env)
+    reason = _require_value(cast(str | None, args.reason), name="--reason")
+    if not bool(args.yes):
+        stderr.write(f"Type the session id to confirm deletion ({session_id}): ")
+        stderr.flush()
+        answer = stdin.readline()
+        if answer.strip() != session_id:
+            print(
+                "mnemora: deletion cancelled: confirmation did not match session id",
+                file=stderr,
+            )
+            return _EXIT_FAILURE
+    client = _client(args, env=env, data_dir=data_dir)
+    quoted = urllib.parse.quote(session_id, safe="")
+    payload = client.request(
+        "DELETE",
+        f"/v1/memory/origin/{quoted}",
+        query={"project_id": project},
+        body={"actor": _ACTOR, "reason": reason, "idempotency_key": str(uuid4())},
+        human=True,
+    )
+    if bool(args.json):
+        _emit_json(stdout, payload)
+    else:
+        _render_origin_delete(stdout, payload)
+    return _EXIT_OK
+
+
 def _proposals_list(
     args: argparse.Namespace,
     *,
@@ -550,6 +685,15 @@ def run_command(
                 return _memory_history(args, stdout=stdout, env=env, data_dir=data_dir)
             if subcommand == "delete":
                 return _memory_delete(
+                    args,
+                    stdout=stdout,
+                    stderr=stderr,
+                    stdin=stdin,
+                    env=env,
+                    data_dir=data_dir,
+                )
+            if subcommand == "delete-origin":
+                return _memory_delete_origin(
                     args,
                     stdout=stdout,
                     stderr=stderr,

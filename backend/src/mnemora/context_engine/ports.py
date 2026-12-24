@@ -87,6 +87,7 @@ class MemoryProvenance:
 
     memory_id: str
     source_ids: tuple[str, ...] = ()
+    origin_keys: tuple[str, ...] = ()
     evidence: tuple[EvidenceRecord, ...] = ()
     event_id: str | None = None
 

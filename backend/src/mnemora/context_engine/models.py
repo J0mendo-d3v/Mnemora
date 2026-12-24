@@ -109,6 +109,7 @@ class Provenance(BaseModel):
     memory_id: str | None = None
     version_id: str | None = None
     source_ids: tuple[str, ...] = ()
+    origin_keys: tuple[str, ...] = Field(default=(), exclude=True)
     evidence_ids: tuple[str, ...] = ()
     event_id: str | None = None
     decision_id: str | None = None

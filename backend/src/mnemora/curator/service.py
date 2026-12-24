@@ -1,5 +1,6 @@
 """Curator service: the only writer of memory content and state (spec 7.3, D5)."""
 
+import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -11,9 +12,11 @@ from mnemora.curator.proposals import (
     build_ingest_request,
     memory_snapshot,
     operation_names,
-    proposal_references_memory,
+    proposal_originates_from_session,
+    proposal_references_any_memory,
     result_from_json,
     result_to_json,
+    scrub_proposal_text,
 )
 from mnemora.memory.authorization import issue_memory_write_capability
 from mnemora.memory.entities import (
@@ -23,6 +26,7 @@ from mnemora.memory.entities import (
     MemoryIdempotencyRecord,
     MemoryItem,
     MemoryOperationIdempotencyRecord,
+    MemoryOriginDeleteRecord,
     MemorySource,
     MemorySupersedeRecord,
     MemoryVersion,
@@ -36,7 +40,12 @@ from mnemora.memory.errors import (
     MemoryNotFoundError,
     MemoryValidationError,
 )
-from mnemora.memory.ingest import IngestRequest, IngestResult, SupersedeResult
+from mnemora.memory.ingest import (
+    IngestRequest,
+    IngestResult,
+    OriginDeleteResult,
+    SupersedeResult,
+)
 from mnemora.memory.kinds import suggest_memory_kind
 from mnemora.memory.ports import MemoryRepositories, MemoryUnitOfWork, MemoryVersionIndexer
 from mnemora.memory.transitions import EVENT_TYPES, ensure_transition
@@ -86,6 +95,8 @@ PROPOSAL_APPLIED_AUDIT_ACTION = "memory.proposal_applied"
 PROPOSAL_REJECTED_AUDIT_ACTION = "memory.proposal_rejected"
 PROPOSAL_STALE_AUDIT_ACTION = "memory.proposal_stale"
 PROPOSAL_INVALIDATED_SUMMARY = "referenced memory deleted; proposal invalidated"
+ORIGIN_DELETE_AUDIT_ACTION = "memory.delete_by_origin"
+ORIGIN_EVIDENCE_REMOVED_EVENT = "MEMORY_ORIGIN_EVIDENCE_REMOVED"
 
 logger = structlog.get_logger("mnemora.curator.service")
 
@@ -97,6 +108,16 @@ def _evidence_refs(request: IngestRequest) -> tuple[str, ...]:
         if ref is not None and ref not in ordered:
             ordered.append(ref)
     return tuple(ordered)
+
+
+def _origin_result_to_json(result: OriginDeleteResult) -> str:
+    payload = result.model_dump(mode="json", exclude={"replayed"})
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _origin_result_from_json(value: object) -> OriginDeleteResult:
+    parsed = OriginDeleteResult.model_validate(json.loads(str(value)))
+    return parsed.model_copy(update={"replayed": True})
 
 
 def _event(
@@ -384,6 +405,7 @@ class CuratorService:
             approval = found
             ensure_transition(item.state, MemoryState.DELETED)
             updated_at = datetime.now(UTC)
+            purge_texts = self._memory_texts(repos, item.id)
             updated = item.model_copy(
                 update={
                     "state": MemoryState.DELETED,
@@ -401,9 +423,16 @@ class CuratorService:
             evidence_count = repos.evidence.delete_for_memory(item.id)
             source_count = repos.sources.delete_for_memory(item.id)
             version_count = repos.versions.delete_for_memory(item.id)
-            self._invalidate_proposals_referencing(
+            (
+                updated_proposals,
+                updated_verdicts,
+                removed_verdict_evidence,
+            ) = self._cleanup_deleted_content(
                 repos,
-                item,
+                tenant_id=item.tenant_id,
+                project_id=item.project_id,
+                texts=purge_texts,
+                deleted_memory_ids=(item.id,),
                 decided_at=updated_at,
                 actor=approval.actor,
             )
@@ -425,6 +454,20 @@ class CuratorService:
                     created_at=updated_at,
                 )
             )
+            purged: dict[str, object] = {
+                "memory_versions": version_count,
+                "memory_sources": source_count,
+                "memory_evidence": evidence_count,
+                "memory_fts": fts_count,
+                "embedding_vectors": embedding_vectors,
+                "embedding_cache": embedding_cache,
+            }
+            if updated_proposals:
+                purged["memory_proposals"] = updated_proposals
+            if updated_verdicts:
+                purged["advisor_verdicts"] = updated_verdicts
+            if removed_verdict_evidence:
+                purged["advisor_verdict_evidence"] = removed_verdict_evidence
             repos.audit.append(
                 AuditEvent.parse(
                     {
@@ -440,14 +483,7 @@ class CuratorService:
                             "from_state": item.state.value,
                             "to_state": MemoryState.DELETED.value,
                             "reason": approval.reason,
-                            "purged": {
-                                "memory_versions": version_count,
-                                "memory_sources": source_count,
-                                "memory_evidence": evidence_count,
-                                "memory_fts": fts_count,
-                                "embedding_vectors": embedding_vectors,
-                                "embedding_cache": embedding_cache,
-                            },
+                            "purged": purged,
                         },
                         "created_at": updated_at,
                     }
@@ -463,6 +499,321 @@ class CuratorService:
                 created_at=updated_at,
             )
             return updated
+
+    def delete_by_origin(
+        self,
+        session_id: str,
+        *,
+        actor: str,
+        reason: str,
+        idempotency_key: str,
+        tenant_id: str | None = None,
+        project_id: str | None = None,
+    ) -> OriginDeleteResult:
+        """Delete every memory contribution of one session in scope."""
+        if not session_id or not session_id.strip():
+            raise MemoryValidationError("session_id is required")
+        if tenant_id is None or project_id is None:
+            raise MemoryValidationError("tenant_id and project_id are required")
+        with self._unit_of_work.transaction(self._capability) as repos:
+            replay = repos.origin_delete.get(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                idempotency_key=idempotency_key,
+            )
+            if replay is not None:
+                if (
+                    replay.session_id != session_id
+                    or replay.actor != actor
+                    or replay.reason != reason
+                ):
+                    raise MemoryIdempotencyConflictError(
+                        "idempotency key already used for a different request"
+                    )
+                return _origin_result_from_json(replay.result_json)
+            origin_sources = repos.sources.list_for_session(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                session_id=session_id,
+            )
+            touched_ids = sorted({source.memory_id for source in origin_sources})
+            deleted_ids: list[str] = []
+            kept_ids: list[str] = []
+            removed_evidence = 0
+            removed_sources = 0
+            removed_supersede = 0
+            removed_texts: set[str] = set()
+            now = datetime.now(UTC)
+            for memory_id in touched_ids:
+                item = repos.items.get(memory_id)
+                if item is None or item.tenant_id != tenant_id or item.project_id != project_id:
+                    continue
+                sources = repos.sources.list_for_memory(memory_id)
+                evidence_rows = repos.evidence.list_for_memory(memory_id)
+                source_sessions = {source.id: source.session_id for source in sources}
+                origin_source_ids = {
+                    source.id for source in sources if source.session_id == session_id
+                }
+                origin_evidence = [
+                    row for row in evidence_rows if row.source_id in origin_source_ids
+                ]
+                other_evidence = [
+                    row
+                    for row in evidence_rows
+                    if row.source_id is not None
+                    and source_sessions.get(row.source_id) not in (None, session_id)
+                ]
+                other_sources = [source for source in sources if source.session_id != session_id]
+                if item.state is MemoryState.DELETED:
+                    for row in origin_evidence:
+                        if row.excerpt:
+                            removed_texts.add(row.excerpt)
+                    removed_evidence += repos.evidence.delete_for_ids(
+                        [row.id for row in origin_evidence]
+                    )
+                    removed_sources += repos.sources.delete_for_ids(
+                        [source.id for source in sources if source.id in origin_source_ids]
+                    )
+                    continue
+                if other_evidence or other_sources:
+                    kept_ids.append(memory_id)
+                    for row in origin_evidence:
+                        if row.excerpt:
+                            removed_texts.add(row.excerpt)
+                    evidence_count = repos.evidence.delete_for_ids(
+                        [row.id for row in origin_evidence]
+                    )
+                    source_count = repos.sources.delete_for_ids(
+                        [source.id for source in sources if source.id in origin_source_ids]
+                    )
+                    removed_evidence += evidence_count
+                    removed_sources += source_count
+                    if evidence_count or source_count:
+                        repos.events.append(
+                            MemoryEvent(
+                                tenant_id=item.tenant_id,
+                                project_id=item.project_id,
+                                memory_id=item.id,
+                                event_type=ORIGIN_EVIDENCE_REMOVED_EVENT,
+                                actor=actor,
+                                session_id=session_id,
+                                confidence=item.confidence,
+                                payload={
+                                    "reason": reason,
+                                    "origin_session_id": session_id,
+                                    "removed_evidence": evidence_count,
+                                    "removed_sources": source_count,
+                                },
+                                created_at=now,
+                            )
+                        )
+                    continue
+                versions = repos.versions.list_for_memory(memory_id)
+                for version in versions:
+                    removed_texts.add(version.content)
+                for row in evidence_rows:
+                    if row.excerpt:
+                        removed_texts.add(row.excerpt)
+                ensure_transition(item.state, MemoryState.DELETED)
+                updated = item.model_copy(
+                    update={
+                        "state": MemoryState.DELETED,
+                        "current_version_id": None,
+                        "updated_at": now,
+                    }
+                )
+                repos.items.update(updated)
+                repos.items.clear_superseded_by(memory_id)
+                removed_supersede += repos.supersede.delete_for_memory(memory_id)
+                repos.embeddings.remove_for_memory(memory_id)
+                repos.search_index.remove(memory_id)
+                removed_evidence += repos.evidence.delete_for_memory(memory_id)
+                removed_sources += repos.sources.delete_for_memory(memory_id)
+                repos.versions.delete_for_memory(memory_id)
+                deleted_ids.append(memory_id)
+                repos.events.append(
+                    MemoryEvent(
+                        tenant_id=item.tenant_id,
+                        project_id=item.project_id,
+                        memory_id=item.id,
+                        event_type=EVENT_TYPES[MemoryState.DELETED],
+                        actor=actor,
+                        session_id=session_id,
+                        confidence=item.confidence,
+                        payload={
+                            "from_state": item.state.value,
+                            "to_state": MemoryState.DELETED.value,
+                            "reason": reason,
+                            "origin_session_id": session_id,
+                        },
+                        created_at=now,
+                    )
+                )
+            sorted_deleted = tuple(sorted(deleted_ids))
+            sorted_kept = tuple(sorted(kept_ids))
+            (
+                updated_proposals,
+                updated_verdicts,
+                removed_verdict_evidence,
+            ) = self._cleanup_deleted_content(
+                repos,
+                tenant_id=tenant_id,
+                project_id=project_id,
+                texts=tuple(sorted(removed_texts, key=len, reverse=True)),
+                deleted_memory_ids=sorted_deleted,
+                session_id=session_id,
+                decided_at=now,
+                actor=actor,
+            )
+            audit_event_id = str(uuid4())
+            repos.audit.append(
+                AuditEvent.parse(
+                    {
+                        "id": audit_event_id,
+                        "tenant_id": tenant_id,
+                        "project_id": project_id,
+                        "actor": actor,
+                        "action": ORIGIN_DELETE_AUDIT_ACTION,
+                        "subject_type": "memory_origin",
+                        "subject_id": session_id,
+                        "payload": {
+                            "session_id": session_id,
+                            "reason": reason,
+                            "deleted_memory_ids": list(sorted_deleted),
+                            "kept_memory_ids": list(sorted_kept),
+                            "removed_evidence": removed_evidence,
+                            "removed_sources": removed_sources,
+                            "updated_proposals": updated_proposals,
+                            "updated_verdicts": updated_verdicts,
+                            "removed_verdict_evidence": removed_verdict_evidence,
+                            "removed_supersede_rows": removed_supersede,
+                        },
+                        "created_at": now,
+                    }
+                )
+            )
+            result = OriginDeleteResult(
+                session_id=session_id,
+                tenant_id=tenant_id,
+                project_id=project_id,
+                deleted_memory_ids=sorted_deleted,
+                kept_memory_ids=sorted_kept,
+                removed_evidence=removed_evidence,
+                removed_sources=removed_sources,
+                updated_proposals=updated_proposals,
+                updated_verdicts=updated_verdicts,
+                removed_verdict_evidence=removed_verdict_evidence,
+                removed_supersede_rows=removed_supersede,
+                audit_event_id=audit_event_id,
+            )
+            repos.origin_delete.add(
+                MemoryOriginDeleteRecord(
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    session_id=session_id,
+                    idempotency_key=idempotency_key,
+                    actor=actor,
+                    reason=reason,
+                    result_json=_origin_result_to_json(result),
+                    created_at=now,
+                )
+            )
+            return result
+
+    def _memory_texts(self, repos: MemoryRepositories, memory_id: str) -> tuple[str, ...]:
+        texts = {version.content for version in repos.versions.list_for_memory(memory_id)}
+        texts.update(
+            row.excerpt for row in repos.evidence.list_for_memory(memory_id) if row.excerpt
+        )
+        return tuple(sorted(texts, key=len, reverse=True))
+
+    def _invalidate_proposal(
+        self,
+        repos: MemoryRepositories,
+        proposal: MemoryProposal,
+        *,
+        decided_at: datetime,
+        actor: str,
+    ) -> None:
+        updated = MemoryProposal(
+            id=proposal.id,
+            tenant_id=proposal.tenant_id,
+            project_id=proposal.project_id,
+            origin=proposal.origin,
+            status=ProposalStatus.REJECTED,
+            summary=PROPOSAL_INVALIDATED_SUMMARY,
+            operations=(),
+            base_versions={},
+            base_states={},
+            created_at=proposal.created_at,
+            decided_at=decided_at,
+            decided_by=actor,
+        )
+        repos.proposals.update(updated)
+        repos.proposal_decisions.delete_for_proposal(proposal.id)
+
+    def _cleanup_deleted_content(
+        self,
+        repos: MemoryRepositories,
+        *,
+        tenant_id: str,
+        project_id: str,
+        texts: tuple[str, ...],
+        deleted_memory_ids: tuple[str, ...],
+        decided_at: datetime,
+        actor: str,
+        session_id: str | None = None,
+    ) -> tuple[int, int, int]:
+        proposals = repos.proposals.list_for_scope(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            status=None,
+        )
+        updated_proposals = 0
+        for proposal in proposals:
+            if proposal_references_any_memory(proposal, deleted_memory_ids) or (
+                session_id is not None and proposal_originates_from_session(proposal, session_id)
+            ):
+                self._invalidate_proposal(
+                    repos,
+                    proposal,
+                    decided_at=decided_at,
+                    actor=actor,
+                )
+                updated_proposals += 1
+            elif texts:
+                scrubbed = scrub_proposal_text(proposal, texts)
+                if scrubbed is None:
+                    self._invalidate_proposal(repos, proposal, decided_at=decided_at, actor=actor)
+                    updated_proposals += 1
+                    continue
+                updated_proposal, changed = scrubbed
+                if changed:
+                    repos.proposals.update(updated_proposal)
+                    updated_proposals += 1
+        updated_verdicts = (
+            repos.verdict_cleanup.scrub_text(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                texts=texts,
+            )
+            if texts
+            else 0
+        )
+        if texts:
+            repos.evidence.scrub_excerpts(  # type: ignore[attr-defined]
+                tenant_id=tenant_id,
+                project_id=project_id,
+                texts=texts,
+            )
+        removed_verdict_evidence = 0
+        for memory_id in deleted_memory_ids:
+            removed_verdict_evidence += repos.verdict_cleanup.delete_evidence_for_memory(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                memory_id=memory_id,
+            )
+        return updated_proposals, updated_verdicts, removed_verdict_evidence
 
     def _create_candidate(
         self,
@@ -538,6 +889,7 @@ class CuratorService:
                     source_id=source.id,
                     evidence_type=request.evidence_type,
                     reference=ref,
+                    excerpt=request.excerpt,
                     created_at=observed_at,
                 )
             )
@@ -741,10 +1093,11 @@ class CuratorService:
         existing: MemoryItem,
     ) -> IngestResult:
         observed_at = request.observed_at
+        existing_sources = repos.sources.list_for_memory(existing.id)
         source = next(
             (
                 candidate
-                for candidate in repos.sources.list_for_memory(existing.id)
+                for candidate in existing_sources
                 if (
                     candidate.source_type,
                     candidate.actor,
@@ -778,13 +1131,18 @@ class CuratorService:
             repos.sources.add(source)
             changed = True
 
+        source_sessions: dict[str | None, str | None] = {
+            row.id: row.session_id for row in existing_sources
+        }
+        if source is not None:
+            source_sessions[source.id] = source.session_id
         known = {
-            (row.evidence_type, row.reference)
+            (source_sessions.get(row.source_id), row.evidence_type, row.reference)
             for row in repos.evidence.list_for_memory(existing.id)
         }
         refs = _evidence_refs(request)
         for ref in refs:
-            key = (request.evidence_type, ref)
+            key = (request.session_id, request.evidence_type, ref)
             if key in known:
                 continue
             repos.evidence.add(
@@ -795,6 +1153,7 @@ class CuratorService:
                     source_id=source.id,
                     evidence_type=request.evidence_type,
                     reference=ref,
+                    excerpt=request.excerpt,
                     created_at=observed_at,
                 )
             )
@@ -1465,6 +1824,7 @@ class CuratorService:
                     source_id=None,
                     evidence_type=operation.evidence_type,
                     reference=operation.evidence_ref,
+                    excerpt=operation.excerpt,
                     created_at=now,
                 )
             )
@@ -1513,6 +1873,7 @@ class CuratorService:
                         source_id=None,
                         evidence_type=evidence.evidence_type,
                         reference=evidence.reference,
+                        excerpt=evidence.excerpt,
                         created_at=now,
                     )
                 )
@@ -1548,39 +1909,3 @@ class CuratorService:
             )
             changed.append(updated.id)
         return changed
-
-    def _invalidate_proposals_referencing(
-        self,
-        repos: MemoryRepositories,
-        item: MemoryItem,
-        *,
-        decided_at: datetime,
-        actor: str,
-    ) -> int:
-        proposals = repos.proposals.list_for_scope(
-            tenant_id=item.tenant_id,
-            project_id=item.project_id,
-            status=None,
-        )
-        invalidated = 0
-        for proposal in proposals:
-            if not proposal_references_memory(proposal, item.id):
-                continue
-            updated = MemoryProposal(
-                id=proposal.id,
-                tenant_id=proposal.tenant_id,
-                project_id=proposal.project_id,
-                origin=proposal.origin,
-                status=ProposalStatus.REJECTED,
-                summary=PROPOSAL_INVALIDATED_SUMMARY,
-                operations=(),
-                base_versions={},
-                base_states={},
-                created_at=proposal.created_at,
-                decided_at=decided_at,
-                decided_by=actor,
-            )
-            repos.proposals.update(updated)
-            repos.proposal_decisions.delete_for_proposal(proposal.id)
-            invalidated += 1
-        return invalidated

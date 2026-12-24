@@ -6,6 +6,7 @@ from typing import Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from mnemora.memory.enums import Confidence, MemoryKind, MemoryType
+from mnemora.memory.ingest import MAX_EXCERPT_CHARS
 from mnemora.memory.kinds import normalize_applies_to_terms
 
 
@@ -28,6 +29,7 @@ class Observation(BaseModel):
     artifact_ref: str | None = None
     evidence_refs: tuple[str, ...] = ()
     evidence_type: str = Field(default="artifact", min_length=1)
+    excerpt: str | None = Field(default=None, min_length=1, max_length=MAX_EXCERPT_CHARS)
     idempotency_key: str = Field(min_length=1)
     kind: MemoryKind = MemoryKind.FACT
     topic_key: str | None = Field(default=None, min_length=1)

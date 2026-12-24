@@ -18,16 +18,41 @@ its `audit_events` row) and runs in one SQLite transaction:
      content hashes;
    - `memory_sources`: every source row (type, actor, session/harness and
      artifact references);
-   - `memory_evidence`: every evidence row (type, reference and excerpt);
+   - `memory_evidence`: every evidence row (type, reference and excerpt,
+     including textual evidence excerpts);
    - `embedding_vectors`: every vector for every version and embedding profile
      of the memory;
    - `embedding_cache`: every exact-cache vector reachable only from this
      memory's versions and profiles. A cache entry shared with another
      non-deleted memory version stays;
    - `memory_fts`: the memory's FTS5 index row (indexed content).
-3. The state change, lineage event, deletion audit event and delete idempotency
+3. The same transaction also cleans text that quoted the memory: proposals
+   referencing it are invalidated (operations and base maps cleared, neutral
+   summary), proposals that only quoted the text are redacted, stored Advisor
+   verdicts quoting the text are redacted with their `output_hash` recomputed,
+   Advisor evidence rows pointing at the memory are deleted, and supersede
+   idempotency rows that reference it are removed.
+4. The state change, lineage event, deletion audit event and delete idempotency
    result commit atomically. If any write fails, all of the deletion and purge
    rolls back and the memory remains in its previous state.
+
+### Delete by origin
+
+`DELETE /v1/memory/origin/{session_id}?project_id=` applies the same physical
+purge to memories whose only source is that session. A memory that also has
+evidence or a source from another session is kept; only the targeted session's
+evidence rows (with their excerpts) and source rows are deleted. Removed excerpt
+text and content of deleted memories are also scrubbed from proposals and
+stored Advisor verdicts as above, and supersede idempotency rows for deleted
+memories are removed. One `memory.delete_by_origin` audit row records counts and
+memory ids without storing removed text; idempotent replays are stored in
+`memory_origin_delete_idempotency` and write nothing new.
+
+The CLI `mnemora memory delete-origin` and the Pi human command
+`/mnemora:delete-origin` invoke this route. Both require explicit human
+confirmation (a typed session id in the CLI, `ctx.ui.confirm` in Pi) and are
+not agent tools. The CLI sends `X-Mnemora-Human` when a human credential is
+configured; the Pi adapter never reads or sends that credential.
 
 There is no recovered data or history in the live database after this
 transaction except the retained metadata listed below.

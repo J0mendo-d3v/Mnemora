@@ -297,7 +297,7 @@ class AlternativeEvidence:
 
 
 def _supporting_sources(items: Sequence[ContextItem]) -> tuple[str, ...]:
-    """Distinct provenance sources backing a set of active supporting items."""
+    """Distinct session origins backing active supporting items."""
     sources: list[str] = []
     for item in items:
         provenance = item.provenance
@@ -307,7 +307,11 @@ def _supporting_sources(items: Sequence[ContextItem]) -> tuple[str, ...]:
             provenance.event_id,
             provenance.version_id,
         )
-        values = provenance.source_ids or tuple(value for value in fallback if value is not None)
+        values = (
+            provenance.origin_keys
+            or provenance.source_ids
+            or tuple(value for value in fallback if value is not None)
+        )
         for value in values:
             if value is not None and value not in sources:
                 sources.append(value)

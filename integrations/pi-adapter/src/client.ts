@@ -14,6 +14,7 @@ import {
   parseMemoryDetailResponse,
   parseMemoryHistoryResponse,
   parseMemoryIngestResponse,
+  parseMemoryOriginDeleteResponse,
   parseMemorySearchResponse,
   parseProposalDecisionResponse,
   parseProposalListResponse,
@@ -39,6 +40,7 @@ import {
   type MemoryHistoryResponse,
   type MemoryIngestRequest,
   type MemoryIngestResponse,
+  type MemoryOriginDeleteResponse,
   type MemoryProposal,
   type MemorySearchResponse,
   type ProposalDecisionResponse,
@@ -249,6 +251,23 @@ export class MnemoraClient {
       { project_id: this.projectId, topic_key: topicKey },
       undefined,
       parseMemoryHistoryResponse,
+      options,
+    );
+  }
+
+  deleteMemoryOrigin(
+    sessionId: string,
+    actor: string,
+    idempotencyKey: string,
+    reason: string,
+    options?: RequestOptions,
+  ): Promise<Result<MemoryOriginDeleteResponse>> {
+    return this.request(
+      'DELETE',
+      `/v1/memory/origin/${encodeURIComponent(sessionId)}`,
+      { project_id: this.projectId },
+      { actor, idempotency_key: idempotencyKey, reason },
+      parseMemoryOriginDeleteResponse,
       options,
     );
   }
@@ -530,7 +549,7 @@ export class MnemoraClient {
   }
 
   private async request<T>(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'DELETE',
     path: string,
     query: Readonly<Record<string, string | number | undefined>>,
     body: unknown,
@@ -619,7 +638,7 @@ export class MnemoraClient {
   }
 
   private async requestInner<T>(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'DELETE',
     path: string,
     query: Readonly<Record<string, string | number | undefined>>,
     body: unknown,

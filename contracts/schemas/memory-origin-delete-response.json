@@ -1,0 +1,79 @@
+{
+  "description": "Response body for an audited delete-by-origin operation.",
+  "properties": {
+    "audit_event_id": {
+      "minLength": 1,
+      "title": "Audit Event Id",
+      "type": "string"
+    },
+    "deleted_memory_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Deleted Memory Ids",
+      "type": "array"
+    },
+    "kept_memory_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Kept Memory Ids",
+      "type": "array"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "removed_evidence": {
+      "title": "Removed Evidence",
+      "type": "integer"
+    },
+    "removed_sources": {
+      "title": "Removed Sources",
+      "type": "integer"
+    },
+    "removed_supersede_rows": {
+      "title": "Removed Supersede Rows",
+      "type": "integer"
+    },
+    "removed_verdict_evidence": {
+      "title": "Removed Verdict Evidence",
+      "type": "integer"
+    },
+    "session_id": {
+      "minLength": 1,
+      "title": "Session Id",
+      "type": "string"
+    },
+    "tenant_id": {
+      "minLength": 1,
+      "title": "Tenant Id",
+      "type": "string"
+    },
+    "updated_proposals": {
+      "title": "Updated Proposals",
+      "type": "integer"
+    },
+    "updated_verdicts": {
+      "title": "Updated Verdicts",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "session_id",
+    "tenant_id",
+    "project_id",
+    "deleted_memory_ids",
+    "kept_memory_ids",
+    "removed_evidence",
+    "removed_sources",
+    "updated_proposals",
+    "updated_verdicts",
+    "removed_verdict_evidence",
+    "removed_supersede_rows",
+    "audit_event_id"
+  ],
+  "title": "MemoryOriginDeleteResponse",
+  "type": "object"
+}

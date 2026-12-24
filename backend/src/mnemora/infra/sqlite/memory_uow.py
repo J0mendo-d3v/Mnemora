@@ -24,6 +24,7 @@ from mnemora.infra.sqlite.memory_repository import (
     SqliteMemorySourceRepository,
     SqliteMemoryVersionRepository,
 )
+from mnemora.infra.sqlite.memory_verdicts import SqliteMemoryVerdictCleanupRepository
 from mnemora.memory.authorization import (
     MemoryWriteCapability,
     require_memory_write_capability,
@@ -31,6 +32,7 @@ from mnemora.memory.authorization import (
 from mnemora.memory.entities import (
     MemoryIdempotencyRecord,
     MemoryOperationIdempotencyRecord,
+    MemoryOriginDeleteRecord,
     MemorySupersedeRecord,
 )
 from mnemora.memory.enums import MemoryState
@@ -47,6 +49,9 @@ _OPERATION_IDEMPOTENCY_COLUMNS = (
 _SUPERSEDE_IDEMPOTENCY_COLUMNS = (
     "id, tenant_id, project_id, idempotency_key, previous_id, new_memory_id, "
     "new_version_id, new_content_hash, since, reason, actor, state, created_at"
+)
+_ORIGIN_DELETE_COLUMNS = (
+    "id, tenant_id, project_id, session_id, idempotency_key, actor, reason, result_json, created_at"
 )
 
 
@@ -234,6 +239,58 @@ def _supersede_record_from_row(row: sqlite3.Row) -> MemorySupersedeRecord:
     )
 
 
+class SqliteMemoryOriginDeleteRepository(MemoryWriteRepository):
+    """SQLite persistence for delete-by-origin idempotency results."""
+
+    tables: ClassVar[tuple[str, ...]] = ("memory_origin_delete_idempotency",)
+
+    def get(
+        self, *, tenant_id: str, project_id: str, idempotency_key: str
+    ) -> MemoryOriginDeleteRecord | None:
+        row = self.connection.execute(
+            f"""
+            SELECT {_ORIGIN_DELETE_COLUMNS} FROM memory_origin_delete_idempotency
+            WHERE tenant_id = ? AND project_id = ? AND idempotency_key = ?
+            """,
+            (tenant_id, project_id, idempotency_key),
+        ).fetchone()
+        return None if row is None else _origin_delete_record_from_row(row)
+
+    def add(self, record: MemoryOriginDeleteRecord) -> None:
+        self._require_write()
+        self.connection.execute(
+            f"""
+            INSERT INTO memory_origin_delete_idempotency ({_ORIGIN_DELETE_COLUMNS})
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record.id,
+                record.tenant_id,
+                record.project_id,
+                record.session_id,
+                record.idempotency_key,
+                record.actor,
+                record.reason,
+                record.result_json,
+                _to_text(record.created_at),
+            ),
+        )
+
+
+def _origin_delete_record_from_row(row: sqlite3.Row) -> MemoryOriginDeleteRecord:
+    return MemoryOriginDeleteRecord(
+        id=str(row["id"]),
+        tenant_id=str(row["tenant_id"]),
+        project_id=str(row["project_id"]),
+        session_id=str(row["session_id"]),
+        idempotency_key=str(row["idempotency_key"]),
+        actor=str(row["actor"]),
+        reason=str(row["reason"]),
+        result_json=str(row["result_json"]),
+        created_at=_from_text(row["created_at"]),
+    )
+
+
 class SqliteMemoryUnitOfWork:
     """Opens one explicit transaction and binds every memory repository to it."""
 
@@ -254,6 +311,9 @@ class SqliteMemoryUnitOfWork:
                     self._connection, capability=capability
                 ),
                 supersede=SqliteMemorySupersedeRepository(self._connection, capability=capability),
+                origin_delete=SqliteMemoryOriginDeleteRepository(
+                    self._connection, capability=capability
+                ),
                 proposals=SqliteMemoryProposalRepository(self._connection, capability=capability),
                 proposal_decisions=SqliteMemoryProposalDecisionRepository(
                     self._connection, capability=capability
@@ -261,6 +321,9 @@ class SqliteMemoryUnitOfWork:
                 approvals=SqliteMemoryApprovalRepository(self._connection, capability=capability),
                 search_index=SqliteMemoryIndexRepository(self._connection, capability=capability),
                 embeddings=SqliteMemoryEmbeddingCleanup(self._connection, capability=capability),
+                verdict_cleanup=SqliteMemoryVerdictCleanupRepository(
+                    self._connection, capability=capability
+                ),
                 audit=SqliteAuditEventRepository(self._connection),
             )
 
