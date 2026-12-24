@@ -104,10 +104,10 @@ uv tool uninstall mnemora-backend
 
 ### CLI
 
-The `mnemora` CLI includes `memory`, `proposals` and `code` command groups that
-talk to a running backend over HTTP. The backend URL defaults to
+The `mnemora` CLI includes `memory`, `proposals`, `reflect` and `code` command
+groups that talk to a running backend over HTTP. The backend URL defaults to
 `http://127.0.0.1:8000` and can be overridden with `--url` or `MNEMORA_URL`;
-`--url` is accepted only by `memory`, `proposals` and `code`. Non-loopback URLs are
+`--url` is accepted only by `memory`, `proposals`, `reflect` and `code`. Non-loopback URLs are
 refused unless `MNEMORA_ALLOW_REMOTE=1` is set with an HTTPS URL and an API token.
 The CLI ignores proxy environment variables and refuses HTTP redirects, so
 credentials go only to the validated backend URL.
@@ -126,6 +126,7 @@ mnemora proposals list --project demo --status PENDING
 mnemora proposals show <id>
 mnemora proposals apply <id>
 mnemora proposals reject <id> --reason "not enough evidence"
+mnemora reflect --project demo
 
 mnemora code register /abs/path/to/project --project demo --language python
 mnemora code index --project demo
@@ -345,6 +346,12 @@ consent required"}` and changes nothing. Success returns `200` with `state:
   same approval and key replays the original `200`; a new key on an already
   `DELETED` memory returns `409`. Re-ingesting the same content afterwards creates
   a new memory with new lineage.
+
+- `POST /v1/memory/{memory_id}/feedback` — records one outcome (`useful`,
+  `dead_end` or `corrected`) once per memory, session and outcome; `corrected`
+  also drafts a replacement proposal. `POST /v1/memory/proposals/reflect` drafts
+  confidence, conflict and unused-memory review proposals without applying them.
+  See [`docs/memory.md`](docs/memory.md) for trust, decay, ranking and bounds.
 
 Error responses share one shape: `{"detail": "..."}`. Invalid input or search
 parameters return `422`; tenant violations return `403` `{"detail": "tenant not

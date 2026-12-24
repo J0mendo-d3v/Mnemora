@@ -14,6 +14,7 @@ from mnemora.memory.entities import (
     MemoryApproval,
     MemoryEvent,
     MemoryEvidence,
+    MemoryFeedback,
     MemoryIdempotencyRecord,
     MemoryItem,
     MemoryOperationIdempotencyRecord,
@@ -22,7 +23,7 @@ from mnemora.memory.entities import (
     MemorySupersedeRecord,
     MemoryVersion,
 )
-from mnemora.memory.enums import MemoryState, MemoryType
+from mnemora.memory.enums import FeedbackOutcome, MemoryState, MemoryType
 from mnemora.memory.ingest import IngestRequest, IngestResult
 from mnemora.proposals.enums import ProposalStatus
 from mnemora.proposals.models import MemoryProposal, ProposalDecisionRecord, ProposalInverse
@@ -228,6 +229,32 @@ class MemoryAnchorRepository(Protocol):
     def delete_for_memory(self, memory_id: str) -> int: ...
 
 
+class MemoryFeedbackRepository(Protocol):
+    """Persistence port for outcome feedback signals (S10, S12)."""
+
+    def add(self, feedback: MemoryFeedback) -> None: ...
+
+    def get(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        memory_id: str,
+        session_id: str,
+        outcome: FeedbackOutcome,
+    ) -> MemoryFeedback | None: ...
+
+    def list_for_memory(self, memory_id: str) -> list[MemoryFeedback]: ...
+
+    def list_for_scope(
+        self, *, tenant_id: str, project_id: str, limit: int
+    ) -> list[MemoryFeedback]: ...
+
+    def delete_for_memory(self, memory_id: str) -> int: ...
+
+    def delete_for_session(self, *, tenant_id: str, project_id: str, session_id: str) -> int: ...
+
+
 class MemoryVerdictCleanupRepository(Protocol):
     """Curator-owned cleanup of advisor verdicts that quote deleted memory text."""
 
@@ -284,6 +311,7 @@ class MemoryRepositories:
     proposal_inverses: MemoryProposalInverseRepository
     tier2_config: MemoryTier2ConfigRepository
     anchors: MemoryAnchorRepository
+    feedback: MemoryFeedbackRepository
     approvals: MemoryApprovalRepository
     search_index: MemoryIndexRepository
     embeddings: MemoryEmbeddingCleanupRepository

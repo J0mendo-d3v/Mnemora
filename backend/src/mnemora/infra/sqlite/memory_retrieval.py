@@ -23,7 +23,13 @@ from mnemora.retrieval.models import (
     SessionIndexRow,
     SessionIndexSource,
 )
-from mnemora.retrieval.query import build_memory_query, coverage_ranking
+from mnemora.retrieval.query import (
+    build_memory_query,
+    coverage_ranking,
+    feedback_adjustment_sql,
+    feedback_order_sql,
+    feedback_preferred_sql,
+)
 
 
 @contextmanager
@@ -45,7 +51,12 @@ def _read_snapshot(connection: sqlite3.Connection) -> Iterator[sqlite3.Connectio
 class SqliteMemoryRetrievalRepository(Repository):
     """Read-only FTS5 search and memory hydration over the memory tables."""
 
-    tables: ClassVar[tuple[str, ...]] = ("memory_fts", "memory_items", "memory_versions")
+    tables: ClassVar[tuple[str, ...]] = (
+        "memory_fts",
+        "memory_items",
+        "memory_versions",
+        "memory_feedback",
+    )
 
     def __init__(self, connection: sqlite3.Connection, *, clock: Clock | None = None) -> None:
         super().__init__(connection)
@@ -58,6 +69,10 @@ class SqliteMemoryRetrievalRepository(Repository):
         if not match or not states:
             return []
         coverage_sql, coverage_params = coverage_ranking(search_terms, "memory_fts.content")
+        now_text = canonical_utc_text(self._clock.now())
+        adjustment_sql, adjustment_params = feedback_adjustment_sql(now_text)
+        preferred_sql = feedback_preferred_sql()
+        order_sql = feedback_order_sql()
         placeholders = ", ".join("?" for _ in states)
         if query.as_of is not None:
             as_of_text = canonical_utc_text(query.as_of)
@@ -68,7 +83,6 @@ class SqliteMemoryRetrievalRepository(Repository):
             )
             validity_params: tuple[object, ...] = (as_of_text, as_of_text)
         else:
-            now_text = canonical_utc_text(self._clock.now())
             validity_clause = (
                 "(memory_items.valid_from IS NULL OR memory_items.valid_from <= ?) "
                 "AND (memory_items.valid_to IS NULL OR memory_items.valid_to > ?)"
@@ -77,36 +91,58 @@ class SqliteMemoryRetrievalRepository(Repository):
         with translate_storage_errors():
             rows = self.connection.execute(
                 f"""
+                WITH scored AS (
+                    SELECT
+                        memory_fts.memory_id AS memory_id,
+                        memory_fts.tenant_id AS tenant_id,
+                        memory_fts.project_id AS project_id,
+                        memory_items.memory_type AS memory_type,
+                        memory_fts.state AS state,
+                        memory_items.confidence AS confidence,
+                        memory_fts.content AS content,
+                        -bm25(memory_fts) AS score,
+                        CASE WHEN memory_items.kind = 'constraint' THEN 0 ELSE 1 END
+                            AS kind_group,
+                        {coverage_sql} AS coverage,
+                        {adjustment_sql} AS adjustment,
+                        {preferred_sql} AS preferred
+                    FROM memory_fts
+                    JOIN memory_items ON memory_items.id = memory_fts.memory_id
+                    WHERE memory_fts MATCH ?
+                      AND memory_fts.tenant_id = ?
+                      AND (
+                          memory_fts.project_id = ?
+                          OR (memory_fts.project_id = '*' AND memory_fts.state = 'ACTIVE')
+                      )
+                      AND memory_fts.state IN ({placeholders})
+                      AND memory_fts.state <> 'DELETED'
+                      AND {validity_clause}
+                ),
+                ranked AS (
+                    SELECT
+                        scored.*,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY scored.kind_group
+                            ORDER BY scored.score DESC, scored.coverage DESC, scored.memory_id
+                        ) AS group_rank
+                    FROM scored
+                )
                 SELECT
-                    memory_fts.memory_id AS memory_id,
-                    memory_fts.tenant_id AS tenant_id,
-                    memory_fts.project_id AS project_id,
-                    memory_items.memory_type AS memory_type,
-                    memory_fts.state AS state,
-                    memory_items.confidence AS confidence,
-                    memory_fts.content AS content,
-                    -bm25(memory_fts) AS score
-                FROM memory_fts
-                JOIN memory_items ON memory_items.id = memory_fts.memory_id
-                WHERE memory_fts MATCH ?
-                  AND memory_fts.tenant_id = ?
-                  AND (
-                      memory_fts.project_id = ?
-                      OR (memory_fts.project_id = '*' AND memory_fts.state = 'ACTIVE')
-                  )
-                  AND memory_fts.state IN ({placeholders})
-                  AND memory_fts.state <> 'DELETED'
-                  AND {validity_clause}
-                ORDER BY bm25(memory_fts), {coverage_sql} DESC, memory_fts.memory_id
+                    memory_id, tenant_id, project_id, memory_type, state,
+                    confidence, content, score, preferred,
+                    kind_group, group_rank, adjustment
+                FROM ranked
+                ORDER BY {order_sql}
                 LIMIT ? OFFSET ?
                 """,
                 (
+                    *coverage_params,
+                    *adjustment_params,
                     match,
                     query.tenant_id,
                     query.project_id,
                     *(state.value for state in states),
                     *validity_params,
-                    *coverage_params,
                     query.limit,
                     query.offset,
                 ),
@@ -299,4 +335,5 @@ def _result_from_row(row: sqlite3.Row) -> MemorySearchResult:
         content=str(row["content"]),
         score=float(row["score"]),
         scope=MemoryScope.GLOBAL if project_id == "*" else MemoryScope.PROJECT,
+        preferred=bool(int(row["preferred"])),
     )

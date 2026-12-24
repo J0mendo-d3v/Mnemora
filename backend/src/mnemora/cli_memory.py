@@ -232,6 +232,18 @@ def add_subcommands(subparsers: Any) -> None:
     _add_json(tier2_set)
     _add_url(tier2_set)
 
+    reflect = subparsers.add_parser(
+        "reflect",
+        help="propose confidence, conflict and unused-memory reviews",
+        description=(
+            "Run deterministic reflection over one project. Proposals are drafted only "
+            "and never applied automatically."
+        ),
+    )
+    _add_project(reflect)
+    _add_json(reflect)
+    _add_url(reflect)
+
 
 def _require_value(value: str | None, *, name: str) -> str:
     if value is None or not value.strip():
@@ -750,6 +762,26 @@ def _memory_delete_origin(
     return _EXIT_OK
 
 
+def _reflect(
+    args: argparse.Namespace,
+    *,
+    stdout: TextIO,
+    env: Mapping[str, str],
+    data_dir: Path,
+) -> int:
+    project = resolve_project(cast(str | None, args.project), env=env)
+    payload = _client(args, env=env, data_dir=data_dir).request(
+        "POST",
+        "/v1/memory/proposals/reflect",
+        body={"project_id": project},
+    )
+    if bool(args.json):
+        _emit_json(stdout, payload)
+    else:
+        _render_proposal_list(stdout, payload)
+    return _EXIT_OK
+
+
 def _proposals_list(
     args: argparse.Namespace,
     *,
@@ -1011,6 +1043,8 @@ def run_command(
                     data_dir=data_dir,
                 )
             return _memory_maintenance(args, stdout=stdout, env=env, data_dir=data_dir)
+        if args.command == "reflect":
+            return _reflect(args, stdout=stdout, env=env, data_dir=data_dir)
         if args.command == "proposals":
             subcommand = getattr(args, "proposals_command", None)
             if subcommand is None:

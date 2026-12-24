@@ -71,6 +71,12 @@ def _operation_memory_id(operation: object) -> object:
     return getattr(operation, "memory_id", None)
 
 
+def _operation_confidence(operation: object) -> object:
+    if isinstance(operation, Mapping):
+        return operation.get("confidence")
+    return getattr(operation, "confidence", None)
+
+
 def _trusted(value: object) -> bool:
     try:
         trust = value if isinstance(value, SourceTrust) else SourceTrust(str(value))
@@ -105,6 +111,9 @@ def _classify(
     for operation in operations:
         name = _operation_name(operation)
         if not isinstance(name, str) or name not in TIER2_OPERATIONS:
+            return ProposalTier.TIER_3
+        if _operation_confidence(operation) is not None:
+            # Tier 2 reinforce is confidence-neutral; a confidence change fails closed.
             return ProposalTier.TIER_3
         memory_id = _operation_memory_id(operation)
         if not isinstance(memory_id, str) or not memory_id:

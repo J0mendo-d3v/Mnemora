@@ -26,6 +26,8 @@ its `audit_events` row) and runs in one SQLite transaction:
      memory's versions and profiles. A cache entry shared with another
      non-deleted memory version stays;
    - `memory_fts`: the memory's FTS5 index row (indexed content).
+   - `memory_anchors`: anchor links of the memory, which carry no content.
+   - `memory_feedback`: outcome signals recorded for the memory and session.
 3. The same transaction also cleans text that quoted the memory: proposals
    referencing it are invalidated (operations and base maps cleared, neutral
    summary), proposals that only quoted the text are redacted, stored Advisor

@@ -471,13 +471,13 @@ def main(
             return exc.code
         return _EXIT_FAILURE if exc.code else _EXIT_OK
 
-    if args.command not in {"memory", "proposals", "code"} and args.url is not None:
+    if args.command not in {"memory", "proposals", "reflect", "code"} and args.url is not None:
         print(
-            "mnemora: --url is only supported by the memory, proposals and code commands",
+            "mnemora: --url is only supported by the memory, proposals, reflect and code commands",
             file=err,
         )
         return _EXIT_USAGE
-    if args.command in {"memory", "proposals"}:
+    if args.command in {"memory", "proposals", "reflect"}:
         resolved_data = default_data_dir() if data_dir is None else data_dir
         return cli_memory.run_command(
             args,

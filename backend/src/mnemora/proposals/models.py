@@ -181,12 +181,13 @@ class DeprecateOperation(_ReferencedOperation):
 
 
 class ReinforceOperation(_ReferencedOperation):
-    """Add evidence and a lineage event to one memory without changing state."""
+    """Add evidence or a confidence change to one memory without changing state."""
 
     op: Literal["reinforce"]
     evidence_ref: str | None = Field(default=None, min_length=1, max_length=MAX_EVIDENCE_REF_CHARS)
     evidence_type: str = Field(default="artifact", min_length=1)
     excerpt: str | None = Field(default=None, min_length=1, max_length=MAX_EXCERPT_CHARS)
+    confidence: Confidence | None = None
 
     @field_validator("evidence_ref", "evidence_type", "excerpt")
     @classmethod

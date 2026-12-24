@@ -48,9 +48,9 @@ def test_memory_anchors_migration_proves_on_populated_v20_database(tmp_path: Pat
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 21
-        assert state.latest_version == 21
-        assert state.latest_name == "memory_anchors"
+        assert state.applied_count == 22
+        assert state.latest_version == 22
+        assert state.latest_name == "memory_feedback"
         assert [tuple(row) for row in connection.execute("PRAGMA integrity_check")] == [("ok",)]
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         checksum_row = connection.execute(
@@ -131,9 +131,9 @@ def test_memory_anchors_migration_applies_from_empty_database(tmp_path: Path) ->
     try:
         state = apply_migrations(connection)
 
-        assert state.applied_count == 21
-        assert state.latest_version == 21
-        assert state.latest_name == "memory_anchors"
+        assert state.applied_count == 22
+        assert state.latest_version == 22
+        assert state.latest_name == "memory_feedback"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
     finally:
         connection.close()

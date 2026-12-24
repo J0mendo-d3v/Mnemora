@@ -47,6 +47,7 @@ class MemorySearchResult(BaseModel):
     content: str
     score: float
     scope: MemoryScope | None = None
+    preferred: bool = False
 
 
 class MemoryHistoryEntry(BaseModel):
