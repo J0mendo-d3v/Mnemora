@@ -233,9 +233,7 @@ export class MnemoraClient {
     );
   }
 
-  memorySessionIndex(
-    options?: RequestOptions,
-  ): Promise<Result<MemorySessionIndexResponse>> {
+  memorySessionIndex(options?: RequestOptions): Promise<Result<MemorySessionIndexResponse>> {
     return this.request(
       'GET',
       '/v1/memory/session-index',

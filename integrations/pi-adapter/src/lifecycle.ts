@@ -70,8 +70,7 @@ export interface LifecycleDeps {
   readonly disabledNotice?: boolean | undefined;
   // Session-start index state is reset on session start and re-armed after compaction.
   readonly sessionIndex?:
-    | { readonly reset: () => void; readonly markCompacted: () => void }
-    | undefined;
+    { readonly reset: () => void; readonly markCompacted: () => void } | undefined;
 }
 
 export interface LifecycleStats {

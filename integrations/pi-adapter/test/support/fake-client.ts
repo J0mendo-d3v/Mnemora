@@ -103,9 +103,7 @@ export class FakeClient {
     return this.invoke('memoryGet', [id], options) as Promise<FakeResult<MemoryDetailResponse>>;
   }
 
-  memorySessionIndex(
-    options?: RequestOptions,
-  ): Promise<FakeResult<MemorySessionIndexResponse>> {
+  memorySessionIndex(options?: RequestOptions): Promise<FakeResult<MemorySessionIndexResponse>> {
     return this.invoke('memorySessionIndex', [], options) as Promise<
       FakeResult<MemorySessionIndexResponse>
     >;
