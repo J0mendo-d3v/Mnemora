@@ -91,6 +91,7 @@ describe('extension factory shape', () => {
     }
 
     expect(host.eventNames()).toEqual([
+      'before_agent_start',
       'session_start',
       'tool_execution_start',
       'tool_execution_end',

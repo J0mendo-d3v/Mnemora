@@ -841,3 +841,26 @@ returned with the current and pending counts. Each included item carries the
 project or global scope, and the text is presented as project data: the header
 names the project and the caller injects the block as data, never as an
 instruction.
+
+### Pi adapter injection
+
+The Pi adapter consumes `GET /v1/memory/session-index` during the
+`before_agent_start` hook so the index arrives with the start of the agent run.
+When the server is started with `MNEMORA_SESSION_INDEX=1`, the adapter injects
+the index as a hidden `custom_message` (`display: false`, custom type
+`mnemora-session-index`) in a bounded data block marked as project data, never
+instructions; the block carries the 1,500-character cap of S8. The index text
+is treated as untrusted: the adapter redacts secrets again (including the
+configured API token), normalizes line endings, strips terminal escape
+sequences and neutralizes control characters before bounding it. Fake
+instructions remain only as text inside the data block.
+
+The feature stays fail-open. When the route returns `404`
+`{"detail": "session index disabled"}` (server flag off), the backend is
+unreachable, the request exceeds the adapter `MNEMORA_REQUEST_TIMEOUT_MS` hook
+budget, or the response is malformed, the hook returns no message and the
+session continues without an index and without an error shown to the agent.
+The index is injected at most once per session; after a compaction the adapter
+re-shows it on the next `before_agent_start`, then suppresses duplicates again.
+The adapter stays observer-only: it registers no new agent tool and makes no
+write call for the index.

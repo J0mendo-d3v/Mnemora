@@ -26,6 +26,49 @@ describe('client memory and code endpoints', () => {
     expect(request?.url.searchParams.has('tenant_id')).toBe(false);
   });
 
+  it('fetches the project session index without tenant', async () => {
+    const sampleSessionIndex = {
+      tenant_id: 'default',
+      project_id: 'proj',
+      text: 'Mnemora · proyecto proj · 1 vigentes, 0 por revisar\n[c1] constraint  No usar MongoDB',
+      current_count: 1,
+      candidate_count: 0,
+      items: [
+        {
+          ref: 'c1',
+          memory_id: 'mem-1',
+          kind: 'constraint',
+          content: 'No usar MongoDB',
+          valid_from: null,
+          scope: 'project',
+        },
+      ],
+    };
+    const harness = createFetch(withHealth(() => jsonResponse(sampleSessionIndex)));
+    const client = makeClient(harness.fetchImpl);
+
+    const result = await client.memorySessionIndex();
+
+    expect(result).toEqual({ ok: true, value: sampleSessionIndex });
+    const request = endpointRequests(harness)[0];
+    expect(request?.method).toBe('GET');
+    expect(request?.url.pathname).toBe('/v1/memory/session-index');
+    expect(request?.url.searchParams.get('project_id')).toBe('proj');
+    expect(request?.url.searchParams.has('tenant_id')).toBe(false);
+  });
+
+  it('rejects malformed session index responses', async () => {
+    const harness = createFetch(
+      withHealth(() => jsonResponse({ tenant_id: 'default', project_id: 'proj', text: 7 })),
+    );
+    const client = makeClient(harness.fetchImpl);
+
+    const result = await client.memorySessionIndex();
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('protocol');
+  });
+
   it('gets one memory by encoded id', async () => {
     const harness = createFetch(withHealth(() => jsonResponse(sampleMemoryDetail)));
     const client = makeClient(harness.fetchImpl);

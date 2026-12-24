@@ -19,6 +19,7 @@ import type {
   MemoryOriginDeleteResponse,
   MemoryProposal,
   MemorySearchResponse,
+  MemorySessionIndexResponse,
   ProposalDecisionResponse,
   ProposalListResponse,
   ProposalStatus,
@@ -100,6 +101,14 @@ export class FakeClient {
 
   memoryGet(id: string, options?: RequestOptions): Promise<FakeResult<MemoryDetailResponse>> {
     return this.invoke('memoryGet', [id], options) as Promise<FakeResult<MemoryDetailResponse>>;
+  }
+
+  memorySessionIndex(
+    options?: RequestOptions,
+  ): Promise<FakeResult<MemorySessionIndexResponse>> {
+    return this.invoke('memorySessionIndex', [], options) as Promise<
+      FakeResult<MemorySessionIndexResponse>
+    >;
   }
 
   memoryIngest(

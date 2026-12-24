@@ -14,6 +14,7 @@ import { systemIdSource, type IdSource } from './ids';
 import { installLifecycleCapture, type CaptureSink, type LifecycleCapture } from './lifecycle';
 import { PendingTracker } from './pending';
 import { Flusher } from './sender';
+import { installSessionIndex } from './session-index';
 import { systemClock, systemTimer, type Clock, type Timer } from './time';
 import { registerTools } from './tools';
 
@@ -79,6 +80,7 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
   const breaker = new CircuitBreaker({ failureThreshold: 3, cooldownMs: 10_000, clock });
   const flusher = new Flusher({ config, client, clock, timer, breaker });
   const pending = new PendingTracker({ client, clock });
+  const sessionIndex = installSessionIndex(host, { config, client, timer });
   const lifecycle = installLifecycleCapture(host, {
     config,
     sink: options.sink ?? flusher,
@@ -90,6 +92,7 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
     ...(autostart === undefined ? {} : { autostart }),
     periodicFlush: true,
     disabledNotice: true,
+    sessionIndex,
   });
   registerTools(host, { config, client, clock, pending });
   registerCommands(host, {

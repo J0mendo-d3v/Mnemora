@@ -16,6 +16,7 @@ import {
   parseMemoryIngestResponse,
   parseMemoryOriginDeleteResponse,
   parseMemorySearchResponse,
+  parseMemorySessionIndexResponse,
   parseProposalDecisionResponse,
   parseProposalListResponse,
   parseProposalResponse,
@@ -45,6 +46,7 @@ import {
   type MemoryOriginDeleteResponse,
   type MemoryProposal,
   type MemorySearchResponse,
+  type MemorySessionIndexResponse,
   type ProposalDecisionResponse,
   type ProposalListResponse,
   type ProposalStatus,
@@ -227,6 +229,19 @@ export class MnemoraClient {
       { project_id: this.projectId },
       undefined,
       parseMemoryDetailResponse,
+      options,
+    );
+  }
+
+  memorySessionIndex(
+    options?: RequestOptions,
+  ): Promise<Result<MemorySessionIndexResponse>> {
+    return this.request(
+      'GET',
+      '/v1/memory/session-index',
+      { project_id: this.projectId },
+      undefined,
+      parseMemorySessionIndexResponse,
       options,
     );
   }
