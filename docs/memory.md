@@ -462,10 +462,11 @@ proposal id to be typed unless `--yes` is passed and sends the human credential,
 like `apply` and `reject`. `proposals tier2-config show` is read-only and sends
 only the API credential. `proposals tier2-config set` requires exactly one of
 `--enabled` or `--disabled`, asks for the project id to be typed unless `--yes`
-is passed, uses the documented
-default window of 86400 seconds when `--window-seconds` is omitted, and sends the
-human credential; its PUT body carries `enabled`, `veto_window_seconds` and the
-CLI actor.
+is passed, preserves the saved veto window when `--window-seconds` is omitted by
+reading `GET /v1/memory/proposals/config` first (using the server-reported
+default of 86400 when no config exists), shows the effective window in the
+confirmation prompt, and sends the human credential; its PUT body carries
+`enabled`, `veto_window_seconds` and the CLI actor.
 
 `--project` falls back to `MNEMORA_PROJECT_ID`; when both are unset the command
 exits with an error asking for `--project` and does not derive an id from the
@@ -651,7 +652,10 @@ summary, operations, evidence trust and `undo available` or `window closed`;
 `/mnemora:undo <proposal-id> <reason...>` requires interactive confirmation and
 sends the undo with the `human` actor; `/mnemora:tier2 show|enable|disable
 [window-seconds]` shows the project configuration or changes it after interactive
-confirmation, defaulting to 86400 seconds when the window is omitted. The undo
+confirmation, preserving the saved veto window when the window argument is
+omitted by reading `GET /v1/memory/proposals/config` first (using the
+server-reported default of 86400 when no config exists) and showing the
+effective window in the confirmation prompt. The undo
 reason is limited to 200 characters, refuses credential-like text and is
 confirmed verbatim, matching `/mnemora:delete-origin`. Like the other Pi decision
 commands these commands never read the human-token file or send
