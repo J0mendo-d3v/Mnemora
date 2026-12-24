@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeClient } from './client-helpers';
+import { endpointRequests, makeClient, withHealth } from './client-helpers';
 import { createFetch, jsonResponse } from './fake-http';
 import { clientError } from './support/fake-client';
 import { resultText, runTool, setupTools } from './support/tool-fixtures';
@@ -13,13 +13,13 @@ import {
 
 describe('MnemoraClient code query endpoints', () => {
   it('searches symbols with q, limit and path_prefix and no tenant', async () => {
-    const harness = createFetch(() => jsonResponse(sampleCodeSearch));
+    const harness = createFetch(withHealth(() => jsonResponse(sampleCodeSearch)));
     const client = makeClient(harness.fetchImpl);
 
     const result = await client.codeSearch('handler', 5, 'src/app');
 
     expect(result).toEqual({ ok: true, value: sampleCodeSearch });
-    const request = harness.requests[0];
+    const request = endpointRequests(harness)[0];
     expect(request?.method).toBe('GET');
     expect(request?.url.pathname).toBe('/v1/projects/proj/code/search');
     expect(request?.url.searchParams.get('q')).toBe('handler');
@@ -29,8 +29,10 @@ describe('MnemoraClient code query endpoints', () => {
   });
 
   it('queries callers, callees and impact by qualified name with max_nodes', async () => {
-    const harness = createFetch((request) =>
-      jsonResponse(request.url.pathname.endsWith('/impact') ? sampleCodeImpact : sampleCodeGraph),
+    const harness = createFetch(
+      withHealth((request) =>
+        jsonResponse(request.url.pathname.endsWith('/impact') ? sampleCodeImpact : sampleCodeGraph),
+      ),
     );
     const client = makeClient(harness.fetchImpl);
 
@@ -47,12 +49,13 @@ describe('MnemoraClient code query endpoints', () => {
       value: sampleCodeImpact,
     });
 
-    expect(harness.requests.map((request) => request.url.pathname)).toEqual([
+    const requests = endpointRequests(harness);
+    expect(requests.map((request) => request.url.pathname)).toEqual([
       '/v1/projects/proj/code/callers',
       '/v1/projects/proj/code/callees',
       '/v1/projects/proj/code/impact',
     ]);
-    for (const request of harness.requests) {
+    for (const request of requests) {
       expect(request.method).toBe('GET');
       expect(request.url.searchParams.get('qualified_name')).toBe('app.handler');
       expect(request.url.searchParams.get('max_nodes')).toBe('7');

@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MISSING_BACKEND_MESSAGE, resolveBackendCommand, type CommandFs } from './backend-command';
-import type { FetchLike } from './client';
+import { isMnemoraHealth, type FetchLike } from './client';
 import type { AdapterConfig } from './config';
 import type { Clock, Timer } from './time';
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
@@ -112,11 +112,22 @@ export function createAutostart(deps: {
   let probing = false;
   let lastDownProbeAt = -Infinity;
   const healthOk = (): Promise<boolean> => {
-    const init: RequestInit = { method: 'GET', signal: AbortSignal.timeout(requestTimeoutMs) };
+    const init: RequestInit = {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(requestTimeoutMs),
+    };
     return Promise.resolve()
       .then(() => deps.fetch(healthUrl, init))
       .then(
-        (response) => response.ok,
+        async (response) => {
+          if (response.status !== 200) return false;
+          try {
+            return isMnemoraHealth(await response.json());
+          } catch {
+            return false;
+          }
+        },
         () => false,
       );
   };

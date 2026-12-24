@@ -3,7 +3,7 @@ import mnemoraExtension from '../src/index';
 import { loadConfig } from '../src/config';
 import type { PiHost } from '../src/host';
 import { installExtension } from '../src/wiring';
-import { createFetch, jsonResponse } from './fake-http';
+import { createFetch, jsonResponse, mnemoraHealth } from './fake-http';
 import { FakeTime } from './fake-time';
 import { FakeContext, FakeHost } from './support/fake-host';
 import { sampleCaptureResponse, sampleReady } from './samples';
@@ -194,6 +194,7 @@ describe('extension observer wiring', () => {
   it('periodically flushes through the injected timer and clears it at shutdown', async () => {
     const time = new FakeTime();
     const { fetchImpl, requests } = createFetch((request) => {
+      if (request.url.pathname === '/health') return jsonResponse(mnemoraHealth);
       if (request.url.pathname === '/ready') return jsonResponse(sampleReady);
       if (request.url.pathname === '/v1/advisor/verdicts') return jsonResponse(emptyVerdicts());
       if (request.url.pathname === '/v1/capture/events') {

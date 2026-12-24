@@ -12,7 +12,7 @@ import {
 import type { FetchLike } from '../src/client';
 import { loadConfig } from '../src/config';
 import { installExtension } from '../src/wiring';
-import { createFetch, jsonResponse } from './fake-http';
+import { createFetch, jsonResponse, mnemoraHealth } from './fake-http';
 import { FakeTime } from './fake-time';
 import { FakeContext, FakeHost } from './support/fake-host';
 import { sampleCaptureResponse, sampleReady } from './samples';
@@ -137,7 +137,7 @@ function setupAutostart(options: AutostartSetup = {}) {
   const { fetchImpl, requests } = createFetch((request) => {
     if (request.url.pathname === '/health') {
       healthCalls += 1;
-      return (options.health ?? (() => jsonResponse({ status: 'ok' })))(healthCalls);
+      return (options.health ?? (() => jsonResponse(mnemoraHealth)))(healthCalls);
     }
     return jsonResponse({ detail: 'not found' }, 404);
   });
@@ -180,7 +180,7 @@ describe('autostart start', () => {
     const { autostart, pythonPath, requests, spawnState, fsCalls, logPath } = setupAutostart({
       configEnv: { MNEMORA_AUTOSTART_IDLE_SECONDS: '45' },
       health: (call) =>
-        call === 1 ? jsonResponse({ detail: 'starting' }, 503) : jsonResponse({ status: 'ok' }),
+        call === 1 ? jsonResponse({ detail: 'starting' }, 503) : jsonResponse(mnemoraHealth),
     });
 
     await autostart.start();
@@ -214,7 +214,7 @@ describe('autostart start', () => {
       },
       commandFs: createFakeCommandFs({ [mnemora]: { mode: 0o755 } }),
       health: (call) =>
-        call === 1 ? jsonResponse({ detail: 'starting' }, 503) : jsonResponse({ status: 'ok' }),
+        call === 1 ? jsonResponse({ detail: 'starting' }, 503) : jsonResponse(mnemoraHealth),
     });
 
     await autostart.start();
@@ -239,7 +239,7 @@ describe('autostart start', () => {
       env: { MNEMORA_BACKEND_PYTHON: '', PATH: binDir },
       commandFs: createFakeCommandFs({ [venvPython]: { mode: 0o755 } }),
       health: (call) =>
-        call === 1 ? jsonResponse({ detail: 'starting' }, 503) : jsonResponse({ status: 'ok' }),
+        call === 1 ? jsonResponse({ detail: 'starting' }, 503) : jsonResponse(mnemoraHealth),
     });
 
     await autostart.start();
@@ -262,7 +262,7 @@ describe('autostart start', () => {
         [venvPython]: { mode: 0o755 },
       }),
       health: (call) =>
-        call === 1 ? jsonResponse({ detail: 'starting' }, 503) : jsonResponse({ status: 'ok' }),
+        call === 1 ? jsonResponse({ detail: 'starting' }, 503) : jsonResponse(mnemoraHealth),
     });
 
     await autostart.start();
@@ -356,7 +356,7 @@ describe('autostart start', () => {
     const expectedLogPath = join(tempDir, 'mnemora', 'mnemora-backend.log');
     const { autostart, spawnState, fsCalls, logPath } = setupAutostart({
       health: (call) =>
-        call === 1 ? jsonResponse({ detail: 'starting' }, 503) : jsonResponse({ status: 'ok' }),
+        call === 1 ? jsonResponse({ detail: 'starting' }, 503) : jsonResponse(mnemoraHealth),
       fsOptions: { sizes: { [expectedLogPath]: 2 * 1024 * 1024 } },
     });
 
@@ -488,7 +488,7 @@ describe('autostart heartbeat and recovery', () => {
   it('respawns after a heartbeat failure with a 30 s cooldown and at most 3 attempts per session', async () => {
     const { autostart, time, spawnState } = setupAutostart({
       configEnv: { MNEMORA_AUTOSTART_IDLE_SECONDS: '60' },
-      health: (call) => (call === 1 ? jsonResponse({ status: 'ok' }) : jsonResponse({}, 503)),
+      health: (call) => (call === 1 ? jsonResponse(mnemoraHealth) : jsonResponse({}, 503)),
     });
 
     await autostart.start();
@@ -523,7 +523,7 @@ describe('autostart heartbeat and recovery', () => {
   it('recovers from a normal request failure only when /health is down, single-flight', async () => {
     let down = false;
     const { autostart, time, spawnState } = setupAutostart({
-      health: () => (down ? jsonResponse({ detail: 'down' }, 503) : jsonResponse({ status: 'ok' })),
+      health: () => (down ? jsonResponse({ detail: 'down' }, 503) : jsonResponse(mnemoraHealth)),
     });
 
     await autostart.start();
@@ -556,7 +556,7 @@ describe('autostart heartbeat and recovery', () => {
           failuresLeft -= 1;
           return jsonResponse({ detail: 'down' }, 503);
         }
-        return jsonResponse({ status: 'ok' });
+        return jsonResponse(mnemoraHealth);
       },
     });
 
@@ -680,6 +680,7 @@ describe('wiring autostart', () => {
     readonly autostart?: BackendAutostart;
     readonly fsOptions?: FakeFsOptions;
     readonly commandFs?: FakeCommandFs;
+    readonly onSpawn?: () => void;
   }
 
   function setupWiring(options: WiringOptions) {
@@ -696,7 +697,7 @@ describe('wiring autostart', () => {
       if (downState.down && ['/health', '/ready', '/v1/capture/events'].includes(path)) {
         return jsonResponse({ detail: 'down' }, 503);
       }
-      if (path === '/health') return jsonResponse({ status: 'ok' });
+      if (path === '/health') return jsonResponse(mnemoraHealth);
       if (path === '/ready') {
         return options.readyOk === false
           ? jsonResponse({ detail: 'unavailable' }, 503)
@@ -710,6 +711,7 @@ describe('wiring autostart', () => {
     const spawnCalls: SpawnCall[] = [];
     const spawn: SpawnLike = (command, args, spawnOptions) => {
       spawnCalls.push({ command, args, options: spawnOptions });
+      options.onSpawn?.();
       if (options.spawnMode === 'throw') throw new Error('spawn failed');
       if (options.spawnMode === 'null') return null;
       return { pid: 7001, unref() {} };
@@ -756,10 +758,14 @@ describe('wiring autostart', () => {
   it('starts the backend on session_start and clears the heartbeat at session_shutdown', async () => {
     const killSpy = vi.spyOn(process, 'kill');
     try {
+      let spawned = false;
       const { time, host, ctx, requests, spawnCalls, pythonPath } = setupWiring({
         env: { MNEMORA_AUTOSTART_IDLE_SECONDS: '30' },
-        health: (call) =>
-          call === 1 ? jsonResponse({ detail: 'starting' }, 503) : jsonResponse({ status: 'ok' }),
+        health: () =>
+          spawned ? jsonResponse(mnemoraHealth) : jsonResponse({ detail: 'starting' }, 503),
+        onSpawn: () => {
+          spawned = true;
+        },
       });
       const healthRequests = () =>
         requests.filter((request) => request.url.pathname === '/health').length;
@@ -778,11 +784,12 @@ describe('wiring autostart', () => {
         '8123',
       ]);
       expect(spawnCalls[0]?.options.env.MNEMORA_IDLE_SHUTDOWN_SECONDS).toBe('30');
-      expect(healthRequests()).toBe(2);
+      expect(healthRequests()).toBeGreaterThan(0);
+      const afterStart = healthRequests();
 
       await time.advance(10_000);
       await time.flush();
-      expect(healthRequests()).toBe(3);
+      expect(healthRequests()).toBeGreaterThan(afterStart);
 
       await host.emit('session_shutdown', { reason: 'quit' }, ctx);
       await time.flush();
@@ -807,11 +814,17 @@ describe('wiring autostart', () => {
     await host.emit('session_start', { reason: 'startup' }, ctx);
     await time.flush();
 
-    expect(requests.map((request) => request.url.pathname)).not.toContain('/health');
+    const paths = requests.map((request) => request.url.pathname);
+    expect(paths).toContain('/health');
+    expect(paths).toContain('/ready');
     expect(spawnCalls).toEqual([]);
 
     await host.emit('session_shutdown', { reason: 'quit' }, ctx);
     await time.flush();
+    const afterShutdown = requests.length;
+    await time.advance(60_000);
+    await time.flush();
+    expect(requests).toHaveLength(afterShutdown);
     expect(spawnCalls).toEqual([]);
     expect(host.handlerErrors).toEqual([]);
   });

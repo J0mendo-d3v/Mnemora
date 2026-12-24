@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Timer } from '../src/time';
 import { installExtension } from '../src/wiring';
-import { createFetch, jsonResponse } from './fake-http';
+import { createFetch, jsonResponse, mnemoraHealth } from './fake-http';
 import { FakeTime } from './fake-time';
 import { FakeContext, FakeHost } from './support/fake-host';
 import { notifiedText, runCommand, setupCommands } from './support/command-fixtures';
@@ -50,6 +50,7 @@ describe('sentinel privacy', () => {
     const cwd = `/tmp/${cwdSentinel}/project`;
     const time = new FakeTime();
     const { fetchImpl, requests } = createFetch((request) => {
+      if (request.url.pathname === '/health') return jsonResponse(mnemoraHealth);
       if (request.url.pathname === '/ready') return jsonResponse(sampleReady);
       if (request.url.pathname === '/v1/advisor/verdicts') return jsonResponse(emptyVerdicts());
       if (request.url.pathname === '/v1/capture/events') return jsonResponse(sampleCaptureResponse);
@@ -142,6 +143,7 @@ describe('token privacy', () => {
     const token = ['token', 'privacy', '0123456789abcdef'].join('-');
     const time = new FakeTime();
     const { fetchImpl, requests } = createFetch((request) => {
+      if (request.url.pathname === '/health') return jsonResponse(mnemoraHealth);
       if (request.url.pathname === '/ready') return jsonResponse(sampleReady);
       if (request.url.pathname === '/v1/advisor/verdicts') return jsonResponse(sampleVerdictList);
       if (request.url.pathname === '/v1/advisor/verdicts/ver-1/decision') {
@@ -191,7 +193,11 @@ describe('token privacy', () => {
       const authEntries = Object.entries(request.headers).filter(
         ([key]) => key.toLowerCase() === 'authorization',
       );
-      expect(authEntries).toEqual([['Authorization', `Bearer ${token}`]]);
+      if (request.url.pathname === '/health') {
+        expect(authEntries).toEqual([]);
+      } else {
+        expect(authEntries).toEqual([['Authorization', `Bearer ${token}`]]);
+      }
       for (const [key, value] of Object.entries(request.headers)) {
         if (key.toLowerCase() !== 'authorization') expect(value).not.toContain(token);
       }

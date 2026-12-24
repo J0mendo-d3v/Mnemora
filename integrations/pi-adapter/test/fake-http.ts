@@ -13,6 +13,12 @@ export interface FetchHarness {
   readonly requests: RecordedRequest[];
 }
 
+export const mnemoraHealth = {
+  status: 'ok',
+  version: '0.1.0',
+  uptime_seconds: 12,
+} as const;
+
 export function createFetch(
   handler: (request: RecordedRequest) => Response | Promise<Response>,
 ): FetchHarness {

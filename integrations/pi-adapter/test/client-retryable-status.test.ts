@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { createFetch, jsonResponse } from './fake-http';
-import { makeClient } from './client-helpers';
+import { makeClient, withHealth } from './client-helpers';
 import { FakeTime } from './fake-time';
 
 describe('client retryable status classification', () => {
   it('classifies 429, 408 and 425 as retryable unavailable', async () => {
     for (const status of [429, 408, 425]) {
-      const harness = createFetch(() => jsonResponse({ detail: 'retry later' }, status));
+      const harness = createFetch(
+        withHealth(() => jsonResponse({ detail: 'retry later' }, status)),
+      );
       const result = await makeClient(harness.fetchImpl).ready();
 
       expect(result.ok, String(status)).toBe(false);
@@ -26,7 +28,7 @@ describe('client retryable status classification', () => {
       [413, 'too_large'],
     ] as const;
     for (const [status, kind] of cases) {
-      const harness = createFetch(() => jsonResponse({ detail: 'no retry' }, status));
+      const harness = createFetch(withHealth(() => jsonResponse({ detail: 'no retry' }, status)));
       const result = await makeClient(harness.fetchImpl).ready();
 
       expect(result.ok, String(status)).toBe(false);
@@ -45,8 +47,8 @@ describe('client retryable status classification', () => {
       ['99999', 30000],
       ['nonsense', null],
     ] as const) {
-      const harness = createFetch(() =>
-        jsonResponse({ detail: 'slow down' }, 429, { 'Retry-After': header }),
+      const harness = createFetch(
+        withHealth(() => jsonResponse({ detail: 'slow down' }, 429, { 'Retry-After': header })),
       );
       const result = await makeClient(harness.fetchImpl).ready();
 
@@ -65,8 +67,8 @@ describe('client retryable status classification', () => {
       [new Date(60000).toUTCString(), 30000],
       [new Date(0).toUTCString(), 0],
     ] as const) {
-      const harness = createFetch(() =>
-        jsonResponse({ detail: 'slow down' }, 429, { 'Retry-After': header }),
+      const harness = createFetch(
+        withHealth(() => jsonResponse({ detail: 'slow down' }, 429, { 'Retry-After': header })),
       );
       const result = await makeClient(harness.fetchImpl, { clock: time }).ready();
 

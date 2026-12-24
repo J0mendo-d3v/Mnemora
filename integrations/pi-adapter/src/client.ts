@@ -81,7 +81,19 @@ export interface ClientOptions {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 2000;
 const DEFAULT_MAX_RESPONSE_BYTES = 1024 * 1024;
+const HEALTH_MAX_RESPONSE_BYTES = 64 * 1024;
 const MAX_RETRY_AFTER_MS = 30000;
+
+export function isMnemoraHealth(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const payload = value as Record<string, unknown>;
+  return (
+    payload.status === 'ok' &&
+    typeof payload.version === 'string' &&
+    typeof payload.uptime_seconds === 'number' &&
+    Number.isFinite(payload.uptime_seconds)
+  );
+}
 
 type BodyRead =
   | { readonly ok: true; readonly text: string }
@@ -398,7 +410,11 @@ export class MnemoraClient {
     return Math.min(MAX_RETRY_AFTER_MS, delta);
   }
 
-  private async readBody(response: Response, controller: AbortController): Promise<BodyRead> {
+  private async readBody(
+    response: Response,
+    controller: AbortController,
+    maxBytes: number = this.maxResponseBytes,
+  ): Promise<BodyRead> {
     const body = response.body;
     if (body === null) return { ok: true, text: '' };
     const reader = body.getReader();
@@ -410,7 +426,7 @@ export class MnemoraClient {
         if (done) break;
         if (value !== undefined) {
           total += value.byteLength;
-          if (total > this.maxResponseBytes) {
+          if (total > maxBytes) {
             await reader.cancel().catch(() => undefined);
             controller.abort();
             return { ok: false, reason: 'too_large' };
@@ -449,6 +465,76 @@ export class MnemoraClient {
     return result;
   }
 
+  private async verifyService(callerSignal?: AbortSignal): Promise<Result<true>> {
+    const controller = new AbortController();
+    let callerAborted = false;
+    const onCallerAbort = (): void => {
+      callerAborted = true;
+      controller.abort();
+    };
+    if (callerSignal !== undefined) {
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+      if (callerSignal.aborted) {
+        callerAborted = true;
+        controller.abort();
+      }
+    }
+    let timedOut = false;
+    let timerStarted = false;
+    let timerHandle: unknown;
+    try {
+      timerHandle = this.timer.setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, this.requestTimeoutMs);
+      timerStarted = true;
+      let response: Response;
+      try {
+        response = await this.fetchImpl(`${this.baseUrl}/health`, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        });
+      } catch {
+        if (callerAborted) return fail('aborted', 'request aborted');
+        if (timedOut) return fail('unavailable', 'request timed out');
+        return fail('unavailable', 'network error');
+      }
+      if (callerAborted) return fail('aborted', 'request aborted');
+      const read = await this.readBody(response, controller, HEALTH_MAX_RESPONSE_BYTES);
+      if (!read.ok) {
+        if (callerAborted) return fail('aborted', 'request aborted');
+        if (timedOut) return fail('unavailable', 'request timed out');
+        if (read.reason === 'too_large') {
+          return fail('protocol', 'service identity check failed', response.status);
+        }
+        return fail('unavailable', 'network error');
+      }
+      if (callerAborted) return fail('aborted', 'request aborted');
+      if (response.status !== 200) {
+        return fail(
+          'unavailable',
+          'service identity check failed',
+          response.status,
+          this.parseRetryAfter(response.headers.get('retry-after')),
+        );
+      }
+      let payload: unknown;
+      try {
+        payload = JSON.parse(read.text);
+      } catch {
+        return fail('protocol', 'service identity check failed', response.status);
+      }
+      if (!isMnemoraHealth(payload)) {
+        return fail('protocol', 'service identity check failed', response.status);
+      }
+      return { ok: true, value: true };
+    } finally {
+      if (callerSignal !== undefined) callerSignal.removeEventListener('abort', onCallerAbort);
+      if (timerStarted) this.timer.clearTimeout(timerHandle);
+    }
+  }
+
   private async requestInner<T>(
     method: 'GET' | 'POST',
     path: string,
@@ -459,6 +545,8 @@ export class MnemoraClient {
   ): Promise<Result<T>> {
     const callerSignal = options?.signal;
     if (callerSignal?.aborted === true) return fail('aborted', 'request aborted');
+    const identity = await this.verifyService(callerSignal);
+    if (!identity.ok) return identity;
     const controller = new AbortController();
     let callerAborted = false;
     const onCallerAbort = (): void => {

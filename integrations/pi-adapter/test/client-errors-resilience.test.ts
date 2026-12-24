@@ -1,23 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { FakeTime } from './fake-time';
 import { createFetch, jsonResponse } from './fake-http';
-import { makeClient } from './client-helpers';
+import { endpointRequests, makeClient, withHealth } from './client-helpers';
 import { sampleReady } from './samples';
 
 describe('client resilience limits', () => {
   it('times out a slow request through the abort controller', async () => {
     const time = new FakeTime();
     let aborted = false;
-    const harness = createFetch((request) => {
-      return new Promise<Response>((_resolve, reject) => {
-        request.signal?.addEventListener('abort', () => {
-          aborted = true;
-          const error = new Error('aborted');
-          error.name = 'AbortError';
-          reject(error);
-        });
-      });
-    });
+    const harness = createFetch(
+      withHealth(
+        (request) =>
+          new Promise<Response>((_resolve, reject) => {
+            request.signal?.addEventListener('abort', () => {
+              aborted = true;
+              const error = new Error('aborted');
+              error.name = 'AbortError';
+              reject(error);
+            });
+          }),
+      ),
+    );
     const client = makeClient(harness.fetchImpl, {
       requestTimeoutMs: 200,
       clock: time,
@@ -40,7 +43,7 @@ describe('client resilience limits', () => {
   });
 
   it('reports aborted and skips fetch when the caller signal is already aborted', async () => {
-    const harness = createFetch(() => jsonResponse(sampleReady));
+    const harness = createFetch(withHealth(() => jsonResponse(sampleReady)));
     const client = makeClient(harness.fetchImpl);
     const controller = new AbortController();
     controller.abort();
@@ -57,26 +60,30 @@ describe('client resilience limits', () => {
 
   it('cancels an in-flight request and reports aborted when the caller signal fires', async () => {
     let aborted = false;
-    const harness = createFetch((request) => {
-      return new Promise<Response>((_resolve, reject) => {
-        request.signal?.addEventListener('abort', () => {
-          aborted = true;
-          const error = new Error('aborted');
-          error.name = 'AbortError';
-          reject(error);
-        });
-      });
-    });
+    const harness = createFetch(
+      withHealth(
+        (request) =>
+          new Promise<Response>((_resolve, reject) => {
+            request.signal?.addEventListener('abort', () => {
+              aborted = true;
+              const error = new Error('aborted');
+              error.name = 'AbortError';
+              reject(error);
+            });
+          }),
+      ),
+    );
     const client = makeClient(harness.fetchImpl);
     const controller = new AbortController();
 
     const pending = client.memorySearch('needle', 5, { signal: controller.signal });
-    expect(harness.requests).toHaveLength(1);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(endpointRequests(harness)).toHaveLength(1);
     controller.abort();
     const result = await pending;
 
     expect(aborted).toBe(true);
-    expect(harness.requests).toHaveLength(1);
+    expect(endpointRequests(harness)).toHaveLength(1);
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error.kind).toBe('aborted');
@@ -86,7 +93,7 @@ describe('client resilience limits', () => {
   });
 
   it('aborts responses larger than the body cap', async () => {
-    const harness = createFetch(() => jsonResponse(sampleReady));
+    const harness = createFetch(withHealth(() => jsonResponse(sampleReady)));
     const client = makeClient(harness.fetchImpl, { maxResponseBytes: 16 });
 
     const result = await client.ready();
@@ -96,6 +103,6 @@ describe('client resilience limits', () => {
       expect(result.error.kind).toBe('too_large');
       expect(result.error.message).toContain('response');
     }
-    expect(harness.requests[0]?.signal?.aborted).toBe(true);
+    expect(endpointRequests(harness)[0]?.signal?.aborted).toBe(true);
   });
 });
