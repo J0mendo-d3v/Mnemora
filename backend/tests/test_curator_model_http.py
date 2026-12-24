@@ -429,7 +429,7 @@ def test_http_transport_never_stores_the_key_in_the_memory_database(tmp_path: Pa
         curator = CuratorService(SqliteMemoryUnitOfWork(connection), clock=lambda: now)
         gateway = IngestionGateway(curator)
 
-        def ingest(content: str, key: str) -> str:
+        def ingest(content: str, key: str, *, topic_key: str | None = None) -> str:
             return gateway.ingest(
                 Observation(
                     tenant_id="default",
@@ -447,12 +447,13 @@ def test_http_transport_never_stores_the_key_in_the_memory_database(tmp_path: Pa
                     evidence_refs=(f"artifact-{key}",),
                     evidence_type="artifact",
                     idempotency_key=key,
+                    topic_key=topic_key,
                 ),
                 channel=IngestionChannel.AGENT_ADAPTER,
             ).memory_id
 
         candidate = ingest("La base de datos es PostgreSQL", "db-1")
-        subject = ingest("El despliegue usa WAL", "db-2")
+        subject = ingest("La base de datos es MySQL", "db-2")
         content = json.dumps(
             {
                 "relations": [
@@ -465,22 +466,42 @@ def test_http_transport_never_stores_the_key_in_the_memory_database(tmp_path: Pa
         model, fake = _model(lambda request: _chat_response(content))
         consent = CuratorModelConsentStore(tmp_path / "consent.json")
         drafter = CuratorModelDrafter(curator, model=model, consent=consent)
-        count = "SELECT COUNT(*) FROM memory_proposals"
-        armed = connection.execute(count).fetchone()[0]
         blocked = drafter.draft_for_memory(
             tenant_id="default", project_id="proj-1", memory_id=subject, candidate_ids=(candidate,)
         )
         assert (blocked.fallback_reason, fake.requests) == ("consent_required", [])
-        assert connection.execute(count).fetchone()[0] == armed
+        assert blocked.proposals
+        assert all(proposal.origin.value == "reflect" for proposal in blocked.proposals)
+        assert all(
+            profile_id not in proposal.summary
+            for proposal in blocked.proposals
+            for profile_id in [model.get_profile().profile_id]
+        )
         assert blocked.confirmation_required is not None
         profile = model.get_profile()
         consent.confirm(provider=profile.provider_id, model=profile.model_id)
-
-        result = drafter.draft_for_memory(
+        fresh_candidate = ingest("La base de datos es Oracle", "db-3", topic_key="db-engine")
+        fresh_subject = ingest("La base de datos es MySQL", "db-4", topic_key="db-engine")
+        fresh_content = json.dumps(
+            {
+                "relations": [
+                    {
+                        "memory_id": fresh_candidate,
+                        "relation": "replaces",
+                        "reason": "changed engine",
+                    }
+                ],
+                "kind": "decision",
+                "topic_key": "db-engine",
+            }
+        )
+        fresh_model, fake = _model(lambda request: _chat_response(fresh_content))
+        fresh_drafter = CuratorModelDrafter(curator, model=fresh_model, consent=consent)
+        result = fresh_drafter.draft_for_memory(
             tenant_id="default",
             project_id="proj-1",
-            memory_id=subject,
-            candidate_ids=(candidate,),
+            memory_id=fresh_subject,
+            candidate_ids=(fresh_candidate,),
         )
 
         assert result.used_model is True
@@ -496,14 +517,14 @@ def test_http_transport_never_stores_the_key_in_the_memory_database(tmp_path: Pa
         for table in tables:
             rows = connection.execute(f"SELECT * FROM {table}").fetchall()
             assert API_KEY not in repr([tuple(row) for row in rows])
-        audit = connection.execute(
+        audits = connection.execute(
             "SELECT actor, payload FROM audit_events ORDER BY created_at, rowid"
-        ).fetchone()
-        assert audit is not None
-        assert audit["actor"] == CURATOR_MODEL_ACTOR
-        payload = json.loads(str(audit["payload"]))
+        ).fetchall()
+        model_audits = [row for row in audits if row["actor"] == CURATOR_MODEL_ACTOR]
+        assert len(model_audits) == 1
+        payload = json.loads(str(model_audits[0]["payload"]))
         assert payload["model_profile"] == profile.profile_id
-        assert API_KEY not in str(audit["payload"])
+        assert API_KEY not in str(model_audits[0]["payload"])
         # The confirmation lives outside the memory database.
         assert consent.path.parent == tmp_path
         assert consent.path.name != "key-check.db"

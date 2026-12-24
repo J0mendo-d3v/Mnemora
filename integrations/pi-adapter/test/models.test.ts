@@ -1,7 +1,17 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { FakeTime } from './fake-time';
+import { TrackingTimer } from './support/tracking-timer';
 import type {
   HarnessAssistantMessage,
   HarnessModel,
@@ -48,12 +58,12 @@ interface FakeRegistry extends HarnessModelRegistry {
     readonly context: HarnessModelContext;
     readonly options: HarnessModelRequestOptions | undefined;
   }[];
-  setAnswer(answer: HarnessAssistantMessage | Error): void;
+  setAnswer(answer: HarnessAssistantMessage | Error | Promise<HarnessAssistantMessage>): void;
 }
 
 function createRegistry(
   models: readonly HarnessModel[],
-  answer: HarnessAssistantMessage | Error = {
+  answer: HarnessAssistantMessage | Error | Promise<HarnessAssistantMessage> = {
     content: [{ type: 'text', text: '{"relations": []}' }],
     stopReason: 'stop',
   },
@@ -68,6 +78,7 @@ function createRegistry(
     complete: (model, context, options) => {
       calls.push({ model, context, options });
       if (current instanceof Error) return Promise.reject(current);
+      if (current instanceof Promise) return current;
       return Promise.resolve(current);
     },
     setAnswer: (next) => {
@@ -320,7 +331,7 @@ describe('/mnemora:models selection surface', () => {
     expect(readFileSync(modelsPath, 'utf8')).toBe(before);
   });
 
-  it('ignores malformed or key-carrying config files and never persists secrets', async () => {
+  it('reports malformed or key-carrying config files without echoing secrets and never persists them', async () => {
     const dir = configDir();
     const modelsPath = join(dir, 'mnemora', 'models.json');
     const registry = createRegistry([reasoningModel]);
@@ -351,7 +362,8 @@ describe('/mnemora:models selection surface', () => {
       context: modelSelectionContext(dir, registry),
     });
     await runCommand(polluted.host, 'mnemora:models', 'show', polluted.ctx);
-    expect(notifiedText(polluted.ctx)).toContain('curator: off');
+    expect(notifiedText(polluted.ctx)).toContain('models config corrupt');
+    expect(notifiedText(polluted.ctx)).not.toContain('curator: off');
     expect(notifiedText(polluted.ctx)).not.toContain('sk-injected-key');
 
     writeFileSync(modelsPath, '{not json', 'utf8');
@@ -360,7 +372,8 @@ describe('/mnemora:models selection surface', () => {
       context: modelSelectionContext(dir, registry),
     });
     await runCommand(corrupt.host, 'mnemora:models', 'show', corrupt.ctx);
-    expect(notifiedText(corrupt.ctx)).toContain('curator: off');
+    expect(notifiedText(corrupt.ctx)).toContain('models config corrupt');
+    expect(notifiedText(corrupt.ctx)).not.toContain('curator: off');
 
     const secretModel = { id: 'sk-secret-model-0123456789abcdef', provider: 'p' };
     const secretRegistry = createRegistry([secretModel]);
@@ -374,6 +387,73 @@ describe('/mnemora:models selection surface', () => {
     expect(secretSave.ctx.ui.confirms).toEqual([]);
     expect(notifiedText(secretSave.ctx)).not.toContain('sk-secret-model');
     expect(readFileSync(modelsPath, 'utf8')).toBe('{not json');
+  });
+
+  it('writes models.json atomically in the same directory with mode 0600 and no leftover temp file', async () => {
+    const dir = configDir();
+    const modelsDir = join(dir, 'mnemora');
+    const modelsPath = join(modelsDir, 'models.json');
+    const registry = createRegistry([reasoningModel]);
+    const save = async () => {
+      const setup = setupCommands({
+        env: envFor(dir),
+        context: modelSelectionContext(dir, registry),
+      });
+      setup.ctx.ui.selectAnswer = (title) => {
+        if (title === 'Select curator model') return 'anthropic/claude-x';
+        if (title === 'Select curator reasoning effort') return 'high';
+        return 'off (no model)';
+      };
+      await runCommand(setup.host, 'mnemora:models', '', setup.ctx);
+      return notifiedText(setup.ctx);
+    };
+
+    expect(await save()).toContain('models saved:');
+    expect(readdirSync(modelsDir)).toEqual(['models.json']);
+    expect(statSync(modelsPath).mode & 0o777).toBe(0o600);
+    const firstInode = statSync(modelsPath).ino;
+
+    expect(await save()).toContain('models saved:');
+    expect(readdirSync(modelsDir)).toEqual(['models.json']);
+    expect(statSync(modelsPath).mode & 0o777).toBe(0o600);
+    expect(statSync(modelsPath).ino).not.toBe(firstInode);
+  });
+
+  it('leaves the previous models.json untouched when the atomic write cannot complete', async () => {
+    const dir = configDir();
+    const modelsDir = join(dir, 'mnemora');
+    const modelsPath = join(modelsDir, 'models.json');
+    const registry = createRegistry([reasoningModel]);
+    const select = (setup: ReturnType<typeof setupCommands>) => {
+      setup.ctx.ui.selectAnswer = (title) => {
+        if (title === 'Select curator model') return 'anthropic/claude-x';
+        if (title === 'Select curator reasoning effort') return 'high';
+        return 'off (no model)';
+      };
+    };
+    const first = setupCommands({
+      env: envFor(dir),
+      context: modelSelectionContext(dir, registry),
+    });
+    select(first);
+    await runCommand(first.host, 'mnemora:models', '', first.ctx);
+    const before = readFileSync(modelsPath, 'utf8');
+
+    chmodSync(modelsDir, 0o500);
+    try {
+      expect(readdirSync(modelsDir)).toEqual(['models.json']);
+      const blocked = setupCommands({
+        env: envFor(dir),
+        context: modelSelectionContext(dir, registry),
+      });
+      select(blocked);
+      await runCommand(blocked.host, 'mnemora:models', '', blocked.ctx);
+      expect(notifiedText(blocked.ctx)).toContain('models failed: selection not saved');
+      expect(readFileSync(modelsPath, 'utf8')).toBe(before);
+      expect(readdirSync(modelsDir)).toEqual(['models.json']);
+    } finally {
+      chmodSync(modelsDir, 0o700);
+    }
   });
 });
 
@@ -683,6 +763,252 @@ describe('/mnemora:curate harness curator model flow', () => {
     expect(registry.calls).toEqual([]);
     expect(ctx.ui.confirms).toEqual([]);
     expect(notifiedText(ctx)).toContain('mnemora:curate failed: disabled (mode-off)');
+  });
+
+  it('aborts the harness model call at the deadline with a timeout message and stores nothing', async () => {
+    const dir = configDir();
+    const registry = await configureCurator(dir);
+    const time = new FakeTime();
+    const timer = new TrackingTimer(time);
+    registry.setAnswer(new Promise<HarnessAssistantMessage>(() => undefined));
+    const setup = setupCommands({
+      env: envFor(dir),
+      context: modelSelectionContext(dir, registry),
+      clock: time,
+      timer,
+      configure: (fake) => {
+        fake.handlers.requestCuratorModelContext = async () => ({
+          ok: true,
+          value: sampleModelRequest(),
+        });
+        fake.handlers.submitCuratorModelDraft = async () => ({
+          ok: true,
+          value: sampleDraftResponse(),
+        });
+      },
+    });
+
+    const pending = runCommand(setup.host, 'mnemora:curate', 'mem-1', setup.ctx);
+    await time.flush();
+    expect(registry.calls).toHaveLength(1);
+    const signal = registry.calls[0]?.options?.signal;
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal?.aborted).toBe(false);
+    expect(timer.activeCount).toBe(1);
+
+    await time.advance(29_999);
+    expect(notifiedText(setup.ctx)).not.toContain('timed out');
+    expect(signal?.aborted).toBe(false);
+    await time.advance(1);
+    await pending;
+
+    expect(signal?.aborted).toBe(true);
+    expect(timer.activeCount).toBe(0);
+    expect(notifiedText(setup.ctx)).toContain('curator model timed out after 30s; nothing stored');
+    expect(setup.client.callsOf('submitCuratorModelDraft')).toEqual([]);
+  });
+
+  it('passes an abort signal and clears its deadline timer on a normal answer', async () => {
+    const dir = configDir();
+    const registry = await configureCurator(dir);
+    const time = new FakeTime();
+    const timer = new TrackingTimer(time);
+    const setup = setupCommands({
+      env: envFor(dir),
+      context: modelSelectionContext(dir, registry),
+      clock: time,
+      timer,
+      configure: (fake) => {
+        fake.handlers.requestCuratorModelContext = async () => ({
+          ok: true,
+          value: sampleModelRequest(),
+        });
+        fake.handlers.submitCuratorModelDraft = async () => ({
+          ok: true,
+          value: sampleDraftResponse(),
+        });
+      },
+    });
+
+    await runCommand(setup.host, 'mnemora:curate', 'mem-1', setup.ctx);
+
+    expect(registry.calls).toHaveLength(1);
+    expect(registry.calls[0]?.options?.signal).toBeInstanceOf(AbortSignal);
+    expect(registry.calls[0]?.options?.signal?.aborted).toBe(false);
+    expect(timer.activeCount).toBe(0);
+  });
+
+  it('caps output tokens higher for reasoning effort so reasoning has budget', async () => {
+    const highDir = configDir();
+    const highRegistry = await configureCurator(highDir);
+    const high = curateSetup(highDir, highRegistry);
+    await runCommand(high.host, 'mnemora:curate', 'mem-1', high.ctx);
+    const highMax = highRegistry.calls[0]?.options?.maxTokens;
+    expect(highMax).toBeGreaterThan(512);
+
+    const offDir = configDir();
+    const offRegistry = createRegistry([plainModel]);
+    const select = setupCommands({
+      env: envFor(offDir),
+      context: modelSelectionContext(offDir, offRegistry),
+    });
+    select.ctx.ui.selectAnswer = (title) =>
+      title === 'Select curator model' ? 'openai/gpt-plain' : 'off (no model)';
+    await runCommand(select.host, 'mnemora:models', '', select.ctx);
+    const off = curateSetup(offDir, offRegistry);
+    await runCommand(off.host, 'mnemora:curate', 'mem-1', off.ctx);
+    expect(offRegistry.calls[0]?.options?.maxTokens).toBe(512);
+
+    const levelCaps: number[] = [];
+    for (const level of ['low', 'medium', 'high', 'xhigh'] as const) {
+      const levelDir = configDir();
+      const levelRegistry = createRegistry([reasoningModel]);
+      const pick = setupCommands({
+        env: envFor(levelDir),
+        context: modelSelectionContext(levelDir, levelRegistry),
+      });
+      pick.ctx.ui.selectAnswer = (title) => {
+        if (title === 'Select curator model') return 'anthropic/claude-x';
+        if (title === 'Select curator reasoning effort') return level;
+        return 'off (no model)';
+      };
+      await runCommand(pick.host, 'mnemora:models', '', pick.ctx);
+      const levelCurate = curateSetup(levelDir, levelRegistry);
+      await runCommand(levelCurate.host, 'mnemora:curate', 'mem-1', levelCurate.ctx);
+      levelCaps.push(levelRegistry.calls[0]?.options?.maxTokens ?? 0);
+    }
+    for (let index = 1; index < levelCaps.length; index += 1) {
+      expect(levelCaps[index]).toBeGreaterThan(levelCaps[index - 1] ?? 0);
+    }
+  });
+
+  it('surfaces provider error text distinctly from an invalid answer and stores nothing', async () => {
+    const dir = configDir();
+    const registry = await configureCurator(dir);
+
+    registry.setAnswer({
+      content: [],
+      stopReason: 'error',
+      errorMessage: 'provider overloaded\u001b[31m sk-provider-0123456789abcdef',
+    });
+    const providerError = curateSetup(dir, registry);
+    await runCommand(providerError.host, 'mnemora:curate', 'mem-1', providerError.ctx);
+    expect(registry.calls).toHaveLength(1);
+    expect(providerError.client.callsOf('submitCuratorModelDraft')).toEqual([]);
+    const errorText = notifiedText(providerError.ctx);
+    expect(errorText).toContain('curator model provider error:');
+    expect(errorText).toContain('provider overloaded');
+    expect(errorText).not.toContain('sk-provider-0123456789abcdef');
+    expect(errorText).not.toContain('invalid model response');
+
+    registry.setAnswer({
+      content: [],
+      stopReason: 'aborted',
+      errorMessage: 'cancelled by provider',
+    });
+    const aborted = curateSetup(dir, registry);
+    await runCommand(aborted.host, 'mnemora:curate', 'mem-1', aborted.ctx);
+    expect(aborted.client.callsOf('submitCuratorModelDraft')).toEqual([]);
+    const abortedText = notifiedText(aborted.ctx);
+    expect(abortedText).toContain('curator model call aborted');
+    expect(abortedText).not.toContain('invalid model response');
+
+    registry.setAnswer({
+      content: [{ type: 'text', text: 'not json' }],
+      stopReason: 'stop',
+    });
+    const invalid = curateSetup(dir, registry);
+    await runCommand(invalid.host, 'mnemora:curate', 'mem-1', invalid.ctx);
+    expect(notifiedText(invalid.ctx)).toContain('invalid model response');
+    expect(notifiedText(invalid.ctx)).not.toContain('provider error');
+  });
+
+  it('reports a corrupt consent file instead of silently re-asking, and writes consent atomically', async () => {
+    const dir = configDir();
+    const registry = createRegistry([reasoningModel, plainModel]);
+    const setupModels = setupCommands({
+      env: envFor(dir),
+      context: modelSelectionContext(dir, registry),
+    });
+    setupModels.ctx.ui.selectAnswer = (title) => {
+      if (title === 'Select curator model') return 'anthropic/claude-x';
+      if (title === 'Select curator reasoning effort') return 'high';
+      return 'off (no model)';
+    };
+    await runCommand(setupModels.host, 'mnemora:models', '', setupModels.ctx);
+    const consentDir = join(dir, 'mnemora');
+    const consentPath = join(consentDir, 'model-consent.json');
+
+    const first = curateSetup(dir, registry);
+    await runCommand(first.host, 'mnemora:curate', 'mem-1', first.ctx);
+    expect(first.ctx.ui.confirms).toHaveLength(1);
+    expect(readdirSync(consentDir).sort()).toEqual(['model-consent.json', 'models.json']);
+    expect(statSync(consentPath).mode & 0o777).toBe(0o600);
+    const firstInode = statSync(consentPath).ino;
+
+    const second = curateSetup(dir, registry);
+    await runCommand(second.host, 'mnemora:curate', 'mem-1', second.ctx);
+    expect(second.ctx.ui.confirms).toEqual([]);
+
+    const pickOther = setupCommands({
+      env: envFor(dir),
+      context: modelSelectionContext(dir, registry),
+    });
+    pickOther.ctx.ui.selectAnswer = (title) =>
+      title === 'Select curator model' ? 'openai/gpt-plain' : 'off (no model)';
+    await runCommand(pickOther.host, 'mnemora:models', '', pickOther.ctx);
+    const third = curateSetup(dir, registry);
+    await runCommand(third.host, 'mnemora:curate', 'mem-1', third.ctx);
+    expect(third.ctx.ui.confirms).toHaveLength(1);
+    expect(readdirSync(consentDir).sort()).toEqual(['model-consent.json', 'models.json']);
+    expect(statSync(consentPath).mode & 0o777).toBe(0o600);
+    expect(statSync(consentPath).ino).not.toBe(firstInode);
+    expect(readFileSync(consentPath, 'utf8')).toContain('claude-x');
+    expect(readFileSync(consentPath, 'utf8')).toContain('gpt-plain');
+
+    writeFileSync(consentPath, '{not json', 'utf8');
+    const corrupt = curateSetup(dir, registry);
+    const callsBefore = registry.calls.length;
+    await runCommand(corrupt.host, 'mnemora:curate', 'mem-1', corrupt.ctx);
+    expect(notifiedText(corrupt.ctx)).toContain('consent config corrupt');
+    expect(corrupt.ctx.ui.confirms).toEqual([]);
+    expect(registry.calls).toHaveLength(callsBefore);
+    expect(corrupt.client.callsOf('submitCuratorModelDraft')).toEqual([]);
+    expect(readFileSync(consentPath, 'utf8')).toBe('{not json');
+  });
+
+  it('reports a corrupt models file on curate and models selection instead of resetting it', async () => {
+    const dir = configDir();
+    const modelsPath = join(dir, 'mnemora', 'models.json');
+    const registry = createRegistry([reasoningModel]);
+    const save = setupCommands({ env: envFor(dir), context: modelSelectionContext(dir, registry) });
+    save.ctx.ui.selectAnswer = (title) => {
+      if (title === 'Select curator model') return 'anthropic/claude-x';
+      if (title === 'Select curator reasoning effort') return 'high';
+      return 'off (no model)';
+    };
+    await runCommand(save.host, 'mnemora:models', '', save.ctx);
+    writeFileSync(modelsPath, '{not json', 'utf8');
+
+    const curate = curateSetup(dir, registry);
+    await runCommand(curate.host, 'mnemora:curate', 'mem-1', curate.ctx);
+    expect(notifiedText(curate.ctx)).toContain('models config corrupt');
+    expect(notifiedText(curate.ctx)).not.toContain('curator model off');
+    expect(registry.calls).toEqual([]);
+    expect(curate.ctx.ui.confirms).toEqual([]);
+    expect(curate.client.callsOf('requestCuratorModelContext')).toEqual([]);
+
+    const reselect = setupCommands({
+      env: envFor(dir),
+      context: modelSelectionContext(dir, registry),
+    });
+    reselect.ctx.ui.selectAnswer = (title) =>
+      title === 'Select curator model' ? 'anthropic/claude-x' : 'off (no model)';
+    await runCommand(reselect.host, 'mnemora:models', '', reselect.ctx);
+    expect(notifiedText(reselect.ctx)).toContain('models config corrupt');
+    expect(reselect.ctx.ui.selects).toEqual([]);
+    expect(reselect.ctx.ui.confirms).toEqual([]);
+    expect(readFileSync(modelsPath, 'utf8')).toBe('{not json');
   });
 
   it('reports backend failures without detail and never touches the model', async () => {

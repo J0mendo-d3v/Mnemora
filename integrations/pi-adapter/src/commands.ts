@@ -52,6 +52,7 @@ import { looksLikeSecret, redactText } from './redact';
 import { readSessionId } from './tools/session';
 import { isValidId, MAX_REASON_CHARS } from './tools/validate';
 import { safeNotify } from './tools/result';
+import { systemTimer, type Timer } from './time';
 
 export type CommandClient = Pick<
   MnemoraClient,
@@ -94,6 +95,7 @@ export interface CommandDeps {
   readonly source?: (() => string) | undefined;
   readonly env?: Record<string, string | undefined> | undefined;
   readonly clock?: { now(): number } | undefined;
+  readonly timer?: Timer | undefined;
 }
 
 const DECIDE_USAGE = 'usage: /mnemora:decide <verdict-id> accept|reject [reason...]';
@@ -128,6 +130,21 @@ const CURATOR_RELATIONS = ['same', 'replaces', 'different'] as const;
 const MAX_CURATOR_REASON_CHARS = 1000;
 const MAX_CURATOR_TOPIC_KEY_CHARS = 200;
 const CURATOR_MAX_TOKENS = 512;
+// A reasoning model spends part of the completion budget before the JSON answer;
+// the cap grows with the chosen effort so the answer itself still fits.
+const CURATOR_REASONING_TOKEN_BUDGET: Readonly<Record<ThinkingLevel, number>> = {
+  off: 0,
+  minimal: 256,
+  low: 512,
+  medium: 1024,
+  high: 2048,
+  xhigh: 4096,
+  max: 8192,
+};
+// Total deadline for one harness model call; bounded in time and never retried.
+const CURATOR_MODEL_DEADLINE_MS = 30_000;
+const CURATOR_DEADLINE_SECONDS = CURATOR_MODEL_DEADLINE_MS / 1000;
+const MAX_PROVIDER_ERROR_CHARS = 200;
 const HUMAN_ACTOR = 'human';
 const MAX_TOPIC_CHARS = 200;
 const MAX_DELETE_ORIGIN_REASON_CHARS = 200;
@@ -1129,11 +1146,21 @@ async function handleModels(args: string, ctx: PiContext, deps: CommandDeps): Pr
   const trimmed = args.trim();
   const env = envOf(deps);
   if (trimmed === 'show') {
-    safeNotify(ctx, formatModelProfiles(loadModelProfiles(env)), 'info');
+    const loaded = loadModelProfiles(env);
+    if (loaded.corrupt) {
+      safeNotify(ctx, 'models config corrupt: fix or remove models.json', 'warning');
+      return;
+    }
+    safeNotify(ctx, formatModelProfiles(loaded.profiles), 'info');
     return;
   }
   if (trimmed !== '') {
     safeNotify(ctx, MODELS_USAGE, 'warning');
+    return;
+  }
+  const loaded = loadModelProfiles(env);
+  if (loaded.corrupt) {
+    safeNotify(ctx, 'models config corrupt: fix or remove models.json', 'warning');
     return;
   }
   if (!ctx.hasUI) {
@@ -1145,7 +1172,7 @@ async function handleModels(args: string, ctx: PiContext, deps: CommandDeps): Pr
     safeNotify(ctx, 'no models registered in Pi', 'warning');
     return;
   }
-  const previous = loadModelProfiles(env);
+  const previous = loaded.profiles;
   const next: Partial<Record<ModelRole, ModelSelection>> = {};
   for (const role of MODEL_ROLES) {
     const result = await selectRoleRow(ctx, role, catalogue);
@@ -1277,12 +1304,28 @@ function parseCuratorModelResponse(
 }
 
 function assistantText(message: HarnessAssistantMessage): string | null {
-  if (message.stopReason === 'error' || message.stopReason === 'aborted') return null;
   const text = message.content
     .filter((block) => block.type === 'text' && typeof block.text === 'string')
     .map((block) => block.text ?? '')
     .join('');
   return text.trim() === '' ? null : text;
+}
+
+type HarnessModelOutcome =
+  | { readonly kind: 'message'; readonly message: HarnessAssistantMessage }
+  | { readonly kind: 'timeout' }
+  | { readonly kind: 'failed'; readonly error: string | null };
+
+function curatorMaxTokens(thinking: ThinkingLevel): number {
+  return CURATOR_MAX_TOKENS + (CURATOR_REASONING_TOKEN_BUDGET[thinking] ?? 0);
+}
+
+// The provider error text is untrusted server-side text: redact credentials,
+// neutralize terminal escapes and control characters, and clip it.
+function sanitizedProviderError(raw: string | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const clean = clipText(redactText(raw).text, MAX_PROVIDER_ERROR_CHARS);
+  return clean === '' ? null : clean;
 }
 
 async function callHarnessModel(
@@ -1291,9 +1334,10 @@ async function callHarnessModel(
   payload: CuratorModelRequestPayload,
   thinking: ThinkingLevel,
   timestamp: number,
-): Promise<HarnessAssistantMessage | null> {
+  timer: Timer,
+): Promise<HarnessModelOutcome> {
   const registry = ctx.modelRegistry;
-  if (registry === undefined) return null;
+  if (registry === undefined) return { kind: 'failed', error: null };
   const context: HarnessModelContext = {
     systemPrompt: CURATOR_SYSTEM_PROMPT,
     messages: [
@@ -1304,22 +1348,47 @@ async function callHarnessModel(
       },
     ],
   };
+  const controller = new AbortController();
+  let timedOut = false;
+  let handle: unknown;
+  const deadline = new Promise<HarnessModelOutcome>((resolve) => {
+    handle = timer.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+      resolve({ kind: 'timeout' });
+    }, CURATOR_MODEL_DEADLINE_MS);
+  });
   const options = {
     reasoning: thinking,
-    maxTokens: CURATOR_MAX_TOKENS,
+    maxTokens: curatorMaxTokens(thinking),
     temperature: 0,
+    signal: controller.signal,
+  };
+  const call = async (): Promise<HarnessModelOutcome> => {
+    try {
+      if (registry.complete !== undefined) {
+        return { kind: 'message', message: await registry.complete(model, context, options) };
+      }
+      if (registry.streamSimple !== undefined) {
+        return {
+          kind: 'message',
+          message: await registry.streamSimple(model, context, options).result(),
+        };
+      }
+    } catch (error) {
+      if (timedOut || controller.signal.aborted) return { kind: 'timeout' };
+      return {
+        kind: 'failed',
+        error: error instanceof Error ? sanitizedProviderError(error.message) : null,
+      };
+    }
+    return { kind: 'failed', error: null };
   };
   try {
-    if (registry.complete !== undefined) {
-      return await registry.complete(model, context, options);
-    }
-    if (registry.streamSimple !== undefined) {
-      return await registry.streamSimple(model, context, options).result();
-    }
-  } catch {
-    return null;
+    return await Promise.race([call(), deadline]);
+  } finally {
+    timer.clearTimeout(handle);
   }
-  return null;
 }
 
 async function handleCurate(args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
@@ -1339,7 +1408,12 @@ async function handleCurate(args: string, ctx: PiContext, deps: CommandDeps): Pr
     return;
   }
   const env = envOf(deps);
-  const selection = loadModelProfiles(env).curator;
+  const loadedProfiles = loadModelProfiles(env);
+  if (loadedProfiles.corrupt) {
+    safeNotify(ctx, 'models config corrupt: fix or remove models.json', 'warning');
+    return;
+  }
+  const selection = loadedProfiles.profiles.curator;
   if (selection === undefined) {
     safeNotify(ctx, 'curator model off: choose a model with /mnemora:models', 'info');
     return;
@@ -1359,7 +1433,12 @@ async function handleCurate(args: string, ctx: PiContext, deps: CommandDeps): Pr
     model_id: entry.id,
     reasoning_effort: selection.thinking,
   };
-  if (!isModelConfirmed(env, entry.provider, entry.id)) {
+  const confirmation = isModelConfirmed(env, entry.provider, entry.id);
+  if (confirmation.corrupt) {
+    safeNotify(ctx, 'consent config corrupt: fix or remove model-consent.json', 'warning');
+    return;
+  }
+  if (!confirmation.confirmed) {
     if (!ctx.hasUI) {
       safeNotify(ctx, 'curate cancelled: interactive confirmation required', 'warning');
       return;
@@ -1406,15 +1485,46 @@ async function handleCurate(args: string, ctx: PiContext, deps: CommandDeps): Pr
     );
     return;
   }
-  const answer = await callHarnessModel(
+  const outcome = await callHarnessModel(
     ctx,
     entry.model,
     payload,
     selection.thinking,
     deps.clock?.now() ?? Date.now(),
+    deps.timer ?? systemTimer,
   );
-  if (answer === null) {
-    safeNotify(ctx, 'curator model call failed; nothing stored', 'error');
+  if (outcome.kind === 'timeout') {
+    safeNotify(
+      ctx,
+      `curator model timed out after ${CURATOR_DEADLINE_SECONDS}s; nothing stored`,
+      'error',
+    );
+    return;
+  }
+  if (outcome.kind === 'failed') {
+    safeNotify(
+      ctx,
+      outcome.error === null
+        ? 'curator model call failed; nothing stored'
+        : `curator model call failed: ${outcome.error}; nothing stored`,
+      'error',
+    );
+    return;
+  }
+  const answer = outcome.message;
+  if (answer.stopReason === 'error') {
+    const detail = sanitizedProviderError(answer.errorMessage);
+    safeNotify(
+      ctx,
+      detail === null
+        ? 'curator model provider error; nothing stored'
+        : `curator model provider error: ${detail}; nothing stored`,
+      'error',
+    );
+    return;
+  }
+  if (answer.stopReason === 'aborted') {
+    safeNotify(ctx, 'curator model call aborted; nothing stored', 'error');
     return;
   }
   const text = assistantText(answer);

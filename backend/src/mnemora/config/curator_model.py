@@ -16,21 +16,30 @@ from mnemora.curator.model import (
     CuratorModel,
     CuratorModelConsent,
 )
+from mnemora.serve import is_loopback_bind_host
 
 DEFAULT_CURATOR_MODEL_TIMEOUT_SECONDS = 30.0
 MAX_CURATOR_MODEL_TIMEOUT_SECONDS = 300.0
 
 
-def _validated_endpoint(value: str | None) -> str | None:
-    if value is None:
-        return None
+def validate_curator_endpoint(value: str) -> str:
+    """Validate the endpoint URL, requiring HTTPS for every non-loopback host (S15)."""
     if not isinstance(value, str) or not value.strip():
         raise ValueError("curator model endpoint must be a non-empty http(s) URL")
     endpoint = value.strip()
     parsed = urlparse(endpoint)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ValueError("curator model endpoint must be an http(s) URL")
+    host = (parsed.hostname or "").strip()
+    if parsed.scheme == "http" and not is_loopback_bind_host(host):
+        raise ValueError("curator model endpoint must use https unless the host is loopback")
     return endpoint
+
+
+def _validated_endpoint(value: str | None) -> str | None:
+    if value is None:
+        return None
+    return validate_curator_endpoint(value)
 
 
 @dataclass(frozen=True)
@@ -107,4 +116,5 @@ __all__ = [
     "MAX_CURATOR_MODEL_TIMEOUT_SECONDS",
     "CuratorModelSettings",
     "build_curator_model",
+    "validate_curator_endpoint",
 ]

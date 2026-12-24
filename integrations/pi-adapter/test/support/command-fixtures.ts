@@ -4,6 +4,7 @@ import { FakeClient } from './fake-client';
 import { FakeContext, FakeHost, type FakeContextOptions } from './fake-host';
 import { FakePending } from './fake-pending';
 import { loadConfig } from '../../src/config';
+import type { Clock, Timer } from '../../src/time';
 
 export interface CommandSetupOptions {
   readonly env?: Record<string, string | undefined>;
@@ -11,6 +12,8 @@ export interface CommandSetupOptions {
   readonly diagnostics?: SinkDiagnostics | null;
   readonly source?: string;
   readonly configure?: (client: FakeClient) => void;
+  readonly clock?: Clock;
+  readonly timer?: Timer;
 }
 
 export function setupCommands(options: CommandSetupOptions = {}) {
@@ -27,7 +30,8 @@ export function setupCommands(options: CommandSetupOptions = {}) {
     source: () => options.source ?? 'pi-adapter.0a1b2c3d',
     sink: diagnostics === null ? undefined : { snapshot: () => diagnostics ?? { status: 'ok' } },
     env: { MNEMORA_PROJECT_ID: 'proj', ...(options.env ?? {}) },
-    clock: { now: () => 1_772_000_000_000 },
+    clock: options.clock ?? { now: () => 1_772_000_000_000 },
+    timer: options.timer,
   };
   registerCommands(host, deps);
   const ctx = new FakeContext(options.context);
