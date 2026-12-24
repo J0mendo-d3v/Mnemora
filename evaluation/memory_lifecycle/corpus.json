@@ -355,9 +355,7 @@
       {
         "path": "pkg/main.py",
         "source": "def main():\n    return announce('world')\n",
-        "memories": [
-          "el punto de entrada anuncia el usuario world al arrancar"
-        ]
+        "memories": ["el punto de entrada anuncia el usuario world al arrancar"]
       }
     ]
   },
@@ -430,24 +428,17 @@
       {
         "id": "session-a",
         "compactions": 0,
-        "lookups": [
-          "no-mongodb",
-          "pg-decision"
-        ]
+        "lookups": ["no-mongodb", "pg-decision"]
       },
       {
         "id": "session-b",
         "compactions": 1,
-        "lookups": [
-          "wal-gotcha"
-        ]
+        "lookups": ["wal-gotcha"]
       },
       {
         "id": "session-c",
         "compactions": 0,
-        "lookups": [
-          "wal-fact"
-        ]
+        "lookups": ["wal-fact"]
       }
     ]
   },
@@ -509,11 +500,7 @@
       "preferred-fact": true,
       "single-fact": false
     },
-    "decay_ages_days": [
-      0,
-      30,
-      90
-    ],
+    "decay_ages_days": [0, 30, 90],
     "decay_outcome": "useful"
   }
 }

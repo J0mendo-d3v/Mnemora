@@ -167,17 +167,16 @@ The harness records the shipped lifecycle defaults next to their measured
 values in `details.memory_lifecycle.defaults_baseline` and renders them in the
 Markdown companion. Values measured on the current corpus:
 
-| Setting | Configured | Measured |
-| --- | ---: | --- |
-| `s7_near_duplicate_threshold` | 0.55 | lowest detected related `0.6579`, highest missed related `0.4783`, highest unrelated `0.7385`, 7 related detected, 3 missed, 4 false alerts |
-| `s8_session_index_char_limit` | 1500 | `1237` characters injected, 7 of 9 items rendered, 2 dropped, 4 injections and `times_used` 8 |
-| `t16_feedback_cap` | 2.0 | saturated shift `2.0` |
-| `t16_feedback_half_life_days` | 30.0 | weight `1.0` after 30 days, `0.25` after 90 days |
+| Setting                       | Configured | Measured                                                                                                                                    |
+| ----------------------------- | ---------: | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `s7_near_duplicate_threshold` |       0.55 | lowest detected related `0.6579`, highest missed related `0.4783`, highest unrelated `0.7385`, 7 related detected, 3 missed, 4 false alerts |
+| `s8_session_index_char_limit` |       1500 | `1237` characters injected, 7 of 9 items rendered, 2 dropped, 4 injections and `times_used` 8                                               |
+| `t16_feedback_cap`            |        2.0 | saturated shift `2.0`                                                                                                                       |
+| `t16_feedback_half_life_days` |       30.0 | weight `1.0` after 30 days, `0.25` after 90 days                                                                                            |
 
 The 0.55 threshold sits above the highest missed related pair and below the
 lowest detected one; unrelated pairs reaching `0.7385` are the measured false
 alerts of the deterministic rules and stay visible as a calibration gap.
-
 
 ## Time metrics
 

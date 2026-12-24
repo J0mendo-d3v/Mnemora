@@ -84,14 +84,14 @@ timeout. It is used for CLI and headless use; a local server (for example an
 OpenAI-compatible server on `http://127.0.0.1:11434`) is the same transport pointed at
 a local endpoint. Configuration (`backend/src/mnemora/config/curator_model.py`):
 
-| Environment variable | Default | Meaning |
-| --- | --- | --- |
-| `MNEMORA_CURATOR_MODEL_ENDPOINT` | unset (off) | http(s) chat-completions URL |
-| `MNEMORA_CURATOR_MODEL` | unset (off) | model name sent in the request |
-| `MNEMORA_CURATOR_MODEL_API_KEY` | unset | bearer token; never persisted or logged |
-| `MNEMORA_CURATOR_MODEL_CONSENT_FILE` | `<data dir>/curator-model-consent.json` | one-time confirmation store |
-| `MNEMORA_CURATOR_MODEL_TIMEOUT_SECONDS` | 30 | per-request timeout (max 300) |
-| `MNEMORA_CURATOR_MODEL_MAX_TOKENS` | 512 | response token cap (max 4096) |
+| Environment variable                    | Default                                 | Meaning                                 |
+| --------------------------------------- | --------------------------------------- | --------------------------------------- |
+| `MNEMORA_CURATOR_MODEL_ENDPOINT`        | unset (off)                             | http(s) chat-completions URL            |
+| `MNEMORA_CURATOR_MODEL`                 | unset (off)                             | model name sent in the request          |
+| `MNEMORA_CURATOR_MODEL_API_KEY`         | unset                                   | bearer token; never persisted or logged |
+| `MNEMORA_CURATOR_MODEL_CONSENT_FILE`    | `<data dir>/curator-model-consent.json` | one-time confirmation store             |
+| `MNEMORA_CURATOR_MODEL_TIMEOUT_SECONDS` | 30                                      | per-request timeout (max 300)           |
+| `MNEMORA_CURATOR_MODEL_MAX_TOKENS`      | 512                                     | response token cap (max 4096)           |
 
 Endpoint and model are set together or neither: setting only one is a configuration
 error, and no endpoint means the model stays off. `build_curator_model(settings, consent=...)`
