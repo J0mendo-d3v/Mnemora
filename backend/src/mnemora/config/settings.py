@@ -10,10 +10,12 @@ from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from mnemora import __version__
+from mnemora.config.curator_model import CuratorModelSettings
 
 _DEFAULT_DATABASE_PATH = Path.home() / ".local" / "share" / "mnemora" / "mnemora.db"
 API_TOKEN_FILENAME = "api-token"
 HUMAN_TOKEN_FILENAME = "human-token"
+CURATOR_MODEL_CONSENT_FILENAME = "curator-model-consent.json"
 DEFAULT_ALLOWED_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 DEFAULT_CODE_MAX_FILES_PER_PROJECT = 100000
 DEFAULT_CODE_MAX_WALK_ENTRIES = 500000
@@ -89,6 +91,12 @@ class Settings(BaseSettings):
     sqlite_busy_timeout_ms: int = 5000
     embedding_indexing_enabled: bool = False
     session_index: bool = False
+    curator_model_endpoint: str | None = None
+    curator_model: str | None = None
+    curator_model_api_key: str | None = Field(default=None, repr=False)
+    curator_model_consent_file: Path | None = None
+    curator_model_timeout_seconds: float = 30.0
+    curator_model_max_tokens: int = 512
     code_allowed_roots: Annotated[list[Path], NoDecode] = Field(default_factory=list)
     code_max_files_per_project: int = Field(default=DEFAULT_CODE_MAX_FILES_PER_PROJECT, ge=1)
     code_max_walk_entries: int = Field(default=DEFAULT_CODE_MAX_WALK_ENTRIES, ge=1)
@@ -111,6 +119,24 @@ class Settings(BaseSettings):
     def human_token_file(self) -> Path:
         """Return the local human credential path in the database data directory."""
         return self.database_path.parent / HUMAN_TOKEN_FILENAME
+
+    @property
+    def resolved_curator_model_consent_file(self) -> Path:
+        """Return the curator model confirmation path outside the memory database."""
+        if self.curator_model_consent_file is not None:
+            return self.curator_model_consent_file
+        return self.database_path.parent / CURATOR_MODEL_CONSENT_FILENAME
+
+    @property
+    def curator_model_settings(self) -> CuratorModelSettings:
+        """Resolve the optional curator model transport configuration (S15)."""
+        return CuratorModelSettings(
+            endpoint=self.curator_model_endpoint,
+            model=self.curator_model,
+            api_key=self.curator_model_api_key,
+            timeout_seconds=self.curator_model_timeout_seconds,
+            max_tokens=self.curator_model_max_tokens,
+        )
 
     @field_validator("api_token", mode="before")
     @classmethod

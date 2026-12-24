@@ -314,6 +314,48 @@ def build_relation_operation(candidate: RelationCandidate, *, since: datetime) -
     )
 
 
+def relation_candidate(
+    older: RelationMemory,
+    newer: RelationMemory,
+    *,
+    semantic: bool = False,
+    excluded_keys: Container[RelationPairKey] = frozenset(),
+) -> RelationCandidate | None:
+    """Return the relation candidate for one ordered pair, or None without triggers."""
+    if older.memory_id == newer.memory_id:
+        return None
+    if older.memory_type is not newer.memory_type:
+        return None
+    similarity = trigram_similarity(older.content, newer.content)
+    same_topic_key = older.topic_key is not None and older.topic_key == newer.topic_key
+    triggers: list[str] = []
+    if similarity is not None and similarity >= NEAR_DUPLICATE_THRESHOLD:
+        triggers.append("near_duplicate")
+    if same_topic_key:
+        triggers.append("same_topic_key")
+    if semantic:
+        triggers.append("semantic")
+    if not triggers:
+        return None
+    key = pair_key(
+        older.memory_id,
+        older.version_id,
+        newer.memory_id,
+        newer.version_id,
+    )
+    if key in excluded_keys:
+        return None
+    return RelationCandidate(
+        older=older,
+        newer=newer,
+        similarity=similarity,
+        triggers=tuple(triggers),
+        same_topic_key=same_topic_key,
+        semantic=semantic,
+        suggestion=suggest_relation(older.content, newer.content),
+    )
+
+
 def find_relation_candidates(
     memories: Sequence[RelationMemory],
     *,
@@ -327,41 +369,14 @@ def find_relation_candidates(
     candidates: list[RelationCandidate] = []
     for first_index, older in enumerate(ordered):
         for newer in ordered[first_index + 1 :]:
-            if older.memory_id == newer.memory_id:
-                continue
-            if older.memory_type is not newer.memory_type:
-                continue
-            similarity = trigram_similarity(older.content, newer.content)
-            same_topic_key = older.topic_key is not None and older.topic_key == newer.topic_key
-            semantic = _id_pair(older.memory_id, newer.memory_id) in semantic_ids
-            triggers: list[str] = []
-            if similarity is not None and similarity >= NEAR_DUPLICATE_THRESHOLD:
-                triggers.append("near_duplicate")
-            if same_topic_key:
-                triggers.append("same_topic_key")
-            if semantic:
-                triggers.append("semantic")
-            if not triggers:
-                continue
-            key = pair_key(
-                older.memory_id,
-                older.version_id,
-                newer.memory_id,
-                newer.version_id,
+            candidate = relation_candidate(
+                older,
+                newer,
+                semantic=_id_pair(older.memory_id, newer.memory_id) in semantic_ids,
+                excluded_keys=excluded_keys,
             )
-            if key in excluded_keys:
-                continue
-            candidates.append(
-                RelationCandidate(
-                    older=older,
-                    newer=newer,
-                    similarity=similarity,
-                    triggers=tuple(triggers),
-                    same_topic_key=same_topic_key,
-                    semantic=semantic,
-                    suggestion=suggest_relation(older.content, newer.content),
-                )
-            )
+            if candidate is not None:
+                candidates.append(candidate)
     candidates.sort(
         key=lambda candidate: (
             -(candidate.similarity if candidate.similarity is not None else 0.0),
