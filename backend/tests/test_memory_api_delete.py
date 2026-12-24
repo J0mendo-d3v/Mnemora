@@ -53,7 +53,7 @@ PURGE_TABLES = (
 @pytest.fixture
 def client(tmp_settings: Settings) -> Iterator[TestClient]:
     app = create_app(tmp_settings)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1") as test_client:
         yield test_client
 
 
@@ -560,7 +560,7 @@ def test_delete_route_requires_bearer_token_when_configured(tmp_path: Path) -> N
     )
     app = create_app(settings)
     headers = {"Authorization": "Bearer fixture-api-token"}
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         created = client.post("/v1/memory/ingest", json=payload(), headers=headers)
         assert created.status_code == 201, created.text
         memory_id = created.json()["memory_id"]
@@ -622,7 +622,7 @@ def test_curator_service_delete_requires_approval(
     tmp_settings: Settings,
 ) -> None:
     app = create_app(tmp_settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         memory_id = _ingest(client, content="service consent target", key="ingest-service")
     with curator(tmp_settings) as service:
         from mnemora.memory.errors import MemoryConsentRequiredError

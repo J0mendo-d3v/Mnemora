@@ -8,6 +8,7 @@ import errno
 import http.client
 import json
 import os
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import TextIO, cast
 
 import mnemora
+from mnemora.config.settings import API_TOKEN_FILENAME
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
@@ -154,6 +156,25 @@ def _run_subprocess(argv: Sequence[str]) -> int:
     return int(completed.returncode)
 
 
+def _ensure_local_api_token(data_dir: Path) -> Path:
+    """Create an owner-only local API token once when none exists."""
+    token_path = data_dir / API_TOKEN_FILENAME
+    if token_path.exists():
+        return token_path
+    if not data_dir.exists():
+        data_dir.mkdir(parents=True, mode=0o700)
+        os.chmod(data_dir, 0o700)
+    token = secrets.token_urlsafe(32)
+    try:
+        fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return token_path
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        os.fchmod(handle.fileno(), 0o600)
+        handle.write(token + "\n")
+    return token_path
+
+
 def _is_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
@@ -277,11 +298,23 @@ def _cmd_setup_pi(
     which: Which,
     run_command: RunCommand,
     settings_path: Path,
+    data_dir: Path,
 ) -> int:
     source = str(args.source)
     if bool(args.dry_run):
         print(shlex.join([_PI_EXECUTABLE, "install", source]), file=stdout)
         return _EXIT_OK
+
+    if os.environ.get("MNEMORA_API_TOKEN") is None:
+        try:
+            _ensure_local_api_token(data_dir)
+        except OSError as exc:
+            detail = exc.strerror or str(exc)
+            print(
+                f"mnemora setup pi: cannot create local API token in {data_dir}: {detail}",
+                file=stderr,
+            )
+            return _EXIT_FAILURE
 
     try:
         settings = _load_pi_settings(settings_path)
@@ -413,6 +446,7 @@ def main(
         if run_command is None:
             run_command = _run_subprocess
         resolved_settings = default_settings_path() if settings_path is None else settings_path
+        resolved_data = default_data_dir() if data_dir is None else data_dir
         return _cmd_setup_pi(
             args,
             stdout=out,
@@ -420,6 +454,7 @@ def main(
             which=which,
             run_command=run_command,
             settings_path=resolved_settings,
+            data_dir=resolved_data,
         )
     if args.command == "doctor":
         if which is None:

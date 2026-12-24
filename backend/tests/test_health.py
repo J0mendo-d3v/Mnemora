@@ -12,7 +12,7 @@ from mnemora.config.settings import Settings
 def test_health_returns_typed_status_payload(tmp_settings: Settings) -> None:
     app = create_app(tmp_settings)
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.get("/health")
 
     assert response.status_code == 200
@@ -28,7 +28,7 @@ async def test_health_is_served_without_database_dependency(tmp_settings: Settin
     app = create_app(tmp_settings)
 
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
         response = await client.get("/health")
 
     assert response.status_code == 200

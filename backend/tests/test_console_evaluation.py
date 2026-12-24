@@ -48,7 +48,7 @@ def _write(path: Path, data: bytes) -> None:
 @contextmanager
 def _client(settings: Settings) -> Iterator[TestClient]:
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         yield client
 
 

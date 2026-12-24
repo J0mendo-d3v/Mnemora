@@ -17,7 +17,7 @@ from mnemora.config.settings import Settings
 @pytest.fixture
 def client(tmp_settings: Settings) -> Iterator[TestClient]:
     app = create_app(tmp_settings)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1") as test_client:
         yield test_client
 
 
@@ -119,7 +119,7 @@ def test_context_build_keeps_semantic_unavailable_without_provider(
     tmp_settings: Settings,
 ) -> None:
     app = create_app(tmp_settings, embedding_provider_factory=lambda: None)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         seed_filter_corpus(tmp_settings)
         updated = client.put(
             "/v1/projects/proj-1/profile",

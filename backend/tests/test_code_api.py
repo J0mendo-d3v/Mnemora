@@ -27,7 +27,7 @@ from mnemora.config.settings import Settings
 @pytest.fixture
 def client(tmp_settings: Settings) -> Iterator[TestClient]:
     app = create_app(tmp_settings)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1") as test_client:
         yield test_client
 
 
@@ -242,7 +242,7 @@ def test_database_lock_returns_503_retry_after_and_writes_nothing(tmp_path: Path
         sqlite_busy_timeout_ms=10,
     )
     app = create_app(settings)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1") as test_client:
         root = tmp_path / "clean"
         write_clean_project(root)
         register_and_index(test_client, project_id="clean", root=root, languages=["python"])

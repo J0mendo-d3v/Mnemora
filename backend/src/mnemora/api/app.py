@@ -21,6 +21,7 @@ from mnemora.api.idle_shutdown import (
     default_idle_shutdown,
     monitor_idle,
 )
+from mnemora.api.middleware import HostOriginMiddleware
 from mnemora.api.routers import (
     advisor,
     capture,
@@ -110,6 +111,7 @@ def create_app(
         app.state.idle_tracker = tracker
         app.state.idle_shutdown = idle_shutdown or default_idle_shutdown
         app.add_middleware(IdleActivityMiddleware, tracker=tracker)
+    app.add_middleware(HostOriginMiddleware, allowed_hosts=config.allowed_hosts)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(MemoryStorageUnavailableError, storage_unavailable_exception_handler)
     app.add_exception_handler(Exception, unexpected_exception_handler)

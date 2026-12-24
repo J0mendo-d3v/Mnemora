@@ -18,7 +18,7 @@ from mnemora.infra.sqlite.audit_events import SqliteAuditEventRepository
 @pytest.fixture
 def client(tmp_settings: Settings) -> Iterator[TestClient]:
     app = create_app(tmp_settings)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1") as test_client:
         yield test_client
 
 
@@ -382,7 +382,7 @@ def test_maintenance_routes_require_project_and_bearer_token_when_configured(
         api_token="fixture-api-token",
     )
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         created = client.post(
             "/v1/memory/ingest",
             json=payload(),

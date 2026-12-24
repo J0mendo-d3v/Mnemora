@@ -90,7 +90,7 @@ def _request_kwargs(method: str, path: str) -> dict[str, Any]:
 @pytest.fixture
 def client(tmp_settings: Settings) -> Iterator[TestClient]:
     app = create_app(tmp_settings)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1") as test_client:
         yield test_client
 
 
@@ -124,7 +124,7 @@ def test_token_required_on_every_new_route(tmp_path: Path, method: str, path: st
     )
     app = create_app(settings)
     kwargs = _request_kwargs(method, path)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         for headers in (
             None,
             {"Authorization": "Bearer wrong-token"},
@@ -292,7 +292,7 @@ def test_sqlite_busy_maps_to_503_with_retry_after_on_new_routes(
         monkeypatch.setattr(target, _raise_busy_lexical)
     else:
         monkeypatch.setattr(target, _raise_busy)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.request(method, path, **_busy_kwargs(kind))
 
     assert response.status_code == 503, response.text
@@ -321,7 +321,7 @@ def test_unexpected_exception_returns_generic_500_with_sanitized_log(
     monkeypatch.setattr("mnemora.api.dependencies.AdvisorServices.update_profile", failing_update)
     raw_project_id = "proj\x01\n\r\x1f" + "x" * 300
     encoded = quote(raw_project_id, safe="")
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         capsys.readouterr()
         response = client.put(
             f"/v1/projects/{encoded}/profile",

@@ -28,7 +28,7 @@ def test_oversized_mutation_body_returns_413_before_routing_and_writes_nothing(
 ) -> None:
     settings = Settings(database_path=tmp_path / "body-limit.db", sqlite_busy_timeout_ms=1000)
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.request(
             method,
             path,
@@ -46,7 +46,7 @@ def test_body_at_default_limit_is_parsed_and_invalid_input_returns_422(tmp_path:
     app = create_app(settings)
     body = b"{" + b" " * (DEFAULT_MUTATION_BODY_LIMIT - 1)
     assert len(body) == DEFAULT_MUTATION_BODY_LIMIT
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.post(
             "/v1/memory/ingest",
             content=body,
@@ -104,7 +104,7 @@ def test_unlisted_mutation_routes_accept_legitimate_payload_sizes(tmp_path: Path
     }
     assert len(json.dumps(context_payload).encode()) < DEFAULT_MUTATION_BODY_LIMIT
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         code = client.put("/v1/projects/demo/code", json=code_payload)
         assert code.status_code == 200, code.text
         assert len(code.json()["extra_ignores"]) == len(extra_ignores)

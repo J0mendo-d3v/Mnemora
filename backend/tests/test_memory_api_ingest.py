@@ -16,7 +16,7 @@ from mnemora.memory.normalization import content_hash
 @pytest.fixture
 def client(tmp_settings: Settings) -> Iterator[TestClient]:
     app = create_app(tmp_settings)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1") as test_client:
         yield test_client
 
 
@@ -196,7 +196,7 @@ def test_ingest_database_lock_returns_503_and_writes_nothing(tmp_path: Path) -> 
         sqlite_busy_timeout_ms=10,
     )
     app = create_app(settings)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1") as test_client:
         created = test_client.post("/v1/memory/ingest", json=payload())
         assert created.status_code == 201
         before = counts(settings)

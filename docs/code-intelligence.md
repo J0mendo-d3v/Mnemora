@@ -117,7 +117,8 @@ variables; see `backend/src/mnemora/config/settings.py` and README):
 | Setting                      | Environment variable                 | Default                             | Meaning                                                                                                           |
 | ---------------------------- | ------------------------------------ | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `tenant_id`                  | `MNEMORA_TENANT_ID`                  | `default`                           | Authoritative single-tenant scope for all `/v1` endpoints                                                         |
-| `api_token`                  | `MNEMORA_API_TOKEN`                  | unset                               | Optional bearer token for every `/v1` route (min 16 chars, no whitespace/control characters; blank fails startup) |
+| `api_token`                  | `MNEMORA_API_TOKEN`                  | unset, else `<data dir>/api-token`  | Optional bearer token for every `/v1` route (min 16 chars, no whitespace/control characters; blank fails startup) |
+| `allowed_hosts`              | `MNEMORA_ALLOWED_HOSTS`              | `127.0.0.1, localhost, [::1]`       | Comma/space-separated `Host` names accepted by the API (ports are stripped before comparison)                     |
 | `code_allowed_roots`         | `MNEMORA_CODE_ALLOWED_ROOTS`         | empty (no allowlist)                | Colon-separated canonical allowlist roots when non-empty                                                          |
 | `code_max_files_per_project` | `MNEMORA_CODE_MAX_FILES_PER_PROJECT` | `100000`                            | Maximum discovered source files per project walk                                                                  |
 | `code_max_walk_entries`      | `MNEMORA_CODE_MAX_WALK_ENTRIES`      | `500000`                            | Maximum directory entries visited per discovery/freshness                                                         |
@@ -224,9 +225,20 @@ applies to the token itself. A valid token is never stripped or normalized and i
 compared verbatim; HTTP header parsing trims surrounding whitespace from the
 presented `Bearer` credential, so `Authorization: Bearer   <token>   ` is accepted
 and compared after trimming, while case or character differences return `401`.
-When the variable is unset, local single-user
-development behavior is unchanged and application startup logs exactly one warning
-event `api.unauthenticated` whose detail states `MNEMORA_API_TOKEN is not set`.
+When the variable is unset but `<data dir>/api-token` exists, the backend loads that
+token; `mnemora setup pi` creates it with mode `0600` in a `0700` data directory
+when neither the variable nor the file exists and never prints it. When neither is
+present, local single-user development behavior is unchanged and application
+startup logs exactly one warning event `api.unauthenticated` whose detail states
+`MNEMORA_API_TOKEN is not set`.
+
+Every HTTP request validates `Host` against `allowed_hosts` (loopback names by
+default) and returns `400 {"detail":"invalid host header"}` for missing,
+malformed or foreign hosts; the test client's `testserver` host is configured only
+in test fixtures. Mutating methods (`POST`, `PUT`, `PATCH`, `DELETE`) also reject
+foreign or `null` `Origin` headers with `403 {"detail":"origin not allowed"}`;
+requests with no `Origin` (curl, CLI, Pi adapter) stay allowed. `GET`/`HEAD` reads
+keep their previous behavior and no CORS headers are emitted.
 
 The documented local command (`uv run uvicorn mnemora.api.app:create_app --factory
 --host 127.0.0.1 --port 8000 --reload`) binds loopback only. `mnemora.serve`
