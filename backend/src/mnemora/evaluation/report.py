@@ -370,6 +370,33 @@ def _render_failures(summary: Mapping[str, Any], details: Mapping[str, Any]) -> 
     return lines
 
 
+def _render_lifecycle(details: Mapping[str, Any]) -> list[str]:
+    lifecycle = details.get("memory_lifecycle")
+    if not isinstance(lifecycle, Mapping):
+        return []
+    baseline = lifecycle.get("defaults_baseline")
+    if not isinstance(baseline, Mapping):
+        return []
+    lines = [
+        "## Memory lifecycle defaults baseline",
+        "",
+        "| Setting | Configured | Measured |",
+        "| --- | ---: | --- |",
+    ]
+    for name in sorted(baseline):
+        entry = baseline[name]
+        if not isinstance(entry, Mapping):
+            continue
+        measured = entry.get("measured")
+        if isinstance(measured, Mapping):
+            rendered = ", ".join(f"{key}={value}" for key, value in sorted(measured.items()))
+        else:
+            rendered = str(measured)
+        lines.append(f"| `{name}` | {_format_number(entry.get('configured'))} | {rendered} |")
+    lines.append("")
+    return lines
+
+
 def render_markdown(report: Mapping[str, Any]) -> str:
     """Render the human-readable Markdown companion of one evaluation report."""
     machine = report.get("machine", {})
@@ -394,6 +421,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         lines.extend(_render_time(summary))
         lines.extend(_render_consumption(summary))
     if isinstance(details, Mapping):
+        lines.extend(_render_lifecycle(details))
         lines.extend(_render_failures(summary if isinstance(summary, Mapping) else {}, details))
     lines.extend(
         [

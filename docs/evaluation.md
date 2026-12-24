@@ -128,6 +128,57 @@ reciprocal rank of the first relevant document; nDCG@10 uses graded gain
 judged queries for which the retrieval path or context package returned no
 ranked document. No metric is tuned by the harness.
 
+## Memory lifecycle cases
+
+The memory lifecycle corpus lives in `evaluation/memory_lifecycle/corpus.json`
+and is seeded through the public Curator, retrieval, context and code services
+into the same isolated database. Each run reports six additional quality
+metrics and the per-case evidence under `details.memory_lifecycle`:
+
+- **Replaced facts** (`replaced_fact_current_share`): each case seeds one fact,
+  supersedes it over time and answers its question. The metric is the share of
+  answers that return only the current fact, both in search and in the built
+  context; the goal is `100%`. Closed versions must never appear as answers, and
+  the corpus includes a fact that returns to an earlier value.
+- **Dated questions** (`as_of_accuracy`): the same questions asked with `as_of`
+  before, at and after each change must return the fact true at that date.
+- **Conflicts** (`conflict_detection_recall`, `conflict_specificity`): every
+  judged pair is seeded as two memories and detected through relation
+  detection. Recall is the share of related pairs that produce a proposal;
+  specificity is one minus the share of unrelated pairs that raise an alert. The
+  pairs the deterministic rules miss or falsely alert on carry
+  `calibration_gap` in the corpus so the numbers are read as they are, never
+  tuned.
+- **Anchors** (`anchor_focus_recall`): each corpus file is indexed and its
+  memories are anchored; with the file in focus, the share of anchored memories
+  the context surfaces. `details.memory_lifecycle.anchors.per_file` records the
+  memories per anchored file and how many were surfaced.
+- **Session index cost**: `characters_injected` is the measured character count
+  of the rendered index against the configured limit, and `times_used` counts
+  each injection once per session start and compaction plus the detail lookups
+  that resolved to the intended memory. Candidates appear only as a count.
+- **Feedback ranking sanity** (`feedback_ranking_accuracy`): the share of
+  memories whose `preferred` flag matches the expected value, plus the order of
+  the results, the constraint staying first and the saturated ranking shift.
+
+## Defaults baseline
+
+The harness records the shipped lifecycle defaults next to their measured
+values in `details.memory_lifecycle.defaults_baseline` and renders them in the
+Markdown companion. Values measured on the current corpus:
+
+| Setting | Configured | Measured |
+| --- | ---: | --- |
+| `s7_near_duplicate_threshold` | 0.55 | lowest detected related `0.6579`, highest missed related `0.4783`, highest unrelated `0.7385`, 7 related detected, 3 missed, 4 false alerts |
+| `s8_session_index_char_limit` | 1500 | `1237` characters injected, 7 of 9 items rendered, 2 dropped, 4 injections and `times_used` 8 |
+| `t16_feedback_cap` | 2.0 | saturated shift `2.0` |
+| `t16_feedback_half_life_days` | 30.0 | weight `1.0` after 30 days, `0.25` after 90 days |
+
+The 0.55 threshold sits above the highest missed related pair and below the
+lowest detected one; unrelated pairs reaching `0.7385` are the measured false
+alerts of the deterministic rules and stay visible as a calibration gap.
+
+
 ## Time metrics
 
 Latency is measured with `time.perf_counter()` over N runs after discarding the

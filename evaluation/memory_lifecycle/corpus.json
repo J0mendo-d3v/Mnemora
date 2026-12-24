@@ -1,0 +1,519 @@
+{
+  "schema_version": 1,
+  "reference_now": "2027-01-01T12:00:00+00:00",
+  "tenant": "eval-life",
+  "replaced_facts": [
+    {
+      "id": "database-engine",
+      "project": "proj-replaced",
+      "query": "base de datos del proyecto",
+      "kind": "decision",
+      "topic_key": "database-engine",
+      "versions": [
+        {
+          "label": "mysql-first",
+          "content": "la base de datos del proyecto es MySQL",
+          "valid_from": "2026-01-15T12:00:00+00:00"
+        },
+        {
+          "label": "postgresql",
+          "content": "la base de datos del proyecto es PostgreSQL",
+          "valid_from": "2026-06-01T12:00:00+00:00"
+        },
+        {
+          "label": "mysql-return",
+          "content": "la base de datos del proyecto es MySQL",
+          "valid_from": "2026-11-20T12:00:00+00:00"
+        }
+      ]
+    },
+    {
+      "id": "request-timeout",
+      "project": "proj-replaced",
+      "query": "timeout de la peticion del cliente",
+      "kind": "fact",
+      "topic_key": "request-timeout",
+      "versions": [
+        {
+          "label": "timeout-2",
+          "content": "el timeout de la peticion del cliente es de 2 segundos",
+          "valid_from": "2026-02-01T09:00:00+00:00"
+        },
+        {
+          "label": "timeout-10",
+          "content": "el timeout de la peticion del cliente es de 10 segundos",
+          "valid_from": "2026-07-10T09:00:00+00:00"
+        }
+      ]
+    },
+    {
+      "id": "cache-engine",
+      "project": "proj-replaced",
+      "query": "cache en memoria del proceso",
+      "kind": "fact",
+      "topic_key": "cache-engine",
+      "versions": [
+        {
+          "label": "cache-memcached",
+          "content": "la cache en memoria del proceso usa memcached local",
+          "valid_from": "2026-03-05T10:00:00+00:00"
+        },
+        {
+          "label": "cache-redis",
+          "content": "la cache en memoria del proceso usa redis local",
+          "valid_from": "2026-08-15T10:00:00+00:00"
+        }
+      ]
+    }
+  ],
+  "as_of_questions": [
+    {
+      "id": "database-before",
+      "scenario": "database-engine",
+      "query": "base de datos del proyecto",
+      "as_of": "2026-03-01T00:00:00+00:00",
+      "expected": "mysql-first"
+    },
+    {
+      "id": "database-at-change",
+      "scenario": "database-engine",
+      "query": "base de datos del proyecto",
+      "as_of": "2026-06-01T12:00:00+00:00",
+      "expected": "postgresql"
+    },
+    {
+      "id": "database-during-pg",
+      "scenario": "database-engine",
+      "query": "base de datos del proyecto",
+      "as_of": "2026-08-01T00:00:00+00:00",
+      "expected": "postgresql"
+    },
+    {
+      "id": "database-after-return",
+      "scenario": "database-engine",
+      "query": "base de datos del proyecto",
+      "as_of": "2026-12-01T00:00:00+00:00",
+      "expected": "mysql-return"
+    },
+    {
+      "id": "timeout-before",
+      "scenario": "request-timeout",
+      "query": "timeout de la peticion del cliente",
+      "as_of": "2026-05-01T00:00:00+00:00",
+      "expected": "timeout-2"
+    },
+    {
+      "id": "timeout-after",
+      "scenario": "request-timeout",
+      "query": "timeout de la peticion del cliente",
+      "as_of": "2026-09-01T00:00:00+00:00",
+      "expected": "timeout-10"
+    },
+    {
+      "id": "cache-before",
+      "scenario": "cache-engine",
+      "query": "cache en memoria del proceso",
+      "as_of": "2026-05-01T00:00:00+00:00",
+      "expected": "cache-memcached"
+    },
+    {
+      "id": "cache-after",
+      "scenario": "cache-engine",
+      "query": "cache en memoria del proceso",
+      "as_of": "2026-10-01T00:00:00+00:00",
+      "expected": "cache-redis"
+    }
+  ],
+  "conflicts": [
+    {
+      "id": "duplicate-comma",
+      "label": "related",
+      "first": "PostgreSQL 16 con pgvector",
+      "second": "PostgreSQL 16 con pgvector,",
+      "expected_suggestion": "same",
+      "expected_detection": true,
+      "reference_similarity": 1.0,
+      "calibration_gap": false
+    },
+    {
+      "id": "timeout-es",
+      "label": "related",
+      "first": "el timeout de la conexion es de 2 segundos",
+      "second": "el timeout de la conexion es de 10 segundos",
+      "expected_suggestion": "replaces",
+      "expected_detection": true,
+      "reference_similarity": 0.8333,
+      "calibration_gap": false
+    },
+    {
+      "id": "database-es",
+      "label": "related",
+      "first": "la base de datos actual es PostgreSQL",
+      "second": "la base de datos actual es MySQL",
+      "expected_suggestion": "replaces",
+      "expected_detection": true,
+      "reference_similarity": 0.6579,
+      "calibration_gap": false
+    },
+    {
+      "id": "timeout-en",
+      "label": "related",
+      "first": "the request timeout is 2 seconds",
+      "second": "the request timeout is 10 seconds",
+      "expected_suggestion": "replaces",
+      "expected_detection": true,
+      "reference_similarity": 0.7941,
+      "calibration_gap": false
+    },
+    {
+      "id": "negated-mongodb",
+      "label": "related",
+      "first": "usar mongodb en produccion",
+      "second": "no usar mongodb en produccion",
+      "expected_suggestion": "replaces",
+      "expected_detection": true,
+      "reference_similarity": 0.8889,
+      "calibration_gap": false
+    },
+    {
+      "id": "never-always-long",
+      "label": "related",
+      "first": "nunca usar mongodb en produccion",
+      "second": "siempre usar mongodb en produccion",
+      "calibration_gap": false,
+      "expected_detection": true,
+      "expected_suggestion": "same",
+      "reference_similarity": 0.6757
+    },
+    {
+      "id": "deployment-region",
+      "label": "related",
+      "first": "el despliegue se hace en la region europea",
+      "second": "el despliegue se hace en la region americana",
+      "calibration_gap": false,
+      "expected_detection": true,
+      "expected_suggestion": "same",
+      "reference_similarity": 0.6735
+    },
+    {
+      "id": "never-always-short",
+      "label": "related",
+      "first": "nunca usar mongodb",
+      "second": "siempre usar mongodb",
+      "calibration_gap": true,
+      "calibration_note": "short texts fall below the 0.55 threshold without embeddings",
+      "expected_detection": false,
+      "reference_similarity": 0.4783
+    },
+    {
+      "id": "reworded-duplicate-es",
+      "label": "related",
+      "first": "el indice de sesion inyecta un resumen corto al iniciar la sesion",
+      "second": "al comenzar la sesion se inyecta un indice breve de memorias",
+      "calibration_gap": true,
+      "calibration_note": "reworded duplicates are missed without embeddings",
+      "expected_detection": false,
+      "reference_similarity": 0.4231
+    },
+    {
+      "id": "mixed-language-duplicate",
+      "label": "related",
+      "first": "el diario WAL conserva las operaciones confirmadas",
+      "second": "WAL keeps confirmed operations durable",
+      "calibration_gap": true,
+      "calibration_note": "mixed-language duplicates are missed without embeddings",
+      "expected_detection": false,
+      "reference_similarity": 0.2239
+    },
+    {
+      "id": "unrelated-context-pair",
+      "label": "unrelated",
+      "first": "el paquete de contexto adjunta procedencia y citas",
+      "second": "el presupuesto de contexto se mide en bytes",
+      "expected_detection": false,
+      "reference_similarity": 0.1918,
+      "calibration_gap": false
+    },
+    {
+      "id": "unrelated-auth-index",
+      "label": "unrelated",
+      "first": "la autenticacion usa tokens JWT",
+      "second": "el indice de sesion inyecta un resumen corto",
+      "expected_detection": false,
+      "reference_similarity": 0.0294,
+      "calibration_gap": false
+    },
+    {
+      "id": "unrelated-migration-server",
+      "label": "unrelated",
+      "first": "las migraciones se ejecutan en una transaccion",
+      "second": "el servidor escucha solo en la interfaz local",
+      "expected_detection": false,
+      "reference_similarity": 0.0366,
+      "calibration_gap": false
+    },
+    {
+      "id": "unrelated-cache-index-en",
+      "label": "unrelated",
+      "first": "the cache is invalidated on write",
+      "second": "the session index is bounded to 1500 characters",
+      "expected_detection": false,
+      "reference_similarity": 0.1045,
+      "calibration_gap": false
+    },
+    {
+      "id": "unrelated-code-notes",
+      "label": "unrelated",
+      "first": "el indexador de codigo extrae simbolos y aristas",
+      "second": "las notas de sesion se guardan como evidencia breve",
+      "expected_detection": false,
+      "reference_similarity": 0.069,
+      "calibration_gap": false
+    },
+    {
+      "id": "unrelated-mongo-dates",
+      "label": "unrelated",
+      "first": "no usar mongodb en produccion",
+      "second": "el formato de fechas es UTC fijo",
+      "expected_detection": false,
+      "reference_similarity": 0.0,
+      "calibration_gap": false
+    },
+    {
+      "id": "false-alert-capture-audit",
+      "label": "unrelated",
+      "first": "el registro de captura guarda cada evento con actor y motivo",
+      "second": "el registro de auditoria guarda cada cambio con actor y motivo",
+      "calibration_gap": true,
+      "calibration_note": "templated wording crosses 0.55 without being the same fact",
+      "expected_detection": true,
+      "expected_suggestion": "same",
+      "reference_similarity": 0.6
+    },
+    {
+      "id": "false-alert-cache-target",
+      "label": "unrelated",
+      "first": "la cache de embeddings se invalida cuando cambia el modelo",
+      "second": "la cache de respuestas se invalida cuando cambia el modelo",
+      "calibration_gap": true,
+      "calibration_note": "templated wording crosses 0.55 without being the same fact",
+      "expected_detection": true,
+      "expected_suggestion": "same",
+      "reference_similarity": 0.6615
+    },
+    {
+      "id": "false-alert-index-target",
+      "label": "unrelated",
+      "first": "el indice de codigo extrae simbolos y aristas por archivo",
+      "second": "el indice de codigo extrae simbolos y referencias por archivo",
+      "calibration_gap": true,
+      "calibration_note": "templated wording crosses 0.55 without being the same fact",
+      "expected_detection": true,
+      "expected_suggestion": "same",
+      "reference_similarity": 0.7385
+    },
+    {
+      "id": "false-alert-capture-field",
+      "label": "unrelated",
+      "first": "la sesion de captura registra cada evento con su numero de secuencia",
+      "second": "la sesion de captura registra cada evento con su hora de ocurrencia",
+      "calibration_gap": true,
+      "calibration_note": "templated wording crosses 0.55 without being the same fact",
+      "expected_detection": true,
+      "expected_suggestion": "same",
+      "reference_similarity": 0.6528
+    }
+  ],
+  "anchors": {
+    "project": "proj-anchors",
+    "files": [
+      {
+        "path": "pkg/models.py",
+        "source": "class User:\n    def __init__(self, name: str) -> None:\n        self.name = name\n",
+        "memories": [
+          "el modelo User guarda solo el nombre visible",
+          "el modelo User no expone campos privados en la respuesta",
+          "el modelo User se hidrata desde una fila del diario"
+        ]
+      },
+      {
+        "path": "pkg/storage.py",
+        "source": "def save_user(user):\n    return user.name\n\ndef load_user(name):\n    return name\n",
+        "memories": [
+          "el almacenamiento escribe el usuario antes de responder",
+          "el almacenamiento lee el usuario por nombre exacto"
+        ]
+      },
+      {
+        "path": "pkg/services.py",
+        "source": "def build_user(name):\n    return name\n\ndef announce(name):\n    return build_user(name)\n",
+        "memories": [
+          "el servicio announce construye el usuario antes de anunciarlo",
+          "el servicio build_user valida el nombre vacio"
+        ]
+      },
+      {
+        "path": "pkg/main.py",
+        "source": "def main():\n    return announce('world')\n",
+        "memories": [
+          "el punto de entrada anuncia el usuario world al arrancar"
+        ]
+      }
+    ]
+  },
+  "session_index": {
+    "project": "proj-index",
+    "memories": [
+      {
+        "label": "no-mongodb",
+        "kind": "constraint",
+        "content": "No usar MongoDB",
+        "active": true
+      },
+      {
+        "label": "pg-decision",
+        "kind": "decision",
+        "content": "PostgreSQL por pgvector",
+        "active": true,
+        "valid_from": "2026-11-01T00:00:00+00:00"
+      },
+      {
+        "label": "wal-gotcha",
+        "kind": "gotcha",
+        "content": "Cuidado con las migraciones largas",
+        "active": true
+      },
+      {
+        "label": "wal-fact",
+        "kind": "fact",
+        "content": "la base usa el diario WAL",
+        "active": true
+      },
+      {
+        "label": "long-fact-1",
+        "kind": "fact",
+        "content": "el paquete de contexto adjunta procedencia y citas por cada dato recuperado, mide el presupuesto en bytes UTF-8 y recorta items completos antes que texto para que ninguna memoria quede cortada a la mitad durante la construccion de una respuesta larga del asistente en el proyecto activo",
+        "active": true
+      },
+      {
+        "label": "long-fact-2",
+        "kind": "fact",
+        "content": "la sesion de captura registra cada evento con su numero de secuencia, descarta duplicados por secuencia y conserva solo referencias acotadas de rutas y resultados para que el diario de captura no crezca sin limite cuando el agente ejecuta herramientas repetidas durante una jornada de trabajo completa",
+        "active": true
+      },
+      {
+        "label": "long-fact-3",
+        "kind": "fact",
+        "content": "el detector de relaciones compara textos normalizados sin acentos ni puntuacion, pregunta siempre ante el mismo tema y nunca fusiona dos memorias sin confirmacion humana, de modo que una relacion propuesta queda pendiente de revision con las versiones leidas en el momento de detectarla",
+        "active": true
+      },
+      {
+        "label": "long-fact-5",
+        "kind": "fact",
+        "content": "el catalogo de secretos se genera desde una fuente unica y se comprueba en integracion continua para que un patron nuevo no quede sin cubrir en la captura, la propuesta, el contexto ni el indice de sesion cuando el agente escribe texto libre en el proyecto activo",
+        "active": true
+      },
+      {
+        "label": "long-fact-4",
+        "kind": "fact",
+        "content": "el registro de evaluacion mide la calidad sobre corpus sinteticos propios, guarda un informe con esquema estable y compara contra una linea base comprometida solo cuando el modo de embeddings coincide, de forma que una caida de recuperacion se detecta antes de publicar el cambio",
+        "active": true
+      },
+      {
+        "label": "candidate-fact",
+        "kind": "fact",
+        "content": "candidato pendiente de revision",
+        "active": false
+      }
+    ],
+    "sessions": [
+      {
+        "id": "session-a",
+        "compactions": 0,
+        "lookups": [
+          "no-mongodb",
+          "pg-decision"
+        ]
+      },
+      {
+        "id": "session-b",
+        "compactions": 1,
+        "lookups": [
+          "wal-gotcha"
+        ]
+      },
+      {
+        "id": "session-c",
+        "compactions": 0,
+        "lookups": [
+          "wal-fact"
+        ]
+      }
+    ]
+  },
+  "feedback": {
+    "project": "proj-feedback",
+    "query": "base de datos",
+    "constraint_label": "no-mongodb-constraint",
+    "memories": [
+      {
+        "label": "no-mongodb-constraint",
+        "kind": "constraint",
+        "content": "la base de datos no puede ser MongoDB"
+      },
+      {
+        "label": "wal-fact",
+        "kind": "fact",
+        "content": "la base de datos guarda el diario WAL en disco"
+      },
+      {
+        "label": "peer-fact",
+        "kind": "fact",
+        "content": "la base de datos aplica migraciones al iniciar"
+      },
+      {
+        "label": "preferred-fact",
+        "kind": "fact",
+        "content": "la base de datos valida el esquema al arrancar"
+      },
+      {
+        "label": "single-fact",
+        "kind": "fact",
+        "content": "la base de datos registra el esquema en el diario"
+      }
+    ],
+    "signals": [
+      {
+        "label": "wal-fact",
+        "outcome": "useful",
+        "channel": "human",
+        "sessions": 10
+      },
+      {
+        "label": "preferred-fact",
+        "outcome": "useful",
+        "channel": "human",
+        "sessions": 2
+      },
+      {
+        "label": "single-fact",
+        "outcome": "useful",
+        "channel": "human",
+        "sessions": 1
+      }
+    ],
+    "expected_preferred": {
+      "no-mongodb-constraint": false,
+      "wal-fact": true,
+      "peer-fact": false,
+      "preferred-fact": true,
+      "single-fact": false
+    },
+    "decay_ages_days": [
+      0,
+      30,
+      90
+    ],
+    "decay_outcome": "useful"
+  }
+}
