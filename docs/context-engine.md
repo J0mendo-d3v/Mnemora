@@ -120,9 +120,19 @@ Each packaged item carries provenance selecting exactly one identity family:
   project.
 
 The package carries public `citations` (`citation_id`, `kind`, `label`,
-`locator`) matching packaged items in deterministic section order. Item text is
-scrubbed for secret-like patterns before packaging and `redactions` is reported
-in diagnostics.
+`locator`) matching packaged items in deterministic section order.
+
+Packaged item text is scrubbed before packaging with the generated secret rule
+catalog in `contracts/secret-rules.json`, rendered into the Python and
+TypeScript modules by `tools/secret-catalog/generate.py`;
+`python tools/secret-catalog/generate.py --check` fails when a generated file is
+missing or stale. The scrub rules run on raw text and on its NFKC-normalized
+form: private-key blocks, AWS access key ids, OpenAI, GitHub (classic and
+fine-grained), GitLab, Google API and Slack tokens, JWTs, bearer credentials,
+URL credentials, and password/secret/token assignments. Matches become
+`[REDACTED]` and the total `redactions` count is reported in diagnostics. The
+same catalog is used by capture redaction and by the rejection of
+credential-like free-text fields in ingestion and maintenance requests.
 
 ## Determinism and `context_hash` (S5)
 
