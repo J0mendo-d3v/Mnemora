@@ -10,6 +10,7 @@ symbol stale when its file content no longer matches the indexed hash.
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from typing import ClassVar
 
 from mnemora.code_intel.extraction import SourceSpan
@@ -45,10 +46,32 @@ from mnemora.retrieval.query import build_memory_query, coverage_ranking
 from mnemora.retrieval.semantic import SemanticSearchService
 
 MAX_CODE_QUERY_LIMIT = 100
+ANCHOR_STALE_MARKER = "revisar: el código cambió"
 FOCUS_NAME_FALLBACK_LIMIT = 5
 MAX_VERIFIED_CODE_HITS = 50
 
 _CREATED_AT_MICROS_SQL = utc_micros_sql("memory_items.created_at")
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _path_predicate(
+    column: str, *, prefixes: tuple[str, ...], exact_paths: tuple[str, ...]
+) -> tuple[str, list[object]]:
+    clauses: list[str] = []
+    params: list[object] = []
+    for prefix in prefixes:
+        clauses.append(f"({column} = ? OR {column} LIKE ? ESCAPE '\\')")
+        params.extend((prefix, f"{_escape_like(prefix)}%"))
+    if exact_paths:
+        placeholders = ", ".join("?" for _ in exact_paths)
+        clauses.append(f"{column} IN ({placeholders})")
+        params.extend(exact_paths)
+    if not clauses:
+        return "0", []
+    return "(" + " OR ".join(clauses) + ")", params
 
 
 def _allowed_states(request: ContextRequest) -> tuple[MemoryState, ...]:
@@ -104,11 +127,225 @@ def _filter_clauses(request: ContextRequest) -> tuple[list[str], list[object]]:
 class SqliteLexicalMemoryChannel(Repository):
     """Read-only BM25 channel with every memory filter pushed into SQL."""
 
-    tables: ClassVar[tuple[str, ...]] = ("memory_fts", "memory_items", "memory_sources")
+    tables: ClassVar[tuple[str, ...]] = (
+        "memory_fts",
+        "memory_items",
+        "memory_sources",
+        "memory_anchors",
+        "code_files",
+        "code_symbols",
+        "code_edges",
+    )
 
     def __init__(self, connection: sqlite3.Connection, *, clock: Clock | None = None) -> None:
         super().__init__(connection)
         self._clock: Clock = clock if clock is not None else SystemClock()
+
+    def _focus_symbol_files(
+        self, request: ContextRequest, symbols: tuple[str, ...]
+    ) -> tuple[str, ...]:
+        if not symbols:
+            return ()
+        placeholders = ", ".join("?" for _ in symbols)
+        clauses = [f"id IN ({placeholders})"]
+        params: list[object] = [request.tenant_id, request.project_id, *symbols]
+        for column in ("qualified_name", "name"):
+            clauses.append(f"{column} IN ({placeholders})")
+            params.extend(symbols)
+        rows = self.connection.execute(
+            f"""
+            SELECT DISTINCT file_path FROM code_symbols
+            WHERE tenant_id = ? AND project_id = ? AND ({" OR ".join(clauses)})
+            ORDER BY file_path
+            LIMIT 100
+            """,
+            params,
+        ).fetchall()
+        return tuple(str(row["file_path"]) for row in rows)
+
+    def _neighbor_files(
+        self,
+        request: ContextRequest,
+        *,
+        prefixes: tuple[str, ...],
+        symbol_files: tuple[str, ...],
+    ) -> tuple[str, ...]:
+        src_sql, src_params = _path_predicate(
+            "src.file_path", prefixes=prefixes, exact_paths=symbol_files
+        )
+        if src_sql == "0":
+            return ()
+        dst_sql, dst_params = _path_predicate(
+            "dst.file_path", prefixes=prefixes, exact_paths=symbol_files
+        )
+        rows = self.connection.execute(
+            f"""
+            SELECT DISTINCT src.file_path AS src_path, dst.file_path AS dst_path
+            FROM code_edges
+            JOIN code_symbols src
+              ON src.id = code_edges.source_symbol_id
+             AND src.tenant_id = code_edges.tenant_id
+             AND src.project_id = code_edges.project_id
+            JOIN code_symbols dst
+              ON dst.id = code_edges.target_symbol_id
+             AND dst.tenant_id = code_edges.tenant_id
+             AND dst.project_id = code_edges.project_id
+            WHERE code_edges.tenant_id = ? AND code_edges.project_id = ?
+              AND ({src_sql} OR {dst_sql})
+            LIMIT 500
+            """,
+            (
+                request.tenant_id,
+                request.project_id,
+                *src_params,
+                *dst_params,
+            ),
+        ).fetchall()
+        prefix_list = prefixes
+        symbol_set = set(symbol_files)
+
+        def matches_focus(path: str) -> bool:
+            return path in symbol_set or any(path.startswith(prefix) for prefix in prefix_list)
+
+        neighbors: set[str] = set()
+        for row in rows:
+            src_path = str(row["src_path"])
+            dst_path = str(row["dst_path"])
+            if matches_focus(src_path) and not matches_focus(dst_path):
+                neighbors.add(dst_path)
+            elif matches_focus(dst_path) and not matches_focus(src_path):
+                neighbors.add(src_path)
+        return tuple(sorted(neighbors))
+
+    def _anchor_candidates(
+        self,
+        request: ContextRequest,
+        *,
+        states: tuple[MemoryState, ...],
+        now_text: str,
+        limit: int,
+        path_clause: str,
+        path_params: tuple[object, ...],
+    ) -> list[MemoryCandidate]:
+        state_placeholders = ", ".join("?" for _ in states)
+        extra_clauses, extra_params = _filter_clauses(request)
+        supersedes_sql = """(SELECT pv.content
+                      FROM memory_items AS prev
+                      JOIN memory_versions AS pv ON pv.id = prev.current_version_id
+                     WHERE prev.superseded_by = memory_items.id
+                       AND prev.tenant_id = memory_items.tenant_id
+                       AND prev.project_id = memory_items.project_id
+                     ORDER BY prev.valid_to DESC, prev.id LIMIT 1)"""
+        conditions = [
+            "memory_anchors.tenant_id = ?",
+            "(memory_items.project_id = ? OR (memory_items.project_id = '*' "
+            "AND memory_items.state = 'ACTIVE'))",
+            f"memory_items.state IN ({state_placeholders})",
+            "memory_items.state <> 'DELETED'",
+            "(memory_items.valid_from IS NULL OR memory_items.valid_from <= ?)"
+            " AND (memory_items.valid_to IS NULL OR memory_items.valid_to > ?)",
+            path_clause,
+            *extra_clauses,
+        ]
+        sql = f"""
+            SELECT memory_anchors.memory_id AS memory_id,
+                   memory_items.current_version_id AS version_id,
+                   memory_items.tenant_id AS tenant_id,
+                   memory_items.project_id AS project_id,
+                   memory_items.state AS state,
+                   memory_items.confidence AS confidence,
+                   memory_versions.content AS content,
+                   0.0 AS score,
+                   memory_items.kind AS kind,
+                   memory_items.valid_from AS valid_from,
+                   memory_items.applies_to AS applies_to,
+                   {supersedes_sql} AS supersedes_text,
+                   memory_anchors.file_sha256 AS anchor_sha,
+                   code_files.sha256 AS current_sha
+            FROM memory_anchors
+            JOIN memory_items
+              ON memory_items.id = memory_anchors.memory_id
+             AND memory_items.tenant_id = memory_anchors.tenant_id
+             AND memory_items.project_id = memory_anchors.project_id
+            JOIN memory_versions ON memory_versions.id = memory_items.current_version_id
+            LEFT JOIN code_files
+              ON code_files.tenant_id = memory_anchors.tenant_id
+             AND code_files.project_id = memory_anchors.project_id
+             AND code_files.relative_path = memory_anchors.relative_path
+            WHERE {" AND ".join(conditions)}
+            ORDER BY memory_anchors.relative_path, memory_anchors.qualified_name,
+                     memory_anchors.memory_id
+            LIMIT ?
+        """
+        rows = self.connection.execute(
+            sql,
+            (
+                request.tenant_id,
+                request.project_id,
+                *(state.value for state in states),
+                now_text,
+                now_text,
+                *path_params,
+                *extra_params,
+                limit,
+            ),
+        ).fetchall()
+        candidates: list[MemoryCandidate] = []
+        for row in rows:
+            candidate = _memory_candidate(row)
+            current_sha = row["current_sha"]
+            if current_sha is None or str(current_sha) != str(row["anchor_sha"]):
+                candidate = replace(candidate, text=f"{candidate.text} ({ANCHOR_STALE_MARKER})")
+            candidates.append(candidate)
+        return candidates
+
+    def _anchored_candidates(
+        self,
+        request: ContextRequest,
+        *,
+        states: tuple[MemoryState, ...],
+        now_text: str,
+        limit: int,
+    ) -> tuple[MemoryCandidate, ...]:
+        prefixes = tuple(request.focus_paths)
+        symbol_files = self._focus_symbol_files(request, tuple(request.focus_symbols))
+        if not prefixes and not symbol_files:
+            return ()
+        focus_clause, focus_params = _path_predicate(
+            "memory_anchors.relative_path", prefixes=prefixes, exact_paths=symbol_files
+        )
+        neighbor_paths = self._neighbor_files(request, prefixes=prefixes, symbol_files=symbol_files)
+        candidate_rows: list[MemoryCandidate] = []
+        seen: set[str] = set()
+        with translate_storage_errors():
+            if focus_clause != "0":
+                for candidate in self._anchor_candidates(
+                    request,
+                    states=states,
+                    now_text=now_text,
+                    limit=limit,
+                    path_clause=focus_clause,
+                    path_params=tuple(focus_params),
+                ):
+                    if candidate.memory_id in seen:
+                        continue
+                    seen.add(candidate.memory_id)
+                    candidate_rows.append(candidate)
+            if neighbor_paths and len(candidate_rows) < limit:
+                placeholders = ", ".join("?" for _ in neighbor_paths)
+                for candidate in self._anchor_candidates(
+                    request,
+                    states=states,
+                    now_text=now_text,
+                    limit=limit,
+                    path_clause=f"memory_anchors.relative_path IN ({placeholders})",
+                    path_params=neighbor_paths,
+                ):
+                    if candidate.memory_id in seen:
+                        continue
+                    seen.add(candidate.memory_id)
+                    candidate_rows.append(candidate)
+        return tuple(candidate_rows[:limit])
 
     def search(self, request: ContextRequest, *, limit: int) -> tuple[MemoryCandidate, ...]:
         if limit < 1:
@@ -116,11 +353,14 @@ class SqliteLexicalMemoryChannel(Repository):
         search_terms = build_memory_query(request.query)
         match = search_terms.match
         states = _allowed_states(request)
-        if not match or not states:
+        if not states:
             return ()
+        now_text = canonical_utc_text(self._clock.now())
+        anchored = self._anchored_candidates(request, states=states, now_text=now_text, limit=limit)
+        if not match:
+            return anchored
         coverage_sql, coverage_params = coverage_ranking(search_terms, "memory_fts.content")
         state_placeholders = ", ".join("?" for _ in states)
-        now_text = canonical_utc_text(self._clock.now())
         clauses = [
             "memory_fts.tenant_id = ?",
             "(memory_fts.project_id = ? OR (memory_fts.project_id = '*' "
@@ -210,7 +450,17 @@ class SqliteLexicalMemoryChannel(Repository):
                     """,
                     fallback_params,
                 ).fetchall()
-        return tuple(_memory_candidate(row) for row in rows)
+        results = list(anchored)
+        seen = {candidate.memory_id for candidate in results}
+        for row in rows:
+            candidate = _memory_candidate(row)
+            if candidate.memory_id in seen:
+                continue
+            seen.add(candidate.memory_id)
+            results.append(candidate)
+            if len(results) >= limit:
+                break
+        return tuple(results[:limit])
 
 
 class SqliteSemanticMemoryChannel(Repository):

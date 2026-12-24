@@ -37,6 +37,7 @@ from mnemora.code_intel.index_ports import (
     CodeDiscovery,
     CodeUnitOfWork,
     ExtractorRegistry,
+    RationaleProposalSink,
     ResolverRegistry,
     RetryableUnresolvedReference,
     RunCounts,
@@ -935,6 +936,7 @@ class CodeIndexerService:
         file_system: RepositoryFileSystem,
         clock: Clock,
         stale_run_timeout: timedelta = timedelta(minutes=30),
+        rationale_sink: RationaleProposalSink | None = None,
     ) -> None:
         if stale_run_timeout <= timedelta(0):
             raise ValueError("stale_run_timeout must be positive")
@@ -945,6 +947,7 @@ class CodeIndexerService:
         self._file_system = file_system
         self._clock = clock
         self._stale_run_timeout = stale_run_timeout
+        self._rationale_sink = rationale_sink
 
     def index(self, project: RegisteredProject) -> IndexRunResult:
         """Full rebuild: process every discovered file and remove missing files."""
@@ -1158,6 +1161,23 @@ class CodeIndexerService:
                 counters,
                 error_files,
             )
+            if self._rationale_sink is not None and extraction.comments:
+                try:
+                    self._rationale_sink.record_comments(
+                        tenant_id=tenant_id,
+                        project_id=project_id,
+                        relative_path=path,
+                        file_sha256=file.sha256,
+                        comments=extraction.comments,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "code_rationale_proposals_failed",
+                        tenant_id=tenant_id,
+                        project_id=project_id,
+                        path=path,
+                        error_type=type(exc).__name__,
+                    )
             extractions[path] = extraction
 
         if kind is IndexRunKind.SYNC and not classification.has_work:

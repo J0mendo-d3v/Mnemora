@@ -2495,6 +2495,15 @@ export interface components {
        * @default proposal
        */
       actor: string;
+      /** Anchor File Sha256 */
+      anchor_file_sha256?: string | null;
+      /** Anchor Path */
+      anchor_path?: string | null;
+      /**
+       * Anchor Qualified Name
+       * @default
+       */
+      anchor_qualified_name: string;
       /** Applies To */
       applies_to?: string[] | null;
       /** Artifact Ref */
@@ -2559,6 +2568,15 @@ export interface components {
        * @default proposal
        */
       actor: string;
+      /** Anchor File Sha256 */
+      anchor_file_sha256?: string | null;
+      /** Anchor Path */
+      anchor_path?: string | null;
+      /**
+       * Anchor Qualified Name
+       * @default
+       */
+      anchor_qualified_name: string;
       /** Applies To */
       applies_to?: string[] | null;
       /** Artifact Ref */
@@ -3724,6 +3742,15 @@ export interface components {
        * @default proposal
        */
       actor: string;
+      /** Anchor File Sha256 */
+      anchor_file_sha256?: string | null;
+      /** Anchor Path */
+      anchor_path?: string | null;
+      /**
+       * Anchor Qualified Name
+       * @default
+       */
+      anchor_qualified_name: string;
       /** Applies To */
       applies_to?: string[] | null;
       /** Artifact Ref */
@@ -3803,6 +3830,15 @@ export interface components {
        * @default proposal
        */
       actor: string;
+      /** Anchor File Sha256 */
+      anchor_file_sha256?: string | null;
+      /** Anchor Path */
+      anchor_path?: string | null;
+      /**
+       * Anchor Qualified Name
+       * @default
+       */
+      anchor_qualified_name: string;
       /** Applies To */
       applies_to?: string[] | null;
       /** Artifact Ref */

@@ -1,6 +1,7 @@
 """Extraction entities: spans, symbols, references and per-file results (S3, S5, S6)."""
 
-from collections.abc import Mapping
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
@@ -121,6 +122,115 @@ class ExtractedReference:
                 raise ValueError("reference extra keys and values must be non-empty")
 
 
+RATIONALE_MARKERS: tuple[str, ...] = ("WHY", "DECISION", "NOTE")
+MAX_RATIONALE_COMMENT_CHARS = 1000
+_RATIONALE_RE = re.compile(r"^(WHY|DECISION|NOTE):\s*(.+)$", re.DOTALL)
+
+
+@dataclass(frozen=True, slots=True)
+class ExtractedComment:
+    """One marked rationale comment extracted from a source file (S9)."""
+
+    marker: str
+    text: str
+    qualified_name: str
+    span: SourceSpan
+
+    def __post_init__(self) -> None:
+        if self.marker not in RATIONALE_MARKERS:
+            raise ValueError(f"unsupported rationale marker {self.marker!r}")
+        if not self.text or len(self.text) > MAX_RATIONALE_COMMENT_CHARS:
+            raise ValueError("rationale comment text must be non-empty and bounded")
+        if not self.text.startswith(f"{self.marker}:"):
+            raise ValueError("rationale comment text must include its marker")
+
+
+def _strip_comment_syntax(raw: str, language: "Language") -> str:
+    text = raw.strip()
+    lines: list[str] = []
+    if language.value == "python":
+        for line in text.splitlines():
+            stripped = line.strip()
+            while stripped.startswith("#"):
+                stripped = stripped[1:].lstrip()
+            if stripped:
+                lines.append(stripped)
+        return " ".join(" ".join(lines).split())
+    if text.startswith("/*"):
+        inner = text[2:]
+        if inner.endswith("*/"):
+            inner = inner[:-2]
+        for line in inner.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("*"):
+                stripped = stripped[1:].lstrip()
+            if stripped:
+                lines.append(stripped)
+    else:
+        for line in text.splitlines():
+            stripped = line.strip()
+            while stripped.startswith("//"):
+                stripped = stripped[2:].lstrip()
+            if stripped:
+                lines.append(stripped)
+    return " ".join(" ".join(lines).split())
+
+
+def _enclosing_qualified_name(symbols: Sequence[ExtractedSymbol], span: SourceSpan) -> str:
+    matching = [
+        symbol
+        for symbol in symbols
+        if symbol.span.start_line <= span.start_line <= symbol.span.end_line
+    ]
+    if not matching:
+        return ""
+    matching.sort(
+        key=lambda symbol: (
+            symbol.span.end_line - symbol.span.start_line,
+            -symbol.span.start_line,
+            symbol.span.start_column,
+            symbol.qualified_name,
+        )
+    )
+    return matching[0].qualified_name
+
+
+def collect_rationale_comments(
+    raw_comments: Sequence[tuple[str, SourceSpan]],
+    *,
+    language: "Language",
+    symbols: Sequence[ExtractedSymbol],
+) -> tuple[ExtractedComment, ...]:
+    """Normalize and filter marked rationale comments, attaching their symbol."""
+    comments: list[ExtractedComment] = []
+    for raw, span in raw_comments:
+        normalized = _strip_comment_syntax(raw, language)
+        match = _RATIONALE_RE.match(normalized)
+        if match is None:
+            continue
+        if len(normalized) > MAX_RATIONALE_COMMENT_CHARS:
+            continue
+        comments.append(
+            ExtractedComment(
+                marker=match.group(1),
+                text=normalized,
+                qualified_name=_enclosing_qualified_name(symbols, span),
+                span=span,
+            )
+        )
+    comments.sort(
+        key=lambda comment: (
+            comment.span.start_line,
+            comment.span.start_column,
+            comment.span.end_line,
+            comment.span.end_column,
+            comment.marker,
+            comment.text,
+        )
+    )
+    return tuple(comments)
+
+
 @dataclass(frozen=True, slots=True)
 class ExtractionResult:
     """All symbols and references extracted from one file (S3, S14)."""
@@ -133,6 +243,7 @@ class ExtractionResult:
     partial: bool = False
     duplicates_dropped: int = 0
     unsupported_constructs: int = 0
+    comments: tuple[ExtractedComment, ...] = ()
 
     def __post_init__(self) -> None:
         validate_relative_path(self.relative_path)

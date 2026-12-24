@@ -22,6 +22,7 @@ from mnemora.config.pip import ProjectProfile
 from mnemora.context_engine.errors import SemanticChannelUnavailableError
 from mnemora.context_engine.models import ContextPackage, ContextRequest
 from mnemora.context_engine.service import ContextBuildResult, ContextEngineService
+from mnemora.curator.rationale import RationaleProposalSink
 from mnemora.curator.relations import (
     MAX_SEMANTIC_RELATION_NEIGHBORS,
     NEAR_DUPLICATE_THRESHOLD,
@@ -369,6 +370,7 @@ def get_code_services(request: Request) -> Iterator[CodeServices]:
             unit_of_work=unit_of_work,
             file_system=file_system,
             clock=clock,
+            rationale_sink=RationaleProposalSink(build_memory_curator(connection)),
         )
 
         def load_project(tenant_id: str, project_id: str) -> RegisteredProject | None:

@@ -296,6 +296,26 @@ query time and verified against the stored file hash; a mismatch returns the
   trade-off is that `PENDING` filesystem changes may be missed until the TTL
   expires or an explicit run invalidates the cache.
 
+## Rationale comments and memory anchors (S9)
+
+Python and TypeScript extractors read comment nodes from the Tree-sitter tree
+and emit only comments marked `WHY:`, `DECISION:` or `NOTE:` (multiline block
+comments are normalized to one line and each comment records its enclosing
+symbol's qualified name, or the module qualified name outside symbols). Extractors
+stay AST-only and never read files or execute code. During `index` and `sync`,
+marked comments are handed to `RationaleProposalSink`, which creates one
+`create` proposal per new comment with origin `rationale` and Tier 3
+(human-only); the shared secret filter drops credential-like comments, at most
+20 comments per file and 1,000 characters per comment are processed, and the
+proposal carries the file path, qualified name and file hash for anchoring.
+Re-indexing does not duplicate an unchanged comment; changed comments create a
+new proposal and removed comments create none. Proposals store only the
+comment text, path, symbol and hash, never file content. Memory anchors are
+stored outside the `code_*` schema in `memory_anchors` (migration `0021`) with
+no foreign key to `code_symbols` or `code_files`, so reindexing that replaces
+symbols leaves anchors intact; stale anchors are detected by comparing the
+stored hash with the current `code_files` hash.
+
 ## Bounded queries and `code.explore` (S10, S11, D10)
 
 Every graph traversal accepts `max_depth` (default 2, hard max 4), `max_nodes`

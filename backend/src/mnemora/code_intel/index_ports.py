@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import Protocol, cast
 
 from mnemora.code_intel.discovery import DiscoveryResult
-from mnemora.code_intel.extraction import ExtractedSymbol
+from mnemora.code_intel.extraction import ExtractedComment, ExtractedSymbol
 from mnemora.code_intel.filesystem import RepositoryFileSystem
 from mnemora.code_intel.kinds import (
     Language,
@@ -117,6 +117,20 @@ class ResolverRegistry(Protocol):
     """Maps a language to its reference resolver (D1 composition boundary)."""
 
     def resolver_for(self, language: Language) -> ReferenceResolver: ...
+
+
+class RationaleProposalSink(Protocol):
+    """Receives marked rationale comments found during indexing (S9)."""
+
+    def record_comments(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        relative_path: str,
+        file_sha256: str,
+        comments: Sequence[ExtractedComment],
+    ) -> object: ...
 
 
 class CodeProjectRepository(Protocol):

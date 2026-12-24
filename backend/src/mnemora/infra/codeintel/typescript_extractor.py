@@ -20,6 +20,7 @@ from mnemora.code_intel import (
     ReferenceKind,
     SourceSpan,
     SymbolKind,
+    collect_rationale_comments,
     language_for_path,
 )
 from mnemora.code_intel.extraction import code_point_column
@@ -417,6 +418,16 @@ class _ExtractionBuilder:
                 ),
             )
         )
+        raw_comments: list[tuple[str, SourceSpan]] = []
+        stack: list[Node] = [root]
+        while stack:
+            current = stack.pop()
+            if current.type == "comment":
+                raw_comments.append((self._text(current), self._span(current)))
+            stack.extend(reversed(current.children))
+        comments = collect_rationale_comments(
+            raw_comments, language=self.language, symbols=ordered_symbols
+        )
         return ExtractionResult(
             relative_path=self.relative_path,
             language=self.language,
@@ -426,6 +437,7 @@ class _ExtractionBuilder:
             partial=bool(self.errors) and bool(ordered_symbols),
             duplicates_dropped=self.duplicates_dropped,
             unsupported_constructs=self.unsupported_constructs,
+            comments=comments,
         )
 
     def _first_error(self, node: Node) -> Node | None:

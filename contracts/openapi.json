@@ -3598,6 +3598,36 @@
             "title": "Actor",
             "type": "string"
           },
+          "anchor_file_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor File Sha256"
+          },
+          "anchor_path": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor Path"
+          },
+          "anchor_qualified_name": {
+            "default": "",
+            "maxLength": 512,
+            "title": "Anchor Qualified Name",
+            "type": "string"
+          },
           "applies_to": {
             "anyOf": [
               {
@@ -3740,6 +3770,36 @@
             "maxLength": 128,
             "minLength": 1,
             "title": "Actor",
+            "type": "string"
+          },
+          "anchor_file_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor File Sha256"
+          },
+          "anchor_path": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor Path"
+          },
+          "anchor_qualified_name": {
+            "default": "",
+            "maxLength": 512,
+            "title": "Anchor Qualified Name",
             "type": "string"
           },
           "applies_to": {
@@ -6606,6 +6666,36 @@
             "title": "Actor",
             "type": "string"
           },
+          "anchor_file_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor File Sha256"
+          },
+          "anchor_path": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor Path"
+          },
+          "anchor_qualified_name": {
+            "default": "",
+            "maxLength": 512,
+            "title": "Anchor Qualified Name",
+            "type": "string"
+          },
           "applies_to": {
             "anyOf": [
               {
@@ -6797,6 +6887,36 @@
             "maxLength": 128,
             "minLength": 1,
             "title": "Actor",
+            "type": "string"
+          },
+          "anchor_file_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor File Sha256"
+          },
+          "anchor_path": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor Path"
+          },
+          "anchor_qualified_name": {
+            "default": "",
+            "maxLength": 512,
+            "title": "Anchor Qualified Name",
             "type": "string"
           },
           "applies_to": {

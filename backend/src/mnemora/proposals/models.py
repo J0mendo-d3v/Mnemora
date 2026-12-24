@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
+from mnemora.code_intel.paths import validate_relative_path
 from mnemora.ingestion.sanitization import contains_secret_like
 from mnemora.memory.enums import Confidence, MemoryKind, MemoryType, SourceTrust
 from mnemora.memory.ingest import MAX_EXCERPT_CHARS
@@ -69,6 +70,9 @@ class CreateFields(_FrozenOperation):
     evidence_refs: tuple[str, ...] = ()
     excerpt: str | None = Field(default=None, min_length=1, max_length=MAX_EXCERPT_CHARS)
     timestamp: datetime | None = None
+    anchor_path: str | None = Field(default=None, min_length=1)
+    anchor_qualified_name: str = Field(default="", max_length=512)
+    anchor_file_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @field_validator(
         "content",
@@ -81,6 +85,8 @@ class CreateFields(_FrozenOperation):
         "artifact_ref",
         "evidence_type",
         "excerpt",
+        "anchor_path",
+        "anchor_qualified_name",
     )
     @classmethod
     def _free_text_no_secret(cls, value: str | None) -> str | None:
@@ -97,6 +103,21 @@ class CreateFields(_FrozenOperation):
     @classmethod
     def _normalize_applies_to(cls, value: tuple[str, ...] | None) -> tuple[str, ...] | None:
         return normalize_applies_to_terms(value)
+
+    @model_validator(mode="after")
+    def _validate_anchor_fields(self) -> Self:
+        if (self.anchor_path is None) != (self.anchor_file_sha256 is None):
+            raise ValueError("anchor_path and anchor_file_sha256 must be provided together")
+        if self.anchor_path is None and self.anchor_qualified_name:
+            raise ValueError("anchor_qualified_name requires anchor_path")
+        if self.anchor_path is not None:
+            try:
+                validate_relative_path(self.anchor_path)
+            except ValueError as exc:
+                raise ValueError(f"invalid anchor_path: {exc}") from exc
+            if "\x00" in self.anchor_qualified_name:
+                raise ValueError("anchor_qualified_name must not contain NUL bytes")
+        return self
 
 
 class CreateOperation(CreateFields):

@@ -9,6 +9,7 @@ from typing import ClassVar
 from mnemora.infra.sqlite.audit_events import SqliteAuditEventRepository
 from mnemora.infra.sqlite.connection import transaction
 from mnemora.infra.sqlite.error_translation import translate_storage_errors
+from mnemora.infra.sqlite.memory_anchors import SqliteMemoryAnchorRepository
 from mnemora.infra.sqlite.memory_authorization import MemoryWriteRepository
 from mnemora.infra.sqlite.memory_embeddings import SqliteMemoryEmbeddingCleanup
 from mnemora.infra.sqlite.memory_index import SqliteMemoryIndexRepository
@@ -326,6 +327,7 @@ class SqliteMemoryUnitOfWork:
                 tier2_config=SqliteMemoryTier2ConfigRepository(
                     self._connection, capability=capability
                 ),
+                anchors=SqliteMemoryAnchorRepository(self._connection, capability=capability),
                 approvals=SqliteMemoryApprovalRepository(self._connection, capability=capability),
                 search_index=SqliteMemoryIndexRepository(self._connection, capability=capability),
                 embeddings=SqliteMemoryEmbeddingCleanup(self._connection, capability=capability),

@@ -13,6 +13,7 @@ from mnemora.code_intel.extraction import (
     ExtractionResult,
     SourceSpan,
     code_point_column,
+    collect_rationale_comments,
 )
 from mnemora.code_intel.kinds import Language, ReferenceKind, SymbolKind
 from mnemora.infra.codeintel.grammars import parse
@@ -123,6 +124,14 @@ class _PythonExtractorBuilder:
                 ),
             )
         )
+        raw_comments = [
+            (self._text(node), self._span(node))
+            for node in self._walk_all(root)
+            if node.type == "comment"
+        ]
+        comments = collect_rationale_comments(
+            raw_comments, language=Language.PYTHON, symbols=symbols
+        )
         return ExtractionResult(
             relative_path=self._relative_path,
             language=Language.PYTHON,
@@ -131,6 +140,7 @@ class _PythonExtractorBuilder:
             errors=errors,
             partial=bool(errors) and bool(symbols),
             duplicates_dropped=self._duplicates_dropped,
+            comments=comments,
         )
 
     # -- node helpers ---------------------------------------------------------
