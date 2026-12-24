@@ -8,8 +8,18 @@ import os
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
+from mnemora.curator.model import CuratorModel
+from mnemora.curator.model_fake import FakeCuratorModel
+from mnemora.evaluation.curation import DeterministicRulesCuratorModel
+from mnemora.evaluation.curation_report import (
+    ScoredEntry,
+    build_selection_report,
+    score_models,
+    write_selection_report,
+)
 from mnemora.evaluation.harness import run_evaluation
 from mnemora.evaluation.isolation import ensure_no_external_models, resolve_output_dir
 from mnemora.evaluation.report import (
@@ -79,13 +89,121 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="allow --update-baseline when the embedding mode differs from the baseline",
     )
+    curation = subparsers.add_parser(
+        "curation",
+        help=(
+            "score curator models over the committed curation set and write the "
+            "selection report (Markdown + JSON); no network call"
+        ),
+    )
+    curation.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="output directory for the selection report (default <data dir>/evaluation/curation)",
+    )
+    curation.add_argument(
+        "--model",
+        action="append",
+        choices=("rules", "fake", "http"),
+        default=None,
+        help=(
+            "model to score (repeatable): rules is the deterministic-rules baseline, "
+            "fake is the in-process fake, http is the OpenAI-compatible transport "
+            "configured by MNEMORA_CURATOR_MODEL_ENDPOINT and MNEMORA_CURATOR_MODEL "
+            "after its one-time confirmation; default rules and fake"
+        ),
+    )
+    curation.add_argument(
+        "--cost-per-request",
+        type=float,
+        default=None,
+        help="optional estimated price in USD per request, used for the cost field",
+    )
     return parser
+
+
+def _http_curation_model() -> CuratorModel:
+    """Build the configured HTTP transport, or raise ValueError with the reason."""
+    from mnemora.config.curator_model import build_curator_model
+    from mnemora.config.settings import Settings
+    from mnemora.curator.model_consent import CuratorModelConsentStore
+
+    settings = Settings()
+    resolved = settings.curator_model_settings
+    if not resolved.configured:
+        raise ValueError(
+            "curator model is off: set MNEMORA_CURATOR_MODEL_ENDPOINT and "
+            "MNEMORA_CURATOR_MODEL to score the HTTP transport"
+        )
+    consent = CuratorModelConsentStore(settings.resolved_curator_model_consent_file)
+    assert resolved.endpoint is not None and resolved.model is not None
+    if not consent.is_confirmed(provider=resolved.endpoint, model=resolved.model):
+        raise ValueError(
+            "curator model requires explicit one-time confirmation before first use: "
+            f"confirm provider {resolved.endpoint!r} with model {resolved.model!r} "
+            f"in {consent.path}"
+        )
+    model = build_curator_model(resolved, consent=consent)
+    assert model is not None
+    return model
+
+
+def _run_curation(args: argparse.Namespace) -> int:
+    selected = list(args.model) if args.model else ["rules", "fake"]
+    entries: list[tuple[str, CuratorModel, bool]] = []
+    for name in selected:
+        if name == "rules":
+            entries.append(("deterministic-rules", DeterministicRulesCuratorModel(), True))
+        elif name == "fake":
+            entries.append(("fake-curator", FakeCuratorModel(), True))
+        elif name == "http":
+            try:
+                model = _http_curation_model()
+            except ValueError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+            entries.append(("http-transport", model, False))
+    if args.cost_per_request is not None and args.cost_per_request < 0:
+        print("--cost-per-request must not be negative", file=sys.stderr)
+        return 2
+    scored: list[ScoredEntry] = score_models(
+        entries,
+        cost_per_request=args.cost_per_request,
+    )
+    document = build_selection_report(scored, generated_at=datetime.now(UTC).isoformat())
+    out_dir = resolve_output_dir(None) / "curation" if args.out is None else Path(args.out)
+    json_path, markdown_path = write_selection_report(document, out_dir)
+    print(
+        json.dumps(
+            {
+                "selected": document["selected"],
+                "real_model_evaluated": document["real_model_evaluated"],
+                "models": [
+                    {
+                        "label": entry["label"],
+                        "passes": entry["passes"],
+                        "accuracy": entry["metrics"]["accuracy"],
+                        "dangerous_error_rate": entry["metrics"]["dangerous_error_rate"],
+                    }
+                    for entry in document["models"]
+                ],
+                "json": str(json_path),
+                "markdown": str(markdown_path),
+            },
+            indent=2,
+            sort_keys=True,
+        )
+    )
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return the process exit code."""
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "curation":
+        return _run_curation(args)
     if args.command != "run":
         parser.error(f"unsupported command: {args.command}")
     if args.force_baseline and not args.update_baseline:
