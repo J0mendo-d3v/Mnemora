@@ -39,6 +39,8 @@ _STRUCTURAL_OPERATION_KEYS = frozenset(
         "confidence",
         "since",
         "timestamp",
+        "replacement_memory_id",
+        "replacement_version_id",
     }
 )
 

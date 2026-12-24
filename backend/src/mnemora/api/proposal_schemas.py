@@ -51,6 +51,15 @@ class ProposalCreateRequest(BaseModel):
         return _no_secret(value)
 
 
+class RelationDetectionRequest(BaseModel):
+    """Request body for one deterministic S7 relation detection run."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    tenant_id: str | None = None
+    project_id: str = Field(min_length=1)
+
+
 class ProposalDecisionRequest(BaseModel):
     """Request body for applying one pending proposal."""
 
@@ -168,6 +177,14 @@ class ProposalResponse(BaseModel):
             decided_at=proposal.decided_at,
             decided_by=proposal.decided_by,
         )
+
+
+class RelationDetectionResponse(BaseModel):
+    """Relation proposals created by one detection run."""
+
+    tenant_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    proposals: list[ProposalResponse]
 
 
 class ProposalListResponse(BaseModel):

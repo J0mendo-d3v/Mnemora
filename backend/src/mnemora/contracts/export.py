@@ -61,6 +61,8 @@ from mnemora.api.proposal_schemas import (
     ProposalRejectRequest,
     ProposalResponse,
     ProposalUndoRequest,
+    RelationDetectionRequest,
+    RelationDetectionResponse,
     Tier2ConfigResponse,
     Tier2ConfigUpdateRequest,
 )
@@ -141,6 +143,8 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "memory-proposal-decision-response.json": ProposalDecisionResponse,
     "memory-proposal-list-response.json": ProposalListResponse,
     "memory-proposal-reject-request.json": ProposalRejectRequest,
+    "memory-proposal-relation-detect-request.json": RelationDetectionRequest,
+    "memory-proposal-relation-detect-response.json": RelationDetectionResponse,
     "memory-proposal-response.json": ProposalResponse,
     "memory-proposal-undo-request.json": ProposalUndoRequest,
     "memory-tier2-config-update-request.json": Tier2ConfigUpdateRequest,

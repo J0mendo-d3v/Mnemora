@@ -462,10 +462,11 @@ proposal id to be typed unless `--yes` is passed and sends the human credential,
 like `apply` and `reject`. `proposals tier2-config show` is read-only and sends
 only the API credential. `proposals tier2-config set` requires exactly one of
 `--enabled` or `--disabled`, asks for the project id to be typed unless `--yes`
-is passed, uses the documented
-default window of 86400 seconds when `--window-seconds` is omitted, and sends the
-human credential; its PUT body carries `enabled`, `veto_window_seconds` and the
-CLI actor.
+is passed, preserves the saved veto window when `--window-seconds` is omitted by
+reading `GET /v1/memory/proposals/config` first (using the server-reported
+default of 86400 when no config exists), shows the effective window in the
+confirmation prompt, and sends the human credential; its PUT body carries
+`enabled`, `veto_window_seconds` and the CLI actor.
 
 `--project` falls back to `MNEMORA_PROJECT_ID`; when both are unset the command
 exits with an error asking for `--project` and does not derive an id from the
@@ -651,7 +652,10 @@ summary, operations, evidence trust and `undo available` or `window closed`;
 `/mnemora:undo <proposal-id> <reason...>` requires interactive confirmation and
 sends the undo with the `human` actor; `/mnemora:tier2 show|enable|disable
 [window-seconds]` shows the project configuration or changes it after interactive
-confirmation, defaulting to 86400 seconds when the window is omitted. The undo
+confirmation, preserving the saved veto window when the window argument is
+omitted by reading `GET /v1/memory/proposals/config` first (using the
+server-reported default of 86400 when no config exists) and showing the
+effective window in the confirmation prompt. The undo
 reason is limited to 200 characters, refuses credential-like text and is
 confirmed verbatim, matching `/mnemora:delete-origin`. Like the other Pi decision
 commands these commands never read the human-token file or send
@@ -744,3 +748,44 @@ removed so no dangling memory id or leftover memory text remains stored.
 Proposals that quote the deleted text without referencing the memory are
 redacted in place, and stored Advisor verdicts quoting it are redacted as
 described under Delete by origin.
+
+## Near duplicates and conflicts (S7)
+
+`CuratorService.detect_relations(tenant_id=..., project_id=...)` and
+`POST /v1/memory/proposals/detect` (`{"project_id": "<id>"}`) run deterministic
+relation detection over the current memories of one tenant and project. The route
+creates proposals only, with origin `reflect`, status `PENDING` and Tier 3
+classification (human-only); it never changes memory state, adds evidence, merges
+or applies anything and does not require the human credential. A detection run is
+idempotent: pairs already recorded in a non-`STALE` proposal of the same scope are
+skipped, so repeating the run creates no duplicate proposals and a rejected
+relation is not asked again until a memory changes.
+
+Detection compares normalized text without accents or punctuation using trigram
+Jaccard similarity. Texts shorter than 12 normalized characters, fewer than 4
+distinct trigrams, or less than half distinct trigram windows (repetitive text)
+are discarded. Similarity at or above `0.55` (initial threshold) creates a
+"possible relation (same, replaces, or different)" proposal. Changes only in
+numbers, names or negations such as `2` vs `10`, `PostgreSQL` vs `MySQL` or an
+added `no`/`not` suggest `replaces` first; otherwise the suggestion is `same`.
+Two current memories sharing the same non-null `topic_key` always ask regardless
+of similarity. When embedding indexing is active, semantic neighbors from the
+active embedding profile above the same similarity threshold are added as
+candidates; without active embeddings only the deterministic trigram and topic
+rules run.
+
+Each proposal contains one existing operation that expresses the suggested
+answer: `merge` (newer memory as target, older memory as source) for `same`, or
+`supersede` for `replaces`. A `replaces` proposal references the existing
+replacement memory and version in `replacement_memory_id` and
+`replacement_version_id` so both base versions are stored and applying the
+confirmed proposal closes the older memory (`valid_to`, `superseded_by` link,
+lineage event and audit) without creating a duplicate row. Rejecting the proposal
+means `different` and leaves memories unchanged. Applying either operation still
+goes through the human-only apply route; the summary and operation reason carry
+the question, suggested answer, similarity, triggers and short snippets of both
+memories (and the operation content for `supersede`), all redacted with the
+shared secret filter before storage. The detector is bounded per run: at most 100
+current memories, 20 proposals, and 5 semantic neighbors per memory, ordered
+deterministically. A rejected detection request (`422`) or foreign tenant
+(`403`) writes nothing.

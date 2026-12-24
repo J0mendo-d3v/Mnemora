@@ -432,6 +432,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/memory/proposals/detect': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Detect Relations
+     * @description Detect near-duplicate, same-topic and conflict relation proposals (S7).
+     */
+    post: operations['detect_relations_v1_memory_proposals_detect_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/memory/proposals/digest': {
     parameters: {
       query?: never;
@@ -3562,6 +3582,28 @@ export interface components {
       version_id: string;
     };
     /**
+     * RelationDetectionRequest
+     * @description Request body for one deterministic S7 relation detection run.
+     */
+    RelationDetectionRequest: {
+      /** Project Id */
+      project_id: string;
+      /** Tenant Id */
+      tenant_id?: string | null;
+    };
+    /**
+     * RelationDetectionResponse
+     * @description Relation proposals created by one detection run.
+     */
+    RelationDetectionResponse: {
+      /** Project Id */
+      project_id: string;
+      /** Proposals */
+      proposals: components['schemas']['ProposalResponse'][];
+      /** Tenant Id */
+      tenant_id: string;
+    };
+    /**
      * ResolutionConfidence
      * @description Confidence of a reference resolution (S7).
      *
@@ -3619,7 +3661,7 @@ export interface components {
     };
     /**
      * SupersedeOperation
-     * @description Replace one current memory with a new valid fact.
+     * @description Replace one current memory with a new valid fact or an existing replacement.
      */
     'SupersedeOperation-Input': {
       /**
@@ -3670,6 +3712,10 @@ export interface components {
       op: 'supersede';
       /** Reason */
       reason: string;
+      /** Replacement Memory Id */
+      replacement_memory_id?: string | null;
+      /** Replacement Version Id */
+      replacement_version_id?: string | null;
       /**
        * Session Id
        * @default proposal
@@ -3694,7 +3740,7 @@ export interface components {
     };
     /**
      * SupersedeOperation
-     * @description Replace one current memory with a new valid fact.
+     * @description Replace one current memory with a new valid fact or an existing replacement.
      */
     'SupersedeOperation-Output': {
       /**
@@ -3745,6 +3791,10 @@ export interface components {
       op: 'supersede';
       /** Reason */
       reason: string;
+      /** Replacement Memory Id */
+      replacement_memory_id?: string | null;
+      /** Replacement Version Id */
+      replacement_version_id?: string | null;
       /**
        * Session Id
        * @default proposal
@@ -5700,6 +5750,91 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['Tier2ConfigResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Proposal or referenced memory not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Stale proposal, decided proposal or invalid transition */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid proposal input */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  detect_relations_v1_memory_proposals_detect_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RelationDetectionRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RelationDetectionResponse'];
         };
       };
       /** @description Missing or invalid bearer token */

@@ -24,6 +24,8 @@ from mnemora.api.proposal_schemas import (
     ProposalRejectRequest,
     ProposalResponse,
     ProposalUndoRequest,
+    RelationDetectionRequest,
+    RelationDetectionResponse,
     Tier2ConfigResponse,
     Tier2ConfigUpdateRequest,
 )
@@ -202,6 +204,33 @@ def put_tier2_config(
     except ProposalValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return Tier2ConfigResponse.from_config(config)
+
+
+@router.post(
+    "/detect",
+    response_model=RelationDetectionResponse,
+    responses=PROPOSAL_ERROR_RESPONSES,
+)
+def detect_relations(
+    payload: RelationDetectionRequest,
+    tenant_id: EffectiveTenant,
+    services: MemoryServicesDep,
+) -> RelationDetectionResponse:
+    """Detect near-duplicate, same-topic and conflict relation proposals (S7)."""
+    if payload.tenant_id is not None and payload.tenant_id != tenant_id:
+        raise HTTPException(status_code=403, detail="tenant not allowed")
+    try:
+        proposals = services.curator.detect_relations(
+            tenant_id=tenant_id,
+            project_id=payload.project_id,
+        )
+    except ProposalValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return RelationDetectionResponse(
+        tenant_id=tenant_id,
+        project_id=payload.project_id,
+        proposals=[ProposalResponse.from_proposal(item) for item in proposals],
+    )
 
 
 @router.get(

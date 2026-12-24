@@ -1,0 +1,28 @@
+{
+  "additionalProperties": false,
+  "description": "Request body for one deterministic S7 relation detection run.",
+  "properties": {
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "tenant_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Tenant Id"
+    }
+  },
+  "required": [
+    "project_id"
+  ],
+  "title": "RelationDetectionRequest",
+  "type": "object"
+}

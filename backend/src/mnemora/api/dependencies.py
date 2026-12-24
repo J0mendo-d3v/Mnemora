@@ -22,6 +22,11 @@ from mnemora.config.pip import ProjectProfile
 from mnemora.context_engine.errors import SemanticChannelUnavailableError
 from mnemora.context_engine.models import ContextPackage, ContextRequest
 from mnemora.context_engine.service import ContextBuildResult, ContextEngineService
+from mnemora.curator.relations import (
+    MAX_SEMANTIC_RELATION_NEIGHBORS,
+    NEAR_DUPLICATE_THRESHOLD,
+    RelationSemanticCandidates,
+)
 from mnemora.curator.service import CuratorService
 from mnemora.embeddings.indexing import EmbeddingIndexService, build_embedding_index_service
 from mnemora.embeddings.profile import EmbeddingProfile
@@ -50,6 +55,8 @@ from mnemora.infra.sqlite.memory_retrieval import SqliteMemoryRetrievalRepositor
 from mnemora.ingestion.gateway import IngestionGateway
 from mnemora.memory.entities import MemoryVersion
 from mnemora.memory.enums import MemoryState
+from mnemora.retrieval.models import MAX_SEARCH_QUERY_LENGTH, SemanticSearchQuery
+from mnemora.retrieval.semantic import SemanticSearchService
 from mnemora.retrieval.service import RetrievalService
 
 PROVIDER_UNAVAILABLE_REASON = "provider_unavailable"
@@ -186,6 +193,43 @@ class _LazyVectorStore:
         )
 
 
+class LazyRelationSemanticCandidates:
+    """S7 semantic neighbor lookup over active embeddings with a bounded top-K."""
+
+    def __init__(self, resolver: RequestEmbeddingResolver) -> None:
+        self._search = SemanticSearchService(
+            _LazyEmbeddingQueries(resolver),
+            _LazyVectorStore(resolver),
+        )
+
+    def candidate_memory_ids(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        text: str,
+        limit: int,
+    ) -> tuple[str, ...]:
+        bounded = max(0, min(limit, MAX_SEMANTIC_RELATION_NEIGHBORS))
+        if bounded == 0 or not text.strip():
+            return ()
+        try:
+            response = self._search.search(
+                SemanticSearchQuery(
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    query=text[:MAX_SEARCH_QUERY_LENGTH],
+                    states=(MemoryState.CANDIDATE, MemoryState.ACTIVE, MemoryState.UNCERTAIN),
+                    limit=bounded,
+                )
+            )
+        except Exception:
+            return ()
+        return tuple(
+            hit.memory_id for hit in response.results if hit.score >= NEAR_DUPLICATE_THRESHOLD
+        )
+
+
 class LazyEmbeddingIndexer:
     """Ingest indexer that resolves provider and adapters when a version is indexed."""
 
@@ -217,6 +261,7 @@ def _open_memory_services(request: Request, *, resolve_indexing: bool) -> Iterat
     )
     try:
         embedding_index: LazyEmbeddingIndexer | None = None
+        semantic_relations: RelationSemanticCandidates | None = None
         if settings.embedding_indexing_enabled:
             resolver = RequestEmbeddingResolver(request, connection)
             if resolve_indexing:
@@ -224,7 +269,12 @@ def _open_memory_services(request: Request, *, resolve_indexing: bool) -> Iterat
                 # write transaction so the model load never holds the DB lock.
                 resolver.resolve()
             embedding_index = LazyEmbeddingIndexer(resolver)
-        curator = build_memory_curator(connection, embedding_index=embedding_index)
+            semantic_relations = LazyRelationSemanticCandidates(resolver)
+        curator = build_memory_curator(
+            connection,
+            embedding_index=embedding_index,
+            semantic_relations=semantic_relations,
+        )
         yield MemoryServices(
             gateway=IngestionGateway(curator),
             retrieval=RetrievalService(SqliteMemoryRetrievalRepository(connection)),

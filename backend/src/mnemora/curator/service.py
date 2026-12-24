@@ -27,6 +27,19 @@ from mnemora.curator.proposals import (
     result_to_json,
     scrub_proposal_text,
 )
+from mnemora.curator.relations import (
+    MAX_RELATION_MEMORIES,
+    MAX_SEMANTIC_RELATION_NEIGHBORS,
+    RELATION_DETECTOR_ACTOR,
+    RelationCandidate,
+    RelationMemory,
+    RelationPairKey,
+    RelationSemanticCandidates,
+    build_relation_operation,
+    find_relation_candidates,
+    pair_key,
+    relation_summary,
+)
 from mnemora.memory.authorization import issue_memory_write_capability
 from mnemora.memory.entities import (
     MemoryApproval,
@@ -213,11 +226,13 @@ class CuratorService:
         *,
         embedding_index: MemoryVersionIndexer | None = None,
         tier2_config: Tier2AutoApplyConfig | None = None,
+        semantic_relations: RelationSemanticCandidates | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._unit_of_work = unit_of_work
         self._embedding_index = embedding_index
         self._tier2_override = tier2_config
+        self._semantic_relations = semantic_relations
         self._clock = clock if clock is not None else lambda: datetime.now(UTC)
         self._capability = issue_memory_write_capability()
 
@@ -1177,6 +1192,82 @@ class CuratorService:
         )
         return result, new_version
 
+    def _apply_supersede_replacement(
+        self,
+        repos: MemoryRepositories,
+        *,
+        proposal: MemoryProposal,
+        operation: SupersedeOperation,
+        actor: str,
+    ) -> list[str]:
+        previous = self._proposal_item(repos, operation.memory_id, proposal)
+        replacement_id = operation.replacement_memory_id
+        replacement_version_id = operation.replacement_version_id
+        if replacement_id is None or replacement_version_id is None:
+            raise ProposalValidationError("replacement memory reference is required")
+        replacement = self._proposal_item(repos, replacement_id, proposal)
+        if replacement.id == previous.id:
+            raise ProposalValidationError("replacement memory must be another memory")
+        if (
+            replacement.current_version_id != replacement_version_id
+            or replacement.valid_to is not None
+            or replacement.state is MemoryState.DELETED
+            or replacement.state is MemoryState.DEPRECATED
+        ):
+            raise ProposalConflictError("replacement memory is not current")
+        if previous.valid_to is not None or previous.state in (
+            MemoryState.DELETED,
+            MemoryState.DEPRECATED,
+        ):
+            raise InvalidMemoryTransitionError(
+                f"cannot supersede memory in state {previous.state.value}"
+            )
+        since_utc = as_utc(operation.since)
+        if previous.valid_from is not None and since_utc <= as_utc(previous.valid_from):
+            raise MemoryValidationError("since must be after previous valid_from")
+        closed = previous.model_copy(update={"valid_to": since_utc, "updated_at": since_utc})
+        repos.items.update(closed)
+        linked = closed.model_copy(update={"superseded_by": replacement.id})
+        repos.items.update(linked)
+        repos.events.append(
+            MemoryEvent(
+                tenant_id=previous.tenant_id,
+                project_id=previous.project_id,
+                memory_id=previous.id,
+                event_type=SUPERSEDED_EVENT,
+                actor=actor,
+                confidence=previous.confidence,
+                payload={
+                    "valid_to": canonical_utc_text(since_utc),
+                    "superseded_by": replacement.id,
+                    "reason": operation.reason,
+                },
+                created_at=since_utc,
+            )
+        )
+        repos.audit.append(
+            AuditEvent.parse(
+                {
+                    "tenant_id": previous.tenant_id,
+                    "project_id": previous.project_id,
+                    "actor": actor,
+                    "action": SUPERSEDE_AUDIT_ACTION,
+                    "subject_type": "memory",
+                    "subject_id": previous.id,
+                    "payload": {
+                        "previous_id": previous.id,
+                        "new_memory_id": replacement.id,
+                        "since": canonical_utc_text(since_utc),
+                        "reason": operation.reason,
+                        "kind": replacement.kind.value,
+                        "topic_key": replacement.topic_key or previous.topic_key,
+                    },
+                    "created_at": since_utc,
+                }
+            )
+        )
+        return [previous.id, replacement.id]
+
     def _record_duplicate(
         self,
         repos: MemoryRepositories,
@@ -1469,74 +1560,235 @@ class CuratorService:
         operations: Sequence[ProposalOperation],
     ) -> MemoryProposal:
         """Validate references, classify the tier, store versions and audit the draft."""
-        ops = tuple(operations)
-        if not 1 <= len(ops) <= MAX_PROPOSAL_OPERATIONS:
-            raise ProposalValidationError(
-                f"proposal must contain between 1 and {MAX_PROPOSAL_OPERATIONS} operations"
-            )
         with self._unit_of_work.transaction(self._capability) as repos:
-            base_versions: dict[str, str] = {}
-            base_states: dict[str, str] = {}
-            items: dict[str, MemoryItem] = {}
-            for operation in ops:
-                for memory_id, version_id in referenced_memory_versions(operation):
-                    item = repos.items.get(memory_id)
-                    if item is None or item.tenant_id != tenant_id or item.project_id != project_id:
-                        raise ProposalNotFoundError(f"referenced memory {memory_id!r} not found")
-                    if item.current_version_id != version_id:
-                        raise ProposalConflictError(
-                            f"proposal base version for memory {memory_id!r} is stale"
-                        )
-                    known = base_versions.get(memory_id)
-                    if known is not None and known != version_id:
-                        raise ProposalConflictError(
-                            f"conflicting versions for memory {memory_id!r}"
-                        )
-                    base_versions[memory_id] = version_id
-                    base_states[memory_id] = memory_snapshot(item)
-                    items[memory_id] = item
-            tier = self._classify_proposal_tier(
+            proposal = self._store_proposal(
                 repos,
-                operations=ops,
-                items=items,
-            )
-            created_at = self._now()
-            proposal = MemoryProposal(
                 tenant_id=tenant_id,
                 project_id=project_id,
                 origin=origin,
-                status=ProposalStatus.PENDING,
-                tier=tier,
                 summary=summary,
-                operations=ops,
-                base_versions=base_versions,
-                base_states=base_states,
-                created_at=created_at,
-            )
-            repos.proposals.add(proposal)
-            repos.audit.append(
-                AuditEvent.parse(
-                    {
-                        "tenant_id": tenant_id,
-                        "project_id": project_id,
-                        "actor": actor,
-                        "action": PROPOSAL_CREATED_AUDIT_ACTION,
-                        "subject_type": "memory_proposal",
-                        "subject_id": proposal.id,
-                        "payload": {
-                            "proposal_id": proposal.id,
-                            "operations": operation_names(ops),
-                            "origin": origin.value,
-                        },
-                        "created_at": created_at,
-                    }
-                )
+                actor=actor,
+                operations=operations,
             )
         if proposal.tier is ProposalTier.TIER_2 and self._tier2_enabled_for(tenant_id, project_id):
             auto_applied = self._try_auto_apply_tier2(proposal)
             if auto_applied is not None:
                 return auto_applied
         return proposal
+
+    def _store_proposal(
+        self,
+        repos: MemoryRepositories,
+        *,
+        tenant_id: str,
+        project_id: str,
+        origin: ProposalOrigin,
+        summary: str,
+        actor: str,
+        operations: Sequence[ProposalOperation],
+    ) -> MemoryProposal:
+        ops = tuple(operations)
+        if not 1 <= len(ops) <= MAX_PROPOSAL_OPERATIONS:
+            raise ProposalValidationError(
+                f"proposal must contain between 1 and {MAX_PROPOSAL_OPERATIONS} operations"
+            )
+        base_versions: dict[str, str] = {}
+        base_states: dict[str, str] = {}
+        items: dict[str, MemoryItem] = {}
+        for operation in ops:
+            for memory_id, version_id in referenced_memory_versions(operation):
+                item = repos.items.get(memory_id)
+                if item is None or item.tenant_id != tenant_id or item.project_id != project_id:
+                    raise ProposalNotFoundError(f"referenced memory {memory_id!r} not found")
+                if item.current_version_id != version_id:
+                    raise ProposalConflictError(
+                        f"proposal base version for memory {memory_id!r} is stale"
+                    )
+                known = base_versions.get(memory_id)
+                if known is not None and known != version_id:
+                    raise ProposalConflictError(f"conflicting versions for memory {memory_id!r}")
+                base_versions[memory_id] = version_id
+                base_states[memory_id] = memory_snapshot(item)
+                items[memory_id] = item
+        tier = self._classify_proposal_tier(repos, operations=ops, items=items)
+        created_at = self._now()
+        proposal = MemoryProposal(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            origin=origin,
+            status=ProposalStatus.PENDING,
+            tier=tier,
+            summary=summary,
+            operations=ops,
+            base_versions=base_versions,
+            base_states=base_states,
+            created_at=created_at,
+        )
+        repos.proposals.add(proposal)
+        repos.audit.append(
+            AuditEvent.parse(
+                {
+                    "tenant_id": tenant_id,
+                    "project_id": project_id,
+                    "actor": actor,
+                    "action": PROPOSAL_CREATED_AUDIT_ACTION,
+                    "subject_type": "memory_proposal",
+                    "subject_id": proposal.id,
+                    "payload": {
+                        "proposal_id": proposal.id,
+                        "operations": operation_names(ops),
+                        "origin": origin.value,
+                    },
+                    "created_at": created_at,
+                }
+            )
+        )
+        return proposal
+
+    def _relation_memories(
+        self, repos: MemoryRepositories, *, tenant_id: str, project_id: str
+    ) -> list[RelationMemory]:
+        result: list[RelationMemory] = []
+        items = repos.items.list_current_for_scope(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            limit=MAX_RELATION_MEMORIES,
+        )
+        for item in items:
+            if item.current_version_id is None:
+                continue
+            version = repos.versions.get(item.current_version_id)
+            if version is None:
+                continue
+            result.append(
+                RelationMemory(
+                    memory_id=item.id,
+                    version_id=version.id,
+                    content=version.content,
+                    memory_type=item.memory_type,
+                    kind=item.kind,
+                    topic_key=item.topic_key,
+                    created_at=item.created_at,
+                    valid_from=item.valid_from,
+                )
+            )
+        return result
+
+    @staticmethod
+    def _existing_relation_keys(
+        repos: MemoryRepositories, *, tenant_id: str, project_id: str
+    ) -> set[RelationPairKey]:
+        keys: set[RelationPairKey] = set()
+        for proposal in repos.proposals.list_for_scope(
+            tenant_id=tenant_id, project_id=project_id, status=None
+        ):
+            if proposal.status is ProposalStatus.STALE:
+                continue
+            for operation in proposal.operations:
+                if isinstance(operation, MergeOperation):
+                    for source in operation.sources:
+                        keys.add(
+                            pair_key(
+                                operation.memory_id,
+                                operation.version_id,
+                                source.memory_id,
+                                source.version_id,
+                            )
+                        )
+                elif (
+                    isinstance(operation, SupersedeOperation)
+                    and operation.replacement_memory_id is not None
+                    and operation.replacement_version_id is not None
+                ):
+                    keys.add(
+                        pair_key(
+                            operation.memory_id,
+                            operation.version_id,
+                            operation.replacement_memory_id,
+                            operation.replacement_version_id,
+                        )
+                    )
+        return keys
+
+    def _semantic_relation_pairs(
+        self,
+        memories: Sequence[RelationMemory],
+        *,
+        tenant_id: str,
+        project_id: str,
+    ) -> set[tuple[str, str]]:
+        finder = self._semantic_relations
+        if finder is None:
+            return set()
+        known = {memory.memory_id for memory in memories}
+        pairs: set[tuple[str, str]] = set()
+        for memory in memories:
+            try:
+                others = finder.candidate_memory_ids(
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    text=memory.content,
+                    limit=MAX_SEMANTIC_RELATION_NEIGHBORS,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "relation.semantic_candidates_failed",
+                    error_type=type(exc).__name__,
+                )
+                continue
+            for other in others:
+                if other == memory.memory_id or other not in known:
+                    continue
+                pairs.add(
+                    (memory.memory_id, other)
+                    if memory.memory_id <= other
+                    else (other, memory.memory_id)
+                )
+        return pairs
+
+    def detect_relations(self, *, tenant_id: str, project_id: str) -> tuple[MemoryProposal, ...]:
+        """Create deterministic relation proposals without applying or merging anything."""
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ProposalValidationError("tenant_id is required")
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise ProposalValidationError("project_id is required")
+        with self._unit_of_work.transaction(self._capability) as repos:
+            snapshot = self._relation_memories(repos, tenant_id=tenant_id, project_id=project_id)
+        semantic_pairs = self._semantic_relation_pairs(
+            snapshot, tenant_id=tenant_id, project_id=project_id
+        )
+        created: list[MemoryProposal] = []
+        with self._unit_of_work.transaction(self._capability) as repos:
+            current = self._relation_memories(repos, tenant_id=tenant_id, project_id=project_id)
+            excluded = self._existing_relation_keys(
+                repos, tenant_id=tenant_id, project_id=project_id
+            )
+            candidates = find_relation_candidates(
+                current, semantic_pairs=semantic_pairs, excluded_keys=excluded
+            )
+            now = self._now()
+            for candidate in candidates:
+                operation = build_relation_operation(
+                    candidate, since=self._relation_since(candidate, now)
+                )
+                proposal = self._store_proposal(
+                    repos,
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    origin=ProposalOrigin.REFLECT,
+                    summary=relation_summary(candidate),
+                    actor=RELATION_DETECTOR_ACTOR,
+                    operations=(operation,),
+                )
+                created.append(proposal)
+        return tuple(created)
+
+    @staticmethod
+    def _relation_since(candidate: RelationCandidate, now: datetime) -> datetime:
+        older_from = candidate.older.valid_from
+        if older_from is None or as_utc(now) > as_utc(older_from):
+            return as_utc(now)
+        return as_utc(older_from) + timedelta(microseconds=1)
 
     def _resolve_tier2_config(
         self,
@@ -2574,6 +2826,10 @@ class CuratorService:
             new_versions.append(version)
             return [created_result.memory_id]
         if isinstance(operation, SupersedeOperation):
+            if operation.replacement_memory_id is not None:
+                return self._apply_supersede_replacement(
+                    repos, proposal=proposal, operation=operation, actor=actor
+                )
             observed_at = (
                 operation.timestamp if operation.timestamp is not None else operation.since
             )
