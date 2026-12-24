@@ -79,6 +79,7 @@ export const sampleMemorySearch = {
       confidence: 'HIGH',
       content: 'note',
       score: 0.5,
+      scope: 'project',
     },
   ],
 };

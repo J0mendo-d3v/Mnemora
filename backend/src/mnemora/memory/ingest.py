@@ -2,9 +2,10 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from mnemora.memory.enums import Confidence, MemoryState, MemoryType
+from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
+from mnemora.memory.kinds import normalize_applies_to_terms
 
 
 class IngestRequest(BaseModel):
@@ -28,6 +29,15 @@ class IngestRequest(BaseModel):
     evidence_refs: tuple[str, ...] = ()
     observed_at: datetime
     idempotency_key: str = Field(min_length=1)
+    kind: MemoryKind = MemoryKind.FACT
+    topic_key: str | None = Field(default=None, min_length=1)
+    valid_from: datetime | None = None
+    applies_to: tuple[str, ...] | None = None
+
+    @field_validator("applies_to")
+    @classmethod
+    def _normalize_applies_to(cls, value: tuple[str, ...] | None) -> tuple[str, ...] | None:
+        return normalize_applies_to_terms(value)
 
 
 class IngestResult(BaseModel):
@@ -39,4 +49,18 @@ class IngestResult(BaseModel):
     version_id: str | None = None
     created: bool
     state: MemoryState = MemoryState.CANDIDATE
+    replayed: bool = False
+    suggested_kind: MemoryKind | None = None
+
+
+class SupersedeResult(BaseModel):
+    """Outcome of a supersede transaction, replayed for a repeated key."""
+
+    model_config = ConfigDict(frozen=True)
+
+    previous_id: str = Field(min_length=1)
+    new_memory_id: str = Field(min_length=1)
+    new_version_id: str | None = None
+    since: datetime
+    state: MemoryState = MemoryState.ACTIVE
     replayed: bool = False

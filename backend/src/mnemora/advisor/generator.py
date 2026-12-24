@@ -40,7 +40,7 @@ class RuleBasedDictamenGenerator:
         missing = rules.missing_evidence_kinds(
             validated, context_package, leader, has_margin=has_margin
         )
-        objection = rules.objection_raised(leader)
+        objection = rules.objection_raised(leader) or any(entry.vetoed for entry in evaluations)
         level = rules.decide_intervention(validated.impact, objection=objection)
         block_recommended = validated.impact in rules.BLOCK_RECOMMENDED_IMPACTS and objection
         confidence = rules.decide_confidence(

@@ -11,6 +11,20 @@
       "title": "Confidence",
       "type": "string"
     },
+    "MemoryKind": {
+      "description": "Kinds a memory can carry; `fact` is the default for older rows.",
+      "enum": [
+        "fact",
+        "decision",
+        "constraint",
+        "convention",
+        "gotcha",
+        "dead_end",
+        "preference"
+      ],
+      "title": "MemoryKind",
+      "type": "string"
+    },
     "MemoryType": {
       "description": "Supported memory scopes/types.",
       "enum": [
@@ -28,6 +42,21 @@
       "minLength": 1,
       "title": "Actor",
       "type": "string"
+    },
+    "applies_to": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Applies To"
     },
     "artifact_ref": {
       "anyOf": [
@@ -79,6 +108,10 @@
       "title": "Idempotency Key",
       "type": "string"
     },
+    "kind": {
+      "$ref": "#/$defs/MemoryKind",
+      "default": "fact"
+    },
     "memory_type": {
       "$ref": "#/$defs/MemoryType"
     },
@@ -108,6 +141,32 @@
       "format": "date-time",
       "title": "Timestamp",
       "type": "string"
+    },
+    "topic_key": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Topic Key"
+    },
+    "valid_from": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Valid From"
     }
   },
   "required": [

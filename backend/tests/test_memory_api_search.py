@@ -238,3 +238,94 @@ def test_search_requires_project_and_isolates_tenant_and_project(
     )
     assert project_scope.status_code == 200
     assert [item["memory_id"] for item in project_scope.json()["results"]] == [other_project]
+
+
+def _promoted(client: TestClient, tmp_settings: Settings, content: str, key: str) -> str:
+    memory_id = _ingest(client, content, key=key)
+    with curator(tmp_settings) as service:
+        service.promote(memory_id, actor="reviewer")
+    return memory_id
+
+
+def test_search_natural_language_question_returns_memory(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    memory = _promoted(
+        client,
+        tmp_settings,
+        "The service retries failed requests with exponential backoff",
+        key="natural-language",
+    )
+
+    response = client.get(
+        "/v1/memory/search",
+        params={
+            "q": "which service retries failed requests with exponential backoff?",
+            "project_id": "proj-1",
+        },
+    )
+
+    assert response.status_code == 200
+    results = response.json()["results"]
+    assert [item["memory_id"] for item in results] == [memory]
+
+
+def test_search_ranks_full_coverage_above_partial_match(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    both = _promoted(client, tmp_settings, "database tuning notes", key="both")
+    partial = _promoted(client, tmp_settings, "database schema notes", key="partial")
+
+    response = client.get(
+        "/v1/memory/search",
+        params={"q": "database tuning", "project_id": "proj-1"},
+    )
+
+    assert response.status_code == 200
+    ids = [item["memory_id"] for item in response.json()["results"]]
+    assert ids == [both, partial]
+
+
+def test_search_stop_word_only_query_is_not_empty(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    memory = _promoted(client, tmp_settings, "la base de datos", key="stop-word-only")
+
+    response = client.get(
+        "/v1/memory/search",
+        params={"q": "de la que", "project_id": "proj-1"},
+    )
+
+    assert response.status_code == 200
+    assert [item["memory_id"] for item in response.json()["results"]] == [memory]
+
+
+def test_search_hostile_punctuation_does_not_error(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    memory = _promoted(client, tmp_settings, "deploy uses wal mode", key="hostile")
+
+    response = client.get(
+        "/v1/memory/search",
+        params={
+            "q": 'deploy " AND ( OR * NEAR( wal; --',
+            "project_id": "proj-1",
+        },
+    )
+
+    assert response.status_code == 200
+    assert [item["memory_id"] for item in response.json()["results"]] == [memory]
+
+
+def test_search_returns_no_hits_for_unmatched_terms(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    _promoted(client, tmp_settings, "deploy uses wal mode", key="unmatched")
+
+    response = client.get(
+        "/v1/memory/search",
+        params={"q": "unmatchedterm", "project_id": "proj-1"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"results": []}

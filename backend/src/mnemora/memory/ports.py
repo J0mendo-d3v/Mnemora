@@ -14,6 +14,7 @@ from mnemora.memory.entities import (
     MemoryItem,
     MemoryOperationIdempotencyRecord,
     MemorySource,
+    MemorySupersedeRecord,
     MemoryVersion,
 )
 from mnemora.memory.enums import MemoryState, MemoryType
@@ -37,6 +38,8 @@ class MemoryItemRepository(Protocol):
     ) -> MemoryItem | None: ...
 
     def update(self, item: MemoryItem) -> None: ...
+
+    def clear_superseded_by(self, memory_id: str) -> int: ...
 
 
 class MemoryVersionRepository(Protocol):
@@ -137,6 +140,18 @@ class MemoryOperationIdempotencyRepository(Protocol):
     def add(self, record: MemoryOperationIdempotencyRecord) -> None: ...
 
 
+class MemorySupersedeRepository(Protocol):
+    """Persistence port for supersede idempotency results."""
+
+    def get(
+        self, *, tenant_id: str, project_id: str, idempotency_key: str
+    ) -> MemorySupersedeRecord | None: ...
+
+    def add(self, record: MemorySupersedeRecord) -> None: ...
+
+    def delete_for_memory(self, memory_id: str) -> int: ...
+
+
 @dataclass(frozen=True)
 class MemoryRepositories:
     """All memory repositories bound to one open transaction."""
@@ -148,6 +163,7 @@ class MemoryRepositories:
     events: MemoryEventRepository
     idempotency: IdempotencyRepository
     operation_idempotency: MemoryOperationIdempotencyRepository
+    supersede: MemorySupersedeRepository
     approvals: MemoryApprovalRepository
     search_index: MemoryIndexRepository
     embeddings: MemoryEmbeddingCleanupRepository

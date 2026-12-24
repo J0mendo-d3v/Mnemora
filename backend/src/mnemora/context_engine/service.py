@@ -356,7 +356,10 @@ class ContextEngineService:
             candidate = payloads.get(entry.item_key)
             if isinstance(candidate, MemoryCandidate):
                 kind = memory_kind_for(
-                    candidate.state, candidate.text, effective.constraint_keywords
+                    candidate.state,
+                    candidate.text,
+                    effective.constraint_keywords,
+                    candidate.kind,
                 )
                 if kind is not None:
                     selected_memory.append((entry, candidate, kind))
@@ -522,9 +525,15 @@ class ContextEngineService:
         )
 
     def _memory_in_scope(self, candidate: MemoryCandidate, request: ContextRequest) -> bool:
-        if candidate.tenant_id != request.tenant_id or candidate.project_id != request.project_id:
+        if candidate.tenant_id != request.tenant_id:
+            return False
+        if candidate.project_id != request.project_id and not (
+            candidate.project_id == "*" and candidate.state is MemoryState.ACTIVE
+        ):
             return False
         if candidate.state in (MemoryState.DEPRECATED, MemoryState.DELETED):
+            return False
+        if candidate.valid_to is not None:
             return False
         return candidate.state is request.state_filter
 

@@ -21,17 +21,11 @@ from mnemora.context_engine.ports import (
     MemoryProvenance,
 )
 from mnemora.context_engine.rrf import FusedEntry
-from mnemora.memory.enums import MemoryState
+from mnemora.memory.enums import MemoryKind, MemoryState
+from mnemora.memory.kinds import CONSTRAINT_SUGGESTION_KEYWORDS
+from mnemora.memory.validity import as_utc
 
-DEFAULT_CONSTRAINT_KEYWORDS: tuple[str, ...] = (
-    "must",
-    "never",
-    "always",
-    "constraint",
-    "restriccion",
-    "debe",
-    "nunca",
-)
+DEFAULT_CONSTRAINT_KEYWORDS: tuple[str, ...] = CONSTRAINT_SUGGESTION_KEYWORDS
 STALE_MARKER = "[STALE]"
 UNVERIFIED_MARKER = "[UNVERIFIED]"
 UNCERTAIN_LABEL = "UNCERTAIN: "
@@ -64,13 +58,17 @@ def matches_constraint_keywords(text: str, keywords: Sequence[str]) -> bool:
 
 
 def memory_kind_for(
-    state: MemoryState, text: str, keywords: Sequence[str] = DEFAULT_CONSTRAINT_KEYWORDS
+    state: MemoryState,
+    text: str,
+    keywords: Sequence[str] = DEFAULT_CONSTRAINT_KEYWORDS,
+    kind: MemoryKind = MemoryKind.FACT,
 ) -> ContextItemKind | None:
-    """Map one memory state and text to its section, or None when not packageable."""
+    """Map one memory state and kind to its section, or None when not packageable."""
+    del text, keywords
     if state is MemoryState.UNCERTAIN:
         return ContextItemKind.UNCERTAIN_FACT
     if state is MemoryState.ACTIVE:
-        if matches_constraint_keywords(text, keywords):
+        if kind is MemoryKind.CONSTRAINT:
             return ContextItemKind.CONSTRAINT
         return ContextItemKind.MEMORY
     return None
@@ -84,7 +82,15 @@ def build_memory_item(
 ) -> ContextItem:
     """Build one CONSTRAINT, MEMORY or UNCERTAIN_FACT item from a fused candidate."""
     resolved = provenance or MemoryProvenance(memory_id=candidate.memory_id)
-    text = candidate.text
+    metadata = [f"[{candidate.scope.value}]"]
+    if candidate.applies_to:
+        metadata.append(f"[applies_to: {', '.join(candidate.applies_to)}]")
+    if candidate.valid_from is not None:
+        month = as_utc(candidate.valid_from).strftime("%Y-%m")
+        metadata.append(f"[desde {month}]")
+    text = " ".join([*metadata, candidate.text])
+    if candidate.supersedes_text is not None:
+        text = f"{text} (antes: {candidate.supersedes_text})"
     if kind is ContextItemKind.UNCERTAIN_FACT:
         text = f"{UNCERTAIN_LABEL}{text}"
     return ContextItem(
@@ -99,6 +105,8 @@ def build_memory_item(
             evidence_ids=resolved.evidence_ids,
             event_id=resolved.event_id,
         ),
+        scope=candidate.scope,
+        applies_to=candidate.applies_to,
     )
 
 
@@ -119,6 +127,7 @@ def build_evidence_items(
                     evidence_ids=(record.evidence_id,),
                     evidence_id=record.evidence_id,
                 ),
+                scope=memory_item.scope,
             )
         )
     return tuple(items)

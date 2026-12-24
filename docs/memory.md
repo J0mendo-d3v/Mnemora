@@ -178,3 +178,115 @@ No maintenance route can reach `DELETED`; deletion is only reachable through the
 consent-gated `DELETE` route above (or the internal Curator callers, which also
 record an approval row before purging). Maintenance routes on a `DELETED`
 tombstone return `409` and never revive it.
+
+## Kinds, validity and supersession (S3, S4, S12)
+
+Migration `0014_memory_lifecycle.sql` extends `memory_items` with:
+
+- `kind`, one of `fact`, `decision`, `constraint`, `convention`, `gotcha`,
+  `dead_end` or `preference`, defaulting to `fact` (existing rows become `fact`).
+- `topic_key`, an optional topic shared by the memories of one fact or decision.
+- `valid_from` and `valid_to`, optional UTC validity bounds stored as fixed-width
+  text (`YYYY-MM-DDTHH:MM:SS.ffffff+00:00`) and compared as text. A CHECK
+  constraint rejects `valid_to <= valid_from` when both are present.
+- `superseded_by`, a nullable foreign key to the replacement `memory_items` row.
+
+The partial unique deduplication index `idx_memory_items_unique_current` covers
+`(tenant_id, project_id, memory_type, content_hash)` where `state <> 'DELETED'
+AND valid_to IS NULL`, so returning to an earlier fact after it was closed creates
+a new memory row. The partial unique index `idx_memory_items_current_decision`
+covers `(tenant_id, project_id, topic_key)` where `kind = 'decision' AND state =
+'ACTIVE' AND valid_to IS NULL AND topic_key IS NOT NULL`, so at most one current
+active decision exists per topic. `find_by_content_hash` ignores memories with
+`valid_to` set.
+
+Ingestion accepts optional `kind`, `topic_key`, `valid_from` and `applies_to`.
+`topic_key` and every `applies_to` term pass through the secret filter before
+storage. Migration `0016_memory_applies_to.sql` adds the nullable `applies_to`
+column with a CHECK that requires valid JSON array text. A constraint may carry
+at most 8 terms of at most 64 characters each; terms are trimmed, de-duplicated in
+order and stored as a JSON string array. Keywords such as `must`, `never`,
+`always`, `debe` and `nunca` never change the stored kind: they only produce an
+optional `suggested_kind` field on ingest responses and history entries.
+
+### Supersede operation
+
+`POST /v1/memory/{memory_id}/supersede` and `CuratorService.supersede(previous,
+new, since, reason, actor, idempotency_key)` replace one current memory in a single
+transaction:
+
+1. Close the previous memory: `valid_to = since`; its state stays `ACTIVE`.
+2. Create the new memory as `ACTIVE` with `valid_from = since` and its version,
+   source, evidence, lineage event and lexical index row.
+3. Link the previous row with `superseded_by = new_memory_id`.
+
+The same transaction writes a `MEMORY_SUPERSEDED` lineage event on the previous
+memory, a `MEMORY_CREATED` event on the new memory, an append-only audit row with
+action `memory.supersede` and the allowed supersede idempotency record. Replaying
+the same `(tenant_id, project_id, idempotency_key)` returns the stored result and
+writes nothing; reusing the key with a different previous memory, content hash,
+`since`, kind, topic key, `applies_to` or reason returns `409` and writes nothing.
+The supersede request also accepts `applies_to`, which is stored on the new
+memory.
+
+The operation rejects a previous memory that is not `ACTIVE` and current (for
+example `CANDIDATE`, `DEPRECATED`, `DELETED` or already closed) with `409`, and
+rejects a `since` that is not strictly after the previous `valid_from` with `422`.
+`since` is the only validity boundary: a request `valid_from` that differs from `since` after UTC normalization is rejected with `422`, while an equal value is accepted and ignored.
+A rejected call rolls back so nothing changes. Replacing a fact (`valid_to` set,
+still `ACTIVE`), deprecating a memory (`DEPRECATED`, never correct) and deleting a
+memory (`DELETED`, requires consent) remain distinct outcomes. Physical deletion
+in the delete flow clears any `superseded_by` link that points at the deleted
+memory and removes `memory_supersede_idempotency` rows that reference the deleted
+memory as either side of the supersede, without breaking foreign keys.
+
+### Retrieval, history and `as_of`
+
+Without `as_of`, `GET /v1/memory/search` and context builds use the current UTC
+time as the reference: a memory is visible only when
+`(valid_from IS NULL OR valid_from <= now) AND (valid_to IS NULL OR valid_to >
+now)`, with validity bounds stored and compared as fixed-width UTC text. A
+memory whose `valid_from` is in the future is therefore excluded from default
+search and from the lexical and semantic context channels until that instant.
+Default search keeps its state filter (default `ACTIVE`).
+`GET /v1/memory/search?as_of=...` returns memories that were true at that UTC
+date with the condition `state = 'ACTIVE' AND (valid_from IS NULL OR valid_from
+<= :t) AND (valid_to IS NULL OR valid_to > :t)`, compared as fixed-width UTC
+text. `GET /v1/memory/history?topic_key=` returns the topic chain ordered by
+validity start with each memory's content, kind, state, `valid_from`, `valid_to`,
+`superseded_by`, `applies_to` and the keyword-only `suggested_kind`, including
+memories whose validity starts in the future.
+
+### Global scope
+
+`PERSONAL_GLOBAL_KNOWLEDGE` and `USER_MEMORY` memories are stored with
+`project_id = "*"`. Search, context builds and Advisor evidence for a project
+include rows with `project_id IN (<project>, '*')` only when they are `ACTIVE`
+and currently valid; other projects are never included. Every search result
+carries `scope` (`project` or `global`), and context items carry the same field
+and show it in their text.
+
+## Lexical search (S11)
+
+`GET /v1/memory/search` and the context engine lexical channel turn arbitrary
+user text into a safe FTS5 query over `memory_fts`:
+
+- Only alphanumeric tokens survive and each token is wrapped in double quotes,
+  so punctuation, quotes, operators and NUL bytes never raise FTS5 syntax
+  errors.
+- Memory search joins the quoted tokens with `OR` and ranks rows by BM25 over
+  any matching token. Symbol and code search keep the AND form.
+- Spanish and English stop words are removed before building the memory query
+  (`backend/src/mnemora/retrieval/stopwords.py`). When every token of the query
+  is a stop word, the original tokens are kept so the expression is not empty.
+- A long question is tokenized in full before the 256-character query bound is
+  applied; stop words are removed and the most informative tokens (longer first,
+  then rarer within the question) are kept in priority order.
+- Ranking orders by BM25 first, then by coverage (number of query terms present
+  plus one point when the exact query phrase appears), then by the stable memory
+  id. Ties never use a random choice.
+- When a memory query with non-stop-word tokens matches no row, the context
+  engine lexical channel falls back to the currently valid memories in the
+  requested filter scope ordered by creation time and memory id so context is
+  not empty; `GET /v1/memory/search` still returns an empty result list when no
+  term matches.

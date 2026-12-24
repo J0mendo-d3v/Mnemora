@@ -7,8 +7,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from mnemora.ingestion.observation import Observation
 from mnemora.ingestion.sanitization import contains_secret_like
-from mnemora.memory.enums import Confidence, MemoryState, MemoryType
-from mnemora.retrieval.models import MemorySearchResult
+from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
+from mnemora.memory.kinds import normalize_applies_to_terms
+from mnemora.retrieval.models import MemoryHistoryEntry, MemorySearchResult
 
 
 class ErrorResponse(BaseModel):
@@ -27,6 +28,7 @@ class MemoryIngestResponse(BaseModel):
     memory_id: str = Field(min_length=1)
     state: MemoryState
     duplicate: bool
+    suggested_kind: MemoryKind | None = None
 
 
 class MemorySearchResponse(BaseModel):
@@ -129,6 +131,68 @@ class MemoryDeleteResponse(BaseModel):
     project_id: str = Field(min_length=1)
     state: MemoryState
     approval_id: str = Field(min_length=1)
+
+
+MAX_TOPIC_KEY_CHARS = 200
+
+
+class MemorySupersedeRequest(BaseModel):
+    """Request body for replacing a current memory with a new valid fact."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    tenant_id: str | None = None
+    project_id: str | None = None
+    memory_type: MemoryType = MemoryType.PROJECT_MEMORY
+    content: str = Field(min_length=1)
+    kind: MemoryKind = MemoryKind.FACT
+    topic_key: str | None = Field(default=None, min_length=1, max_length=MAX_TOPIC_KEY_CHARS)
+    applies_to: tuple[str, ...] | None = None
+    valid_from: datetime | None = Field(
+        default=None,
+        description="Optional; must equal since after UTC normalization; it is the only boundary.",
+    )
+    actor: str = Field(min_length=1, max_length=MAX_MAINTENANCE_ACTOR_CHARS)
+    session_id: str = Field(default="api-supersede", min_length=1)
+    harness: str = Field(default="api", min_length=1)
+    timestamp: datetime | None = None
+    event_type: str = Field(default="supersede", min_length=1)
+    confidence: Confidence = Confidence.MEDIUM
+    source_type: str = Field(default="session", min_length=1)
+    artifact_ref: str | None = None
+    evidence_refs: tuple[str, ...] = ()
+    evidence_type: str = Field(default="artifact", min_length=1)
+    since: datetime
+    reason: str = Field(min_length=1, max_length=MAX_MAINTENANCE_REASON_CHARS)
+    idempotency_key: str = Field(min_length=1)
+
+    @field_validator("actor", "reason", "idempotency_key")
+    @classmethod
+    def _no_secret_text(cls, value: str) -> str:
+        return _reject_secret_text(value) or ""
+
+    @field_validator("applies_to")
+    @classmethod
+    def _normalize_applies_to(cls, value: tuple[str, ...] | None) -> tuple[str, ...] | None:
+        return normalize_applies_to_terms(value)
+
+
+class MemorySupersedeResponse(BaseModel):
+    """Response body for one supersede transaction or its idempotent replay."""
+
+    previous_id: str = Field(min_length=1)
+    new_memory_id: str = Field(min_length=1)
+    new_version_id: str | None = None
+    tenant_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    state: MemoryState
+    since: datetime
+
+
+class MemoryHistoryResponse(BaseModel):
+    """Response contract for `GET /v1/memory/history`."""
+
+    entries: list[MemoryHistoryEntry]
 
 
 class MemoryDetailResponse(BaseModel):

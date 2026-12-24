@@ -447,7 +447,9 @@ Rules shared by all tools:
 ### Memory candidate intake (`submit_observation`)
 
 The action builds the full backend observation from a small input:
-`project_id` from config, `actor: "agent"`, `harness: "pi"`, `session_id` from
+`project_id` from config for `PROJECT_MEMORY`, or the global scope marker `*`
+for `PERSONAL_GLOBAL_KNOWLEDGE` and `USER_MEMORY`, `actor: "agent"`,
+`harness: "pi"`, `session_id` from
 `ctx.sessionManager.getSessionId()` (required; missing means
 `failed: no active session id` with zero network calls),
 `timestamp` from the injected clock as UTC, `event_type: "LEARNING_CANDIDATE"`,
@@ -456,7 +458,9 @@ The action builds the full backend observation from a small input:
 of the SHA-256 of
 `session_id + "\n" + memory_type + "\n" + confidence + "\n" + normalized content + "\n" + evidence_ref`
 (NFKC, collapsed whitespace, trimmed), so distinct scope or confidence yields a
-distinct key while repeated identical input stays deterministic.
+distinct key while repeated identical input stays deterministic. Memory search
+results include `scope` (`project` or `global`) in the client contract, and
+context items show the same scope in their text.
 
 Secret-looking content, evidence refs or queries (same patterns as
 `looksLikeSecret`) are refused locally with `invalid input: ... looks like a

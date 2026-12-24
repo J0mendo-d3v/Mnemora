@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -177,10 +178,31 @@ def evidence_weight(item: ContextItem) -> float:
 
 
 def item_polarity(item: ContextItem) -> EvidenceStance:
-    """Opposing when the item text carries a negation marker, else supporting."""
+    """Constraints oppose; other items oppose when they carry a negation marker."""
+    if item.kind is ContextItemKind.CONSTRAINT:
+        return EvidenceStance.OPPOSES
     if item_terms(item) & _OPPOSING_MARKERS:
         return EvidenceStance.OPPOSES
     return EvidenceStance.SUPPORTS
+
+
+def _normalize_match(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    stripped = "".join(char for char in decomposed if not unicodedata.combining(char))
+    return re.sub(r"\s+", " ", stripped).strip()
+
+
+def applies_to_hits(terms: Sequence[str], alternative: Alternative) -> bool:
+    """True when any constraint scope term hits the alternative or its id."""
+    haystack = _normalize_match(f"{alternative.id} {alternative.title} {alternative.description}")
+    for term in terms:
+        normalized = _normalize_match(term)
+        if not normalized:
+            continue
+        pattern = rf"(?<!\w){re.escape(normalized)}(?!\w)"
+        if re.search(pattern, haystack):
+            return True
+    return False
 
 
 def describe_provenance(item: ContextItem) -> str:
@@ -207,6 +229,7 @@ def describe_provenance(item: ContextItem) -> str:
 
 
 EVIDENCE_SECTIONS: tuple[ContextItemKind, ...] = (
+    ContextItemKind.CONSTRAINT,
     ContextItemKind.MEMORY,
     ContextItemKind.EVIDENCE,
     ContextItemKind.CODE_SYMBOL,
@@ -266,6 +289,7 @@ class AlternativeEvidence:
     uncertain_supporting_refs: tuple[str, ...]
     opposing_weights: tuple[float, ...]
     source_ids: tuple[str, ...]
+    vetoed: bool = False
 
     @property
     def alternative_id(self) -> str:
@@ -295,17 +319,27 @@ def evaluate_alternative(
     package: ContextPackage,
     resolved: dict[tuple[ContextItemKind, int], str],
 ) -> AlternativeEvidence:
-    """Match one alternative against package evidence by term intersection."""
+    """Match one alternative against package evidence by term overlap and constraint scope."""
     terms = set(alternative_terms(alternative))
     supporting: list[tuple[str, ContextItem]] = []
-    opposing: list[tuple[str, ContextItem]] = []
+    opposing: list[tuple[str, ContextItem, bool]] = []
     for kind in EVIDENCE_SECTIONS:
         for index, item in enumerate(package.items_by_section.get(kind, ())):
+            ref = resolved[(kind, index)]
+            if kind is ContextItemKind.CONSTRAINT:
+                if item.applies_to:
+                    matched = applies_to_hits(item.applies_to, alternative)
+                    veto = matched
+                else:
+                    matched = bool(terms and item_terms(item) & terms)
+                    veto = False
+                if matched:
+                    opposing.append((ref, item, veto))
+                continue
             if not terms or not (item_terms(item) & terms):
                 continue
-            ref = resolved[(kind, index)]
             if item_polarity(item) is EvidenceStance.OPPOSES:
-                opposing.append((ref, item))
+                opposing.append((ref, item, False))
             else:
                 supporting.append((ref, item))
 
@@ -316,13 +350,21 @@ def evaluate_alternative(
         pair for pair in supporting if pair[1].kind is ContextItemKind.UNCERTAIN_FACT
     ]
     supporting_weight = round(sum(evidence_weight(item) for _, item in supporting), 6)
-    opposing_weights = tuple(evidence_weight(item) for _, item in opposing)
+    opposing_weights = tuple(evidence_weight(item) for _, item, _ in opposing)
     opposing_weight = round(sum(opposing_weights), 6)
     score = round(supporting_weight - opposing_weight, 6)
+    vetoed = any(veto for _, _, veto in opposing)
 
-    risks: list[str] = [
-        f"opposing evidence [{ref}]: {item.text[:EVIDENCE_TEXT_LIMIT]}" for ref, item in opposing
-    ]
+    risks: list[str] = []
+    for ref, item, veto in opposing:
+        if veto:
+            memory_id = item.provenance.memory_id or ref
+            risks.append(
+                f"vetoed by constraint [{ref}] memory={memory_id}: "
+                f"{item.text[:EVIDENCE_TEXT_LIMIT]}"
+            )
+        else:
+            risks.append(f"opposing evidence [{ref}]: {item.text[:EVIDENCE_TEXT_LIMIT]}")
     risks.extend(
         f"uncertain evidence [{ref}]: {item.text[:EVIDENCE_TEXT_LIMIT]}"
         for ref, item in uncertain_support
@@ -333,7 +375,7 @@ def evaluate_alternative(
     evaluation = AlternativeEvaluation(
         alternative_id=alternative.id,
         supporting_evidence_refs=tuple(ref for ref, _ in supporting),
-        opposing_evidence_refs=tuple(ref for ref, _ in opposing),
+        opposing_evidence_refs=tuple(ref for ref, _, _ in opposing),
         score=score,
         risks=tuple(risks),
     )
@@ -345,14 +387,16 @@ def evaluate_alternative(
         uncertain_supporting_refs=tuple(ref for ref, _ in uncertain_support),
         opposing_weights=opposing_weights,
         source_ids=_supporting_sources([item for _, item in active_support]),
+        vetoed=vetoed,
     )
 
 
 def rank_alternatives(
     evaluations: Sequence[AlternativeEvidence],
 ) -> tuple[AlternativeEvidence, ...]:
-    """Rank by descending score, keeping caller order on ties."""
-    return tuple(sorted(evaluations, key=lambda entry: -entry.evaluation.score))
+    """Rank eligible alternatives by descending score, keeping caller order on ties."""
+    eligible = [entry for entry in evaluations if not entry.vetoed]
+    return tuple(sorted(eligible, key=lambda entry: -entry.evaluation.score))
 
 
 def margin_satisfied(

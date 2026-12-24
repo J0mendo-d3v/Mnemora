@@ -41,7 +41,7 @@ class SqliteMemoryProvenanceReader(Repository):
                 for row in self.connection.execute(
                     f"""
                     SELECT id, memory_id FROM memory_sources
-                    WHERE tenant_id = ? AND project_id = ?
+                    WHERE tenant_id = ? AND project_id IN (?, '*')
                       AND memory_id IN ({placeholders})
                     ORDER BY memory_id, id
                     """,
@@ -51,7 +51,7 @@ class SqliteMemoryProvenanceReader(Repository):
                 for row in self.connection.execute(
                     f"""
                     SELECT id, memory_id, evidence_type, reference FROM memory_evidence
-                    WHERE tenant_id = ? AND project_id = ?
+                    WHERE tenant_id = ? AND project_id IN (?, '*')
                       AND memory_id IN ({placeholders})
                     ORDER BY memory_id, id
                     """,
@@ -67,7 +67,7 @@ class SqliteMemoryProvenanceReader(Repository):
                 for row in self.connection.execute(
                     f"""
                     SELECT memory_id, id FROM memory_events
-                    WHERE tenant_id = ? AND project_id = ?
+                    WHERE tenant_id = ? AND project_id IN (?, '*')
                       AND memory_id IN ({placeholders})
                     ORDER BY memory_id, created_at DESC, id DESC
                     """,

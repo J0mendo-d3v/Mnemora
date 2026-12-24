@@ -23,7 +23,7 @@ from mnemora.context_engine import (
     measure_item_bytes,
 )
 from mnemora.infra.sqlite.context_channels import build_context_engine
-from mnemora.memory.enums import MemoryState
+from mnemora.memory.enums import MemoryKind, MemoryState
 
 
 def _version_id(connection, memory_id: str) -> str:
@@ -49,6 +49,7 @@ def test_sections_cover_constraints_memory_evidence_and_accepted_decisions(tmp_p
             connection,
             "the wal mode service must validate scope first",
             reference="ref-must",
+            kind=MemoryKind.CONSTRAINT,
         )
         memory_id = add_memory(
             connection,
@@ -195,6 +196,7 @@ def test_credential_like_text_is_redacted_and_counted(tmp_path) -> None:
             connection,
             f"the deploy key {raw_one} and {raw_two} must stay local",
             reference="ref-deploy",
+            kind=MemoryKind.CONSTRAINT,
         )
         service = build_context_engine(connection, settings_for(path))
 
@@ -319,7 +321,12 @@ def test_package_and_hash_are_deterministic_across_insertion_order(tmp_path) -> 
     source_path = tmp_path / "source.db"
     source = open_database(source_path)
     try:
-        add_memory(source, "the wal mode service must validate scope", reference="ref-must")
+        add_memory(
+            source,
+            "the wal mode service must validate scope",
+            reference="ref-must",
+            kind=MemoryKind.CONSTRAINT,
+        )
         add_memory(source, "wal mode keeps writes durable", reference="ref-wal")
         add_memory(
             source,

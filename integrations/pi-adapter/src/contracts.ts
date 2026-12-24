@@ -99,6 +99,7 @@ export interface ReadyResponse {
 
 export type MemoryType = 'PROJECT_MEMORY' | 'PERSONAL_GLOBAL_KNOWLEDGE' | 'USER_MEMORY';
 export type MemoryState = 'CANDIDATE' | 'ACTIVE' | 'UNCERTAIN' | 'DEPRECATED' | 'DELETED';
+export type MemoryScope = 'project' | 'global';
 export type MemoryConfidence = 'LOW' | 'MEDIUM' | 'HIGH' | 'VERIFIED';
 export type AdvisorConfidence = 'LOW' | 'MEDIUM' | 'HIGH';
 export type Impact = 'LOW' | 'MEDIUM' | 'HIGH' | 'IRREVERSIBLE' | 'LEGAL' | 'PRIVACY' | 'SECURITY';
@@ -141,6 +142,7 @@ export interface MemorySearchResult {
   readonly confidence: MemoryConfidence;
   readonly content: string;
   readonly score: number;
+  readonly scope: MemoryScope;
 }
 
 export interface MemorySearchResponse {
@@ -410,6 +412,7 @@ function isOneOf<T extends string>(value: unknown, values: readonly T[]): value 
 
 const MEMORY_TYPES = ['PROJECT_MEMORY', 'PERSONAL_GLOBAL_KNOWLEDGE', 'USER_MEMORY'] as const;
 const MEMORY_STATES = ['CANDIDATE', 'ACTIVE', 'UNCERTAIN', 'DEPRECATED', 'DELETED'] as const;
+const MEMORY_SCOPES = ['project', 'global'] as const;
 const MEMORY_CONFIDENCES = ['LOW', 'MEDIUM', 'HIGH', 'VERIFIED'] as const;
 const ADVISOR_CONFIDENCES = ['LOW', 'MEDIUM', 'HIGH'] as const;
 const IMPACTS = ['LOW', 'MEDIUM', 'HIGH', 'IRREVERSIBLE', 'LEGAL', 'PRIVACY', 'SECURITY'] as const;
@@ -592,7 +595,7 @@ export function parseMemorySearchResponse(value: unknown): MemorySearchResponse 
       return null;
     }
     if (!isOneOf(item.confidence, MEMORY_CONFIDENCES) || !isString(item.content)) return null;
-    if (!isNumber(item.score)) return null;
+    if (!isNumber(item.score) || !isOneOf(item.scope, MEMORY_SCOPES)) return null;
     results.push({
       memory_id: item.memory_id,
       tenant_id: item.tenant_id,
@@ -602,6 +605,7 @@ export function parseMemorySearchResponse(value: unknown): MemorySearchResponse 
       confidence: item.confidence,
       content: item.content,
       score: item.score,
+      scope: item.scope,
     });
   }
   return { results };

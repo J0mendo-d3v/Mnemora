@@ -15,7 +15,7 @@ from mnemora.infra.sqlite.advisor_verdicts import canonical_utc_text
 from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.memory_uow import SqliteMemoryUnitOfWork
 from mnemora.infra.sqlite.migrations import apply_migrations
-from mnemora.memory.enums import Confidence, MemoryState, MemoryType
+from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
 from mnemora.memory.ingest import IngestRequest
 from mnemora.memory.normalization import content_hash
 from mnemora.memory.ports import MemoryVersionIndexer
@@ -65,6 +65,8 @@ def add_memory(
     reference: str | None = None,
     key: str | None = None,
     embedding_index: MemoryVersionIndexer | None = None,
+    kind: MemoryKind = MemoryKind.FACT,
+    applies_to: tuple[str, ...] | None = None,
 ) -> str:
     """Ingest one memory through the Curator and move it to the requested state."""
     curator = CuratorService(SqliteMemoryUnitOfWork(connection), embedding_index=embedding_index)
@@ -87,6 +89,8 @@ def add_memory(
         evidence_refs=(artifact,),
         observed_at=observed_at,
         idempotency_key=key or f"key-{tenant_id}-{project_id}-{source_type}-{digest[:12]}",
+        kind=kind,
+        applies_to=applies_to,
     )
     result = curator.ingest(request)
     action = _STATE_ACTIONS.get(state)

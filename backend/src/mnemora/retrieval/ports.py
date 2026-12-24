@@ -2,7 +2,12 @@
 
 from typing import Protocol
 
-from mnemora.retrieval.models import MemorySearchResult, RetrievedMemory, SearchQuery
+from mnemora.retrieval.models import (
+    MemoryHistoryEntry,
+    MemorySearchResult,
+    RetrievedMemory,
+    SearchQuery,
+)
 
 
 class MemoryRetrievalPort(Protocol):
@@ -11,3 +16,7 @@ class MemoryRetrievalPort(Protocol):
     def search(self, query: SearchQuery) -> list[MemorySearchResult]: ...
 
     def get_by_id(self, memory_id: str) -> RetrievedMemory | None: ...
+
+    def history_by_topic_key(
+        self, *, tenant_id: str, project_id: str, topic_key: str
+    ) -> list[MemoryHistoryEntry]: ...

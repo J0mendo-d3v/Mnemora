@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Protocol
 from mnemora.code_intel.freshness import FreshnessStatus
 from mnemora.code_intel.kinds import Language
 from mnemora.context_engine.models import ContextPackage, ContextRequest
-from mnemora.memory.enums import Confidence, MemoryState
+from mnemora.memory.enums import Confidence, MemoryKind, MemoryScope, MemoryState
 
 if TYPE_CHECKING:
     from mnemora.config.pip import ProjectProfile
@@ -34,6 +34,15 @@ class MemoryCandidate:
     confidence: Confidence
     text: str
     score: float
+    kind: MemoryKind = MemoryKind.FACT
+    valid_from: datetime | None = None
+    valid_to: datetime | None = None
+    supersedes_text: str | None = None
+    applies_to: tuple[str, ...] = ()
+
+    @property
+    def scope(self) -> MemoryScope:
+        return MemoryScope.GLOBAL if self.project_id == "*" else MemoryScope.PROJECT
 
 
 @dataclass(frozen=True, slots=True)

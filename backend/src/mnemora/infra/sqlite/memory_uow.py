@@ -27,9 +27,11 @@ from mnemora.memory.authorization import (
 from mnemora.memory.entities import (
     MemoryIdempotencyRecord,
     MemoryOperationIdempotencyRecord,
+    MemorySupersedeRecord,
 )
 from mnemora.memory.enums import MemoryState
 from mnemora.memory.ports import MemoryRepositories
+from mnemora.memory.validity import canonical_utc_text, parse_utc_text
 
 _IDEMPOTENCY_COLUMNS = (
     "id, tenant_id, project_id, idempotency_key, memory_id, version_id, created, state, created_at"
@@ -37,6 +39,10 @@ _IDEMPOTENCY_COLUMNS = (
 _OPERATION_IDEMPOTENCY_COLUMNS = (
     "id, tenant_id, project_id, idempotency_key, operation, memory_id, state, "
     "approval_id, created_at"
+)
+_SUPERSEDE_IDEMPOTENCY_COLUMNS = (
+    "id, tenant_id, project_id, idempotency_key, previous_id, new_memory_id, "
+    "new_version_id, new_content_hash, since, reason, actor, state, created_at"
 )
 
 
@@ -156,6 +162,74 @@ def _operation_record_from_row(row: sqlite3.Row) -> MemoryOperationIdempotencyRe
     )
 
 
+class SqliteMemorySupersedeRepository(MemoryWriteRepository):
+    """SQLite persistence for supersede idempotency results."""
+
+    tables: ClassVar[tuple[str, ...]] = ("memory_supersede_idempotency",)
+
+    def get(
+        self, *, tenant_id: str, project_id: str, idempotency_key: str
+    ) -> MemorySupersedeRecord | None:
+        row = self.connection.execute(
+            f"""
+            SELECT {_SUPERSEDE_IDEMPOTENCY_COLUMNS} FROM memory_supersede_idempotency
+            WHERE tenant_id = ? AND project_id = ? AND idempotency_key = ?
+            """,
+            (tenant_id, project_id, idempotency_key),
+        ).fetchone()
+        return None if row is None else _supersede_record_from_row(row)
+
+    def add(self, record: MemorySupersedeRecord) -> None:
+        self._require_write()
+        self.connection.execute(
+            f"""
+            INSERT INTO memory_supersede_idempotency ({_SUPERSEDE_IDEMPOTENCY_COLUMNS})
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record.id,
+                record.tenant_id,
+                record.project_id,
+                record.idempotency_key,
+                record.previous_id,
+                record.new_memory_id,
+                record.new_version_id,
+                record.new_content_hash,
+                canonical_utc_text(record.since),
+                record.reason,
+                record.actor,
+                record.state.value,
+                _to_text(record.created_at),
+            ),
+        )
+
+    def delete_for_memory(self, memory_id: str) -> int:
+        self._require_write()
+        cursor = self.connection.execute(
+            "DELETE FROM memory_supersede_idempotency WHERE previous_id = ? OR new_memory_id = ?",
+            (memory_id, memory_id),
+        )
+        return max(cursor.rowcount, 0)
+
+
+def _supersede_record_from_row(row: sqlite3.Row) -> MemorySupersedeRecord:
+    return MemorySupersedeRecord(
+        id=str(row["id"]),
+        tenant_id=str(row["tenant_id"]),
+        project_id=str(row["project_id"]),
+        idempotency_key=str(row["idempotency_key"]),
+        previous_id=str(row["previous_id"]),
+        new_memory_id=str(row["new_memory_id"]),
+        new_version_id=_optional_text(row["new_version_id"]),
+        new_content_hash=str(row["new_content_hash"]),
+        since=parse_utc_text(str(row["since"])),
+        reason=str(row["reason"]),
+        actor=str(row["actor"]),
+        state=MemoryState(str(row["state"])),
+        created_at=_from_text(row["created_at"]),
+    )
+
+
 class SqliteMemoryUnitOfWork:
     """Opens one explicit transaction and binds every memory repository to it."""
 
@@ -175,6 +249,7 @@ class SqliteMemoryUnitOfWork:
                 operation_idempotency=SqliteMemoryOperationIdempotencyRepository(
                     self._connection, capability=capability
                 ),
+                supersede=SqliteMemorySupersedeRepository(self._connection, capability=capability),
                 approvals=SqliteMemoryApprovalRepository(self._connection, capability=capability),
                 search_index=SqliteMemoryIndexRepository(self._connection, capability=capability),
                 embeddings=SqliteMemoryEmbeddingCleanup(self._connection, capability=capability),

@@ -1,5 +1,19 @@
 {
   "$defs": {
+    "MemoryKind": {
+      "description": "Kinds a memory can carry; `fact` is the default for older rows.",
+      "enum": [
+        "fact",
+        "decision",
+        "constraint",
+        "convention",
+        "gotcha",
+        "dead_end",
+        "preference"
+      ],
+      "title": "MemoryKind",
+      "type": "string"
+    },
     "MemoryState": {
       "description": "Memory lifecycle states; DELETED is terminal.",
       "enum": [
@@ -26,6 +40,17 @@
     },
     "state": {
       "$ref": "#/$defs/MemoryState"
+    },
+    "suggested_kind": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MemoryKind"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     }
   },
   "required": [

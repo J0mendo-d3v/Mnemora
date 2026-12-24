@@ -124,7 +124,9 @@ Quality uses the committed evaluation corpora without changing their data:
 
 Recall@k is the fraction of relevant documents in the top `k`; MRR is the
 reciprocal rank of the first relevant document; nDCG@10 uses graded gain
-`2^grade - 1`. No metric is tuned by the harness.
+`2^grade - 1`. The quality details also record `empty_results`, the number of
+judged queries for which the retrieval path or context package returned no
+ranked document. No metric is tuned by the harness.
 
 ## Time metrics
 

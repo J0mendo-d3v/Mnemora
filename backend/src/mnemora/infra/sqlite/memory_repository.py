@@ -15,12 +15,15 @@ from mnemora.memory.entities import (
     MemorySource,
     MemoryVersion,
 )
-from mnemora.memory.enums import Confidence, MemoryState, MemoryType
+from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
 from mnemora.memory.errors import DuplicateMemoryError, MemoryNotFoundError
+from mnemora.memory.kinds import applies_to_from_json, applies_to_to_json
+from mnemora.memory.validity import canonical_utc_text, parse_utc_text
 
 _ITEM_COLUMNS = (
     "id, tenant_id, project_id, memory_type, state, confidence, content_hash, "
-    "current_version_id, created_at, updated_at"
+    "current_version_id, created_at, updated_at, kind, topic_key, valid_from, valid_to, "
+    "superseded_by, applies_to"
 )
 _VERSION_COLUMNS = (
     "id, tenant_id, project_id, memory_id, version_number, content, content_hash, actor, created_at"
@@ -50,6 +53,14 @@ def _optional_text(value: object) -> str | None:
     return None if value is None else str(value)
 
 
+def _optional_datetime(value: object) -> datetime | None:
+    return None if value is None else parse_utc_text(str(value))
+
+
+def _validity_text(value: datetime | None) -> str | None:
+    return None if value is None else canonical_utc_text(value)
+
+
 def _require_memory(connection: sqlite3.Connection, memory_id: str) -> None:
     row = connection.execute("SELECT 1 FROM memory_items WHERE id = ?", (memory_id,)).fetchone()
     if row is None:
@@ -67,7 +78,7 @@ class SqliteMemoryItemRepository(MemoryWriteRepository):
             self.connection.execute(
                 f"""
                 INSERT INTO memory_items ({_ITEM_COLUMNS})
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     item.id,
@@ -80,6 +91,12 @@ class SqliteMemoryItemRepository(MemoryWriteRepository):
                     item.current_version_id,
                     _to_text(item.created_at),
                     _to_text(item.updated_at),
+                    item.kind.value,
+                    item.topic_key,
+                    _validity_text(item.valid_from),
+                    _validity_text(item.valid_to),
+                    item.superseded_by,
+                    applies_to_to_json(item.applies_to),
                 ),
             )
         except sqlite3.IntegrityError as exc:
@@ -110,6 +127,7 @@ class SqliteMemoryItemRepository(MemoryWriteRepository):
             WHERE tenant_id = ? AND project_id = ?
               AND memory_type = ? AND content_hash = ?
               AND state <> 'DELETED'
+              AND valid_to IS NULL
             """,
             (tenant_id, project_id, memory_type.value, content_hash),
         ).fetchone()
@@ -117,22 +135,45 @@ class SqliteMemoryItemRepository(MemoryWriteRepository):
 
     def update(self, item: MemoryItem) -> None:
         self._require_write()
-        cursor = self.connection.execute(
-            """
-            UPDATE memory_items
-            SET state = ?, confidence = ?, current_version_id = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (
-                item.state.value,
-                item.confidence.value,
-                item.current_version_id,
-                _to_text(item.updated_at),
-                item.id,
-            ),
-        )
+        try:
+            cursor = self.connection.execute(
+                """
+                UPDATE memory_items
+                SET state = ?, confidence = ?, current_version_id = ?, updated_at = ?,
+                    kind = ?, topic_key = ?, valid_from = ?, valid_to = ?, superseded_by = ?,
+                    applies_to = ?
+                WHERE id = ?
+                """,
+                (
+                    item.state.value,
+                    item.confidence.value,
+                    item.current_version_id,
+                    _to_text(item.updated_at),
+                    item.kind.value,
+                    item.topic_key,
+                    _validity_text(item.valid_from),
+                    _validity_text(item.valid_to),
+                    item.superseded_by,
+                    applies_to_to_json(item.applies_to),
+                    item.id,
+                ),
+            )
+        except sqlite3.IntegrityError as exc:
+            if "UNIQUE" in str(exc):
+                raise DuplicateMemoryError(
+                    f"memory conflict for project {item.project_id!r}"
+                ) from exc
+            raise
         if cursor.rowcount == 0:
             raise MemoryNotFoundError(f"memory {item.id!r} does not exist")
+
+    def clear_superseded_by(self, memory_id: str) -> int:
+        self._require_write()
+        cursor = self.connection.execute(
+            "UPDATE memory_items SET superseded_by = NULL WHERE superseded_by = ?",
+            (memory_id,),
+        )
+        return max(cursor.rowcount, 0)
 
 
 class SqliteMemoryVersionRepository(MemoryWriteRepository):
@@ -396,6 +437,12 @@ def _item_from_row(row: sqlite3.Row) -> MemoryItem:
         current_version_id=_optional_text(row["current_version_id"]),
         created_at=_from_text(row["created_at"]),
         updated_at=_from_text(row["updated_at"]),
+        kind=MemoryKind(str(row["kind"])),
+        topic_key=_optional_text(row["topic_key"]),
+        valid_from=_optional_datetime(row["valid_from"]),
+        valid_to=_optional_datetime(row["valid_to"]),
+        superseded_by=_optional_text(row["superseded_by"]),
+        applies_to=applies_to_from_json(row["applies_to"]),
     )
 
 

@@ -5,6 +5,12 @@ import { ADAPTER_HARNESS } from '../ids';
 export const AGENT_ACTOR = 'agent';
 // Observation event type from the spec event list (backend accepts any non-empty value).
 export const OBSERVATION_EVENT_TYPE = 'LEARNING_CANDIDATE';
+export const GLOBAL_PROJECT_ID = '*';
+
+const GLOBAL_MEMORY_TYPES: ReadonlySet<MemoryType> = new Set([
+  'PERSONAL_GLOBAL_KNOWLEDGE',
+  'USER_MEMORY',
+]);
 
 export interface ObservationInput {
   readonly projectId: string;
@@ -33,9 +39,13 @@ export function idempotencyKey(
     .slice(0, 32);
 }
 
+export function observationProjectId(projectId: string, memoryType: MemoryType): string {
+  return GLOBAL_MEMORY_TYPES.has(memoryType) ? GLOBAL_PROJECT_ID : projectId;
+}
+
 export function buildObservation(input: ObservationInput): MemoryIngestRequest {
   return {
-    project_id: input.projectId,
+    project_id: observationProjectId(input.projectId, input.memoryType),
     memory_type: input.memoryType,
     content: input.content,
     actor: AGENT_ACTOR,

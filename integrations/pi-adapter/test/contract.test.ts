@@ -112,6 +112,7 @@ const schemaFields: Record<string, string[]> = {
     'confidence',
     'content',
     'score',
+    'scope',
   ],
   MemoryDetailResponse: [
     'memory_id',

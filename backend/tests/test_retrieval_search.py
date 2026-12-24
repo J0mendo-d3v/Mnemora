@@ -95,6 +95,19 @@ def test_search_returns_active_content_and_ranks_by_bm25(
     assert results[0].score >= results[1].score
 
 
+def test_search_prefers_exact_phrase_when_bm25_ties(
+    curator: CuratorService, retrieval: RetrievalService
+) -> None:
+    phrase = _active(curator, "alpha beta gamma")
+    reordered = _active(curator, "beta alpha delta")
+
+    results = retrieval.search(
+        SearchQuery(tenant_id="default", project_id="proj-1", query="alpha beta")
+    )
+
+    assert [result.memory_id for result in results] == [phrase.memory_id, reordered.memory_id]
+
+
 def test_search_matches_across_diacritics(
     curator: CuratorService, retrieval: RetrievalService
 ) -> None:

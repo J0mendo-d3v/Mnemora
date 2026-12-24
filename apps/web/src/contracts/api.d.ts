@@ -324,6 +324,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/memory/history': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Memory History
+     * @description Return the ordered validity chain of one memory topic.
+     */
+    get: operations['memory_history_v1_memory_history_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/memory/ingest': {
     parameters: {
       query?: never;
@@ -462,6 +482,26 @@ export interface paths {
      * @description Promote a memory to ACTIVE with an audited reason.
      */
     post: operations['promote_memory_v1_memory__memory_id__promote_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/memory/{memory_id}/supersede': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Supersede Memory
+     * @description Close a current memory and create its replacement in one transaction.
+     */
+    post: operations['supersede_memory_v1_memory__memory_id__supersede_post'];
     delete?: never;
     options?: never;
     head?: never;
@@ -2202,12 +2242,15 @@ export interface components {
      * @description One packaged context item with scores and provenance.
      */
     ContextItemModel: {
+      /** Applies To */
+      applies_to?: string[];
       /** Channel Scores */
       channel_scores: {
         [key: string]: number;
       };
       kind: components['schemas']['ContextItemKind'];
       provenance: components['schemas']['ProvenanceModel'];
+      scope?: components['schemas']['MemoryScope'] | null;
       /** Score */
       score: number;
       /** Text */
@@ -2543,12 +2586,49 @@ export interface components {
       version_number: number;
     };
     /**
+     * MemoryHistoryEntry
+     * @description One memory in the ordered validity chain of a topic.
+     */
+    MemoryHistoryEntry: {
+      /** Applies To */
+      applies_to?: string[] | null;
+      /** Content */
+      content?: string | null;
+      kind: components['schemas']['MemoryKind'];
+      /** Memory Id */
+      memory_id: string;
+      /** Project Id */
+      project_id: string;
+      state: components['schemas']['MemoryState'];
+      suggested_kind?: components['schemas']['MemoryKind'] | null;
+      /** Superseded By */
+      superseded_by?: string | null;
+      /** Tenant Id */
+      tenant_id: string;
+      /** Topic Key */
+      topic_key?: string | null;
+      /** Valid From */
+      valid_from?: string | null;
+      /** Valid To */
+      valid_to?: string | null;
+    };
+    /**
+     * MemoryHistoryResponse
+     * @description Response contract for `GET /v1/memory/history`.
+     */
+    MemoryHistoryResponse: {
+      /** Entries */
+      entries: components['schemas']['MemoryHistoryEntry'][];
+    };
+    /**
      * MemoryIngestRequest
      * @description Request contract for `POST /v1/memory/ingest`.
      */
     MemoryIngestRequest: {
       /** Actor */
       actor: string;
+      /** Applies To */
+      applies_to?: string[] | null;
       /** Artifact Ref */
       artifact_ref?: string | null;
       /** @default MEDIUM */
@@ -2571,6 +2651,8 @@ export interface components {
       harness: string;
       /** Idempotency Key */
       idempotency_key: string;
+      /** @default fact */
+      kind: components['schemas']['MemoryKind'];
       memory_type: components['schemas']['MemoryType'];
       /** Project Id */
       project_id: string;
@@ -2591,6 +2673,10 @@ export interface components {
        * Format: date-time
        */
       timestamp: string;
+      /** Topic Key */
+      topic_key?: string | null;
+      /** Valid From */
+      valid_from?: string | null;
     };
     /**
      * MemoryIngestResponse
@@ -2602,7 +2688,15 @@ export interface components {
       /** Memory Id */
       memory_id: string;
       state: components['schemas']['MemoryState'];
+      suggested_kind?: components['schemas']['MemoryKind'] | null;
     };
+    /**
+     * MemoryKind
+     * @description Kinds a memory can carry; `fact` is the default for older rows.
+     * @enum {string}
+     */
+    MemoryKind:
+      'fact' | 'decision' | 'constraint' | 'convention' | 'gotcha' | 'dead_end' | 'preference';
     /**
      * MemoryMaintenanceRequest
      * @description Request body for non-destructive Curator maintenance operations.
@@ -2631,6 +2725,12 @@ export interface components {
       tenant_id: string;
     };
     /**
+     * MemoryScope
+     * @description Visibility scope of a memory result: the target project or global.
+     * @enum {string}
+     */
+    MemoryScope: 'project' | 'global';
+    /**
      * MemorySearchResponse
      * @description Response contract for `GET /v1/memory/search`.
      */
@@ -2651,6 +2751,7 @@ export interface components {
       memory_type: components['schemas']['MemoryType'];
       /** Project Id */
       project_id: string;
+      scope?: components['schemas']['MemoryScope'] | null;
       /** Score */
       score: number;
       state: components['schemas']['MemoryState'];
@@ -2663,6 +2764,100 @@ export interface components {
      * @enum {string}
      */
     MemoryState: 'CANDIDATE' | 'ACTIVE' | 'UNCERTAIN' | 'DEPRECATED' | 'DELETED';
+    /**
+     * MemorySupersedeRequest
+     * @description Request body for replacing a current memory with a new valid fact.
+     */
+    MemorySupersedeRequest: {
+      /** Actor */
+      actor: string;
+      /** Applies To */
+      applies_to?: string[] | null;
+      /** Artifact Ref */
+      artifact_ref?: string | null;
+      /** @default MEDIUM */
+      confidence: components['schemas']['Confidence-Input'];
+      /** Content */
+      content: string;
+      /**
+       * Event Type
+       * @default supersede
+       */
+      event_type: string;
+      /**
+       * Evidence Refs
+       * @default []
+       */
+      evidence_refs: string[];
+      /**
+       * Evidence Type
+       * @default artifact
+       */
+      evidence_type: string;
+      /**
+       * Harness
+       * @default api
+       */
+      harness: string;
+      /** Idempotency Key */
+      idempotency_key: string;
+      /** @default fact */
+      kind: components['schemas']['MemoryKind'];
+      /** @default PROJECT_MEMORY */
+      memory_type: components['schemas']['MemoryType'];
+      /** Project Id */
+      project_id?: string | null;
+      /** Reason */
+      reason: string;
+      /**
+       * Session Id
+       * @default api-supersede
+       */
+      session_id: string;
+      /**
+       * Since
+       * Format: date-time
+       */
+      since: string;
+      /**
+       * Source Type
+       * @default session
+       */
+      source_type: string;
+      /** Tenant Id */
+      tenant_id?: string | null;
+      /** Timestamp */
+      timestamp?: string | null;
+      /** Topic Key */
+      topic_key?: string | null;
+      /**
+       * Valid From
+       * @description Optional; must equal since after UTC normalization; it is the only boundary.
+       */
+      valid_from?: string | null;
+    };
+    /**
+     * MemorySupersedeResponse
+     * @description Response body for one supersede transaction or its idempotent replay.
+     */
+    MemorySupersedeResponse: {
+      /** New Memory Id */
+      new_memory_id: string;
+      /** New Version Id */
+      new_version_id?: string | null;
+      /** Previous Id */
+      previous_id: string;
+      /** Project Id */
+      project_id: string;
+      /**
+       * Since
+       * Format: date-time
+       */
+      since: string;
+      state: components['schemas']['MemoryState'];
+      /** Tenant Id */
+      tenant_id: string;
+    };
     /**
      * MemoryType
      * @description Supported memory scopes/types.
@@ -4186,6 +4381,71 @@ export interface operations {
       };
     };
   };
+  memory_history_v1_memory_history_get: {
+    parameters: {
+      query: {
+        project_id: string;
+        topic_key: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MemoryHistoryResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid history parameters */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
   ingest_memory_v1_memory_ingest_post: {
     parameters: {
       query?: {
@@ -4280,6 +4540,8 @@ export interface operations {
         states?: components['schemas']['MemoryState'][] | null;
         limit?: number;
         offset?: number;
+        /** @description ISO UTC timestamp; returns memories valid at that date */
+        as_of?: string | null;
         /** @description Tenant scope; when supplied it must equal the server tenant */
         tenant_id?: string | null;
       };
@@ -4825,6 +5087,94 @@ export interface operations {
         };
       };
       /** @description Invalid memory state transition or idempotency conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid maintenance input */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  supersede_memory_v1_memory__memory_id__supersede_post: {
+    parameters: {
+      query?: {
+        project_id?: string | null;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        memory_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MemorySupersedeRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MemorySupersedeResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory not found in scope */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid memory state, duplicate current decision or idempotency conflict */
       409: {
         headers: {
           [name: string]: unknown;
