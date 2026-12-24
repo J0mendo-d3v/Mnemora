@@ -26,6 +26,8 @@ export function setupCommands(options: CommandSetupOptions = {}) {
     pending,
     source: () => options.source ?? 'pi-adapter.0a1b2c3d',
     sink: diagnostics === null ? undefined : { snapshot: () => diagnostics ?? { status: 'ok' } },
+    env: { MNEMORA_PROJECT_ID: 'proj', ...(options.env ?? {}) },
+    clock: { now: () => 1_772_000_000_000 },
   };
   registerCommands(host, deps);
   const ctx = new FakeContext(options.context);

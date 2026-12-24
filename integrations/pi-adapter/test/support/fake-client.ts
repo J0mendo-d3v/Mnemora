@@ -18,6 +18,10 @@ import type {
   MemoryIngestResponse,
   MemoryOriginDeleteResponse,
   MemoryProposal,
+  CuratorModelDraftRequest,
+  CuratorModelDraftResponse,
+  CuratorModelRequestRequest,
+  CuratorModelRequestResponse,
   MemorySearchResponse,
   MemorySessionIndexResponse,
   ProposalDecisionResponse,
@@ -241,6 +245,24 @@ export class FakeClient {
   ): Promise<FakeResult<ProposalDecisionResponse>> {
     return this.invoke('undoProposal', [id, actor, idempotencyKey, reason], options) as Promise<
       FakeResult<ProposalDecisionResponse>
+    >;
+  }
+
+  requestCuratorModelContext(
+    args: CuratorModelRequestRequest,
+    options?: RequestOptions,
+  ): Promise<FakeResult<CuratorModelRequestResponse>> {
+    return this.invoke('requestCuratorModelContext', [args], options) as Promise<
+      FakeResult<CuratorModelRequestResponse>
+    >;
+  }
+
+  submitCuratorModelDraft(
+    args: CuratorModelDraftRequest,
+    options?: RequestOptions,
+  ): Promise<FakeResult<CuratorModelDraftResponse>> {
+    return this.invoke('submitCuratorModelDraft', [args], options) as Promise<
+      FakeResult<CuratorModelDraftResponse>
     >;
   }
 

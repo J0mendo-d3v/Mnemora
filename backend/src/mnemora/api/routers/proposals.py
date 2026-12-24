@@ -1,12 +1,14 @@
 """HTTP adapters for reviewable memory proposals (S5)."""
 
+import hmac
 from datetime import timedelta
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 
 from mnemora.api.auth import (
     AUTH_ERROR_RESPONSES,
+    HUMAN_CREDENTIAL_REQUIRED_DETAIL,
     get_effective_tenant,
     require_api_token,
     require_human_credential,
@@ -17,6 +19,11 @@ from mnemora.api.dependencies import (
     get_memory_services,
 )
 from mnemora.api.proposal_schemas import (
+    CuratorModelDraftRequest,
+    CuratorModelDraftResponse,
+    CuratorModelProfileRequest,
+    CuratorModelRequestRequest,
+    CuratorModelRequestResponse,
     ProposalCreateRequest,
     ProposalDecisionRequest,
     ProposalDecisionResponse,
@@ -33,6 +40,12 @@ from mnemora.api.proposal_schemas import (
 )
 from mnemora.api.schemas import ErrorResponse
 from mnemora.config.tiering import DEFAULT_TIER2_DIGEST_LIMIT, MAX_TIER2_DIGEST_LIMIT
+from mnemora.curator.model import CuratorModelProfile, CuratorModelValidationError
+from mnemora.curator.model_draft import (
+    CuratorModelBlockedError,
+    prepare_curation_request,
+    store_curation_response,
+)
 from mnemora.memory.errors import (
     InvalidMemoryTransitionError,
     MemoryConstraintError,
@@ -206,6 +219,123 @@ def put_tier2_config(
     except ProposalValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return Tier2ConfigResponse.from_config(config)
+
+
+def _reject_wrong_human_credential(request: Request) -> None:
+    """Keep the existing trust rule: a supplied human credential must be valid."""
+    settings = request.app.state.settings
+    if settings.human_token is None:
+        return
+    supplied = request.headers.get("X-Mnemora-Human")
+    if supplied is None:
+        return
+    if not hmac.compare_digest(supplied.encode("utf-8"), settings.human_token.encode("utf-8")):
+        raise HTTPException(status_code=403, detail=HUMAN_CREDENTIAL_REQUIRED_DETAIL)
+
+
+@router.post(
+    "/model-requests",
+    response_model=CuratorModelRequestResponse,
+    responses=PROPOSAL_ERROR_RESPONSES,
+)
+def request_curator_model_context(
+    request: Request,
+    payload: CuratorModelRequestRequest,
+    tenant_id: EffectiveTenant,
+    services: MemoryServicesDep,
+) -> CuratorModelRequestResponse:
+    """Return the bounded review request a harness model may draft from (S15).
+
+    Nothing leaves the machine here and nothing is stored: the harness runs its
+    own model and submits only the validated draft back.
+    """
+    if payload.tenant_id is not None and payload.tenant_id != tenant_id:
+        raise HTTPException(status_code=403, detail="tenant not allowed")
+    _reject_wrong_human_credential(request)
+    profile = _profile_from_request(payload.profile)
+    try:
+        curation = prepare_curation_request(
+            services.curator,
+            tenant_id=tenant_id,
+            project_id=payload.project_id,
+            memory_id=payload.memory_id,
+            profile=profile,
+            candidate_ids=payload.candidate_ids,
+        )
+    except CuratorModelBlockedError as exc:
+        raise HTTPException(status_code=409, detail=exc.reason) from exc
+    except MemoryNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="memory not found") from exc
+    except ProposalValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return CuratorModelRequestResponse(
+        tenant_id=tenant_id,
+        project_id=payload.project_id,
+        profile_id=curation.profile_id,
+        request=curation.request.prompt_payload(),
+    )
+
+
+@router.post(
+    "/model-drafts",
+    status_code=201,
+    response_model=CuratorModelDraftResponse,
+    responses=PROPOSAL_ERROR_RESPONSES,
+)
+def submit_curator_model_draft(
+    request: Request,
+    payload: CuratorModelDraftRequest,
+    tenant_id: EffectiveTenant,
+    services: MemoryServicesDep,
+) -> CuratorModelDraftResponse:
+    """Store a harness-produced model draft as pending Tier 3 proposals (S15).
+
+    The server recomputes the profile id, re-resolves the scoped context, and
+    stores only proposals: nothing is applied, and origin and tier are never
+    taken from the client.
+    """
+    if payload.tenant_id is not None and payload.tenant_id != tenant_id:
+        raise HTTPException(status_code=403, detail="tenant not allowed")
+    _reject_wrong_human_credential(request)
+    profile = _profile_from_request(payload.profile)
+    try:
+        curation = prepare_curation_request(
+            services.curator,
+            tenant_id=tenant_id,
+            project_id=payload.project_id,
+            memory_id=payload.memory_id,
+            profile=profile,
+            candidate_ids=payload.candidate_ids,
+        )
+        proposals = store_curation_response(
+            services.curator,
+            curation,
+            payload.response,
+        )
+    except CuratorModelBlockedError as exc:
+        raise HTTPException(status_code=409, detail=exc.reason) from exc
+    except CuratorModelValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except MemoryNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="memory not found") from exc
+    except ProposalNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ProposalConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (ProposalValidationError, MemoryValidationError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return CuratorModelDraftResponse(
+        tenant_id=tenant_id,
+        project_id=payload.project_id,
+        proposals=[ProposalResponse.from_proposal(item) for item in proposals],
+    )
+
+
+def _profile_from_request(profile: CuratorModelProfileRequest) -> CuratorModelProfile:
+    try:
+        return profile.to_profile()
+    except CuratorModelValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post(

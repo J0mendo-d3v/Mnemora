@@ -4,7 +4,7 @@ import { sampleReady, sampleSnapshot } from './samples';
 import { sampleVerdictListWith } from './support/tool-samples';
 
 describe('command registration', () => {
-  it('registers exactly the twelve mnemora commands', () => {
+  it('registers exactly the fourteen mnemora commands', () => {
     const { host } = setupCommands();
     expect(host.commands.map((command) => command.name)).toEqual([
       'mnemora:status',
@@ -19,6 +19,8 @@ describe('command registration', () => {
       'mnemora:digest',
       'mnemora:undo',
       'mnemora:tier2',
+      'mnemora:models',
+      'mnemora:curate',
     ]);
     expect(host.tools).toEqual([]);
     for (const command of host.commands) {
@@ -26,6 +28,9 @@ describe('command registration', () => {
     }
     const completions = commandFor(host, 'mnemora:decide').getArgumentCompletions;
     expect(completions).toBeDefined();
+    for (const name of ['mnemora:models', 'mnemora:curate']) {
+      expect(commandFor(host, name).description.length).toBeGreaterThan(0);
+    }
   });
 });
 

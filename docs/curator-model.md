@@ -125,8 +125,55 @@ returns a canned `CuratorModelResponse` or raises a given `CuratorModelError`. I
 own `FAKE_CURATOR_MODEL_PROFILE` so tests can assert the profile id that a drafted
 proposal carries, and it never touches the network.
 
+## Harness-provided model through the adapter (S15)
+
+In a harness that has its own model catalogue the user picks the model per role instead of
+configuring an endpoint. The backend stays harness-agnostic: it never holds provider
+credentials and never calls a model itself for this path. It only hands out the bounded
+review request and stores the validated model output.
+
+The two routes are:
+
+- `POST /v1/memory/proposals/model-requests` returns the exact bounded payload the
+  harness may send (`task`, the memory under review, at most 5 related candidates and at
+  most 5 excerpts, each capped at 500 characters) plus the server-computed `profile_id`.
+  It writes nothing. The secret filter runs on every outbound text field before the
+  request is returned; a hit answers `409` `{"detail": "secret_blocked"}` and no text
+  leaves. A memory with no related candidate answers `409` `{"detail":
+"no_candidates"}`. A request that would exceed the bound answers `409` `{"detail":
+"request_too_large"}`.
+- `POST /v1/memory/proposals/model-drafts` accepts the model response for the sent
+  candidates. The server recomputes the profile id from the declared `profile`
+  (`provider_id`, `model_id`, optional `reasoning_effort`), re-resolves the scoped
+  context, validates the response against the fixed schema and the sent candidate ids,
+  and stores one pending proposal per accepted relation (`same` becomes a merge,
+  `replaces` becomes a supersede, `different` stores nothing) with origin `reflect`,
+  Tier 3, the summary naming the profile id and an audit payload carrying
+  `model_profile`. Origin, tier and source trust can never be declared by the client
+  (unknown fields are rejected with `422`). Model drafts are stored with auto-apply
+  disabled, so nothing is applied even when Tier 2 is enabled for the project.
+
+Both routes use the API bearer token; a supplied wrong `X-Mnemora-Human` header is
+rejected with `403` exactly like the other memory routes, while applying and rejecting
+stay human-only through their own routes.
+
+In the Pi adapter the single human command `/mnemora:models` shows one row per role
+(`curator`, `consultant`): each row chooses a model from those registered in Pi (the same
+catalogue `/model` uses, honouring the session's scoped models and a pinned thinking
+level) and then a reasoning effort limited to the levels the chosen model supports,
+clamping a level it does not support to the nearest one. The choice is stored as
+`role -> {model, thinking}` in adapter configuration (`<XDG_CONFIG_HOME>/mnemora/models.json`,
+never in the memory database and never with provider keys) and an empty row means that
+role has no model. The consultant row is stored only; its evaluation is parked.
+`/mnemora:curate <memory-id>` runs the curator model once for one memory: with no curator
+choice the model is off, the first use requires the explicit one-time confirmation
+naming the provider and model and stating what leaves the machine, the secret filter
+blocks any secret-like outbound text before the call, the model is called once through
+the harness registry (never retried silently), the answer must be JSON matching the fixed
+schema or it is discarded, and only the resulting proposals are submitted back. Nothing
+is ever applied by the adapter.
+
 ## Out of scope in this part
 
-The adapter-side model picker and its configuration, the curation evaluation set and the
-model selection report are separate parts of the curator model work and are not described
-here.
+The curation evaluation set and the model selection report are separate parts of the
+curator model work and are not described here.

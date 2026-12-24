@@ -101,6 +101,8 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
     pending,
     sink: flusher,
     source: lifecycle.source,
+    env,
+    clock,
   });
 
   return { config, client, breaker, flusher, pending, lifecycle };

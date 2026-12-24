@@ -418,6 +418,69 @@ export interface ProposalOperation {
   readonly sources?: readonly { readonly memory_id: string; readonly version_id: string }[];
 }
 
+export type CuratorModelRelationKind = 'same' | 'replaces' | 'different';
+
+export interface CuratorModelProfileRequest {
+  readonly provider_id: string;
+  readonly model_id: string;
+  readonly reasoning_effort?: string;
+}
+
+export interface CuratorModelMemoryPayload {
+  readonly memory_id: string;
+  readonly content: string;
+  readonly memory_type: string;
+  readonly kind: MemoryKind;
+  readonly topic_key: string | null;
+}
+
+export interface CuratorModelRequestPayload {
+  readonly task: string;
+  readonly memory: CuratorModelMemoryPayload;
+  readonly candidates: readonly CuratorModelMemoryPayload[];
+  readonly excerpts: readonly string[];
+}
+
+export interface CuratorModelRequestRequest {
+  readonly project_id: string;
+  readonly memory_id: string;
+  readonly candidate_ids?: readonly string[];
+  readonly profile: CuratorModelProfileRequest;
+}
+
+export interface CuratorModelRequestResponse {
+  readonly tenant_id: string;
+  readonly project_id: string;
+  readonly profile_id: string;
+  readonly request: CuratorModelRequestPayload;
+}
+
+export interface CuratorModelRelation {
+  readonly memory_id: string;
+  readonly relation: CuratorModelRelationKind;
+  readonly reason: string;
+}
+
+export interface CuratorModelResponse {
+  readonly relations: readonly CuratorModelRelation[];
+  readonly kind?: MemoryKind;
+  readonly topic_key?: string;
+}
+
+export interface CuratorModelDraftRequest {
+  readonly project_id: string;
+  readonly memory_id: string;
+  readonly candidate_ids: readonly string[];
+  readonly profile: CuratorModelProfileRequest;
+  readonly response: CuratorModelResponse;
+}
+
+export interface CuratorModelDraftResponse {
+  readonly tenant_id: string;
+  readonly project_id: string;
+  readonly proposals: readonly MemoryProposal[];
+}
+
 export interface MemoryProposal {
   readonly id: string;
   readonly tenant_id: string;
@@ -1299,6 +1362,71 @@ function parseMemoryProposal(value: unknown): MemoryProposal | null {
     decided_at: value.decided_at,
     decided_by: value.decided_by,
   };
+}
+
+function parseCuratorModelMemory(value: unknown): CuratorModelMemoryPayload | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.memory_id) ||
+    !isString(value.content) ||
+    !isString(value.memory_type) ||
+    !isOneOf(value.kind, MEMORY_KINDS) ||
+    !isNullableString(value.topic_key)
+  ) {
+    return null;
+  }
+  return {
+    memory_id: value.memory_id,
+    content: value.content,
+    memory_type: value.memory_type,
+    kind: value.kind,
+    topic_key: value.topic_key,
+  };
+}
+
+export function parseCuratorModelRequestResponse(
+  value: unknown,
+): CuratorModelRequestResponse | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.tenant_id) ||
+    !isString(value.project_id) ||
+    !isString(value.profile_id) ||
+    !isRecord(value.request)
+  ) {
+    return null;
+  }
+  const request = value.request;
+  if (!isString(request.task) || !Array.isArray(request.candidates)) return null;
+  if (!isStringArray(request.excerpts)) return null;
+  const memory = parseCuratorModelMemory(request.memory);
+  const candidates = parseArray(request.candidates, parseCuratorModelMemory);
+  if (memory === null || candidates === null) return null;
+  return {
+    tenant_id: value.tenant_id,
+    project_id: value.project_id,
+    profile_id: value.profile_id,
+    request: {
+      task: request.task,
+      memory,
+      candidates,
+      excerpts: request.excerpts,
+    },
+  };
+}
+
+export function parseCuratorModelDraftResponse(value: unknown): CuratorModelDraftResponse | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.tenant_id) ||
+    !isString(value.project_id) ||
+    !Array.isArray(value.proposals)
+  ) {
+    return null;
+  }
+  const proposals = parseArray(value.proposals, parseMemoryProposal);
+  if (proposals === null) return null;
+  return { tenant_id: value.tenant_id, project_id: value.project_id, proposals };
 }
 
 export function parseProposalResponse(value: unknown): MemoryProposal | null {

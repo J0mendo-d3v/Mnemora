@@ -84,6 +84,8 @@ describe('extension factory shape', () => {
       'mnemora:digest',
       'mnemora:undo',
       'mnemora:tier2',
+      'mnemora:models',
+      'mnemora:curate',
     ]);
     for (const command of host.commands) {
       expect(command.definition.description.length).toBeGreaterThan(0);

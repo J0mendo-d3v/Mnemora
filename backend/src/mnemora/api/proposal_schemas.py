@@ -7,6 +7,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from mnemora.config.tiering import MAX_VETO_WINDOW, MIN_VETO_WINDOW, Tier2ProjectConfig
+from mnemora.curator.model import CuratorModelProfile, CuratorModelResponse
 from mnemora.ingestion.sanitization import contains_secret_like
 from mnemora.proposals.enums import (
     ProposalAutomationStatus,
@@ -225,3 +226,68 @@ class ProposalDecisionResponse(BaseModel):
             changed_memory_ids=list(result.changed_memory_ids),
             stale_memory_id=result.stale_memory_id,
         )
+
+
+class CuratorModelProfileRequest(BaseModel):
+    """Harness-supplied model choice; the profile id is computed by the server."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    provider_id: str = Field(min_length=1, max_length=200)
+    model_id: str = Field(min_length=1, max_length=200)
+    reasoning_effort: str | None = Field(default=None, min_length=1, max_length=32)
+
+    @field_validator("provider_id", "model_id", "reasoning_effort")
+    @classmethod
+    def _no_secret_text(cls, value: str | None) -> str | None:
+        return _no_secret(value)
+
+    def to_profile(self) -> CuratorModelProfile:
+        """Build the pinned profile, raising ValueError on invalid combinations."""
+        return CuratorModelProfile(
+            provider_id=self.provider_id,
+            model_id=self.model_id,
+            reasoning_effort=self.reasoning_effort,
+        )
+
+
+class CuratorModelRequestRequest(BaseModel):
+    """Request body for the bounded review request a harness model may draft from."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    tenant_id: str | None = None
+    project_id: str = Field(min_length=1)
+    memory_id: str = Field(min_length=1, max_length=200)
+    candidate_ids: tuple[str, ...] | None = Field(default=None, max_length=5)
+    profile: CuratorModelProfileRequest
+
+
+class CuratorModelRequestResponse(BaseModel):
+    """The exact bounded payload the harness may send to its model (S15)."""
+
+    tenant_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    profile_id: str = Field(min_length=1)
+    request: dict[str, object]
+
+
+class CuratorModelDraftRequest(BaseModel):
+    """Request body submitting one model response for the sent candidates."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    tenant_id: str | None = None
+    project_id: str = Field(min_length=1)
+    memory_id: str = Field(min_length=1, max_length=200)
+    candidate_ids: tuple[str, ...] = Field(min_length=1, max_length=5)
+    profile: CuratorModelProfileRequest
+    response: CuratorModelResponse
+
+
+class CuratorModelDraftResponse(BaseModel):
+    """Pending proposals drafted from one validated model response."""
+
+    tenant_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    proposals: list[ProposalResponse]

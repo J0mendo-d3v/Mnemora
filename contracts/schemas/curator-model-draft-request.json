@@ -1,0 +1,182 @@
+{
+  "$defs": {
+    "CuratorModelProfileRequest": {
+      "additionalProperties": false,
+      "description": "Harness-supplied model choice; the profile id is computed by the server.",
+      "properties": {
+        "model_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Model Id",
+          "type": "string"
+        },
+        "provider_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Provider Id",
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "anyOf": [
+            {
+              "maxLength": 32,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reasoning Effort"
+        }
+      },
+      "required": [
+        "provider_id",
+        "model_id"
+      ],
+      "title": "CuratorModelProfileRequest",
+      "type": "object"
+    },
+    "CuratorModelRelation": {
+      "additionalProperties": false,
+      "description": "One relation the model drafted between the memory under review and a candidate.",
+      "properties": {
+        "memory_id": {
+          "minLength": 1,
+          "title": "Memory Id",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "relation": {
+          "enum": [
+            "same",
+            "replaces",
+            "different"
+          ],
+          "title": "Relation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "memory_id",
+        "relation",
+        "reason"
+      ],
+      "title": "CuratorModelRelation",
+      "type": "object"
+    },
+    "CuratorModelResponse": {
+      "additionalProperties": false,
+      "description": "Fixed response schema; anything that does not validate is discarded.",
+      "properties": {
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MemoryKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "relations": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/CuratorModelRelation"
+          },
+          "maxItems": 5,
+          "title": "Relations",
+          "type": "array"
+        },
+        "topic_key": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Topic Key"
+        }
+      },
+      "title": "CuratorModelResponse",
+      "type": "object"
+    },
+    "MemoryKind": {
+      "description": "Kinds a memory can carry; `fact` is the default for older rows.",
+      "enum": [
+        "fact",
+        "decision",
+        "constraint",
+        "convention",
+        "gotcha",
+        "dead_end",
+        "preference"
+      ],
+      "title": "MemoryKind",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Request body submitting one model response for the sent candidates.",
+  "properties": {
+    "candidate_ids": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 5,
+      "minItems": 1,
+      "title": "Candidate Ids",
+      "type": "array"
+    },
+    "memory_id": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Memory Id",
+      "type": "string"
+    },
+    "profile": {
+      "$ref": "#/$defs/CuratorModelProfileRequest"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "response": {
+      "$ref": "#/$defs/CuratorModelResponse"
+    },
+    "tenant_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Tenant Id"
+    }
+  },
+  "required": [
+    "project_id",
+    "memory_id",
+    "candidate_ids",
+    "profile",
+    "response"
+  ],
+  "title": "CuratorModelDraftRequest",
+  "type": "object"
+}

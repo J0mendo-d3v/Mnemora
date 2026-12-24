@@ -85,6 +85,12 @@ const schemaFields: Record<string, string[]> = {
   ],
   ReadyResponse: ['status', 'migrations'],
   NotReadyResponse: ['status', 'reason'],
+  CuratorModelRequestRequest: ['project_id', 'memory_id', 'candidate_ids', 'profile'],
+  CuratorModelProfileRequest: ['provider_id', 'model_id', 'reasoning_effort'],
+  CuratorModelRequestResponse: ['tenant_id', 'project_id', 'profile_id', 'request'],
+  CuratorModelDraftRequest: ['project_id', 'memory_id', 'candidate_ids', 'profile', 'response'],
+  CuratorModelDraftResponse: ['tenant_id', 'project_id', 'proposals'],
+  CuratorModelResponse: ['relations', 'kind', 'topic_key'],
   MemoryIngestRequest: [
     'project_id',
     'memory_type',
@@ -331,6 +337,20 @@ const checks: OperationCheck[] = [
     method: 'get',
     params: ['project_id'],
     response: { status: '200', schema: 'MemorySessionIndexResponse' },
+  },
+  {
+    path: '/v1/memory/proposals/model-requests',
+    method: 'post',
+    params: [],
+    request: { schema: 'CuratorModelRequestRequest' },
+    response: { status: '200', schema: 'CuratorModelRequestResponse' },
+  },
+  {
+    path: '/v1/memory/proposals/model-drafts',
+    method: 'post',
+    params: [],
+    request: { schema: 'CuratorModelDraftRequest' },
+    response: { status: '201', schema: 'CuratorModelDraftResponse' },
   },
   {
     path: '/v1/memory/ingest',

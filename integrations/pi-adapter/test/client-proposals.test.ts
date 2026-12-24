@@ -384,3 +384,123 @@ describe('client Tier 2 digest, undo and config endpoints', () => {
     expect(!badConfigResult.ok && badConfigResult.error.kind).toBe('protocol');
   });
 });
+
+describe('client curator model request and draft endpoints', () => {
+  const modelRequest = {
+    tenant_id: 'default',
+    project_id: 'proj',
+    profile_id: 'b'.repeat(64),
+    request: {
+      task: 'draft_memory_relation_proposals',
+      memory: {
+        memory_id: 'mem-1',
+        content: 'La base de datos es MySQL',
+        memory_type: 'PROJECT_MEMORY',
+        kind: 'fact',
+        topic_key: 'db-engine',
+      },
+      candidates: [
+        {
+          memory_id: 'mem-2',
+          content: 'La base de datos es PostgreSQL',
+          memory_type: 'PROJECT_MEMORY',
+          kind: 'fact',
+          topic_key: null,
+        },
+      ],
+      excerpts: ['migracion a mysql'],
+    },
+  };
+  const profile = { provider_id: 'anthropic', model_id: 'claude-x', reasoning_effort: 'high' };
+
+  it('posts the bounded model request and the validated draft with the API token only', async () => {
+    const harness = createFetch(
+      withHealth((request) => {
+        if (request.url.pathname === '/v1/memory/proposals/model-requests') {
+          return jsonResponse(modelRequest);
+        }
+        return jsonResponse({ tenant_id: 'default', project_id: 'proj', proposals: [proposal] });
+      }),
+    );
+    const client = makeClient(harness.fetchImpl, { token: 'api-token-0123456789abcdef' });
+
+    const requested = await client.requestCuratorModelContext({
+      project_id: 'proj',
+      memory_id: 'mem-1',
+      profile,
+    });
+    expect(requested).toEqual({ ok: true, value: modelRequest });
+    const drafted = await client.submitCuratorModelDraft({
+      project_id: 'proj',
+      memory_id: 'mem-1',
+      candidate_ids: ['mem-2'],
+      profile,
+      response: {
+        relations: [{ memory_id: 'mem-2', relation: 'replaces', reason: 'changed' }],
+        kind: 'decision',
+      },
+    });
+    expect(drafted).toEqual({
+      ok: true,
+      value: { tenant_id: 'default', project_id: 'proj', proposals: [proposal] },
+    });
+
+    const requests = endpointRequests(harness);
+    expect(requests[0]?.method).toBe('POST');
+    expect(requests[0]?.url.pathname).toBe('/v1/memory/proposals/model-requests');
+    expect(JSON.parse(requests[0]?.body ?? '{}')).toEqual({
+      project_id: 'proj',
+      memory_id: 'mem-1',
+      profile,
+    });
+    expect(requests[1]?.method).toBe('POST');
+    expect(requests[1]?.url.pathname).toBe('/v1/memory/proposals/model-drafts');
+    expect(JSON.parse(requests[1]?.body ?? '{}')).toEqual({
+      project_id: 'proj',
+      memory_id: 'mem-1',
+      candidate_ids: ['mem-2'],
+      profile,
+      response: {
+        relations: [{ memory_id: 'mem-2', relation: 'replaces', reason: 'changed' }],
+        kind: 'decision',
+      },
+    });
+    for (const request of harness.requests) {
+      expect(Object.keys(request.headers).map((key) => key.toLowerCase())).not.toContain(
+        'x-mnemora-human',
+      );
+      expect(request.url.toString()).not.toContain('tenant_id');
+    }
+  });
+
+  it('maps malformed model request and draft responses to protocol errors', async () => {
+    const badRequest = createFetch(
+      withHealth(() =>
+        jsonResponse({
+          ...modelRequest,
+          request: { ...modelRequest.request, candidates: [{ memory_id: 'mem-2' }] },
+        }),
+      ),
+    );
+    const requestResult = await makeClient(badRequest.fetchImpl).requestCuratorModelContext({
+      project_id: 'proj',
+      memory_id: 'mem-1',
+      profile,
+    });
+    expect(requestResult.ok).toBe(false);
+    expect(!requestResult.ok && requestResult.error.kind).toBe('protocol');
+
+    const badDraft = createFetch(
+      withHealth(() => jsonResponse({ tenant_id: 'default', project_id: 'proj', proposals: [{}] })),
+    );
+    const draftResult = await makeClient(badDraft.fetchImpl).submitCuratorModelDraft({
+      project_id: 'proj',
+      memory_id: 'mem-1',
+      candidate_ids: ['mem-2'],
+      profile,
+      response: { relations: [] },
+    });
+    expect(draftResult.ok).toBe(false);
+    expect(!draftResult.ok && draftResult.error.kind).toBe('protocol');
+  });
+});

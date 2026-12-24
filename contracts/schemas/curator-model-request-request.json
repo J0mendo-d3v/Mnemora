@@ -1,0 +1,95 @@
+{
+  "$defs": {
+    "CuratorModelProfileRequest": {
+      "additionalProperties": false,
+      "description": "Harness-supplied model choice; the profile id is computed by the server.",
+      "properties": {
+        "model_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Model Id",
+          "type": "string"
+        },
+        "provider_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Provider Id",
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "anyOf": [
+            {
+              "maxLength": 32,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reasoning Effort"
+        }
+      },
+      "required": [
+        "provider_id",
+        "model_id"
+      ],
+      "title": "CuratorModelProfileRequest",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Request body for the bounded review request a harness model may draft from.",
+  "properties": {
+    "candidate_ids": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Candidate Ids"
+    },
+    "memory_id": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Memory Id",
+      "type": "string"
+    },
+    "profile": {
+      "$ref": "#/$defs/CuratorModelProfileRequest"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "tenant_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Tenant Id"
+    }
+  },
+  "required": [
+    "project_id",
+    "memory_id",
+    "profile"
+  ],
+  "title": "CuratorModelRequestRequest",
+  "type": "object"
+}

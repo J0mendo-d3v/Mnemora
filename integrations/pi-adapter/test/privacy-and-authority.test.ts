@@ -253,6 +253,8 @@ describe('decision authority boundary', () => {
       'undo',
       'tier2',
       'undo_proposal',
+      'models',
+      'curate',
     ];
     for (const action of forbidden) {
       const { host, client, ctx } = setupTools();
@@ -409,6 +411,8 @@ describe('inert configuration variants', () => {
       await runCommand(host, 'mnemora:pending', '', ctx);
       await runCommand(host, 'mnemora:decide', 'ver-1 accept', ctx);
       await runCommand(host, 'mnemora:snapshot', '', ctx);
+      await runCommand(host, 'mnemora:models', '', ctx);
+      await runCommand(host, 'mnemora:curate', 'mem-1', ctx);
       const memoryTool = host.tools.find((tool) => tool.name === 'mnemora_memory');
       expect(memoryTool, label).toBeDefined();
       const result = await memoryTool!.execute(

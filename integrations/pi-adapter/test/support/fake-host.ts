@@ -1,9 +1,12 @@
 import type {
   CommandDefinition,
+  HarnessModelRegistry,
+  HarnessScopedModel,
   PiContext,
   PiEventMap,
   PiEventName,
   PiHost,
+  ThinkingLevel,
   ToolDefinition,
   UiNotifyLevel,
 } from '../../src/host';
@@ -25,11 +28,19 @@ export interface UiConfirmCall {
   readonly message: string;
 }
 
+export interface UiSelectCall {
+  readonly title: string;
+  readonly options: readonly string[];
+}
+
 export class FakeUi {
   readonly statuses: UiStatusCall[] = [];
   readonly notifications: UiNotifyCall[] = [];
   readonly confirms: UiConfirmCall[] = [];
+  readonly selects: UiSelectCall[] = [];
   answer = true;
+  selectOffer = true;
+  selectAnswer: ((title: string, options: readonly string[]) => string | undefined) | undefined;
 
   notify(message: string, level?: UiNotifyLevel): void {
     this.notifications.push({ message, level });
@@ -44,6 +55,12 @@ export class FakeUi {
     return Promise.resolve(this.answer);
   }
 
+  select(title: string, options: string[]): Promise<string | undefined> {
+    this.selects.push({ title, options: [...options] });
+    if (!this.selectOffer) return Promise.resolve(undefined);
+    return Promise.resolve(this.selectAnswer?.(title, options));
+  }
+
   statusTexts(): (string | undefined)[] {
     return this.statuses.map((call) => call.text);
   }
@@ -54,6 +71,9 @@ export interface FakeContextOptions {
   readonly hasUI?: boolean;
   readonly mode?: PiContext['mode'];
   readonly sessionId?: string | null;
+  readonly modelRegistry?: HarnessModelRegistry;
+  readonly scopedModels?: readonly HarnessScopedModel[];
+  readonly thinkingLevel?: ThinkingLevel;
 }
 
 export class FakeContext implements PiContext {
@@ -63,12 +83,18 @@ export class FakeContext implements PiContext {
   readonly mode: PiContext['mode'];
   readonly ui = new FakeUi();
   readonly sessionManager: { getSessionId(): string };
+  readonly modelRegistry: HarnessModelRegistry | undefined;
+  readonly scopedModels: readonly HarnessScopedModel[] | undefined;
+  readonly thinkingLevel: ThinkingLevel | undefined;
 
   constructor(options: FakeContextOptions = {}) {
     this.cwd = options.cwd ?? '/tmp/proj';
     this.hasUI = options.hasUI ?? true;
     this.mode = options.mode ?? 'tui';
     this.sessionId = options.sessionId === undefined ? 'sess-1' : options.sessionId;
+    this.modelRegistry = options.modelRegistry;
+    this.scopedModels = options.scopedModels;
+    this.thinkingLevel = options.thinkingLevel;
     this.sessionManager = {
       getSessionId: () => {
         if (this.sessionId === null) throw new Error('session manager unavailable');
