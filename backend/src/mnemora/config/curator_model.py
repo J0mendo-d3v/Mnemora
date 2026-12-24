@@ -83,9 +83,9 @@ class CuratorModelSettings:
 
 
 def build_curator_model(
-    settings: CuratorModelSettings, *, consent: CuratorModelConsent | None = None
+    settings: CuratorModelSettings, *, consent: CuratorModelConsent
 ) -> CuratorModel | None:
-    """Return the HTTP transport when configured, otherwise None (model off)."""
+    """Return the HTTP transport when configured with consent, otherwise None (model off)."""
     if not settings.configured:
         return None
     from mnemora.curator.model_http import OpenAiCompatibleCuratorModel

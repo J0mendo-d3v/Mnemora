@@ -53,9 +53,11 @@ class OpenAiCompatibleCuratorModel:
         timeout_seconds: float = 30.0,
         max_tokens: int = DEFAULT_CURATOR_MODEL_MAX_TOKENS,
         prompt_version: str = DEFAULT_CURATOR_MODEL_PROMPT_VERSION,
-        consent: CuratorModelConsent | None = None,
+        consent: CuratorModelConsent,
         client_factory: Callable[[], httpx.Client] | None = None,
     ) -> None:
+        if consent is None:
+            raise ValueError("curator model transport requires a consent store")
         self._endpoint = endpoint
         self._profile = CuratorModelProfile(
             provider_id=endpoint,
@@ -112,7 +114,7 @@ class OpenAiCompatibleCuratorModel:
         ensure_curator_request_safe(request)
         if request.payload_chars > MAX_CURATOR_MODEL_REQUEST_CHARS:
             raise CuratorModelValidationError("curator model request is too large to send")
-        if self._consent is not None and not self._consent.is_confirmed(
+        if not self._consent.is_confirmed(
             provider=self._profile.provider_id,
             model=self._profile.model_id,
         ):

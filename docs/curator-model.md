@@ -48,10 +48,13 @@ machine. Every safeguard below is enforced in code:
 1. **Off unless configured.** With no endpoint configured the model is off and the
    deterministic rules run (`FALLBACK_MODEL_OFF`).
 2. **Explicit one-time human confirmation.** Before the first call the person confirms
-   once, naming the provider and model the text will be sent to. The confirmation is
-   stored outside the memory database (default `<data dir>/curator-model-consent.json`,
-   override with `MNEMORA_CURATOR_MODEL_CONSENT_FILE`) and an unreadable or malformed
-   file means no confirmation exists (`FALLBACK_CONSENT_REQUIRED`).
+   once, naming the provider and model the text will be sent to and stating what leaves
+   the machine: the memory under review, up to 5 candidates and up to 5 evidence excerpts of
+   up to 500 characters each. It is stored outside the memory database (default
+   `<data dir>/curator-model-consent.json`, override with
+   `MNEMORA_CURATOR_MODEL_CONSENT_FILE`) with the digest of that disclosure, so a changed
+   disclosure needs a new confirmation; an unreadable or malformed file means no
+   confirmation exists (`FALLBACK_CONSENT_REQUIRED`).
 3. **Secret filter before anything leaves.** The shared secret catalog scans every
    outbound text field (memory content, candidate content, excerpts, topic keys). A hit
    blocks the call; nothing is sent and nothing is retried (`FALLBACK_SECRET_BLOCKED`).

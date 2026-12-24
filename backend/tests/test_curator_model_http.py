@@ -6,6 +6,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -27,11 +28,13 @@ from mnemora.curator.model import (
     CuratorModelUnavailableError,
     CuratorModelValidationError,
 )
+from mnemora.curator.model_consent import CuratorModelConsentStore, confirmation_text
 from mnemora.curator.model_http import OpenAiCompatibleCuratorModel
 from mnemora.memory.enums import MemoryKind
 
 SECRET = "sk-abcdefghijklmnopqrstuvwx"
 API_KEY = "fixture-curator-model-key-1234"
+_CONSENT = SimpleNamespace(is_confirmed=lambda **kw: True)
 
 
 @dataclass
@@ -103,7 +106,7 @@ def _model(
         api_key=api_key,
         timeout_seconds=timeout_seconds,
         max_tokens=max_tokens,
-        consent=consent,  # type: ignore[arg-type]
+        consent=consent or _CONSENT,  # type: ignore[arg-type]
         client_factory=lambda: httpx.Client(transport=transport),
     )
     return model, fake
@@ -258,8 +261,6 @@ def test_response_with_a_secret_is_rejected() -> None:
 
 
 def test_http_transport_refuses_to_send_without_consent(tmp_path: Path) -> None:
-    from mnemora.curator.model_consent import CuratorModelConsentStore
-
     consent = CuratorModelConsentStore(tmp_path / "consent.json")
     model, fake = _model(
         lambda request: _chat_response(_valid_content()),
@@ -274,6 +275,18 @@ def test_http_transport_refuses_to_send_without_consent(tmp_path: Path) -> None:
     consent.confirm(provider=profile.provider_id, model=profile.model_id)
     model.draft(_request())
     assert len(fake.requests) == 1
+
+
+def test_disclosure_names_excerpts_and_blocks_unbound_confirmation(tmp_path: Path) -> None:
+    text = confirmation_text(provider="p", model="m")
+    assert "5 evidence excerpts" in text and "500 characters each" in text
+    store = CuratorModelConsentStore(tmp_path / "c.json")
+    store.confirm(provider="p", model="m")
+    store.path.write_text(json.dumps({"confirmations": [{"provider": "p", "model": "m"}]}))
+    model, fake = _model(lambda request: _chat_response(_valid_content()), consent=store)
+    with pytest.raises(CuratorModelUnavailableError):
+        model.draft(_request())
+    assert fake.requests == []
 
 
 def test_http_model_exposes_a_pinned_profile_without_the_api_key() -> None:
@@ -320,7 +333,7 @@ def test_settings_default_to_off() -> None:
     assert settings.api_key is None
     assert settings.timeout_seconds == DEFAULT_CURATOR_MODEL_TIMEOUT_SECONDS
     assert settings.max_tokens == DEFAULT_CURATOR_MODEL_MAX_TOKENS
-    assert build_curator_model(settings) is None
+    assert build_curator_model(settings, consent=_CONSENT) is None
 
 
 def test_settings_require_endpoint_and_model_together() -> None:
@@ -348,13 +361,15 @@ def test_settings_reject_non_http_endpoint_and_non_positive_bounds() -> None:
 
 
 def test_build_curator_model_returns_none_without_configuration() -> None:
-    assert build_curator_model(CuratorModelSettings()) is None
+    assert build_curator_model(CuratorModelSettings(), consent=_CONSENT) is None
     configured = CuratorModelSettings(
         endpoint="https://curator.example.com/v1/chat/completions",
         model="curator-small",
         api_key=API_KEY,
     )
-    model = build_curator_model(configured)
+    with pytest.raises(TypeError):
+        build_curator_model(configured)  # type: ignore[call-arg]
+    model = build_curator_model(configured, consent=_CONSENT)
     assert isinstance(model, OpenAiCompatibleCuratorModel)
     assert API_KEY not in repr(model)
 
@@ -437,7 +452,7 @@ def test_http_transport_never_stores_the_key_in_the_memory_database(tmp_path: Pa
             ).memory_id
 
         candidate = ingest("La base de datos es PostgreSQL", "db-1")
-        subject = ingest("La base de datos es MySQL", "db-2")
+        subject = ingest("El despliegue usa WAL", "db-2")
         content = json.dumps(
             {
                 "relations": [
@@ -449,9 +464,17 @@ def test_http_transport_never_stores_the_key_in_the_memory_database(tmp_path: Pa
         )
         model, fake = _model(lambda request: _chat_response(content))
         consent = CuratorModelConsentStore(tmp_path / "consent.json")
+        drafter = CuratorModelDrafter(curator, model=model, consent=consent)
+        count = "SELECT COUNT(*) FROM memory_proposals"
+        armed = connection.execute(count).fetchone()[0]
+        blocked = drafter.draft_for_memory(
+            tenant_id="default", project_id="proj-1", memory_id=subject, candidate_ids=(candidate,)
+        )
+        assert (blocked.fallback_reason, fake.requests) == ("consent_required", [])
+        assert connection.execute(count).fetchone()[0] == armed
+        assert blocked.confirmation_required is not None
         profile = model.get_profile()
         consent.confirm(provider=profile.provider_id, model=profile.model_id)
-        drafter = CuratorModelDrafter(curator, model=model, consent=consent)
 
         result = drafter.draft_for_memory(
             tenant_id="default",
