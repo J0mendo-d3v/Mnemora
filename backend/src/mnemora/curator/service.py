@@ -1730,7 +1730,9 @@ class CuratorService:
                     "tier 2 auto-apply only supports reinforce operations"
                 )
             item = self._proposal_item(repos, operation.memory_id, proposal)
-            evidence_ids = sorted(row.id for row in repos.evidence.list_for_memory(item.id))
+            evidence_rows = repos.evidence.list_for_memory(item.id)
+            evidence_ids = sorted(row.id for row in evidence_rows)
+            evidence_trust = {row.id: row.source_trust.value for row in evidence_rows}
             before_snapshot: dict[str, object] = {
                 "memory_id": item.id,
                 "state": item.state.value,
@@ -1744,6 +1746,7 @@ class CuratorService:
                 "source_trust": item.source_trust.value,
                 "current_version_id": item.current_version_id,
                 "evidence_ids": evidence_ids,
+                "evidence_trust": evidence_trust,
             }
             repos.proposal_inverses.add(
                 ProposalInverse(
@@ -1765,6 +1768,8 @@ class CuratorService:
         tenant_id: str,
         project_id: str,
         actor: str,
+        reason: str | None = None,
+        idempotency_key: str | None = None,
     ) -> ProposalDecisionResult:
         """Revert an AUTO_APPLIED proposal inside its veto window as a human actor."""
         normalized_actor = actor.strip() if isinstance(actor, str) else ""
@@ -1772,14 +1777,26 @@ class CuratorService:
             raise ProposalValidationError("undo requires a human actor")
         if normalized_actor == TIER2_SYSTEM_ACTOR or normalized_actor.startswith("system:"):
             raise ProposalValidationError("the system actor cannot undo a tier 2 proposal")
+        normalized_reason = reason.strip() if isinstance(reason, str) else None
+        if reason is not None and not normalized_reason:
+            raise ProposalValidationError("undo reason must not be blank")
+        requested_key: str | None = None
+        if idempotency_key is not None:
+            requested_key = idempotency_key.strip() if isinstance(idempotency_key, str) else ""
+            if not requested_key:
+                raise ProposalValidationError("undo requires an idempotency key")
         now = self._now()
         with self._unit_of_work.transaction(self._capability) as repos:
             proposal = self._require_proposal(repos, proposal_id, tenant_id, project_id)
-            idempotency_key = tier2_undo_key(tenant_id, project_id, proposal.id)
+            undo_key = (
+                requested_key
+                if requested_key is not None
+                else tier2_undo_key(tenant_id, project_id, proposal.id)
+            )
             existing = repos.proposal_decisions.get_by_key(
                 tenant_id=tenant_id,
                 project_id=project_id,
-                idempotency_key=idempotency_key,
+                idempotency_key=undo_key,
             )
             if existing is not None:
                 if existing.proposal_id != proposal.id or existing.action != "reject":
@@ -1834,9 +1851,10 @@ class CuratorService:
                     project_id=project_id,
                     proposal_id=proposal.id,
                     action="reject",
-                    idempotency_key=idempotency_key,
+                    idempotency_key=undo_key,
                     status=ProposalStatus.REJECTED,
                     actor=normalized_actor,
+                    reason=normalized_reason,
                     result_json=result_to_json(result),
                     created_at=now,
                 )
@@ -1857,6 +1875,11 @@ class CuratorService:
                             "tier": ProposalTier.TIER_2.value,
                             "applied_at": canonical_utc_text(applied_at),
                             "applied_by": applied_by,
+                            **(
+                                {"reason": normalized_reason}
+                                if normalized_reason is not None
+                                else {}
+                            ),
                         },
                         "created_at": now,
                     }
@@ -1914,15 +1937,21 @@ class CuratorService:
                 or item.project_id != proposal.project_id
             ):
                 raise ProposalStaleError(memory_id)
-            before_ids = self._validate_before_snapshot(item, snapshot)
-            unexpected = [
-                row for row in repos.evidence.list_for_memory(memory_id) if row.id not in before_ids
-            ]
+            current_rows = repos.evidence.list_for_memory(memory_id)
+            before_ids, before_trust = self._validate_before_snapshot(item, snapshot, current_rows)
+            unexpected = [row for row in current_rows if row.id not in before_ids]
             expected = sorted(expected_additions.get(memory_id, []))
+            inherited_trust = minimum_source_trust(before_trust.values())
             actual = sorted(
-                (row.reference, row.evidence_type) for row in unexpected if row.source_id is None
+                (row.reference, row.evidence_type, row.source_trust.value)
+                for row in unexpected
+                if row.source_id is None
             )
-            if len(actual) != len(unexpected) or actual != expected:
+            expected_trusted = sorted(
+                (reference, evidence_type, inherited_trust.value)
+                for reference, evidence_type in expected
+            )
+            if len(actual) != len(unexpected) or actual != expected_trusted:
                 raise ProposalStaleError(memory_id)
             if unexpected:
                 repos.evidence.delete_for_ids([row.id for row in unexpected])
@@ -1933,7 +1962,8 @@ class CuratorService:
         self,
         item: MemoryItem,
         snapshot: dict[str, object],
-    ) -> set[str]:
+        current_rows: Sequence[MemoryEvidence],
+    ) -> tuple[set[str], dict[str, SourceTrust]]:
         required = {
             "memory_id",
             "state",
@@ -1945,6 +1975,7 @@ class CuratorService:
             "source_trust",
             "current_version_id",
             "evidence_ids",
+            "evidence_trust",
         }
         if not required.issubset(snapshot):
             raise ProposalConflictError("proposal inverse snapshot is invalid")
@@ -1953,6 +1984,33 @@ class CuratorService:
             isinstance(value, str) for value in raw_evidence_ids
         ):
             raise ProposalConflictError("proposal inverse snapshot is invalid")
+        raw_evidence_trust = snapshot["evidence_trust"]
+        if not isinstance(raw_evidence_trust, dict) or not all(
+            isinstance(key, str) and isinstance(value, str)
+            for key, value in raw_evidence_trust.items()
+        ):
+            raise ProposalConflictError("proposal inverse snapshot is invalid")
+        evidence_ids = {str(value) for value in raw_evidence_ids}
+        if set(raw_evidence_trust) != evidence_ids:
+            raise ProposalConflictError("proposal inverse snapshot is invalid")
+        before_trust: dict[str, SourceTrust] = {}
+        for evidence_id in raw_evidence_ids:
+            try:
+                before_trust[str(evidence_id)] = SourceTrust(
+                    str(raw_evidence_trust[str(evidence_id)])
+                )
+            except ValueError as exc:
+                raise ProposalConflictError("proposal inverse snapshot is invalid") from exc
+        current_by_id = {row.id: row for row in current_rows}
+        for evidence_id in evidence_ids:
+            row = current_by_id.get(evidence_id)
+            if (
+                row is None
+                or row.tenant_id != item.tenant_id
+                or row.project_id != item.project_id
+                or row.source_trust is not before_trust[evidence_id]
+            ):
+                raise ProposalStaleError(item.id)
         expected_valid_from = (
             None if item.valid_from is None else canonical_utc_text(item.valid_from)
         )
@@ -1974,7 +2032,7 @@ class CuratorService:
                 raise ProposalConflictError("proposal inverse snapshot is invalid")
             if value != expected_value:
                 raise ProposalStaleError(item.id)
-        return {str(value) for value in raw_evidence_ids}
+        return evidence_ids, before_trust
 
     def list_tier2_digest(
         self,

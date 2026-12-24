@@ -364,6 +364,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/memory/origin/{session_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Delete Memory Origin
+     * @description Delete everything that came from one session in the requested scope.
+     */
+    delete: operations['delete_memory_origin_v1_memory_origin__session_id__delete'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/memory/proposals': {
     parameters: {
       query?: never;
@@ -382,6 +402,26 @@ export interface paths {
      * @description Draft a reviewable proposal storing the memory versions it read.
      */
     post: operations['create_proposal_v1_memory_proposals_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/memory/proposals/digest': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Tier2 Digest
+     * @description Return the read-only digest of auto-applied Tier 2 proposals for one project.
+     */
+    get: operations['get_tier2_digest_v1_memory_proposals_digest_get'];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -442,6 +482,26 @@ export interface paths {
      * @description Reject a pending proposal without applying any operation.
      */
     post: operations['reject_proposal_v1_memory_proposals__proposal_id__reject_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/memory/proposals/{proposal_id}/undo': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Undo Tier2 Proposal
+     * @description Undo an auto-applied Tier 2 proposal inside its veto window.
+     */
+    post: operations['undo_tier2_proposal_v1_memory_proposals__proposal_id__undo_post'];
     delete?: never;
     options?: never;
     head?: never;
@@ -2394,6 +2454,8 @@ export interface components {
        * @default artifact
        */
       evidence_type: string;
+      /** Excerpt */
+      excerpt?: string | null;
       /**
        * Harness
        * @default proposal
@@ -2456,6 +2518,8 @@ export interface components {
        * @default artifact
        */
       evidence_type: string;
+      /** Excerpt */
+      excerpt?: string | null;
       /**
        * Harness
        * @default proposal
@@ -2872,6 +2936,8 @@ export interface components {
        * @default artifact
        */
       evidence_type: string;
+      /** Excerpt */
+      excerpt?: string | null;
       /** Harness */
       harness: string;
       /** Idempotency Key */
@@ -2950,6 +3016,48 @@ export interface components {
       tenant_id: string;
     };
     /**
+     * MemoryOriginDeleteRequest
+     * @description Request body for deleting everything that came from one session.
+     */
+    MemoryOriginDeleteRequest: {
+      /** Actor */
+      actor: string;
+      /** Idempotency Key */
+      idempotency_key: string;
+      /** Reason */
+      reason: string;
+    };
+    /**
+     * MemoryOriginDeleteResponse
+     * @description Response body for an audited delete-by-origin operation.
+     */
+    MemoryOriginDeleteResponse: {
+      /** Audit Event Id */
+      audit_event_id: string;
+      /** Deleted Memory Ids */
+      deleted_memory_ids: string[];
+      /** Kept Memory Ids */
+      kept_memory_ids: string[];
+      /** Project Id */
+      project_id: string;
+      /** Removed Evidence */
+      removed_evidence: number;
+      /** Removed Sources */
+      removed_sources: number;
+      /** Removed Supersede Rows */
+      removed_supersede_rows: number;
+      /** Removed Verdict Evidence */
+      removed_verdict_evidence: number;
+      /** Session Id */
+      session_id: string;
+      /** Tenant Id */
+      tenant_id: string;
+      /** Updated Proposals */
+      updated_proposals: number;
+      /** Updated Verdicts */
+      updated_verdicts: number;
+    };
+    /**
      * MemoryScope
      * @description Visibility scope of a memory result: the target project or global.
      * @enum {string}
@@ -3019,6 +3127,8 @@ export interface components {
        * @default artifact
        */
       evidence_type: string;
+      /** Excerpt */
+      excerpt?: string | null;
       /**
        * Harness
        * @default api
@@ -3209,6 +3319,12 @@ export interface components {
       version_id: string;
     };
     /**
+     * ProposalAutomationStatus
+     * @description Additional migration-backed statuses for tiered apply and undo (S16).
+     * @enum {string}
+     */
+    ProposalAutomationStatus: 'AUTO_APPLIED' | 'VETOED' | 'REVERTED';
+    /**
      * ProposalCreateRequest
      * @description Request body for drafting one reviewable memory proposal.
      */
@@ -3312,11 +3428,14 @@ export interface components {
       origin: components['schemas']['ProposalOrigin'];
       /** Project Id */
       project_id: string;
-      status: components['schemas']['ProposalStatus'];
+      /** Status */
+      status:
+        components['schemas']['ProposalStatus'] | components['schemas']['ProposalAutomationStatus'];
       /** Summary */
       summary: string;
       /** Tenant Id */
       tenant_id: string;
+      tier: components['schemas']['ProposalTier'];
     };
     /**
      * ProposalStatus
@@ -3324,6 +3443,24 @@ export interface components {
      * @enum {string}
      */
     ProposalStatus: 'PENDING' | 'APPLIED' | 'REJECTED' | 'STALE';
+    /**
+     * ProposalTier
+     * @description Approval risk tier; Tier 3 is the human-only default (S16).
+     * @enum {integer}
+     */
+    ProposalTier: 2 | 3;
+    /**
+     * ProposalUndoRequest
+     * @description Request body for undoing one auto-applied Tier 2 proposal.
+     */
+    ProposalUndoRequest: {
+      /** Actor */
+      actor: string;
+      /** Idempotency Key */
+      idempotency_key: string;
+      /** Reason */
+      reason: string;
+    };
     /**
      * ProvenanceModel
      * @description Traceable origin of one context item.
@@ -3386,6 +3523,8 @@ export interface components {
        * @default artifact
        */
       evidence_type: string;
+      /** Excerpt */
+      excerpt?: string | null;
       /** Memory Id */
       memory_id: string;
       /**
@@ -3435,6 +3574,12 @@ export interface components {
       weights?: components['schemas']['ChannelWeights'];
     };
     /**
+     * SourceTrust
+     * @description Server-assigned trust of a memory or evidence origin (S16).
+     * @enum {string}
+     */
+    SourceTrust: 'USER' | 'AGENT' | 'UNTRUSTED';
+    /**
      * SpanModel
      * @description 1-based source span of a code symbol provenance record.
      */
@@ -3481,6 +3626,8 @@ export interface components {
        * @default artifact
        */
       evidence_type: string;
+      /** Excerpt */
+      excerpt?: string | null;
       /**
        * Harness
        * @default proposal
@@ -3554,6 +3701,8 @@ export interface components {
        * @default artifact
        */
       evidence_type: string;
+      /** Excerpt */
+      excerpt?: string | null;
       /**
        * Harness
        * @default proposal
@@ -3615,6 +3764,51 @@ export interface components {
       | 'constant'
       | 'type_alias'
       | 'enum';
+    /**
+     * Tier2Digest
+     * @description Read-only, bounded digest of auto-applied Tier 2 proposals (S16).
+     */
+    Tier2Digest: {
+      /** Entries */
+      entries: components['schemas']['Tier2DigestEntry'][];
+      /**
+       * Generated At
+       * Format: date-time
+       */
+      generated_at: string;
+      /** Limit */
+      limit: number;
+      /** Project Id */
+      project_id: string;
+      /** Tenant Id */
+      tenant_id: string;
+    };
+    /**
+     * Tier2DigestEntry
+     * @description One auto-applied Tier 2 proposal in the human review digest (S16).
+     */
+    Tier2DigestEntry: {
+      /**
+       * Applied At
+       * Format: date-time
+       */
+      applied_at: string;
+      /** Evidence Trust */
+      evidence_trust: components['schemas']['SourceTrust'][];
+      /** Operations */
+      operations: components['schemas']['ProposalOperation-Output'][];
+      /** Proposal Id */
+      proposal_id: string;
+      /** Summary */
+      summary: string;
+      /** Undo Available */
+      undo_available: boolean;
+      /**
+       * Window End
+       * Format: date-time
+       */
+      window_end: string;
+    };
     /**
      * UnavailableChannelModel
      * @description One retrieval channel that did not run and why.
@@ -5090,6 +5284,94 @@ export interface operations {
       };
     };
   };
+  delete_memory_origin_v1_memory_origin__session_id__delete: {
+    parameters: {
+      query: {
+        project_id: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        session_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MemoryOriginDeleteRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MemoryOriginDeleteResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed or delete consent missing */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory not found in scope */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Idempotency key already used for a different delete-by-origin request */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid delete input */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
   list_proposals_v1_memory_proposals_get: {
     parameters: {
       query?: {
@@ -5196,6 +5478,89 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ProposalResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Proposal or referenced memory not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Stale proposal, decided proposal or invalid transition */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid proposal input */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_tier2_digest_v1_memory_proposals_digest_get: {
+    parameters: {
+      query: {
+        project_id: string;
+        limit?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Tier2Digest'];
         };
       };
       /** @description Missing or invalid bearer token */
@@ -5446,6 +5811,94 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': components['schemas']['ProposalRejectRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProposalDecisionResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Proposal or referenced memory not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Stale proposal, decided proposal or invalid transition */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid proposal input */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  undo_tier2_proposal_v1_memory_proposals__proposal_id__undo_post: {
+    parameters: {
+      query: {
+        project_id: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        proposal_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ProposalUndoRequest'];
       };
     };
     responses: {

@@ -1,0 +1,30 @@
+{
+  "additionalProperties": false,
+  "description": "Request body for undoing one auto-applied Tier 2 proposal.",
+  "properties": {
+    "actor": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Actor",
+      "type": "string"
+    },
+    "idempotency_key": {
+      "minLength": 1,
+      "title": "Idempotency Key",
+      "type": "string"
+    },
+    "reason": {
+      "maxLength": 1000,
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+    }
+  },
+  "required": [
+    "actor",
+    "reason",
+    "idempotency_key"
+  ],
+  "title": "ProposalUndoRequest",
+  "type": "object"
+}

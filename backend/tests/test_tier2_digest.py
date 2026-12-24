@@ -35,7 +35,7 @@ from mnemora.proposals.enums import (
     ProposalTier,
 )
 from mnemora.proposals.errors import ProposalValidationError
-from mnemora.proposals.models import MemoryProposal, ReinforceOperation
+from mnemora.proposals.models import MAX_REASON_CHARS, MemoryProposal, ReinforceOperation
 
 NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 PROJECT = "proj-1"
@@ -409,3 +409,43 @@ def test_digest_redaction_scrubs_all_free_text_and_preserves_structure() -> None
     assert "[REDACTED]" in str(redacted_operation.evidence_ref)
     assert "supersecretvalue" not in str(redacted_operation.excerpt)
     assert "[REDACTED]" in str(redacted_operation.excerpt)
+
+
+def test_redaction_survives_a_redacted_value_growing_past_a_field_limit() -> None:
+    # "a://u:p@" is 8 chars and matches the URL-credentials pattern; the
+    # [REDACTED] marker is 10 chars, so redacting a max-length reason grows it
+    # past MAX_REASON_CHARS. Redaction must not re-validate or fail the digest.
+    secret = "a://u:p@"
+    reason = ("a" * (MAX_REASON_CHARS - len(secret) - 1)) + " " + secret
+    assert len(reason) == MAX_REASON_CHARS
+    operation = ReinforceOperation.model_construct(
+        op="reinforce",
+        memory_id="memory-1",
+        version_id="version-1",
+        reason=reason,
+        evidence_ref=None,
+        evidence_type="artifact",
+        excerpt=None,
+    )
+    proposal = MemoryProposal.model_construct(
+        id="proposal-growing-redaction",
+        tenant_id=TENANT,
+        project_id=PROJECT,
+        origin=ProposalOrigin.AGENT,
+        status=ProposalAutomationStatus.AUTO_APPLIED,
+        tier=ProposalTier.TIER_2,
+        summary="summary",
+        operations=(operation,),
+        base_versions={"memory-1": "version-1"},
+        base_states={},
+        created_at=NOW,
+        decided_at=NOW,
+        decided_by=TIER2_SYSTEM_ACTOR,
+    )
+
+    redacted = redact_proposal_free_text(proposal)
+
+    redacted_reason = redacted.operations[0].reason
+    assert secret not in redacted_reason
+    assert "[REDACTED]" in redacted_reason
+    assert len(redacted_reason) > MAX_REASON_CHARS

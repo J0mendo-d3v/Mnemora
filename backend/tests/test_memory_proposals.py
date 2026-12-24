@@ -1099,13 +1099,6 @@ def test_human_token_settings_validate_env_and_load_local_file(
 
 
 @pytest.mark.parametrize("status", ["AUTO_APPLIED", "VETOED", "REVERTED"])
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "T20 part d: ProposalResponse.from_proposal rejects the widened automation "
-        "statuses, so the proposal API route returns an unhandled 500"
-    ),
-)
 def test_widened_proposal_status_does_not_break_the_proposal_api_route(
     tmp_settings: Settings, status: str
 ) -> None:
@@ -1135,3 +1128,4 @@ def test_widened_proposal_status_does_not_break_the_proposal_api_route(
 
     assert response.status_code == 200, response.text
     assert response.json()["status"] == status
+    assert response.json()["tier"] == 3

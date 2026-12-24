@@ -7,6 +7,8 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import cast
 
+from pydantic import BaseModel
+
 from mnemora.ingestion.sanitization import ensure_no_secrets
 from mnemora.memory.entities import MemoryItem, ensure_memory_scope
 from mnemora.memory.enums import SourceTrust
@@ -80,26 +82,45 @@ def _redact_free_text(value: str) -> str:
     return redacted
 
 
-def _redact_operation_value(value: object, *, key: str | None = None) -> object:
+def _redact_model_value(value: object, *, key: str) -> object:
     if isinstance(value, str):
         if key in _STRUCTURAL_OPERATION_KEYS:
             return value
         return _redact_free_text(value)
+    if isinstance(value, BaseModel):
+        return _redact_model(value)
+    if isinstance(value, tuple):
+        return tuple(_redact_model_value(item, key=key) for item in value)
     if isinstance(value, list):
-        return [_redact_operation_value(item) for item in value]
+        return [_redact_model_value(item, key=key) for item in value]
     if isinstance(value, dict):
         return {
-            str(item_key): _redact_operation_value(item_value, key=str(item_key))
+            str(item_key): _redact_model_value(item_value, key=str(item_key))
             for item_key, item_value in value.items()
         }
     return value
 
 
+def _redact_model(model: BaseModel) -> BaseModel:
+    updates: dict[str, object] = {}
+    for field_name in type(model).model_fields:
+        current = getattr(model, field_name)
+        redacted = _redact_model_value(current, key=field_name)
+        if redacted != current:
+            updates[field_name] = redacted
+    if not updates:
+        return model
+    return model.model_copy(update=updates)
+
+
 def redact_proposal_free_text(proposal: MemoryProposal) -> MemoryProposal:
-    """Return a copy with credential-like spans redacted from all free text."""
-    raw_operations = json.loads(operations_to_json(proposal.operations))
-    redacted_operations = operations_from_json(
-        json.dumps(_redact_operation_value(raw_operations), ensure_ascii=False)
+    """Return a copy with credential-like spans redacted from all free text.
+
+    Redaction never re-validates the redacted operations, so growing a value
+    past a field length limit cannot fail the digest.
+    """
+    redacted_operations = tuple(
+        cast(ProposalOperation, _redact_model(operation)) for operation in proposal.operations
     )
     summary = _redact_free_text(proposal.summary)
     if summary == proposal.summary and redacted_operations == proposal.operations:

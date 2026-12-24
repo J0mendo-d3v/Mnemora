@@ -816,3 +816,59 @@ def test_auto_apply_stores_clock_time_used_by_undo_window(db: sqlite3.Connection
     assert result.proposal.status is ProposalAutomationStatus.REVERTED
     assert result.proposal.decided_at == NOW
     assert result.proposal.decided_by == TIER2_SYSTEM_ACTOR
+
+
+def test_reverted_proposal_no_longer_appears_in_the_tier2_digest(
+    db: sqlite3.Connection,
+) -> None:
+    clock = MutableClock(NOW)
+    curator = _enabled(db, clock=clock)
+    memory_id = _ingest(curator, "trusted fact leaving digest")
+    proposal = _reinforce_proposal(curator, db, memory_id)
+    assert [
+        entry.proposal_id
+        for entry in curator.list_tier2_digest(tenant_id=TENANT, project_id=PROJECT).entries
+    ] == [proposal.id]
+
+    curator.undo_tier2_proposal(
+        proposal.id,
+        tenant_id=TENANT,
+        project_id=PROJECT,
+        actor=HUMAN,
+    )
+
+    assert curator.list_tier2_digest(tenant_id=TENANT, project_id=PROJECT).entries == ()
+
+
+@pytest.mark.parametrize("changed_reference", ["artifact-session-1", "artifact-extra"])
+def test_undo_refuses_when_evidence_trust_changed_after_auto_apply(
+    db: sqlite3.Connection, changed_reference: str
+) -> None:
+    curator = _enabled(db)
+    memory_id = _ingest(
+        curator,
+        "trusted fact with inherited trust",
+        channel=IngestionChannel.CLI,
+    )
+    proposal = _reinforce_proposal(curator, db, memory_id)
+    assert proposal.status is ProposalAutomationStatus.AUTO_APPLIED
+    db.execute(
+        "UPDATE memory_evidence SET source_trust = 'UNTRUSTED' "
+        "WHERE memory_id = ? AND reference = ?",
+        (memory_id, changed_reference),
+    )
+    evidence_after_change = _evidence_ids(db, memory_id)
+
+    with pytest.raises(ProposalStaleError):
+        curator.undo_tier2_proposal(
+            proposal.id,
+            tenant_id=TENANT,
+            project_id=PROJECT,
+            actor=HUMAN,
+        )
+
+    assert _evidence_ids(db, memory_id) == evidence_after_change
+    stored = db.execute(
+        "SELECT status FROM memory_proposals WHERE id = ?", (proposal.id,)
+    ).fetchone()
+    assert stored is not None and str(stored[0]) == "AUTO_APPLIED"

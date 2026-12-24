@@ -22,8 +22,10 @@ from mnemora.api.proposal_schemas import (
     ProposalListResponse,
     ProposalRejectRequest,
     ProposalResponse,
+    ProposalUndoRequest,
 )
 from mnemora.api.schemas import ErrorResponse
+from mnemora.config.tiering import DEFAULT_TIER2_DIGEST_LIMIT, MAX_TIER2_DIGEST_LIMIT
 from mnemora.memory.errors import (
     InvalidMemoryTransitionError,
     MemoryConstraintError,
@@ -38,6 +40,7 @@ from mnemora.proposals.errors import (
     ProposalStaleError,
     ProposalValidationError,
 )
+from mnemora.proposals.models import Tier2Digest
 
 router = APIRouter(
     prefix="/v1/memory/proposals",
@@ -130,6 +133,28 @@ def list_proposals(
 
 
 @router.get(
+    "/digest",
+    response_model=Tier2Digest,
+    responses=PROPOSAL_ERROR_RESPONSES,
+)
+def get_tier2_digest(
+    tenant_id: EffectiveTenant,
+    services: MemoryServicesDep,
+    project_id: Annotated[str, Query(min_length=1)],
+    limit: Annotated[int, Query(ge=1, le=MAX_TIER2_DIGEST_LIMIT)] = DEFAULT_TIER2_DIGEST_LIMIT,
+) -> Tier2Digest:
+    """Return the read-only digest of auto-applied Tier 2 proposals for one project."""
+    try:
+        return services.curator.list_tier2_digest(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            limit=limit,
+        )
+    except ProposalValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get(
     "/{proposal_id}",
     response_model=ProposalResponse,
     responses=PROPOSAL_ERROR_RESPONSES,
@@ -213,6 +238,38 @@ def reject_proposal(
             actor=payload.actor,
             idempotency_key=payload.idempotency_key,
             reason=payload.reason,
+        )
+    except ProposalNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="proposal not found") from exc
+    except ProposalStaleError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (ProposalConflictError, ProposalValidationError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return ProposalDecisionResponse.from_result(result)
+
+
+@router.post(
+    "/{proposal_id}/undo",
+    response_model=ProposalDecisionResponse,
+    responses=PROPOSAL_ERROR_RESPONSES,
+    dependencies=[Depends(require_human_credential)],
+)
+def undo_tier2_proposal(
+    proposal_id: Annotated[str, Path(min_length=1)],
+    payload: ProposalUndoRequest,
+    tenant_id: EffectiveTenant,
+    project_id: Annotated[str, Query(min_length=1)],
+    services: MemoryServicesDep,
+) -> ProposalDecisionResponse:
+    """Undo an auto-applied Tier 2 proposal inside its veto window."""
+    try:
+        result = services.curator.undo_tier2_proposal(
+            proposal_id,
+            tenant_id=tenant_id,
+            project_id=project_id,
+            actor=payload.actor,
+            reason=payload.reason,
+            idempotency_key=payload.idempotency_key,
         )
     except ProposalNotFoundError as exc:
         raise HTTPException(status_code=404, detail="proposal not found") from exc
