@@ -87,6 +87,7 @@ def _recording_server() -> Iterator[tuple[Recorder, str]]:
 
         do_GET = _handle
         do_POST = _handle
+        do_PUT = _handle
 
         def log_message(self, format: str, *args: object) -> None:
             return
@@ -121,13 +122,13 @@ def _write_token(data_dir: Path, filename: str, token: str) -> None:
     (data_dir / filename).write_text(token + "\n", encoding="utf-8")
 
 
-def _run(argv: list[str], *, data_dir: Path) -> tuple[int, str, str]:
+def _run(argv: list[str], *, data_dir: Path, stdin_text: str = "") -> tuple[int, str, str]:
     out, err = _streams()
     code = cli.main(
         argv,
         stdout=out,
         stderr=err,
-        stdin=io.StringIO(""),
+        stdin=io.StringIO(stdin_text),
         data_dir=data_dir,
     )
     return code, out.getvalue(), err.getvalue()
@@ -145,6 +146,7 @@ def _proposal(proposal_id: str = "prop-1") -> dict[str, Any]:
         "project_id": "proj-1",
         "origin": "agent",
         "status": "PENDING",
+        "tier": 3,
         "summary": "review memory changes",
         "operations": [{"op": "create", "content": "Deploy uses WAL mode"}],
         "base_versions": {},
@@ -490,3 +492,753 @@ def test_proposals_list_renders_sanitized_evidence_excerpts(
     assert "\r" not in out
     assert "sk-abcdefghijklmnopqrstuvwx" not in out
     _assert_no_secrets(out + err)
+
+
+def _digest_response() -> dict[str, Any]:
+    return {
+        "tenant_id": "default",
+        "project_id": "proj-1",
+        "generated_at": "2026-01-02T00:00:00+00:00",
+        "limit": 20,
+        "entries": [
+            {
+                "proposal_id": "prop-auto",
+                "summary": "reinforce cache fact",
+                "operations": [
+                    {
+                        "op": "reinforce",
+                        "memory_id": "mem-1",
+                        "version_id": "v1",
+                        "reason": "more evidence",
+                        "excerpt": "supporting quote",
+                    }
+                ],
+                "evidence_trust": ["USER", "AGENT"],
+                "applied_at": "2026-01-01T00:00:00+00:00",
+                "window_end": "2026-01-02T00:00:00+00:00",
+                "undo_available": True,
+            }
+        ],
+    }
+
+
+def _tier2_config_response(
+    *, enabled: bool = False, veto_window_seconds: int = 86400
+) -> dict[str, Any]:
+    return {
+        "tenant_id": "default",
+        "project_id": "proj-1",
+        "enabled": enabled,
+        "veto_window_seconds": veto_window_seconds,
+        "updated_at": "2026-01-01T00:00:00+00:00" if enabled else None,
+        "updated_by": "mnemora-cli" if enabled else None,
+    }
+
+
+def test_proposals_digest_queries_project_and_limit_without_human_header(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    recorder.enqueue(200, _digest_response())
+
+    code, out, err = _run(
+        [
+            "proposals",
+            "digest",
+            "--project",
+            "proj-1",
+            "--limit",
+            "5",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+    )
+
+    assert code == 0, err
+    assert err == ""
+    request = recorder.requests[0]
+    assert request.method == "GET"
+    assert request.path == "/v1/memory/proposals/digest"
+    assert request.query == {"project_id": ["proj-1"], "limit": ["5"]}
+    assert request.headers["authorization"] == f"Bearer {API_TOKEN}"
+    assert "x-mnemora-human" not in request.headers
+    assert "prop-auto" in out
+    assert "tier=2" in out
+    assert "trust: USER, AGENT" in out
+    assert "undo_available=true" in out
+    assert "excerpt: supporting quote" in out
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_digest_json_output_and_empty_digest(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    digest = _digest_response()
+    recorder.enqueue(200, digest)
+
+    code, out, err = _run(
+        [
+            "proposals",
+            "digest",
+            "--project",
+            "proj-1",
+            "--json",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+    )
+    assert code == 0, err
+    assert json.loads(out) == digest
+    assert "limit" not in recorder.requests[0].query
+
+    recorder.enqueue(200, {**digest, "entries": []})
+    code, out, err = _run(
+        ["proposals", "digest", "--project", "proj-1", "--url", url],
+        data_dir=data_dir,
+    )
+    assert code == 0, err
+    assert "no auto-applied proposals found" in out
+
+
+def test_proposals_digest_sanitizes_summary_operations_and_trust(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    digest = _digest_response()
+    digest["entries"][0]["summary"] = (
+        "digest win\r\nline safe\rEVIL \x1b[31mred\x1b[0m sk-abcdefghijklmnopqrstuvwx"
+    )
+    digest["entries"][0]["operations"] = [
+        {
+            "op": "reinforce",
+            "excerpt": "quote\r\nnext\rEVIL \x1b[31mred\x1b[0m sk-abcdefghijklmnopqrstuvwx",
+        }
+    ]
+    recorder.enqueue(200, digest)
+
+    code, out, err = _run(
+        ["proposals", "digest", "--project", "proj-1", "--url", url],
+        data_dir=data_dir,
+    )
+
+    assert code == 0, err
+    assert err == ""
+    assert "digest win line safe?EVIL red [REDACTED]" in out
+    assert "excerpt: quote next?EVIL red [REDACTED]" in out
+    assert "\r" not in out
+    assert "\x1b" not in out
+    assert "sk-abcdefghijklmnopqrstuvwx" not in out
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_digest_http_error_exits_1_with_detail(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    recorder.enqueue(422, {"detail": "limit must be between 1 and 100"})
+
+    code, out, err = _run(
+        ["proposals", "digest", "--project", "proj-1", "--url", url],
+        data_dir=data_dir,
+    )
+
+    assert code == 1
+    assert out == ""
+    assert "limit must be between 1 and 100" in err
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_undo_cancels_when_confirmation_does_not_match(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+
+    code, out, err = _run(
+        [
+            "proposals",
+            "undo",
+            "prop-1",
+            "--reason",
+            "restore previous",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+        stdin_text="wrong\n",
+    )
+
+    assert code == 1
+    assert out == ""
+    assert "proposal id" in err
+    assert recorder.requests == []
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_undo_requires_proposal_id_and_reason(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+
+    code, out, err = _run(
+        ["proposals", "undo", "prop-1", "--url", url],
+        data_dir=data_dir,
+    )
+    assert code == 1
+    assert out == ""
+    assert "--reason" in err
+
+    code, out, err = _run(
+        ["proposals", "undo", "--reason", "restore", "--url", url],
+        data_dir=data_dir,
+    )
+    assert code == 1
+    assert out == ""
+    assert "proposal id" in err
+    assert recorder.requests == []
+
+
+def test_proposals_undo_typed_confirmation_fetches_project_and_sends_human_undo(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    proposal = _proposal()
+    decision = {
+        "proposal": {**proposal, "status": "REVERTED"},
+        "changed_memory_ids": ["mem-1"],
+        "stale_memory_id": None,
+    }
+    recorder.enqueue(200, proposal)
+    recorder.enqueue(200, decision)
+
+    code, out, err = _run(
+        [
+            "proposals",
+            "undo",
+            "prop-1",
+            "--reason",
+            "restore previous",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+        stdin_text="prop-1\n",
+    )
+
+    assert code == 0, err
+    assert "prop-1" in err
+    assert len(recorder.requests) == 2
+    fetch_request, undo_request = recorder.requests
+    assert fetch_request.method == "GET"
+    assert fetch_request.path == "/v1/memory/proposals/prop-1"
+    assert "x-mnemora-human" not in fetch_request.headers
+    assert undo_request.method == "POST"
+    assert undo_request.path == "/v1/memory/proposals/prop-1/undo"
+    assert undo_request.query == {"project_id": ["proj-1"]}
+    assert undo_request.headers["authorization"] == f"Bearer {API_TOKEN}"
+    assert undo_request.headers["x-mnemora-human"] == HUMAN_TOKEN
+    body = undo_request.json_body()
+    assert body["actor"]
+    assert body["reason"] == "restore previous"
+    assert body["idempotency_key"]
+    assert "prop-1: REVERTED" in out
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_undo_yes_skips_confirmation_and_emits_json(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    proposal = _proposal()
+    decision = {
+        "proposal": {**proposal, "status": "REVERTED"},
+        "changed_memory_ids": ["mem-1"],
+        "stale_memory_id": None,
+    }
+    recorder.enqueue(200, proposal)
+    recorder.enqueue(200, decision)
+
+    code, out, err = _run(
+        [
+            "proposals",
+            "undo",
+            "prop-1",
+            "--reason",
+            "restore previous",
+            "--yes",
+            "--json",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+    )
+
+    assert code == 0, err
+    assert err == ""
+    assert json.loads(out) == decision
+    assert recorder.requests[1].headers["x-mnemora-human"] == HUMAN_TOKEN
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_undo_without_human_credential_omits_header(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    proposal = _proposal()
+    decision = {
+        "proposal": {**proposal, "status": "REVERTED"},
+        "changed_memory_ids": [],
+        "stale_memory_id": None,
+    }
+    recorder.enqueue(200, proposal)
+    recorder.enqueue(200, decision)
+
+    code, _out, err = _run(
+        [
+            "proposals",
+            "undo",
+            "prop-1",
+            "--reason",
+            "restore previous",
+            "--yes",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+    )
+
+    assert code == 0, err
+    undo_request = recorder.requests[1]
+    assert "x-mnemora-human" not in undo_request.headers
+
+
+def test_proposals_undo_http_error_exits_1_with_detail(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    recorder.enqueue(200, _proposal())
+    recorder.enqueue(409, {"detail": "veto window has expired"})
+
+    code, out, err = _run(
+        [
+            "proposals",
+            "undo",
+            "prop-1",
+            "--reason",
+            "restore previous",
+            "--yes",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+    )
+
+    assert code == 1
+    assert out == ""
+    assert "veto window has expired" in err
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_tier2_config_show_requests_config_without_human_header(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    config = _tier2_config_response(enabled=True, veto_window_seconds=3600)
+    recorder.enqueue(200, config)
+
+    code, out, err = _run(
+        [
+            "proposals",
+            "tier2-config",
+            "show",
+            "--project",
+            "proj-1",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+    )
+
+    assert code == 0, err
+    assert err == ""
+    request = recorder.requests[0]
+    assert request.method == "GET"
+    assert request.path == "/v1/memory/proposals/config"
+    assert request.query == {"project_id": ["proj-1"]}
+    assert request.headers["authorization"] == f"Bearer {API_TOKEN}"
+    assert "x-mnemora-human" not in request.headers
+    assert "tier 2 auto-apply: enabled" in out
+    assert "veto window: 3600 seconds" in out
+    assert "updated by: mnemora-cli" in out
+    _assert_no_secrets(out + err)
+
+    recorder.enqueue(200, config)
+    code, out, err = _run(
+        [
+            "proposals",
+            "tier2-config",
+            "show",
+            "--project",
+            "proj-1",
+            "--json",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+    )
+    assert code == 0, err
+    assert json.loads(out) == config
+
+
+def test_proposals_tier2_config_set_cancels_when_confirmation_does_not_match(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+
+    code, out, err = _run(
+        [
+            "proposals",
+            "tier2-config",
+            "set",
+            "--project",
+            "proj-1",
+            "--enabled",
+            "--window-seconds",
+            "3600",
+            "--reason",
+            "turn on",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+        stdin_text="wrong-project\n",
+    )
+
+    assert code == 1
+    assert out == ""
+    assert "project id" in err
+    assert recorder.requests == []
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_tier2_config_set_confirmation_sends_human_put(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    config = _tier2_config_response(enabled=False, veto_window_seconds=120)
+    recorder.enqueue(200, config)
+
+    code, out, err = _run(
+        [
+            "proposals",
+            "tier2-config",
+            "set",
+            "--project",
+            "proj-1",
+            "--disabled",
+            "--window-seconds",
+            "120",
+            "--reason",
+            "turn off",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+        stdin_text="proj-1\n",
+    )
+
+    assert code == 0, err
+    assert "proj-1" in err
+    assert len(recorder.requests) == 1
+    request = recorder.requests[0]
+    assert request.method == "PUT"
+    assert request.path == "/v1/memory/proposals/config"
+    assert request.query == {"project_id": ["proj-1"]}
+    assert request.headers["authorization"] == f"Bearer {API_TOKEN}"
+    assert request.headers["x-mnemora-human"] == HUMAN_TOKEN
+    body = request.json_body()
+    assert body == {
+        "enabled": False,
+        "veto_window_seconds": 120,
+        "actor": "mnemora-cli",
+    }
+    assert "tier 2 auto-apply: disabled" in out
+    assert "veto window: 120 seconds" in out
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_tier2_config_set_yes_default_window_and_json(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    config = _tier2_config_response(enabled=True, veto_window_seconds=86400)
+    recorder.enqueue(200, config)
+
+    code, out, err = _run(
+        [
+            "proposals",
+            "tier2-config",
+            "set",
+            "--project",
+            "proj-1",
+            "--enabled",
+            "--reason",
+            "turn on",
+            "--yes",
+            "--json",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+    )
+
+    assert code == 0, err
+    assert err == ""
+    assert recorder.requests[0].json_body() == {
+        "enabled": True,
+        "veto_window_seconds": 86400,
+        "actor": "mnemora-cli",
+    }
+    assert json.loads(out) == config
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_tier2_config_set_without_human_credential_omits_header(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    recorder.enqueue(200, _tier2_config_response(enabled=True, veto_window_seconds=60))
+
+    code, _out, err = _run(
+        [
+            "proposals",
+            "tier2-config",
+            "set",
+            "--project",
+            "proj-1",
+            "--enabled",
+            "--window-seconds",
+            "60",
+            "--reason",
+            "turn on",
+            "--yes",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+    )
+
+    assert code == 0, err
+    request = recorder.requests[0]
+    assert "x-mnemora-human" not in request.headers
+
+
+def test_proposals_tier2_config_set_validates_flags_reason_and_window(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+
+    cases = [
+        (
+            [
+                "proposals",
+                "tier2-config",
+                "set",
+                "--project",
+                "proj-1",
+                "--reason",
+                "missing switch",
+                "--url",
+                url,
+            ],
+            "--enabled",
+        ),
+        (
+            [
+                "proposals",
+                "tier2-config",
+                "set",
+                "--project",
+                "proj-1",
+                "--enabled",
+                "--url",
+                url,
+            ],
+            "--reason",
+        ),
+        (
+            [
+                "proposals",
+                "tier2-config",
+                "set",
+                "--project",
+                "proj-1",
+                "--enabled",
+                "--window-seconds",
+                "abc",
+                "--reason",
+                "bad window",
+                "--url",
+                url,
+            ],
+            "--window-seconds",
+        ),
+        (
+            [
+                "proposals",
+                "tier2-config",
+                "set",
+                "--project",
+                "proj-1",
+                "--enabled",
+                "--window-seconds",
+                "59",
+                "--reason",
+                "bad window",
+                "--url",
+                url,
+            ],
+            "between 60 and 2592000",
+        ),
+        (
+            [
+                "proposals",
+                "tier2-config",
+                "set",
+                "--project",
+                "proj-1",
+                "--enabled",
+                "--window-seconds",
+                "2592001",
+                "--reason",
+                "bad window",
+                "--url",
+                url,
+            ],
+            "between 60 and 2592000",
+        ),
+    ]
+    for argv, expected in cases:
+        code, out, err = _run(argv, data_dir=data_dir)
+        assert code == 1, argv
+        assert out == ""
+        assert expected in err
+    assert recorder.requests == []
+    _assert_no_secrets(err)
+
+
+def test_proposals_list_and_show_render_tier_statuses_and_evidence_trust(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    auto = _proposal("prop-auto")
+    auto.update(
+        {
+            "status": "AUTO_APPLIED",
+            "tier": 2,
+            "evidence_trust": ["AGENT", "USER"],
+        }
+    )
+    vetoed = _proposal("prop-veto")
+    vetoed.update(
+        {
+            "status": "VETOED",
+            "tier": 3,
+            "summary": "veto " + "\x1b" + "[31m" + "red" + "\x1b" + "[0m",
+        }
+    )
+    recorder.enqueue(200, {"proposals": [auto, vetoed]})
+
+    code, out, err = _run(
+        ["proposals", "list", "--project", "proj-1", "--url", url],
+        data_dir=data_dir,
+    )
+
+    assert code == 0, err
+    assert err == ""
+    assert "prop-auto  AUTO_APPLIED  agent  review memory changes  tier=2" in out
+    assert "evidence_trust: AGENT, USER" in out
+    assert "prop-veto  VETOED  agent  veto red  tier=3" in out
+    assert "\x1b" not in out
+
+    reverted = _proposal("prop-reverted")
+    reverted.update(
+        {
+            "status": "REVERTED",
+            "tier": 2,
+            "evidence_trust": ["USER"],
+        }
+    )
+    recorder.enqueue(200, reverted)
+    code, out, err = _run(
+        ["proposals", "show", "prop-reverted", "--url", url],
+        data_dir=data_dir,
+    )
+    assert code == 0, err
+    assert "prop-reverted [REVERTED] agent  tier=2" in out
+    assert "evidence_trust: USER" in out
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_help_lists_digest_undo_and_tier2_config(
+    tmp_path: Path,
+) -> None:
+    for argv, expected in (
+        (["proposals", "--help"], ("digest", "undo", "tier2-config")),
+        (
+            ["proposals", "tier2-config", "set", "--help"],
+            ("--enabled", "--disabled", "--window-seconds", "--reason", "--yes"),
+        ),
+        (["proposals", "undo", "--help"], ("--reason", "--yes")),
+        (["proposals", "digest", "--help"], ("--limit", "--json", "--project")),
+    ):
+        out, err = _streams()
+        code = cli.main(argv, stdout=out, stderr=err, stdin=io.StringIO(""), data_dir=tmp_path)
+        assert code == 0, err.getvalue()
+        text = out.getvalue()
+        for item in expected:
+            assert item in text, (argv, item, text)

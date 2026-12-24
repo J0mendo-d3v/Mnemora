@@ -117,7 +117,9 @@ When a human credential is configured, requests to these routes must carry the
 credential in the `X-Mnemora-Human` header in addition to the normal bearer
 token:
 
-- `POST /v1/memory/proposals/{id}/apply` and `POST /v1/memory/proposals/{id}/reject`
+- `POST /v1/memory/proposals/{id}/apply`, `POST /v1/memory/proposals/{id}/reject` and
+  `POST /v1/memory/proposals/{id}/undo`
+- `PUT /v1/memory/proposals/config`
 - `POST /v1/memory/{memory_id}/promote`
 - `POST /v1/memory/{memory_id}/mark-uncertain`
 - `POST /v1/memory/{memory_id}/deprecate`
@@ -432,19 +434,38 @@ leave the validated backend URL.
 | `mnemora proposals show ID` | `GET /v1/memory/proposals/{id}` |
 | `mnemora proposals apply ID` | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/apply?project_id=` |
 | `mnemora proposals reject ID [--reason TEXT]` | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/reject?project_id=` |
+| `mnemora proposals digest [--project P] [--limit N]` | `GET /v1/memory/proposals/digest?project_id=&limit=` |
+| `mnemora proposals undo ID --reason TEXT [--yes]` | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/undo?project_id=` |
+| `mnemora proposals tier2-config show [--project P]` | `GET /v1/memory/proposals/config?project_id=` |
+| `mnemora proposals tier2-config set --enabled\|--disabled [--window-seconds N] --reason TEXT [--yes]` | `PUT /v1/memory/proposals/config?project_id=` |
 | `mnemora code register ROOT --project P [--language LANG ...] [--extra-ignore PATTERN ...]` | `PUT /v1/projects/{project}/code` |
 | `mnemora code index --project P` | `POST /v1/projects/{project}/code/index` |
 | `mnemora code sync --project P` | `POST /v1/projects/{project}/code/sync` |
 | `mnemora code status --project P` | `GET /v1/projects/{project}/code/status` |
 
 `memory list` reuses the existing read-only, project-scoped, paginated
-`GET /v1/console/memories` route. `proposals apply` and `reject` first read the
-proposal to obtain its `project_id` before calling the decision route. The `code`
-commands reuse the existing `/v1/projects/{project_id}/code` routes: `register`
-sends the authorized root plus optional `languages` and `extra_ignores` when those
-flags are given, `index` and `sync` start the synchronous runs, and `status` shows
-freshness and the last run. Code commands send only the API credential, never the
-human credential.
+`GET /v1/console/memories` route. `proposals apply`, `reject` and `undo` first read
+the proposal to obtain its `project_id` before calling the decision route. The
+`code` commands reuse the existing `/v1/projects/{project_id}/code` routes:
+`register` sends the authorized root plus optional `languages` and `extra_ignores`
+when those flags are given, `index` and `sync` start the synchronous runs, and
+`status` shows freshness and the last run. Code commands send only the API
+credential, never the human credential.
+
+`proposals list` and `proposals show` display the server-assigned `tier` and the
+proposal status, including the Tier 2 automation statuses `AUTO_APPLIED`,
+`VETOED` and `REVERTED`, and show evidence trust when the response carries it.
+`proposals digest` renders the bounded Tier 2 digest with each proposal's
+`tier=2` marker, `evidence_trust`, applied-at and window-end times,
+`undo_available` and sanitized operation details. `proposals undo` asks for the
+proposal id to be typed unless `--yes` is passed and sends the human credential,
+like `apply` and `reject`. `proposals tier2-config show` is read-only and sends
+only the API credential. `proposals tier2-config set` requires exactly one of
+`--enabled` or `--disabled` and a `--reason` for the confirmation prompt, asks
+for the project id to be typed unless `--yes` is passed, uses the documented
+default window of 86400 seconds when `--window-seconds` is omitted, and sends the
+human credential; its PUT body carries `enabled`, `veto_window_seconds` and the
+CLI actor.
 
 `--project` falls back to `MNEMORA_PROJECT_ID`; when both are unset the command
 exits with an error asking for `--project` and does not derive an id from the
@@ -459,8 +480,9 @@ Credentials follow the backend settings: the API credential comes from
 `MNEMORA_API_TOKEN` or `<data dir>/api-token` and is sent as
 `Authorization: Bearer`; the human credential comes from `MNEMORA_HUMAN_TOKEN` or
 `<data dir>/human-token` and is sent as `X-Mnemora-Human` only for the reserved
-human actions (`apply`, `reject`, `promote`, `deprecate`, `mark-uncertain`,
-`delete`, including its approval step, and `delete-origin`). Credential values
+human actions (`apply`, `reject`, `undo`, `tier2-config set`, `promote`,
+`deprecate`, `mark-uncertain`, `delete`, including its approval step, and
+`delete-origin`). Credential values
 are never printed. `mnemora memory delete` asks for the memory id to be typed
 unless `--yes` is passed, then records the approval and performs the delete in
 sequence. `mnemora memory delete-origin` asks for the session id to be typed
@@ -620,6 +642,24 @@ defaults to 20 and is bounded to 1..100; out-of-range values return `422`
 without writes. The response exposes each entry's `evidence_trust` read-only and
 never accepts a client-supplied trust or tier. Auto-apply itself remains
 unreachable from every HTTP route.
+
+### Tier 2 review surfaces in Pi and the CLI (S16)
+
+The Pi adapter exposes three human-only commands and registers none of them as an
+agent tool: `/mnemora:digest` lists the auto-applied Tier 2 digest with sanitized
+summary, operations, evidence trust and `undo available` or `window closed`;
+`/mnemora:undo <proposal-id> <reason...>` requires interactive confirmation and
+sends the undo with the `human` actor; `/mnemora:tier2 show|enable|disable
+[window-seconds]` shows the project configuration or changes it after interactive
+confirmation, defaulting to 86400 seconds when the window is omitted. The undo
+reason is limited to 200 characters, refuses credential-like text and is
+confirmed verbatim, matching `/mnemora:delete-origin`. Like the other Pi decision
+commands these commands never read the human-token file or send
+`X-Mnemora-Human`; the API bearer token alone authenticates them, and a backend
+with a configured human credential therefore answers `403` without changing
+anything. `/mnemora:review` displays each proposal's status (including
+`AUTO_APPLIED`, `VETOED` and `REVERTED`) and tier. The pending proposal counter
+continues to count only `PENDING` proposals.
 
 ## Reviewable proposals (S5)
 
