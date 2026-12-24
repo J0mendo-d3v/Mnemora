@@ -1,0 +1,92 @@
+{
+  "$defs": {
+    "FeedbackOutcome": {
+      "description": "Outcome signal recorded for one memory and session (S10).",
+      "enum": [
+        "useful",
+        "dead_end",
+        "corrected"
+      ],
+      "title": "FeedbackOutcome",
+      "type": "string"
+    },
+    "SourceTrust": {
+      "description": "Server-assigned trust of a memory or evidence origin (S16).",
+      "enum": [
+        "USER",
+        "AGENT",
+        "UNTRUSTED"
+      ],
+      "title": "SourceTrust",
+      "type": "string"
+    }
+  },
+  "description": "Response body for one recorded feedback signal and replacement proposal.",
+  "properties": {
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "feedback_id": {
+      "minLength": 1,
+      "title": "Feedback Id",
+      "type": "string"
+    },
+    "memory_id": {
+      "minLength": 1,
+      "title": "Memory Id",
+      "type": "string"
+    },
+    "outcome": {
+      "$ref": "#/$defs/FeedbackOutcome"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "proposal_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Proposal Id"
+    },
+    "replayed": {
+      "title": "Replayed",
+      "type": "boolean"
+    },
+    "session_id": {
+      "minLength": 1,
+      "title": "Session Id",
+      "type": "string"
+    },
+    "source_trust": {
+      "$ref": "#/$defs/SourceTrust"
+    },
+    "tenant_id": {
+      "minLength": 1,
+      "title": "Tenant Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "feedback_id",
+    "memory_id",
+    "tenant_id",
+    "project_id",
+    "session_id",
+    "outcome",
+    "source_trust",
+    "created_at",
+    "replayed"
+  ],
+  "title": "MemoryFeedbackResponse",
+  "type": "object"
+}

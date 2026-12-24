@@ -28,6 +28,13 @@ from mnemora.curator.proposals import (
     result_to_json,
     scrub_proposal_text,
 )
+from mnemora.curator.reflect import (
+    confidence_proposal,
+    existing_reflect_keys,
+    group_feedback,
+    reflect_operation_key,
+    unused_proposal,
+)
 from mnemora.curator.relations import (
     MAX_RELATION_MEMORIES,
     MAX_SEMANTIC_RELATION_NEIGHBORS,
@@ -41,12 +48,15 @@ from mnemora.curator.relations import (
     pair_key,
     relation_summary,
 )
+from mnemora.ingestion.sanitization import contains_secret_like
+from mnemora.ingestion.trust import source_trust_for_channel
 from mnemora.memory.authorization import issue_memory_write_capability
 from mnemora.memory.entities import (
     MemoryAnchor,
     MemoryApproval,
     MemoryEvent,
     MemoryEvidence,
+    MemoryFeedback,
     MemoryIdempotencyRecord,
     MemoryItem,
     MemoryOperationIdempotencyRecord,
@@ -56,13 +66,21 @@ from mnemora.memory.entities import (
     MemoryVersion,
     ensure_memory_scope,
 )
-from mnemora.memory.enums import MemoryState, SourceTrust
+from mnemora.memory.enums import FeedbackOutcome, IngestionChannel, MemoryState, SourceTrust
 from mnemora.memory.errors import (
     InvalidMemoryTransitionError,
     MemoryConsentRequiredError,
     MemoryIdempotencyConflictError,
     MemoryNotFoundError,
     MemoryValidationError,
+)
+from mnemora.memory.feedback import (
+    MAX_FEEDBACK_CONTENT_CHARS,
+    MAX_FEEDBACK_SCAN,
+    MAX_REFLECT_MEMORIES,
+    MAX_REFLECT_PROPOSALS,
+    REFLECT_ACTOR,
+    FeedbackResult,
 )
 from mnemora.memory.ingest import (
     IngestRequest,
@@ -142,6 +160,7 @@ TIER2_UNDO_PREFIX = "tier2-undo"
 PROPOSAL_INVALIDATED_SUMMARY = "referenced memory deleted; proposal invalidated"
 ORIGIN_DELETE_AUDIT_ACTION = "memory.delete_by_origin"
 ORIGIN_EVIDENCE_REMOVED_EVENT = "MEMORY_ORIGIN_EVIDENCE_REMOVED"
+FEEDBACK_EVENT = "MEMORY_FEEDBACK_RECORDED"
 
 logger = structlog.get_logger("mnemora.curator.service")
 
@@ -340,6 +359,140 @@ class CuratorService:
         with self._unit_of_work.transaction(self._capability) as repos:
             self._require_item(repos, memory_id, tenant_id, project_id)
             return tuple(repos.anchors.list_for_memory(memory_id))
+
+    def record_feedback(
+        self,
+        memory_id: str,
+        *,
+        tenant_id: str,
+        project_id: str,
+        session_id: str,
+        outcome: FeedbackOutcome,
+        actor: str,
+        channel: IngestionChannel,
+        content: str | None = None,
+    ) -> FeedbackResult:
+        """Record one outcome signal once per memory, session and outcome (S10)."""
+        if not isinstance(session_id, str) or not session_id.strip():
+            raise MemoryValidationError("session_id is required")
+        if not isinstance(actor, str) or not actor.strip():
+            raise MemoryValidationError("actor is required")
+        try:
+            resolved_outcome = (
+                outcome if isinstance(outcome, FeedbackOutcome) else FeedbackOutcome(str(outcome))
+            )
+        except ValueError as exc:
+            raise MemoryValidationError("invalid feedback outcome") from exc
+        clean_session = session_id.strip()
+        clean_actor = actor.strip()
+        if contains_secret_like(clean_session) or contains_secret_like(clean_actor):
+            raise MemoryValidationError("feedback text looks like a secret and cannot be stored")
+        replacement: str | None = None
+        if resolved_outcome is FeedbackOutcome.CORRECTED:
+            if not isinstance(content, str) or not content.strip():
+                raise MemoryValidationError("corrected feedback requires replacement content")
+            replacement = content.strip()
+            if len(replacement) > MAX_FEEDBACK_CONTENT_CHARS:
+                raise MemoryValidationError(
+                    f"feedback content must be at most {MAX_FEEDBACK_CONTENT_CHARS} characters"
+                )
+            if contains_secret_like(replacement):
+                raise MemoryValidationError("content looks like a secret and cannot be ingested")
+        elif content is not None:
+            raise MemoryValidationError("content is only allowed for corrected feedback")
+        trust = source_trust_for_channel(channel)
+        now = self._now()
+        with self._unit_of_work.transaction(self._capability) as repos:
+            item = self._require_item(repos, memory_id, tenant_id, project_id)
+            if item.state is MemoryState.DELETED:
+                raise MemoryNotFoundError(f"memory {memory_id!r} does not exist")
+            existing = repos.feedback.get(
+                tenant_id=item.tenant_id,
+                project_id=item.project_id,
+                memory_id=item.id,
+                session_id=clean_session,
+                outcome=resolved_outcome,
+            )
+            if existing is not None:
+                marker = f"Corrected feedback {existing.id}:"
+                proposal = next(
+                    (
+                        stored
+                        for stored in repos.proposals.list_for_scope(
+                            tenant_id=item.tenant_id,
+                            project_id=item.project_id,
+                            status=None,
+                        )
+                        if stored.summary.startswith(marker)
+                    ),
+                    None,
+                )
+                return FeedbackResult(feedback=existing, proposal=proposal, replayed=True)
+            proposal = None
+            if resolved_outcome is FeedbackOutcome.CORRECTED and (
+                item.state is not MemoryState.ACTIVE
+                or item.valid_to is not None
+                or item.current_version_id is None
+            ):
+                raise MemoryValidationError("corrected feedback requires a current ACTIVE memory")
+            feedback = MemoryFeedback(
+                tenant_id=item.tenant_id,
+                project_id=item.project_id,
+                memory_id=item.id,
+                session_id=clean_session,
+                outcome=resolved_outcome,
+                source_trust=trust,
+                created_at=now,
+            )
+            repos.feedback.add(feedback)
+            if resolved_outcome is FeedbackOutcome.CORRECTED:
+                assert replacement is not None
+                assert item.current_version_id is not None
+                operation = SupersedeOperation(
+                    op="supersede",
+                    memory_id=item.id,
+                    version_id=item.current_version_id,
+                    content=replacement,
+                    memory_type=item.memory_type,
+                    kind=item.kind,
+                    topic_key=item.topic_key,
+                    applies_to=item.applies_to,
+                    since=now,
+                    reason=f"corrected feedback in session {clean_session}",
+                    actor=clean_actor,
+                    session_id=clean_session,
+                )
+                proposal = self._store_proposal(
+                    repos,
+                    tenant_id=item.tenant_id,
+                    project_id=item.project_id,
+                    origin=(
+                        ProposalOrigin.HUMAN if trust is SourceTrust.USER else ProposalOrigin.AGENT
+                    ),
+                    summary=(
+                        f"Corrected feedback {feedback.id}: review replacement for memory {item.id}"
+                    ),
+                    actor=clean_actor,
+                    operations=(operation,),
+                )
+            repos.events.append(
+                MemoryEvent(
+                    tenant_id=item.tenant_id,
+                    project_id=item.project_id,
+                    memory_id=item.id,
+                    event_type=FEEDBACK_EVENT,
+                    actor=clean_actor,
+                    session_id=clean_session,
+                    confidence=item.confidence,
+                    payload={
+                        "feedback_id": feedback.id,
+                        "outcome": resolved_outcome.value,
+                        "source_trust": trust.value,
+                    },
+                    created_at=now,
+                )
+            )
+            return FeedbackResult(feedback=feedback, proposal=proposal)
 
     def _index_version_best_effort(self, version: MemoryVersion) -> None:
         indexer = self._embedding_index
@@ -557,6 +710,7 @@ class CuratorService:
             source_count = repos.sources.delete_for_memory(item.id)
             version_count = repos.versions.delete_for_memory(item.id)
             anchor_count = repos.anchors.delete_for_memory(item.id)
+            feedback_count = repos.feedback.delete_for_memory(item.id)
             (
                 updated_proposals,
                 updated_verdicts,
@@ -598,6 +752,8 @@ class CuratorService:
             }
             if anchor_count:
                 purged["memory_anchors"] = anchor_count
+            if feedback_count:
+                purged["memory_feedback"] = feedback_count
             if updated_proposals:
                 purged["memory_proposals"] = updated_proposals
             if updated_verdicts:
@@ -679,6 +835,9 @@ class CuratorService:
             removed_sources = 0
             removed_supersede = 0
             removed_anchors = 0
+            removed_feedback = repos.feedback.delete_for_session(
+                tenant_id=tenant_id, project_id=project_id, session_id=session_id
+            )
             removed_texts: set[str] = set()
             now = datetime.now(UTC)
             for memory_id in touched_ids:
@@ -712,6 +871,7 @@ class CuratorService:
                         [source.id for source in sources if source.id in origin_source_ids]
                     )
                     removed_anchors += repos.anchors.delete_for_memory(memory_id)
+                    removed_feedback += repos.feedback.delete_for_memory(memory_id)
                     continue
                 if other_evidence or other_sources:
                     kept_ids.append(memory_id)
@@ -768,6 +928,7 @@ class CuratorService:
                 removed_evidence += repos.evidence.delete_for_memory(memory_id)
                 removed_sources += repos.sources.delete_for_memory(memory_id)
                 removed_anchors += repos.anchors.delete_for_memory(memory_id)
+                removed_feedback += repos.feedback.delete_for_memory(memory_id)
                 repos.versions.delete_for_memory(memory_id)
                 deleted_ids.append(memory_id)
                 repos.events.append(
@@ -827,6 +988,7 @@ class CuratorService:
                             "removed_verdict_evidence": removed_verdict_evidence,
                             "removed_supersede_rows": removed_supersede,
                             "removed_anchors": removed_anchors,
+                            "removed_feedback": removed_feedback,
                         },
                         "created_at": now,
                     }
@@ -1837,6 +1999,78 @@ class CuratorService:
                     operations=(operation,),
                 )
                 created.append(proposal)
+        return tuple(created)
+
+    def reflect(self, *, tenant_id: str, project_id: str) -> tuple[MemoryProposal, ...]:
+        """Draft confidence, conflict and unused-review proposals without applying any (S10)."""
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ProposalValidationError("tenant_id is required")
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise ProposalValidationError("project_id is required")
+        created = list(self.detect_relations(tenant_id=tenant_id, project_id=project_id))
+        if len(created) >= MAX_REFLECT_PROPOSALS:
+            return tuple(created)
+        now = self._now()
+        with self._unit_of_work.transaction(self._capability) as repos:
+            items = repos.items.list_current_for_scope(
+                tenant_id=tenant_id, project_id=project_id, limit=MAX_REFLECT_MEMORIES
+            )
+            feedback_rows = repos.feedback.list_for_scope(
+                tenant_id=tenant_id, project_id=project_id, limit=MAX_FEEDBACK_SCAN
+            )
+            grouped = group_feedback(feedback_rows)
+            existing_keys = existing_reflect_keys(
+                repos.proposals.list_for_scope(
+                    tenant_id=tenant_id, project_id=project_id, status=None
+                )
+            )
+            for item in items:
+                if len(created) >= MAX_REFLECT_PROPOSALS:
+                    break
+                if (
+                    item.state is not MemoryState.ACTIVE
+                    or item.valid_to is not None
+                    or item.current_version_id is None
+                ):
+                    continue
+                item_rows = grouped.get(item.id, [])
+                confidence = confidence_proposal(item, item_rows, now)
+                if confidence is not None:
+                    confidence_operation, summary = confidence
+                    key = reflect_operation_key(confidence_operation)
+                    if key is not None and key not in existing_keys:
+                        created.append(
+                            self._store_proposal(
+                                repos,
+                                tenant_id=tenant_id,
+                                project_id=project_id,
+                                origin=ProposalOrigin.REFLECT,
+                                summary=summary,
+                                actor=REFLECT_ACTOR,
+                                operations=(confidence_operation,),
+                            )
+                        )
+                        existing_keys.add(key)
+                    continue
+                unused = unused_proposal(item, item_rows, now)
+                if unused is None:
+                    continue
+                unused_operation, unused_summary = unused
+                unused_key = reflect_operation_key(unused_operation)
+                if unused_key is None or unused_key in existing_keys:
+                    continue
+                created.append(
+                    self._store_proposal(
+                        repos,
+                        tenant_id=tenant_id,
+                        project_id=project_id,
+                        origin=ProposalOrigin.REFLECT,
+                        summary=unused_summary,
+                        actor=REFLECT_ACTOR,
+                        operations=(unused_operation,),
+                    )
+                )
+                existing_keys.add(unused_key)
         return tuple(created)
 
     @staticmethod
@@ -2962,6 +3196,16 @@ class CuratorService:
         item = self._proposal_item(repos, operation.memory_id, proposal)
         now = self._now()
         refs: list[str] = []
+        payload: dict[str, object] = {"reason": operation.reason}
+        effective_confidence = item.confidence
+        if operation.confidence is not None and operation.confidence is not item.confidence:
+            payload["confidence_from"] = item.confidence.value
+            payload["confidence_to"] = operation.confidence.value
+            updated_item = item.model_copy(
+                update={"confidence": operation.confidence, "updated_at": now}
+            )
+            repos.items.update(updated_item)
+            effective_confidence = operation.confidence
         if operation.evidence_ref is not None:
             inherited_trust = self._inherited_evidence_trust(repos, item.id)
             repos.evidence.add(
@@ -2978,7 +3222,6 @@ class CuratorService:
                 )
             )
             refs.append(operation.evidence_ref)
-        payload: dict[str, object] = {"reason": operation.reason}
         if operation.evidence_ref is not None:
             payload["evidence_ref"] = operation.evidence_ref
         repos.events.append(
@@ -2988,7 +3231,7 @@ class CuratorService:
                 memory_id=item.id,
                 event_type="MEMORY_REINFORCED",
                 actor=actor,
-                confidence=item.confidence,
+                confidence=effective_confidence,
                 evidence_refs=tuple(refs),
                 payload=payload,
                 created_at=now,

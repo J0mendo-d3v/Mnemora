@@ -1,5 +1,6 @@
 """HTTP adapters for `/v1/memory` ingest, search, lookup and maintenance (S7, D7)."""
 
+import hmac
 from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any
@@ -9,6 +10,7 @@ from pydantic import ValidationError
 
 from mnemora.api.auth import (
     AUTH_ERROR_RESPONSES,
+    HUMAN_CREDENTIAL_REQUIRED_DETAIL,
     get_effective_tenant,
     require_api_token,
     require_human_credential,
@@ -26,6 +28,8 @@ from mnemora.api.schemas import (
     MemoryDeleteRequest,
     MemoryDeleteResponse,
     MemoryDetailResponse,
+    MemoryFeedbackRequest,
+    MemoryFeedbackResponse,
     MemoryHistoryResponse,
     MemoryIngestRequest,
     MemoryIngestResponse,
@@ -379,6 +383,69 @@ def delete_memory_origin(
         removed_verdict_evidence=result.removed_verdict_evidence,
         removed_supersede_rows=result.removed_supersede_rows,
         audit_event_id=result.audit_event_id,
+    )
+
+
+@router.post(
+    "/{memory_id}/feedback",
+    status_code=201,
+    response_model=MemoryFeedbackResponse,
+    responses={
+        **MAINTENANCE_ERROR_RESPONSES,
+        403: {
+            "model": ErrorResponse,
+            "description": "Tenant not allowed or invalid human credential",
+        },
+    },
+)
+def record_memory_feedback(
+    memory_id: Annotated[str, Path(min_length=1)],
+    payload: MemoryFeedbackRequest,
+    response: Response,
+    request: Request,
+    tenant_id: EffectiveTenant,
+    project_id: Annotated[str, Query(min_length=1)],
+    services: MemoryServicesDep,
+) -> MemoryFeedbackResponse:
+    """Record one outcome signal; trust comes from the server channel only (S10)."""
+    channel = IngestionChannel.AGENT_ADAPTER
+    settings = request.app.state.settings
+    if settings.human_token is not None:
+        supplied = request.headers.get("X-Mnemora-Human")
+        if supplied is not None:
+            if not hmac.compare_digest(
+                supplied.encode("utf-8"), settings.human_token.encode("utf-8")
+            ):
+                raise HTTPException(status_code=403, detail=HUMAN_CREDENTIAL_REQUIRED_DETAIL)
+            channel = IngestionChannel.HUMAN
+    try:
+        result = services.curator.record_feedback(
+            memory_id,
+            tenant_id=tenant_id,
+            project_id=project_id,
+            session_id=payload.session_id,
+            outcome=payload.outcome,
+            actor=payload.actor,
+            channel=channel,
+            content=payload.content,
+        )
+    except MemoryNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="memory not found") from exc
+    except MemoryValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    response.status_code = 200 if result.replayed else 201
+    feedback = result.feedback
+    return MemoryFeedbackResponse(
+        feedback_id=feedback.id,
+        memory_id=feedback.memory_id,
+        tenant_id=feedback.tenant_id,
+        project_id=feedback.project_id,
+        session_id=feedback.session_id,
+        outcome=feedback.outcome,
+        source_trust=feedback.source_trust,
+        created_at=feedback.created_at,
+        replayed=result.replayed,
+        proposal_id=None if result.proposal is None else result.proposal.id,
     )
 
 

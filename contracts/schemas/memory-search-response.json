@@ -38,6 +38,11 @@
         "memory_type": {
           "$ref": "#/$defs/MemoryType"
         },
+        "preferred": {
+          "default": false,
+          "title": "Preferred",
+          "type": "boolean"
+        },
         "project_id": {
           "minLength": 1,
           "title": "Project Id",

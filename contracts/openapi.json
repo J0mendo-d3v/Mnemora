@@ -4360,6 +4360,16 @@
         "title": "EvaluateDiagnosticsModel",
         "type": "object"
       },
+      "FeedbackOutcome": {
+        "description": "Outcome signal recorded for one memory and session (S10).",
+        "enum": [
+          "useful",
+          "dead_end",
+          "corrected"
+        ],
+        "title": "FeedbackOutcome",
+        "type": "string"
+      },
       "FreshnessStatus": {
         "description": "Freshness state reported at query start (D8).",
         "enum": [
@@ -4653,6 +4663,116 @@
           "version_number"
         ],
         "title": "MemoryDetailResponse",
+        "type": "object"
+      },
+      "MemoryFeedbackRequest": {
+        "additionalProperties": false,
+        "description": "Request body for recording one outcome signal for a memory (S10).",
+        "properties": {
+          "actor": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Actor",
+            "type": "string"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/FeedbackOutcome"
+          },
+          "session_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "outcome",
+          "actor"
+        ],
+        "title": "MemoryFeedbackRequest",
+        "type": "object"
+      },
+      "MemoryFeedbackResponse": {
+        "description": "Response body for one recorded feedback signal and replacement proposal.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "feedback_id": {
+            "minLength": 1,
+            "title": "Feedback Id",
+            "type": "string"
+          },
+          "memory_id": {
+            "minLength": 1,
+            "title": "Memory Id",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/FeedbackOutcome"
+          },
+          "project_id": {
+            "minLength": 1,
+            "title": "Project Id",
+            "type": "string"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "session_id": {
+            "minLength": 1,
+            "title": "Session Id",
+            "type": "string"
+          },
+          "source_trust": {
+            "$ref": "#/components/schemas/SourceTrust"
+          },
+          "tenant_id": {
+            "minLength": 1,
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feedback_id",
+          "memory_id",
+          "tenant_id",
+          "project_id",
+          "session_id",
+          "outcome",
+          "source_trust",
+          "created_at",
+          "replayed"
+        ],
+        "title": "MemoryFeedbackResponse",
         "type": "object"
       },
       "MemoryHistoryEntry": {
@@ -5219,6 +5339,11 @@
           },
           "memory_type": {
             "$ref": "#/components/schemas/MemoryType"
+          },
+          "preferred": {
+            "default": false,
+            "title": "Preferred",
+            "type": "boolean"
           },
           "project_id": {
             "minLength": 1,
@@ -5966,7 +6091,7 @@
             "deprecate": "#/components/schemas/DeprecateOperation",
             "merge": "#/components/schemas/MergeOperation",
             "promote": "#/components/schemas/PromoteOperation",
-            "reinforce": "#/components/schemas/ReinforceOperation",
+            "reinforce": "#/components/schemas/ReinforceOperation-Input",
             "supersede": "#/components/schemas/SupersedeOperation-Input"
           },
           "propertyName": "op"
@@ -5985,7 +6110,7 @@
             "$ref": "#/components/schemas/DeprecateOperation"
           },
           {
-            "$ref": "#/components/schemas/ReinforceOperation"
+            "$ref": "#/components/schemas/ReinforceOperation-Input"
           },
           {
             "$ref": "#/components/schemas/MergeOperation"
@@ -5999,7 +6124,7 @@
             "deprecate": "#/components/schemas/DeprecateOperation",
             "merge": "#/components/schemas/MergeOperation",
             "promote": "#/components/schemas/PromoteOperation",
-            "reinforce": "#/components/schemas/ReinforceOperation",
+            "reinforce": "#/components/schemas/ReinforceOperation-Output",
             "supersede": "#/components/schemas/SupersedeOperation-Output"
           },
           "propertyName": "op"
@@ -6018,7 +6143,7 @@
             "$ref": "#/components/schemas/DeprecateOperation"
           },
           {
-            "$ref": "#/components/schemas/ReinforceOperation"
+            "$ref": "#/components/schemas/ReinforceOperation-Output"
           },
           {
             "$ref": "#/components/schemas/MergeOperation"
@@ -6400,10 +6525,153 @@
         "title": "ReferenceKind",
         "type": "string"
       },
-      "ReinforceOperation": {
+      "ReflectRequest": {
         "additionalProperties": false,
-        "description": "Add evidence and a lineage event to one memory without changing state.",
+        "description": "Request body for one deterministic S10 reflection run.",
         "properties": {
+          "project_id": {
+            "minLength": 1,
+            "title": "Project Id",
+            "type": "string"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "ReflectRequest",
+        "type": "object"
+      },
+      "ReflectResponse": {
+        "description": "Proposals drafted by one reflection run.",
+        "properties": {
+          "project_id": {
+            "minLength": 1,
+            "title": "Project Id",
+            "type": "string"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/ProposalResponse"
+            },
+            "title": "Proposals",
+            "type": "array"
+          },
+          "tenant_id": {
+            "minLength": 1,
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "project_id",
+          "proposals"
+        ],
+        "title": "ReflectResponse",
+        "type": "object"
+      },
+      "ReinforceOperation-Input": {
+        "additionalProperties": false,
+        "description": "Add evidence or a confidence change to one memory without changing state.",
+        "properties": {
+          "confidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Confidence-Input"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence_ref": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Ref"
+          },
+          "evidence_type": {
+            "default": "artifact",
+            "minLength": 1,
+            "title": "Evidence Type",
+            "type": "string"
+          },
+          "excerpt": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excerpt"
+          },
+          "memory_id": {
+            "minLength": 1,
+            "title": "Memory Id",
+            "type": "string"
+          },
+          "op": {
+            "const": "reinforce",
+            "title": "Op",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "version_id": {
+            "minLength": 1,
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "memory_id",
+          "version_id",
+          "reason",
+          "op"
+        ],
+        "title": "ReinforceOperation",
+        "type": "object"
+      },
+      "ReinforceOperation-Output": {
+        "additionalProperties": false,
+        "description": "Add evidence or a confidence change to one memory without changing state.",
+        "properties": {
+          "confidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/mnemora__memory__enums__Confidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "evidence_ref": {
             "anyOf": [
               {
@@ -10871,6 +11139,142 @@
         ]
       }
     },
+    "/v1/memory/proposals/reflect": {
+      "post": {
+        "description": "Draft deterministic confidence, conflict and unused-review proposals (S10).",
+        "operationId": "reflect_memory_v1_memory_proposals_reflect_post",
+        "parameters": [
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReflectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReflectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Proposal or referenced memory not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Stale proposal, decided proposal or invalid transition"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid proposal input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Memory storage is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reflect Memory",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/v1/memory/proposals/{proposal_id}": {
       "get": {
         "description": "Return one proposal scoped to tenant and optional project.",
@@ -12405,6 +12809,162 @@
           }
         ],
         "summary": "Deprecate Memory",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/v1/memory/{memory_id}/feedback": {
+      "post": {
+        "description": "Record one outcome signal; trust comes from the server channel only (S10).",
+        "operationId": "record_memory_feedback_v1_memory__memory_id__feedback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "memory_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Memory Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryFeedbackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryFeedbackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed or invalid human credential"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Memory not found in scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid memory state transition or idempotency conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid maintenance input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Memory storage is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Record Memory Feedback",
         "tags": [
           "memory"
         ]

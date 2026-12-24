@@ -179,6 +179,23 @@ class ProposalResponse(BaseModel):
         )
 
 
+class ReflectRequest(BaseModel):
+    """Request body for one deterministic S10 reflection run."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    tenant_id: str | None = None
+    project_id: str = Field(min_length=1)
+
+
+class ReflectResponse(BaseModel):
+    """Proposals drafted by one reflection run."""
+
+    tenant_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    proposals: list[ProposalResponse]
+
+
 class RelationDetectionResponse(BaseModel):
     """Relation proposals created by one detection run."""
 

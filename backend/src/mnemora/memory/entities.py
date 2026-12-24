@@ -6,7 +6,14 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType, SourceTrust
+from mnemora.memory.enums import (
+    Confidence,
+    FeedbackOutcome,
+    MemoryKind,
+    MemoryState,
+    MemoryType,
+    SourceTrust,
+)
 from mnemora.memory.errors import InvalidMemoryScopeError
 from mnemora.memory.kinds import normalize_applies_to_terms
 
@@ -132,6 +139,18 @@ class MemoryAnchor(BaseModel):
     relative_path: str = Field(min_length=1)
     qualified_name: str = ""
     file_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    created_at: datetime = Field(default_factory=_utc_now)
+
+
+class MemoryFeedback(_FrozenEntity):
+    """One outcome signal recorded for a memory and session (S10, S12)."""
+
+    tenant_id: str = Field(default="default", min_length=1)
+    project_id: str = Field(min_length=1)
+    memory_id: str = Field(min_length=1)
+    session_id: str = Field(min_length=1)
+    outcome: FeedbackOutcome
+    source_trust: SourceTrust = SourceTrust.UNTRUSTED
     created_at: datetime = Field(default_factory=_utc_now)
 
 

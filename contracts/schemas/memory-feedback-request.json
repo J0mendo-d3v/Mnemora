@@ -1,0 +1,54 @@
+{
+  "$defs": {
+    "FeedbackOutcome": {
+      "description": "Outcome signal recorded for one memory and session (S10).",
+      "enum": [
+        "useful",
+        "dead_end",
+        "corrected"
+      ],
+      "title": "FeedbackOutcome",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Request body for recording one outcome signal for a memory (S10).",
+  "properties": {
+    "actor": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Actor",
+      "type": "string"
+    },
+    "content": {
+      "anyOf": [
+        {
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Content"
+    },
+    "outcome": {
+      "$ref": "#/$defs/FeedbackOutcome"
+    },
+    "session_id": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Session Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id",
+    "outcome",
+    "actor"
+  ],
+  "title": "MemoryFeedbackRequest",
+  "type": "object"
+}

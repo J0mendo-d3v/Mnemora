@@ -528,8 +528,19 @@
     },
     "ReinforceOperation": {
       "additionalProperties": false,
-      "description": "Add evidence and a lineage event to one memory without changing state.",
+      "description": "Add evidence or a confidence change to one memory without changing state.",
       "properties": {
+        "confidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Confidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "evidence_ref": {
           "anyOf": [
             {

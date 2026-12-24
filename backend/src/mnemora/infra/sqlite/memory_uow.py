@@ -12,6 +12,7 @@ from mnemora.infra.sqlite.error_translation import translate_storage_errors
 from mnemora.infra.sqlite.memory_anchors import SqliteMemoryAnchorRepository
 from mnemora.infra.sqlite.memory_authorization import MemoryWriteRepository
 from mnemora.infra.sqlite.memory_embeddings import SqliteMemoryEmbeddingCleanup
+from mnemora.infra.sqlite.memory_feedback import SqliteMemoryFeedbackRepository
 from mnemora.infra.sqlite.memory_index import SqliteMemoryIndexRepository
 from mnemora.infra.sqlite.memory_proposals import (
     SqliteMemoryProposalDecisionRepository,
@@ -328,6 +329,7 @@ class SqliteMemoryUnitOfWork:
                     self._connection, capability=capability
                 ),
                 anchors=SqliteMemoryAnchorRepository(self._connection, capability=capability),
+                feedback=SqliteMemoryFeedbackRepository(self._connection, capability=capability),
                 approvals=SqliteMemoryApprovalRepository(self._connection, capability=capability),
                 search_index=SqliteMemoryIndexRepository(self._connection, capability=capability),
                 embeddings=SqliteMemoryEmbeddingCleanup(self._connection, capability=capability),

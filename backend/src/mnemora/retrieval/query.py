@@ -8,6 +8,13 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from mnemora.memory.feedback import (
+    AGENT_SIGNAL_WEIGHT,
+    FEEDBACK_RANK_CAP,
+    HUMAN_SIGNAL_WEIGHT,
+    MIN_USEFUL_OUTCOMES,
+    SIGNAL_HALF_LIFE_DAYS,
+)
 from mnemora.retrieval.models import MAX_SEARCH_QUERY_LENGTH
 from mnemora.retrieval.stopwords import STOP_WORDS
 
@@ -130,10 +137,69 @@ def coverage_ranking(query: MemoryQuery, content_column: str) -> tuple[str, tupl
     return f"({expression})", tuple(params)
 
 
+def feedback_adjustment_sql(
+    now_text: str, *, table: str = "memory_fts"
+) -> tuple[str, tuple[object, ...]]:
+    """Return the bounded per-memory feedback adjustment for FTS rows (S10).
+
+    The expression sums the stored signals of the row in ``table`` in scope using
+    the shared constants: each signal halves every 30 days, human signals weigh
+    more than the agent's own and the total shift is capped at
+    ``FEEDBACK_RANK_CAP``.
+    """
+    expression = f"""MAX(-{FEEDBACK_RANK_CAP}, MIN({FEEDBACK_RANK_CAP}, COALESCE((
+        SELECT SUM(
+            CASE memory_feedback.outcome WHEN 'useful' THEN 1.0 ELSE -1.0 END
+            * CASE memory_feedback.source_trust
+                WHEN 'USER' THEN {HUMAN_SIGNAL_WEIGHT}
+                WHEN 'AGENT' THEN {AGENT_SIGNAL_WEIGHT}
+                ELSE 0.0 END
+            * pow(0.5, MAX(0.0, (julianday(?) - julianday(memory_feedback.created_at))
+                / {SIGNAL_HALF_LIFE_DAYS}))
+        )
+        FROM memory_feedback
+        WHERE memory_feedback.memory_id = {table}.memory_id
+          AND memory_feedback.tenant_id = {table}.tenant_id
+          AND memory_feedback.project_id = {table}.project_id
+    ), 0.0)))"""
+    return expression, (now_text,)
+
+
+def feedback_preferred_sql(*, table: str = "memory_fts") -> str:
+    """Return the expression that marks a preferred memory (S10).
+
+    A memory is preferred only after at least ``MIN_USEFUL_OUTCOMES`` useful
+    outcomes from distinct sessions with server-assigned human or agent trust;
+    untrusted signals never count.
+    """
+    return f"""((SELECT COUNT(DISTINCT memory_feedback.session_id)
+        FROM memory_feedback
+        WHERE memory_feedback.memory_id = {table}.memory_id
+          AND memory_feedback.tenant_id = {table}.tenant_id
+          AND memory_feedback.project_id = {table}.project_id
+          AND memory_feedback.outcome = 'useful'
+          AND memory_feedback.source_trust IN ('USER', 'AGENT')) >= {MIN_USEFUL_OUTCOMES})"""
+
+
+def feedback_order_sql() -> str:
+    """Return the ORDER BY tail applying feedback inside one memory kind group (S10).
+
+    ``group_rank`` is the deterministic BM25, coverage and id rank inside the
+    kind group. The group (constraints first, everything else after) never
+    changes, so no amount of feedback lets a memory beat a constraint; inside
+    the group a memory moves by its capped adjustment and never before the first
+    position. With no feedback the expression equals ``group_rank``.
+    """
+    return "kind_group, MAX(1.0, group_rank - adjustment), -adjustment, group_rank, memory_id"
+
+
 __all__ = [
     "MemoryQuery",
     "build_memory_query",
     "coverage_ranking",
+    "feedback_adjustment_sql",
+    "feedback_order_sql",
+    "feedback_preferred_sql",
     "sanitize_query",
     "sanitize_query_any",
 ]

@@ -416,7 +416,7 @@ user text into a safe FTS5 query over `memory_fts`:
 The `mnemora` CLI exposes the memory lifecycle, proposal review and code project
 management over HTTP using only the standard library. The backend URL defaults to
 `http://127.0.0.1:8000` and can be set with `--url` or `MNEMORA_URL`; `--url` is
-accepted only by `memory`, `proposals` and `code`. Non-loopback URLs are refused
+accepted only by `memory`, `proposals`, `reflect` and `code`. Non-loopback URLs are refused
 unless `MNEMORA_ALLOW_REMOTE=1` is set with an HTTPS URL and an API token. The CLI
 ignores proxy environment variables and refuses redirects, so credentials never
 leave the validated backend URL.
@@ -438,6 +438,7 @@ leave the validated backend URL.
 | `mnemora proposals undo ID --reason TEXT [--yes]` | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/undo?project_id=` |
 | `mnemora proposals tier2-config show [--project P]` | `GET /v1/memory/proposals/config?project_id=` |
 | `mnemora proposals tier2-config set --enabled\|--disabled [--window-seconds N] [--yes]` | `PUT /v1/memory/proposals/config?project_id=` |
+| `mnemora reflect --project P` | `POST /v1/memory/proposals/reflect` |
 | `mnemora code register ROOT --project P [--language LANG ...] [--extra-ignore PATTERN ...]` | `PUT /v1/projects/{project}/code` |
 | `mnemora code index --project P` | `POST /v1/projects/{project}/code/index` |
 | `mnemora code sync --project P` | `POST /v1/projects/{project}/code/sync` |
@@ -466,7 +467,9 @@ is passed, preserves the saved veto window when `--window-seconds` is omitted by
 reading `GET /v1/memory/proposals/config` first (using the server-reported
 default of 86400 when no config exists), shows the effective window in the
 confirmation prompt, and sends the human credential; its PUT body carries
-`enabled`, `veto_window_seconds` and the CLI actor.
+`enabled`, `veto_window_seconds` and the CLI actor. `reflect` sends only the
+project id and the API credential, never the human credential: reflection drafts
+proposals and never applies them.
 
 `--project` falls back to `MNEMORA_PROJECT_ID`; when both are unset the command
 exits with an error asking for `--project` and does not derive an id from the
@@ -790,6 +793,62 @@ current memories, 20 proposals, and 5 semantic neighbors per memory, ordered
 deterministically. A rejected detection request (`422`) or foreign tenant
 (`403`) writes nothing.
 
+## Usage feedback and reflection (S10)
+
+Migration `0022_memory_feedback.sql` creates `memory_feedback` with `id`,
+`memory_id` (foreign key to `memory_items`, `ON DELETE CASCADE`), `tenant_id`,
+`project_id`, `session_id`, `outcome` (`useful`, `dead_end` or `corrected`),
+`source_trust` (`USER`, `AGENT` or `UNTRUSTED`, default `UNTRUSTED`) and
+`created_at`, unique per `(memory_id, session_id, outcome)` and indexed by
+`(tenant_id, project_id, memory_id)`. `source_trust` is assigned by the server
+from the channel that delivered the signal, never by the client: a valid human
+credential gives `USER`, the agent adapter gives `AGENT`, and any other channel
+stays `UNTRUSTED` (which carries no weight). The request contract forbids unknown
+fields, so a caller cannot declare trust, weight or human status. Physical delete
+and delete-by-origin remove the matching feedback rows (the delete audit records
+`memory_feedback` in `purged` when rows were removed).
+
+`POST /v1/memory/{memory_id}/feedback?project_id=<id>` records one outcome for a
+memory in scope. The body carries `session_id`, `outcome` and `actor`, plus
+`content` only for `corrected` feedback; free text passes the shared secret
+filter and is bounded to 2,000 characters, and any rejected input writes nothing.
+Repeating the same memory, session and outcome returns the stored feedback with
+`replayed: true` and `200` without new rows or events; a new row returns `201`.
+Missing or foreign-scoped memories return `404` and foreign tenants `403`. A
+`corrected` signal requires a current `ACTIVE` memory and creates a
+human-reviewable replacement proposal (`supersede` operation) with origin `human`
+when the feedback came from a human channel and `agent` otherwise; replaying the
+feedback does not duplicate the proposal, and the proposal is never applied
+automatically (it is Tier 3).
+
+Feedback adjusts search and context ranking with a small bounded shift. Each
+signal halves in weight every 30 days, a human signal weighs twice the agent's
+own (`USER` 2, `AGENT` 1, `UNTRUSTED` 0), `useful` is positive while `dead_end`
+and `corrected` are negative, and the total shift is capped at two positions.
+Constraints form their own group that always ranks before the rest, so no amount
+of feedback lets a memory beat a constraint; inside a group a memory moves by its
+capped shift and never before the first position, and with no feedback the
+previous BM25, coverage and id order is unchanged exactly, including across
+`limit`/`offset` pages. Search results expose a `preferred` flag that is true
+only after at least two trusted `useful` outcomes from distinct sessions;
+`UNTRUSTED` signals never make a memory preferred. Time lowers
+priority but never changes state: an old constraint stays `ACTIVE` and valid.
+
+`CuratorService.reflect(tenant_id=..., project_id=...)` and
+`POST /v1/memory/proposals/reflect` (`{"project_id": "<id>"}`) draft proposals
+only, with origin `reflect`, status `PENDING` and Tier 3 (human-only); the route
+needs the API credential alone. Reflection reuses the S7 relation detector to
+flag conflicts, proposes raising confidence (by one level, up to `HIGH`) once a
+memory has at least two `useful` outcomes with decayed useful weight of at least
+1.0 and a positive total signal, and proposes reviewing active memories with no
+activity in the last 90 days. Every `reinforce` operation that carries a
+confidence change fails closed to Tier 3 and stays human-only. All runs are
+scoped to tenant and project, bounded to 100 current memories, 1,000 feedback
+rows and 20 proposals, and idempotent: existing non-stale reflect proposals are
+not drafted again, so repeating a run with no changes creates nothing. Applying
+or rejecting a reflection proposal stays a human decision through the proposal
+routes. All of this is deterministic; no language model is involved.
+
 ## Code-linked memories (S9)
 
 Migration `0021_memory_anchors.sql` creates `memory_anchors` with
@@ -845,6 +904,9 @@ path (or the file is no longer indexed), the memory is marked in the context
 item text with `revisar: el código cambió`; the memory stays `ACTIVE` and is
 never deactivated or deleted by the change, and anchor rows remain after the
 file is edited, synced or reindexed.
+
+Anchors and feedback rows (`memory_feedback`) are purged when the memory is
+physically deleted or removed by delete-by-origin.
 
 ## Session index (S8)
 

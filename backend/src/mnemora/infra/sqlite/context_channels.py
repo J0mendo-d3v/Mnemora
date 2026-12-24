@@ -42,7 +42,12 @@ from mnemora.memory.enums import Confidence, MemoryKind, MemoryState
 from mnemora.memory.kinds import applies_to_from_json
 from mnemora.memory.validity import canonical_utc_text, parse_utc_text
 from mnemora.retrieval.models import MAX_SEARCH_QUERY_LENGTH, SemanticSearchQuery
-from mnemora.retrieval.query import build_memory_query, coverage_ranking
+from mnemora.retrieval.query import (
+    build_memory_query,
+    coverage_ranking,
+    feedback_adjustment_sql,
+    feedback_order_sql,
+)
 from mnemora.retrieval.semantic import SemanticSearchService
 
 MAX_CODE_QUERY_LIMIT = 100
@@ -132,6 +137,7 @@ class SqliteLexicalMemoryChannel(Repository):
         "memory_items",
         "memory_sources",
         "memory_anchors",
+        "memory_feedback",
         "code_files",
         "code_symbols",
         "code_edges",
@@ -360,6 +366,8 @@ class SqliteLexicalMemoryChannel(Repository):
         if not match:
             return anchored
         coverage_sql, coverage_params = coverage_ranking(search_terms, "memory_fts.content")
+        adjustment_sql, adjustment_params = feedback_adjustment_sql(now_text)
+        order_sql = feedback_order_sql()
         state_placeholders = ", ".join("?" for _ in states)
         clauses = [
             "memory_fts.tenant_id = ?",
@@ -371,6 +379,8 @@ class SqliteLexicalMemoryChannel(Repository):
             "(memory_items.valid_to IS NULL OR memory_items.valid_to > ?)",
         ]
         params: list[object] = [
+            *coverage_params,
+            *adjustment_params,
             match,
             request.tenant_id,
             request.project_id,
@@ -381,7 +391,6 @@ class SqliteLexicalMemoryChannel(Repository):
         extra_clauses, extra_params = _filter_clauses(request)
         clauses.extend(extra_clauses)
         params.extend(extra_params)
-        params.extend(coverage_params)
         params.append(limit)
         supersedes_sql = """(SELECT pv.content
                       FROM memory_items AS prev
@@ -391,26 +400,44 @@ class SqliteLexicalMemoryChannel(Repository):
                        AND prev.project_id = memory_items.project_id
                      ORDER BY prev.valid_to DESC, prev.id LIMIT 1)"""
         sql = f"""
-            SELECT memory_fts.memory_id AS memory_id,
-                   memory_items.current_version_id AS version_id,
-                   memory_fts.tenant_id AS tenant_id,
-                   memory_fts.project_id AS project_id,
-                   memory_items.state AS state,
-                   memory_items.confidence AS confidence,
-                   memory_fts.content AS content,
-                   -bm25(memory_fts) AS score,
-                   memory_items.kind AS kind,
-                   memory_items.valid_from AS valid_from,
-                   memory_items.applies_to AS applies_to,
-                   {supersedes_sql} AS supersedes_text
-            FROM memory_fts
-            JOIN memory_items
-              ON memory_items.id = memory_fts.memory_id
-             AND memory_items.tenant_id = memory_fts.tenant_id
-             AND memory_items.project_id = memory_fts.project_id
-            WHERE memory_fts MATCH ?
-              AND {" AND ".join(clauses)}
-            ORDER BY bm25(memory_fts), {coverage_sql} DESC, memory_fts.memory_id
+            WITH scored AS (
+                SELECT memory_fts.memory_id AS memory_id,
+                       memory_items.current_version_id AS version_id,
+                       memory_fts.tenant_id AS tenant_id,
+                       memory_fts.project_id AS project_id,
+                       memory_items.state AS state,
+                       memory_items.confidence AS confidence,
+                       memory_fts.content AS content,
+                       -bm25(memory_fts) AS score,
+                       CASE WHEN memory_items.kind = 'constraint' THEN 0 ELSE 1 END
+                           AS kind_group,
+                       {coverage_sql} AS coverage,
+                       {adjustment_sql} AS adjustment,
+                       memory_items.kind AS kind,
+                       memory_items.valid_from AS valid_from,
+                       memory_items.applies_to AS applies_to,
+                       {supersedes_sql} AS supersedes_text
+                FROM memory_fts
+                JOIN memory_items
+                  ON memory_items.id = memory_fts.memory_id
+                 AND memory_items.tenant_id = memory_fts.tenant_id
+                 AND memory_items.project_id = memory_fts.project_id
+                WHERE memory_fts MATCH ?
+                  AND {" AND ".join(clauses)}
+            ),
+            ranked AS (
+                SELECT scored.*,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY scored.kind_group
+                           ORDER BY scored.score DESC, scored.coverage DESC, scored.memory_id
+                       ) AS group_rank
+                FROM scored
+            )
+            SELECT memory_id, version_id, tenant_id, project_id, state,
+                   confidence, content, score, kind, valid_from, applies_to,
+                   supersedes_text
+            FROM ranked
+            ORDER BY {order_sql}
             LIMIT ?
         """
         with translate_storage_errors():

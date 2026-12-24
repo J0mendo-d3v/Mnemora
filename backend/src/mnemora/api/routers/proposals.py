@@ -24,6 +24,8 @@ from mnemora.api.proposal_schemas import (
     ProposalRejectRequest,
     ProposalResponse,
     ProposalUndoRequest,
+    ReflectRequest,
+    ReflectResponse,
     RelationDetectionRequest,
     RelationDetectionResponse,
     Tier2ConfigResponse,
@@ -227,6 +229,33 @@ def detect_relations(
     except ProposalValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return RelationDetectionResponse(
+        tenant_id=tenant_id,
+        project_id=payload.project_id,
+        proposals=[ProposalResponse.from_proposal(item) for item in proposals],
+    )
+
+
+@router.post(
+    "/reflect",
+    response_model=ReflectResponse,
+    responses=PROPOSAL_ERROR_RESPONSES,
+)
+def reflect_memory(
+    payload: ReflectRequest,
+    tenant_id: EffectiveTenant,
+    services: MemoryServicesDep,
+) -> ReflectResponse:
+    """Draft deterministic confidence, conflict and unused-review proposals (S10)."""
+    if payload.tenant_id is not None and payload.tenant_id != tenant_id:
+        raise HTTPException(status_code=403, detail="tenant not allowed")
+    try:
+        proposals = services.curator.reflect(
+            tenant_id=tenant_id,
+            project_id=payload.project_id,
+        )
+    except ProposalValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return ReflectResponse(
         tenant_id=tenant_id,
         project_id=payload.project_id,
         proposals=[ProposalResponse.from_proposal(item) for item in proposals],

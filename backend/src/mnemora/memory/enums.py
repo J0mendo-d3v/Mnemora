@@ -57,6 +57,14 @@ class SourceTrust(StrEnum):
     UNTRUSTED = "UNTRUSTED"
 
 
+class FeedbackOutcome(StrEnum):
+    """Outcome signal recorded for one memory and session (S10)."""
+
+    USEFUL = "useful"
+    DEAD_END = "dead_end"
+    CORRECTED = "corrected"
+
+
 class IngestionChannel(StrEnum):
     """Server-side channel that delivered an ingestion write."""
 

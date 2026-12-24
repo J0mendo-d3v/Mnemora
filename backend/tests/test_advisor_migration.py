@@ -85,9 +85,9 @@ def test_advisor_migration_applies_from_empty_database(tmp_path: Path) -> None:
     try:
         state = apply_migrations(connection)
 
-        assert state.applied_count == 21
-        assert state.latest_version == 21
-        assert state.latest_name == "memory_anchors"
+        assert state.applied_count == 22
+        assert state.latest_version == 22
+        assert state.latest_name == "memory_feedback"
         assert set(ADVISOR_TABLES) <= table_names(connection)
         assert index_names(connection) >= EXPECTED_INDEXES
         assert trigger_names(connection) >= {
@@ -166,9 +166,9 @@ def test_advisor_migration_applies_over_0009_base_and_preserves_data(tmp_path: P
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 21
-        assert state.latest_version == 21
-        assert state.latest_name == "memory_anchors"
+        assert state.applied_count == 22
+        assert state.latest_version == 22
+        assert state.latest_name == "memory_feedback"
         assert set(ADVISOR_TABLES) <= table_names(connection)
         assert [str(row[0]) for row in connection.execute("SELECT id FROM audit_events")] == [
             "evt-legacy"
@@ -207,8 +207,8 @@ def test_advisor_migration_alters_audit_events_on_existing_0001_database_with_le
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 21
-        assert state.latest_version == 21
+        assert state.applied_count == 22
+        assert state.latest_version == 22
         row = connection.execute(
             "SELECT id, actor, action, subject_type, subject_id, payload "
             "FROM audit_events WHERE id = 'evt-legacy-0001'"
@@ -239,9 +239,9 @@ def test_advisor_migration_schema_is_identical_from_empty_and_0009_base(tmp_path
         base_state = apply_migrations(upgraded, migrations_dir=base_dir)
         assert base_state.latest_version == 9
         upgraded_state = apply_migrations(upgraded)
-        assert upgraded_state.latest_version == 21
+        assert upgraded_state.latest_version == 22
         assert _schema_sql(upgraded) == fresh_schema
-        assert apply_migrations(fresh).applied_count == 21
+        assert apply_migrations(fresh).applied_count == 22
     finally:
         fresh.close()
         upgraded.close()

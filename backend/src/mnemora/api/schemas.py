@@ -1,13 +1,20 @@
 """Pydantic request and response contracts for the memory HTTP API (S7, D7)."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from mnemora.ingestion.observation import Observation
 from mnemora.ingestion.sanitization import contains_secret_like
-from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
+from mnemora.memory.enums import (
+    Confidence,
+    FeedbackOutcome,
+    MemoryKind,
+    MemoryState,
+    MemoryType,
+    SourceTrust,
+)
 from mnemora.memory.ingest import MAX_EXCERPT_CHARS
 from mnemora.memory.kinds import normalize_applies_to_terms
 from mnemora.retrieval.models import MemoryHistoryEntry, MemorySearchResult, SessionIndexItem
@@ -224,6 +231,45 @@ class MemorySupersedeResponse(BaseModel):
     project_id: str = Field(min_length=1)
     state: MemoryState
     since: datetime
+
+
+class MemoryFeedbackRequest(BaseModel):
+    """Request body for recording one outcome signal for a memory (S10)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    session_id: str = Field(min_length=1, max_length=MAX_ORIGIN_SESSION_CHARS)
+    outcome: FeedbackOutcome
+    actor: str = Field(min_length=1, max_length=MAX_MAINTENANCE_ACTOR_CHARS)
+    content: str | None = Field(default=None, min_length=1, max_length=2000)
+
+    @field_validator("session_id", "actor", "content")
+    @classmethod
+    def _no_secret_text(cls, value: str | None) -> str | None:
+        return _reject_secret_text(value)
+
+    @model_validator(mode="after")
+    def _validate_content(self) -> Self:
+        if self.outcome is FeedbackOutcome.CORRECTED and self.content is None:
+            raise ValueError("corrected feedback requires replacement content")
+        if self.outcome is not FeedbackOutcome.CORRECTED and self.content is not None:
+            raise ValueError("content is only allowed for corrected feedback")
+        return self
+
+
+class MemoryFeedbackResponse(BaseModel):
+    """Response body for one recorded feedback signal and replacement proposal."""
+
+    feedback_id: str = Field(min_length=1)
+    memory_id: str = Field(min_length=1)
+    tenant_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    session_id: str = Field(min_length=1)
+    outcome: FeedbackOutcome
+    source_trust: SourceTrust
+    created_at: datetime
+    replayed: bool
+    proposal_id: str | None = None
 
 
 class MemoryHistoryResponse(BaseModel):
