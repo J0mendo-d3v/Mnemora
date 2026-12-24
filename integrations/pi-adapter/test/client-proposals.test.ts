@@ -170,7 +170,6 @@ describe('client proposal and history endpoints', () => {
   });
 });
 
-
 describe('client delete by origin and operation excerpts', () => {
   const originDeleted = {
     session_id: 'sess/1',
@@ -221,9 +220,9 @@ describe('client delete by origin and operation excerpts', () => {
       idempotency_key: 'idem-origin',
       reason: 'remove session',
     });
-    expect(
-      Object.keys(deletion?.headers ?? {}).map((key) => key.toLowerCase()),
-    ).not.toContain('x-mnemora-human');
+    expect(Object.keys(deletion?.headers ?? {}).map((key) => key.toLowerCase())).not.toContain(
+      'x-mnemora-human',
+    );
   });
 
   it('maps malformed delete-by-origin responses to protocol errors', async () => {
@@ -237,7 +236,6 @@ describe('client delete by origin and operation excerpts', () => {
     expect(!result.ok && result.error.kind).toBe('protocol');
   });
 });
-
 
 describe('client Tier 2 digest, undo and config endpoints', () => {
   const digest = {
@@ -322,10 +320,12 @@ describe('client Tier 2 digest, undo and config endpoints', () => {
   });
 
   it('reads and updates the Tier 2 config over GET and PUT', async () => {
-    const harness = createFetch(withHealth((request) => {
-      if (request.method === 'PUT') return jsonResponse({ ...config, enabled: false });
-      return jsonResponse(config);
-    }));
+    const harness = createFetch(
+      withHealth((request) => {
+        if (request.method === 'PUT') return jsonResponse({ ...config, enabled: false });
+        return jsonResponse(config);
+      }),
+    );
     const client = makeClient(harness.fetchImpl, { token: 'api-token-0123456789abcdef' });
 
     expect(await client.getTier2Config()).toEqual({ ok: true, value: config });
@@ -356,9 +356,7 @@ describe('client Tier 2 digest, undo and config endpoints', () => {
   it('accepts automation statuses and rejects malformed tier, digest and config payloads', async () => {
     const statuses = ['AUTO_APPLIED', 'VETOED', 'REVERTED'];
     for (const status of statuses) {
-      const harness = createFetch(
-        withHealth(() => jsonResponse({ ...proposal, status, tier: 2 })),
-      );
+      const harness = createFetch(withHealth(() => jsonResponse({ ...proposal, status, tier: 2 })));
       const client = makeClient(harness.fetchImpl);
       const fetched = await client.getProposal('prop-1');
       expect(fetched.ok).toBe(true);
@@ -380,9 +378,7 @@ describe('client Tier 2 digest, undo and config endpoints', () => {
     expect(badDigestResult.ok).toBe(false);
     expect(!badDigestResult.ok && badDigestResult.error.kind).toBe('protocol');
 
-    const badConfig = createFetch(
-      withHealth(() => jsonResponse({ ...config, enabled: 'yes' })),
-    );
+    const badConfig = createFetch(withHealth(() => jsonResponse({ ...config, enabled: 'yes' })));
     const badConfigResult = await makeClient(badConfig.fetchImpl).getTier2Config();
     expect(badConfigResult.ok).toBe(false);
     expect(!badConfigResult.ok && badConfigResult.error.kind).toBe('protocol');
