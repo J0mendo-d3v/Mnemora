@@ -20,7 +20,7 @@ export function setupTools(options: ToolSetupOptions = {}) {
   options.configure?.(client);
   const time = new FakeTime();
   const ids = new CountingIdSource('pi-fallback');
-  const config = loadConfig(options.env ?? {}, '/tmp/proj');
+  const config = loadConfig({ MNEMORA_PROJECT_ID: 'proj', ...(options.env ?? {}) }, '/tmp/proj');
   registerTools(host, {
     config,
     client,

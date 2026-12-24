@@ -40,7 +40,7 @@ function event(seq: number): CaptureEvent {
 describe('Flusher batching and retry', () => {
   it('drains the queue in batches and updates counters', async () => {
     const time = new FakeTime();
-    const config = loadConfig({ MNEMORA_BATCH_SIZE: '2' }, '/tmp/proj');
+    const config = loadConfig({ MNEMORA_BATCH_SIZE: '2', MNEMORA_PROJECT_ID: 'proj' }, '/tmp/proj');
     const client = fakeClient([]);
     const flusher = new Flusher({ config, client, clock: time, timer: time });
 
@@ -59,7 +59,7 @@ describe('Flusher batching and retry', () => {
 
   it('retries the same batch after unavailable and then succeeds', async () => {
     const time = new FakeTime();
-    const config = loadConfig({ MNEMORA_BATCH_SIZE: '1' }, '/tmp/proj');
+    const config = loadConfig({ MNEMORA_BATCH_SIZE: '1', MNEMORA_PROJECT_ID: 'proj' }, '/tmp/proj');
     const unavailable: Result<CaptureEventsResponse> = {
       ok: false,
       error: {
@@ -100,7 +100,10 @@ describe('Flusher batching and retry', () => {
   it('drops a non-retryable batch with a sanitized reason and continues', async () => {
     const time = new FakeTime();
     const token = ['sender', 'sanitize', 'test', 'key'].join('-').padEnd(24, 's');
-    const config = loadConfig({ MNEMORA_BATCH_SIZE: '1', MNEMORA_API_TOKEN: token }, '/tmp/proj');
+    const config = loadConfig(
+      { MNEMORA_BATCH_SIZE: '1', MNEMORA_API_TOKEN: token, MNEMORA_PROJECT_ID: 'proj' },
+      '/tmp/proj',
+    );
     const invalid: Result<CaptureEventsResponse> = {
       ok: false,
       error: {

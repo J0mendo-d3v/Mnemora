@@ -7,7 +7,8 @@ describe('config defaults and project id', () => {
 
     expect(config.url).toBe('http://127.0.0.1:8000');
     expect(config.token).toBeNull();
-    expect(config.projectId).toBe('my-project');
+    expect(config.projectId).toMatch(/^my-project-[0-9a-f]{8}$/);
+    expect(config.projectDisplayName).toBe('My Project');
     expect(config.mode).toBe('observer');
     expect(config.canSend).toBe(true);
     expect(config.disabledReason).toBeNull();
