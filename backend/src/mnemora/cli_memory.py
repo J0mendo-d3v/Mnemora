@@ -139,13 +139,27 @@ def add_subcommands(subparsers: Any) -> None:
     )
     proposals_sub = proposals.add_subparsers(dest="proposals_command")
 
-    proposals_list = proposals_sub.add_parser("list", help="list proposals")
+    proposals_list = proposals_sub.add_parser(
+        "list",
+        help="list proposals with their evidence excerpts",
+        description=(
+            "List proposals, including each operation's evidence excerpt (redacted "
+            "and sanitized before display)."
+        ),
+    )
     _add_project(proposals_list)
     proposals_list.add_argument("--status", default=None, help="filter by proposal status")
     _add_json(proposals_list)
     _add_url(proposals_list)
 
-    proposals_show = proposals_sub.add_parser("show", help="show one proposal")
+    proposals_show = proposals_sub.add_parser(
+        "show",
+        help="show one proposal with its evidence excerpts",
+        description=(
+            "Show one proposal, including each operation's evidence excerpt (redacted "
+            "and sanitized before display)."
+        ),
+    )
     proposals_show.add_argument("proposal_id", nargs="?")
     _add_json(proposals_show)
     _add_url(proposals_show)

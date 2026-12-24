@@ -910,6 +910,21 @@ def test_memory_delete_origin_yes_skips_confirmation_and_emits_json(
     _assert_no_secrets(out + err)
 
 
+def test_memory_delete_origin_help_documents_confirmation(tmp_path: Path) -> None:
+    out, err = _streams()
+    code = cli.main(
+        ["memory", "delete-origin", "--help"],
+        stdout=out,
+        stderr=err,
+        stdin=io.StringIO(""),
+        data_dir=tmp_path,
+    )
+    assert code == 0, err.getvalue()
+    text = out.getvalue()
+    for item in ("session id", "--reason", "--yes"):
+        assert item in text, (item, text)
+
+
 def test_memory_delete_origin_requires_session_and_reason(
     server: tuple[Recorder, str], tmp_path: Path
 ) -> None:

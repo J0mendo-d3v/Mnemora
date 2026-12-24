@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -16,6 +17,11 @@ from mnemora.config.tiering import (
     TIER2_DIGEST_RECENT_PAST,
     Tier2AutoApplyConfig,
     Tier2ProjectConfig,
+)
+from mnemora.curator.model import (
+    MAX_CURATOR_MODEL_CANDIDATES,
+    MAX_CURATOR_MODEL_EXCERPT_CHARS,
+    MAX_CURATOR_MODEL_EXCERPTS,
 )
 from mnemora.curator.proposals import (
     build_ingest_request,
@@ -46,6 +52,7 @@ from mnemora.curator.relations import (
     build_relation_operation,
     find_relation_candidates,
     pair_key,
+    relation_candidate,
     relation_summary,
 )
 from mnemora.ingestion.sanitization import contains_secret_like
@@ -161,6 +168,25 @@ PROPOSAL_INVALIDATED_SUMMARY = "referenced memory deleted; proposal invalidated"
 ORIGIN_DELETE_AUDIT_ACTION = "memory.delete_by_origin"
 ORIGIN_EVIDENCE_REMOVED_EVENT = "MEMORY_ORIGIN_EVIDENCE_REMOVED"
 FEEDBACK_EVENT = "MEMORY_FEEDBACK_RECORDED"
+
+
+def _bounded_excerpt(excerpt: str) -> str:
+    """Return the bounded excerpt text sent to the curator model (S15)."""
+    stripped = excerpt.strip()
+    if len(stripped) <= MAX_CURATOR_MODEL_EXCERPT_CHARS:
+        return stripped
+    return stripped[: MAX_CURATOR_MODEL_EXCERPT_CHARS - 3] + "..."
+
+
+@dataclass(frozen=True)
+class CuratorModelReviewContext:
+    """Scoped memory text handed to the optional curator model (S15)."""
+
+    memory: RelationMemory
+    candidates: tuple[RelationMemory, ...]
+    excerpts: tuple[str, ...]
+    now: datetime
+
 
 logger = structlog.get_logger("mnemora.curator.service")
 
@@ -1776,6 +1802,7 @@ class CuratorService:
         summary: str,
         actor: str,
         operations: Sequence[ProposalOperation],
+        model_profile: str | None = None,
     ) -> MemoryProposal:
         """Validate references, classify the tier, store versions and audit the draft."""
         with self._unit_of_work.transaction(self._capability) as repos:
@@ -1787,6 +1814,7 @@ class CuratorService:
                 summary=summary,
                 actor=actor,
                 operations=operations,
+                model_profile=model_profile,
             )
         if proposal.tier is ProposalTier.TIER_2 and self._tier2_enabled_for(tenant_id, project_id):
             auto_applied = self._try_auto_apply_tier2(proposal)
@@ -1804,6 +1832,7 @@ class CuratorService:
         summary: str,
         actor: str,
         operations: Sequence[ProposalOperation],
+        model_profile: str | None = None,
     ) -> MemoryProposal:
         ops = tuple(operations)
         if not 1 <= len(ops) <= MAX_PROPOSAL_OPERATIONS:
@@ -1843,6 +1872,13 @@ class CuratorService:
             created_at=created_at,
         )
         repos.proposals.add(proposal)
+        audit_payload: dict[str, object] = {
+            "proposal_id": proposal.id,
+            "operations": operation_names(ops),
+            "origin": origin.value,
+        }
+        if model_profile is not None:
+            audit_payload["model_profile"] = model_profile
         repos.audit.append(
             AuditEvent.parse(
                 {
@@ -1852,16 +1888,132 @@ class CuratorService:
                     "action": PROPOSAL_CREATED_AUDIT_ACTION,
                     "subject_type": "memory_proposal",
                     "subject_id": proposal.id,
-                    "payload": {
-                        "proposal_id": proposal.id,
-                        "operations": operation_names(ops),
-                        "origin": origin.value,
-                    },
+                    "payload": audit_payload,
                     "created_at": created_at,
                 }
             )
         )
         return proposal
+
+    def model_review_context(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        memory_id: str,
+        candidate_ids: Sequence[str] | None = None,
+    ) -> CuratorModelReviewContext:
+        """Return the bounded scoped text the curator model may receive (S15)."""
+        with self._unit_of_work.transaction(self._capability) as repos:
+            item = self._require_item(repos, memory_id, tenant_id, project_id)
+            if item.state is MemoryState.DELETED:
+                raise MemoryNotFoundError(f"memory {memory_id!r} does not exist")
+            if item.current_version_id is None:
+                raise MemoryNotFoundError(f"memory {memory_id!r} has no current version")
+            version = repos.versions.get(item.current_version_id)
+            if version is None:
+                raise MemoryNotFoundError(f"memory {memory_id!r} has no current version")
+            memory = RelationMemory(
+                memory_id=item.id,
+                version_id=version.id,
+                content=version.content,
+                memory_type=item.memory_type,
+                kind=item.kind,
+                topic_key=item.topic_key,
+                created_at=item.created_at,
+                valid_from=item.valid_from,
+            )
+            excerpts = tuple(
+                _bounded_excerpt(row.excerpt)
+                for row in repos.evidence.list_for_memory(item.id)
+                if row.excerpt
+            )[:MAX_CURATOR_MODEL_EXCERPTS]
+            if candidate_ids is not None:
+                explicit = tuple(
+                    candidate
+                    for candidate in (
+                        self._scoped_relation_memory(
+                            repos, candidate_id, tenant_id=tenant_id, project_id=project_id
+                        )
+                        for candidate_id in candidate_ids
+                    )
+                    if candidate is not None and candidate.memory_id != item.id
+                )
+                candidates = explicit[:MAX_CURATOR_MODEL_CANDIDATES]
+            else:
+                candidates = self._model_relation_candidates(
+                    repos,
+                    memory=memory,
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                )
+        return CuratorModelReviewContext(
+            memory=memory,
+            candidates=candidates,
+            excerpts=excerpts,
+            now=self._now(),
+        )
+
+    def _model_relation_candidates(
+        self,
+        repos: MemoryRepositories,
+        *,
+        memory: RelationMemory,
+        tenant_id: str,
+        project_id: str,
+    ) -> tuple[RelationMemory, ...]:
+        """Return only the few related current memories compared with `memory` (S15)."""
+        others = sorted(
+            (
+                candidate
+                for candidate in self._relation_memories(
+                    repos, tenant_id=tenant_id, project_id=project_id
+                )
+                if candidate.memory_id != memory.memory_id
+            ),
+            key=lambda candidate: (candidate.created_at, candidate.memory_id),
+        )
+        existing = self._existing_relation_keys(repos, tenant_id=tenant_id, project_id=project_id)
+        related: list[tuple[float, str, RelationMemory]] = []
+        for candidate in others:
+            older, newer = (
+                (candidate, memory)
+                if (candidate.created_at, candidate.memory_id)
+                <= (memory.created_at, memory.memory_id)
+                else (memory, candidate)
+            )
+            relation = relation_candidate(older, newer, excluded_keys=existing)
+            if relation is None:
+                continue
+            score = relation.similarity if relation.similarity is not None else 0.0
+            related.append((score, candidate.memory_id, candidate))
+        related.sort(key=lambda item: (-item[0], item[1]))
+        return tuple(candidate for _score, _id, candidate in related)[:MAX_CURATOR_MODEL_CANDIDATES]
+
+    def _scoped_relation_memory(
+        self,
+        repos: MemoryRepositories,
+        memory_id: str,
+        *,
+        tenant_id: str,
+        project_id: str,
+    ) -> RelationMemory | None:
+        item = self._require_item(repos, memory_id, tenant_id, project_id)
+        if item.state is MemoryState.DELETED or item.current_version_id is None:
+            return None
+        version = repos.versions.get(item.current_version_id)
+        if version is None:
+            return None
+        return RelationMemory(
+            memory_id=item.id,
+            version_id=version.id,
+            content=version.content,
+            memory_type=item.memory_type,
+            kind=item.kind,
+            topic_key=item.topic_key,
+            created_at=item.created_at,
+            valid_from=item.valid_from,
+        )
 
     def _relation_memories(
         self, repos: MemoryRepositories, *, tenant_id: str, project_id: str

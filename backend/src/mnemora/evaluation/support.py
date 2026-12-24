@@ -32,7 +32,7 @@ from mnemora.infra.sqlite.embedding_cache import SqliteEmbeddingCacheRepository
 from mnemora.infra.sqlite.embedding_vectors import SqliteEmbeddingVectorStore
 from mnemora.infra.sqlite.memory_uow import SqliteMemoryUnitOfWork
 from mnemora.infra.sqlite.migrations import apply_migrations
-from mnemora.memory.enums import Confidence, MemoryType
+from mnemora.memory.enums import Confidence, MemoryKind, MemoryType
 from mnemora.memory.ingest import IngestRequest, IngestResult
 from mnemora.memory.normalization import content_hash
 
@@ -222,6 +222,9 @@ def ingest_memory(
     idempotency_key: str,
     embedding_index: EmbeddingIndexService | None = None,
     actor: str = "evaluation",
+    kind: MemoryKind = MemoryKind.FACT,
+    topic_key: str | None = None,
+    valid_from: datetime | None = None,
 ) -> IngestResult:
     """Ingest one memory through the Curator (and optional embedding indexer)."""
     curator = CuratorService(SqliteMemoryUnitOfWork(connection), embedding_index=embedding_index)
@@ -243,6 +246,9 @@ def ingest_memory(
         evidence_refs=(artifact,),
         observed_at=observed_at,
         idempotency_key=idempotency_key,
+        kind=kind,
+        topic_key=topic_key,
+        valid_from=valid_from,
     )
     return curator.ingest(request)
 

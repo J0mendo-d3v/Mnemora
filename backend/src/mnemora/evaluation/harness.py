@@ -27,6 +27,7 @@ from mnemora.evaluation.isolation import (
     ensure_no_external_models,
     isolated_workspace,
 )
+from mnemora.evaluation.memory_lifecycle import evaluate_memory_lifecycle
 from mnemora.evaluation.metrics import latency_stats, retrieval_metrics
 from mnemora.evaluation.report import build_report, render_markdown, render_report_json
 from mnemora.evaluation.support import (
@@ -641,6 +642,7 @@ def run_evaluation(
         quality_summary, quality_details = evaluate_quality(
             workspace, provider_load.provider, fixed_clock
         )
+        lifecycle_summary, lifecycle_details = evaluate_memory_lifecycle(workspace)
         time_summary, time_details, database_mb = measure_latencies(
             workspace,
             provider_load.provider,
@@ -666,7 +668,7 @@ def run_evaluation(
             "embedding_model_rss_delta_reason": provider_load.reason,
         }
         summary = {
-            "quality": quality_summary,
+            "quality": {**quality_summary, **lifecycle_summary},
             "time": time_summary,
             "consumption": consumption_summary,
             "failures": failures_summary,
@@ -680,6 +682,7 @@ def run_evaluation(
                 "provider": _provider_detail(provider_load.provider),
             },
             "quality": quality_details,
+            "memory_lifecycle": lifecycle_details,
             "time": time_details,
             "consumption": consumption_details,
             "failures": {"scenarios": failure_results},
