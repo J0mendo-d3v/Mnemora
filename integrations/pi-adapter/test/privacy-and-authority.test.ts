@@ -257,7 +257,12 @@ describe('decision authority boundary', () => {
     for (const action of forbidden) {
       const { host, client, ctx } = setupTools();
       for (const name of toolNames) {
-        const result = await runTool(host, name, { action, id: 'prop-1', proposal_id: 'prop-1' }, ctx);
+        const result = await runTool(
+          host,
+          name,
+          { action, id: 'prop-1', proposal_id: 'prop-1' },
+          ctx,
+        );
         expect(result.isError).toBe(true);
         expect(resultText(result)).toContain('invalid input');
         const tool = host.tools.find((entry) => entry.name === name);

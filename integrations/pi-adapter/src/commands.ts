@@ -282,9 +282,7 @@ function formatProposalOperationLine(operation: ProposalOperation): string {
       ? ''
       : `: ${clipProposalText(operation.content, MAX_PROPOSAL_OPERATION_CHARS)}`;
   const reason =
-    operation.reason === undefined
-      ? ''
-      : ` (reason: ${clipProposalText(operation.reason, 100)})`;
+    operation.reason === undefined ? '' : ` (reason: ${clipProposalText(operation.reason, 100)})`;
   const excerpt =
     operation.excerpt === undefined || operation.excerpt === null
       ? ''
@@ -302,9 +300,12 @@ function formatOperationFieldList(values: readonly string[]): string {
 
 function formatConfirmationOperation(operation: ProposalOperation): string {
   const fields: string[] = [];
-  if (operation.memory_id !== undefined) fields.push(`memory_id=${clipText(operation.memory_id, 128)}`);
-  if (operation.version_id !== undefined) fields.push(`version_id=${clipText(operation.version_id, 128)}`);
-  if (operation.content !== undefined) fields.push(`content=${clipProposalText(operation.content, MAX_PROPOSAL_OPERATION_CHARS)}`);
+  if (operation.memory_id !== undefined)
+    fields.push(`memory_id=${clipText(operation.memory_id, 128)}`);
+  if (operation.version_id !== undefined)
+    fields.push(`version_id=${clipText(operation.version_id, 128)}`);
+  if (operation.content !== undefined)
+    fields.push(`content=${clipProposalText(operation.content, MAX_PROPOSAL_OPERATION_CHARS)}`);
   if (operation.kind !== undefined) fields.push(`kind=${clipText(operation.kind, 64)}`);
   if (operation.topic_key !== undefined) {
     const topic = operation.topic_key === null ? 'null' : clipText(operation.topic_key, 128);
@@ -312,18 +313,20 @@ function formatConfirmationOperation(operation: ProposalOperation): string {
   }
   if (operation.applies_to !== undefined) {
     const value =
-      operation.applies_to === null
-        ? 'null'
-        : formatOperationFieldList(operation.applies_to);
+      operation.applies_to === null ? 'null' : formatOperationFieldList(operation.applies_to);
     fields.push(`applies_to=${clipText(value, MAX_PROPOSAL_OPERATION_CHARS)}`);
   }
   if (operation.since !== undefined) fields.push(`since=${clipText(operation.since, 64)}`);
-  if (operation.reason !== undefined) fields.push(`reason=${clipProposalText(operation.reason, 100)}`);
+  if (operation.reason !== undefined)
+    fields.push(`reason=${clipProposalText(operation.reason, 100)}`);
   if (operation.excerpt !== undefined && operation.excerpt !== null) {
     fields.push(`excerpt=${clipProposalText(operation.excerpt, MAX_PROPOSAL_EXCERPT_CHARS)}`);
   }
   if (operation.evidence_refs !== undefined) {
-    const value = clipText(formatOperationFieldList(operation.evidence_refs), MAX_PROPOSAL_OPERATION_CHARS);
+    const value = clipText(
+      formatOperationFieldList(operation.evidence_refs),
+      MAX_PROPOSAL_OPERATION_CHARS,
+    );
     fields.push(`evidence_refs=${value}`);
   }
   if (operation.sources !== undefined) {
@@ -443,11 +446,7 @@ async function confirmDecision(
   return true;
 }
 
-function readSingleProposalId(
-  args: string,
-  usage: string,
-  ctx: PiContext,
-): string | null {
+function readSingleProposalId(args: string, usage: string, ctx: PiContext): string | null {
   const trimmed = args.trim();
   const tokens = trimmed === '' ? [] : trimmed.split(/\s+/);
   if (tokens.length !== 1) {
@@ -496,9 +495,7 @@ async function handleApply(args: string, ctx: PiContext, deps: CommandDeps): Pro
     const value = result.value;
     const changed = value.changed_memory_ids.length;
     const stale =
-      value.stale_memory_id === null
-        ? ''
-        : `, stale: ${clipText(value.stale_memory_id, 128)}`;
+      value.stale_memory_id === null ? '' : `, stale: ${clipText(value.stale_memory_id, 128)}`;
     safeNotify(
       ctx,
       `proposal ${value.proposal.id}: ${value.proposal.status} (${changed} changed${stale})`,
@@ -622,9 +619,7 @@ async function handleHistory(args: string, ctx: PiContext, deps: CommandDeps): P
   for (const entry of entries) {
     const period = `${entry.valid_from ?? 'start'} -> ${entry.valid_to ?? 'current'}`;
     const content =
-      entry.content === null
-        ? '(no content)'
-        : clipText(entry.content, MAX_HISTORY_CONTENT_CHARS);
+      entry.content === null ? '(no content)' : clipText(entry.content, MAX_HISTORY_CONTENT_CHARS);
     let line = `- ${entry.memory_id} [${entry.kind}/${entry.state}] ${period}: ${content}`;
     if (entry.superseded_by !== null) line += ` superseded_by=${entry.superseded_by}`;
     if (entry.applies_to !== null && entry.applies_to.length > 0) {
@@ -636,11 +631,7 @@ async function handleHistory(args: string, ctx: PiContext, deps: CommandDeps): P
   safeNotify(ctx, lines.join('\n'), 'info');
 }
 
-async function handleDeleteOrigin(
-  args: string,
-  ctx: PiContext,
-  deps: CommandDeps,
-): Promise<void> {
+async function handleDeleteOrigin(args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
   const trimmed = args.trim();
   const tokens = trimmed === '' ? [] : trimmed.split(/\s+/);
   if (tokens.length < 2) {
@@ -726,10 +717,8 @@ async function handleDeleteOrigin(
 }
 
 function formatTier2Config(config: Tier2Config): string {
-  const updatedAt =
-    config.updated_at === null ? 'never' : clipText(config.updated_at, 64);
-  const updatedBy =
-    config.updated_by === null ? 'never' : clipProposalText(config.updated_by, 128);
+  const updatedAt = config.updated_at === null ? 'never' : clipText(config.updated_at, 64);
+  const updatedBy = config.updated_by === null ? 'never' : clipProposalText(config.updated_by, 128);
   return [
     `tier 2 auto-apply: ${config.enabled ? 'enabled' : 'disabled'}`,
     `project: ${clipText(config.project_id, 128)}`,
@@ -836,12 +825,7 @@ async function handleUndo(args: string, ctx: PiContext, deps: CommandDeps): Prom
 
   let result;
   try {
-    result = await deps.client.undoProposal(
-      proposalId,
-      HUMAN_ACTOR,
-      randomUUID(),
-      confirmedReason,
-    );
+    result = await deps.client.undoProposal(proposalId, HUMAN_ACTOR, randomUUID(), confirmedReason);
   } catch {
     safeNotify(ctx, `mnemora:undo ${proposalId} failed: unexpected`, 'error');
     refreshPending(deps);

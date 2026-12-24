@@ -210,7 +210,8 @@ export class PendingTracker implements PendingHandle {
     this.summary = next;
     return {
       ok: true,
-      changed: previous === null || previous.count !== next.count || previous.display !== next.display,
+      changed:
+        previous === null || previous.count !== next.count || previous.display !== next.display,
     };
   }
 
@@ -231,7 +232,8 @@ export class PendingTracker implements PendingHandle {
     this.review = next;
     return {
       ok: true,
-      changed: previous === null || previous.count !== next.count || previous.display !== next.display,
+      changed:
+        previous === null || previous.count !== next.count || previous.display !== next.display,
     };
   }
 
@@ -239,10 +241,7 @@ export class PendingTracker implements PendingHandle {
     readonly ok: boolean;
     readonly summary: PendingSummary | null;
   }> {
-    const [verdicts, proposals] = await Promise.all([
-      this.loadVerdicts(),
-      this.loadProposals(),
-    ]);
+    const [verdicts, proposals] = await Promise.all([this.loadVerdicts(), this.loadProposals()]);
     if (verdicts.changed) this.notify(this.summary);
     if (verdicts.changed || proposals.changed) this.notifyChange();
     return { ok: verdicts.ok, summary: this.summary };
