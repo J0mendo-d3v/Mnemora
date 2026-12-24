@@ -11,10 +11,12 @@ import pytest
 from pydantic import ValidationError
 
 from code_index_support import FixedClock, build_services, open_database, register_project
+from code_persistence_support import save_file, save_project, save_symbol
 from context_engine_support import TENANT, add_memory, settings_for
 from mnemora.code_intel.kinds import Language
 from mnemora.context_engine import ContextItemKind, ContextRequest
 from mnemora.curator.service import CuratorService
+from mnemora.infra.sqlite import context_channels
 from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.context_channels import build_context_engine
 from mnemora.infra.sqlite.memory_uow import SqliteMemoryUnitOfWork
@@ -163,6 +165,41 @@ def test_delete_and_delete_by_origin_purge_anchors(
         ).fetchone()[0]
         == 0
     )
+
+
+def test_anchor_candidates_apply_each_filter_clause_with_focus_paths_and_symbols(
+    connection: sqlite3.Connection,
+) -> None:
+    curator = _curator(connection)
+    first = _memory(connection, "la base usa wal interno")
+    second = _memory(connection, "el timeout es de dos segundos")
+    save_project(connection)
+    save_file(connection, "pkg/a.py", sha256=SHA_A)
+    save_symbol(connection, relative_path="pkg/a.py", name="call", qualified_name="pkg.a.call")
+    for memory_id, name in ((first, "pkg.a.alpha"), (second, "pkg.a.beta")):
+        _anchor(curator, memory_id, path="pkg/a.py", qualified_name=name, sha=SHA_A)
+
+    def search(**fields: object) -> tuple[str, ...]:
+        channel = context_channels.SqliteLexicalMemoryChannel(connection, clock=FixedClock())
+        request = ContextRequest(tenant_id=TENANT, project_id="proj-1", query="zzzz", **fields)
+        return tuple(item.memory_id for item in channel.search(request, limit=10))
+
+    before, after = datetime(2000, 1, 1, tzinfo=UTC), datetime(2100, 1, 1, tzinfo=UTC)
+    matching = (
+        {},
+        {"source_kinds": ("session",)},
+        {"date_from": before},
+        {"date_to": after},
+        {"source_kinds": ("session",), "date_from": before, "date_to": after},
+    )
+    excluding = (
+        {"source_kinds": ("review",)},
+        {"date_from": after},
+        {"date_to": before},
+    )
+    for focus in ({"focus_paths": ("pkg/a.py",)}, {"focus_symbols": ("pkg.a.call",)}):
+        results = [search(**focus, **filters) for filters in (*matching, *excluding)]
+        assert results == [(first, second)] * len(matching) + [()] * len(excluding)
 
 
 def test_context_ranks_focus_anchors_then_one_hop_and_marks_hash_change_stale(

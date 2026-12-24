@@ -236,6 +236,17 @@ class SqliteLexicalMemoryChannel(Repository):
                        AND prev.tenant_id = memory_items.tenant_id
                        AND prev.project_id = memory_items.project_id
                      ORDER BY prev.valid_to DESC, prev.id LIMIT 1)"""
+        conditions = [
+            "memory_anchors.tenant_id = ?",
+            "(memory_items.project_id = ? OR (memory_items.project_id = '*' "
+            "AND memory_items.state = 'ACTIVE'))",
+            f"memory_items.state IN ({state_placeholders})",
+            "memory_items.state <> 'DELETED'",
+            "(memory_items.valid_from IS NULL OR memory_items.valid_from <= ?)"
+            " AND (memory_items.valid_to IS NULL OR memory_items.valid_to > ?)",
+            path_clause,
+            *extra_clauses,
+        ]
         sql = f"""
             SELECT memory_anchors.memory_id AS memory_id,
                    memory_items.current_version_id AS version_id,
@@ -261,17 +272,7 @@ class SqliteLexicalMemoryChannel(Repository):
               ON code_files.tenant_id = memory_anchors.tenant_id
              AND code_files.project_id = memory_anchors.project_id
              AND code_files.relative_path = memory_anchors.relative_path
-            WHERE memory_anchors.tenant_id = ?
-              AND (
-                  memory_items.project_id = ?
-                  OR (memory_items.project_id = '*' AND memory_items.state = 'ACTIVE')
-              )
-              AND memory_items.state IN ({state_placeholders})
-              AND memory_items.state <> 'DELETED'
-              AND (memory_items.valid_from IS NULL OR memory_items.valid_from <= ?)
-              AND (memory_items.valid_to IS NULL OR memory_items.valid_to > ?)
-              AND {path_clause}
-              {" AND ".join(extra_clauses) if extra_clauses else ""}
+            WHERE {" AND ".join(conditions)}
             ORDER BY memory_anchors.relative_path, memory_anchors.qualified_name,
                      memory_anchors.memory_id
             LIMIT ?
