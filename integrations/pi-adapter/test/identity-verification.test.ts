@@ -113,6 +113,7 @@ function setupExtension(serverUrl: string, spawnCalls: unknown[]) {
       MNEMORA_FLUSH_INTERVAL_MS: '250',
       MNEMORA_REQUEST_TIMEOUT_MS: '500',
       MNEMORA_SHUTDOWN_DEADLINE_MS: '500',
+      MNEMORA_BACKEND_PYTHON: '/nonexistent/python',
       XDG_STATE_HOME: tempDir,
     },
     cwd: '/tmp/proj',
