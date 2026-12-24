@@ -12,6 +12,31 @@ body-limit middleware before routing or authentication: capture events use their
 oversized body returns `413` with `{"detail": "request body too large"}` and
 writes nothing.
 
+## Stored content and dedup normalization (C1)
+
+Ingestion stores `observation.content.strip()` verbatim as `memory_versions.content`:
+only surrounding whitespace is trimmed. Internal whitespace, indentation, newlines,
+case, paths and Unicode are preserved. `memory_fts` and embedding indexing use that
+stored text.
+
+The normalized form (NFKC, casefold, collapsed internal whitespace) is used only to
+compute `content_hash` for exact deduplication, which stays scoped by `(tenant_id,
+project_id, memory_type, content_hash)`. Keeping the normalized hash is a deliberate
+choice: `MAX` and `max` (and other case, whitespace or NFKC variants) remain
+duplicates, and the partial unique dedup index is unchanged.
+
+Memories stored before this change hold normalized text (`texto normalizado,
+original no disponible`). Their original content was never persisted and cannot be
+restored.
+
+## Idempotency conflicts (A9)
+
+Repeating an ingest `idempotency_key` with the same content hash replays the stored
+result (`200` with `duplicate: true`) and writes nothing. Reusing the same key with a
+different content hash returns `409` with
+`{"detail": "idempotency key already used for a different request"}` and writes
+nothing.
+
 ## States and terminal `DELETED`
 
 States follow spec 7.2: `CANDIDATE`, `ACTIVE`, `UNCERTAIN`, `DEPRECATED` and
@@ -28,8 +53,9 @@ Consequences:
 - Re-ingesting content whose only existing item is `DELETED` creates a **new**
   memory with a new id, version 1 and fresh lineage/events. The old `DELETED`
   tombstone row is retained.
-- Repeating the original ingest `idempotency_key` still replays the stored
-  original response and writes nothing new.
+- Repeating the original ingest `idempotency_key` with the same content hash still
+  replays the stored original response and writes nothing new. Reusing that key for
+  a different content hash returns `409` and writes nothing.
 - Non-deleted duplicates still reuse the existing item and only append new
   sources/evidence when needed.
 

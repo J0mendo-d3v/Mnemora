@@ -98,7 +98,7 @@ def test_ingest_creates_candidate_lineage_and_event(
     assert version is not None
     assert str(version["id"]) == result.version_id
     assert version["version_number"] == 1
-    assert version["content"] == "deploy uses wal mode"
+    assert version["content"] == "Deploy   Uses  WAL mode"
     assert version["content_hash"] == content_hash("Deploy Uses WAL mode")
     assert version["actor"] == "developer"
     assert version["created_at"] == NOW.isoformat()

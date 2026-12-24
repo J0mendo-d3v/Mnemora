@@ -134,6 +134,10 @@ def _maintain(
             "model": MemoryIngestResponse,
             "description": "Duplicate content or idempotent replay",
         },
+        409: {
+            "model": ErrorResponse,
+            "description": "Idempotency key already used for a different request",
+        },
         422: {
             "model": ErrorResponse,
             "description": "Invalid input or secret-looking content",
@@ -155,6 +159,8 @@ def ingest_memory(
         payload = payload.model_copy(update={"tenant_id": tenant_id})
     try:
         result = services.gateway.ingest(payload)
+    except MemoryIdempotencyConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except MemoryValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

@@ -7338,6 +7338,16 @@
             },
             "description": "Tenant not allowed"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Idempotency key already used for a different request"
+          },
           "422": {
             "content": {
               "application/json": {

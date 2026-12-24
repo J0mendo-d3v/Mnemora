@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from memory_api_support import connection, counts, curator, payload
 from mnemora.api import create_app
 from mnemora.config.settings import Settings
+from mnemora.memory.normalization import content_hash
 
 
 @pytest.fixture
@@ -57,6 +58,46 @@ def test_ingest_idempotent_replay_returns_200_same_id_and_no_new_rows(
         "duplicate": True,
     }
     assert counts(tmp_settings) == before
+
+
+def test_ingest_replayed_key_with_different_content_returns_409_and_writes_nothing(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    first = client.post("/v1/memory/ingest", json=payload())
+    assert first.status_code == 201
+    memory_id = first.json()["memory_id"]
+    before = counts(tmp_settings)
+    with connection(tmp_settings) as conn:
+        before_versions = [
+            tuple(row) for row in conn.execute("SELECT content, content_hash FROM memory_versions")
+        ]
+        before_items = [tuple(row) for row in conn.execute("SELECT content_hash FROM memory_items")]
+
+    conflict = client.post(
+        "/v1/memory/ingest",
+        json=payload(
+            content="different content for the same key",
+            idempotency_key="key-1",
+            evidence_refs=["artifact-1", "session-1"],
+        ),
+    )
+
+    assert conflict.status_code == 409
+    assert conflict.json() == {"detail": "idempotency key already used for a different request"}
+    assert counts(tmp_settings) == before
+    with connection(tmp_settings) as conn:
+        assert [
+            tuple(row) for row in conn.execute("SELECT content, content_hash FROM memory_versions")
+        ] == before_versions
+        assert [
+            tuple(row) for row in conn.execute("SELECT content_hash FROM memory_items")
+        ] == before_items
+        detail = conn.execute(
+            "SELECT content FROM memory_versions WHERE memory_id = ?", (memory_id,)
+        ).fetchone()
+    assert detail is not None
+    assert detail["content"] == "Deploy uses WAL mode"
+    assert before_items[0][0] == content_hash("Deploy uses WAL mode")
 
 
 def test_ingest_normalized_duplicate_returns_200_same_id_and_one_memory(
