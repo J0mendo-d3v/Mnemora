@@ -1126,29 +1126,120 @@ describe('/mnemora:tier2', () => {
     expect(confirm?.message).toContain('Action: ENABLE TIER 2 AUTO-APPLY');
     expect(confirm?.message).toContain('Veto window: 3600 seconds');
     expect(confirm?.message).not.toContain('\u001b');
+    expect(client.callsOf('getTier2Config')).toEqual([]);
     const calls = client.callsOf('setTier2Config');
     expect(calls).toEqual([[true, 3600, 'human']]);
     expect(pending.forceRefreshCalls).toBe(1);
     expect(notifiedText(ctx)).toContain('tier 2 auto-apply for proj: enabled (veto window 3600s)');
   });
 
-  it('uses the documented default window when disable omits it', async () => {
+  it('preserves the saved window when enable or disable omits it', async () => {
+    for (const action of ['enable', 'disable'] as const) {
+      const { host, client, pending, ctx } = setupCommands({
+        configure: (fake) => {
+          fake.handlers.getTier2Config = async () => ({
+            ok: true,
+            value: sampleTier2Config({ enabled: true, veto_window_seconds: 3600 }),
+          });
+          fake.handlers.setTier2Config = async () => ({
+            ok: true,
+            value: sampleTier2Config({ enabled: action === 'enable' }),
+          });
+        },
+      });
+
+      await runCommand(host, 'mnemora:tier2', action, ctx);
+
+      expect(client.callsOf('getTier2Config')).toHaveLength(1);
+      expect(ctx.ui.confirms[0]?.title).toBe(
+        action === 'enable'
+          ? 'Confirm enable Tier 2 auto-apply'
+          : 'Confirm disable Tier 2 auto-apply',
+      );
+      expect(ctx.ui.confirms[0]?.message).toContain('Veto window: 3600 seconds');
+      expect(client.callsOf('setTier2Config')).toEqual([
+        [action === 'enable', 3600, 'human'],
+      ]);
+      expect(pending.forceRefreshCalls).toBe(1);
+      expect(notifiedText(ctx)).toContain(
+        `tier 2 auto-apply for proj: ${action === 'enable' ? 'enabled' : 'disabled'} ` +
+          '(veto window 3600s)',
+      );
+    }
+  });
+
+  it('uses the default window reported by GET when disable omits it and no config exists', async () => {
     const { host, client, ctx } = setupCommands({
       configure: (fake) => {
+        fake.handlers.getTier2Config = async () => ({
+          ok: true,
+          value: sampleTier2Config({
+            enabled: false,
+            veto_window_seconds: 86400,
+            updated_at: null,
+            updated_by: null,
+          }),
+        });
         fake.handlers.setTier2Config = async () => ({
           ok: true,
-          value: sampleTier2Config({ enabled: false }),
+          value: sampleTier2Config({ enabled: false, veto_window_seconds: 86400 }),
         });
       },
     });
 
     await runCommand(host, 'mnemora:tier2', 'disable', ctx);
 
+    expect(client.callsOf('getTier2Config')).toHaveLength(1);
     expect(ctx.ui.confirms[0]?.title).toBe('Confirm disable Tier 2 auto-apply');
     expect(ctx.ui.confirms[0]?.message).toContain('Action: DISABLE TIER 2 AUTO-APPLY');
     expect(ctx.ui.confirms[0]?.message).toContain('Veto window: 86400 seconds');
     expect(client.callsOf('setTier2Config')).toEqual([[false, 86400, 'human']]);
-    expect(notifiedText(ctx)).toContain('tier 2 auto-apply for proj: disabled (veto window 3600s)');
+    expect(notifiedText(ctx)).toContain(
+      'tier 2 auto-apply for proj: disabled (veto window 86400s)',
+    );
+  });
+
+  it('refuses to mutate when reading the saved window fails', async () => {
+    const forbidden = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getTier2Config = async () => ({
+          ok: false,
+          error: { kind: 'forbidden', message: 'forbidden', status: 403, retryAfterMs: null },
+        });
+      },
+    });
+    await runCommand(forbidden.host, 'mnemora:tier2', 'enable', forbidden.ctx);
+    expect(forbidden.client.callsOf('getTier2Config')).toHaveLength(1);
+    expect(forbidden.client.callsOf('setTier2Config')).toEqual([]);
+    expect(forbidden.ctx.ui.confirms).toEqual([]);
+    expect(notifiedText(forbidden.ctx)).toContain('mnemora:tier2 failed: forbidden');
+
+    const throwing = setupCommands();
+    throwing.client.throwAll = true;
+    await expect(
+      runCommand(throwing.host, 'mnemora:tier2', 'disable', throwing.ctx),
+    ).resolves.toBeUndefined();
+    expect(throwing.client.callsOf('setTier2Config')).toEqual([]);
+    expect(throwing.ctx.ui.confirms).toEqual([]);
+    expect(notifiedText(throwing.ctx)).toContain('mnemora:tier2 disable failed: unexpected');
+  });
+
+  it('cancels after reading the saved window with no PUT', async () => {
+    const { host, client, ctx } = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getTier2Config = async () => ({
+          ok: true,
+          value: sampleTier2Config({ veto_window_seconds: 3600 }),
+        });
+      },
+    });
+    ctx.ui.answer = false;
+    await runCommand(host, 'mnemora:tier2', 'enable', ctx);
+    expect(client.callsOf('getTier2Config')).toHaveLength(1);
+    expect(ctx.ui.confirms).toHaveLength(1);
+    expect(ctx.ui.confirms[0]?.message).toContain('Veto window: 3600 seconds');
+    expect(client.callsOf('setTier2Config')).toEqual([]);
+    expect(notifiedText(ctx)).toContain('cancelled');
   });
 
   it('cancels on denial with no call and reports failures', async () => {

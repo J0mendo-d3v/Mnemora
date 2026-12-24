@@ -998,15 +998,17 @@ def test_proposals_tier2_config_set_confirmation_sends_human_put(
     _assert_no_secrets(out + err)
 
 
-def test_proposals_tier2_config_set_yes_default_window_and_json(
+def test_proposals_tier2_config_set_yes_uses_default_window_when_no_config_and_json(
     server: tuple[Recorder, str], tmp_path: Path
 ) -> None:
     recorder, url = server
     data_dir = tmp_path / "data"
     _write_token(data_dir, "api-token", API_TOKEN)
     _write_token(data_dir, "human-token", HUMAN_TOKEN)
-    config = _tier2_config_response(enabled=True, veto_window_seconds=86400)
-    recorder.enqueue(200, config)
+    default_config = _tier2_config_response(enabled=False, veto_window_seconds=86400)
+    saved_config = _tier2_config_response(enabled=True, veto_window_seconds=86400)
+    recorder.enqueue(200, default_config)
+    recorder.enqueue(200, saved_config)
 
     code, out, err = _run(
         [
@@ -1026,12 +1028,133 @@ def test_proposals_tier2_config_set_yes_default_window_and_json(
 
     assert code == 0, err
     assert err == ""
-    assert recorder.requests[0].json_body() == {
+    assert len(recorder.requests) == 2
+    get_request, put_request = recorder.requests
+    assert get_request.method == "GET"
+    assert get_request.path == "/v1/memory/proposals/config"
+    assert get_request.query == {"project_id": ["proj-1"]}
+    assert "x-mnemora-human" not in get_request.headers
+    assert put_request.method == "PUT"
+    assert put_request.json_body() == {
         "enabled": True,
         "veto_window_seconds": 86400,
         "actor": "mnemora-cli",
     }
-    assert json.loads(out) == config
+    assert json.loads(out) == saved_config
+    _assert_no_secrets(out + err)
+
+
+@pytest.mark.parametrize(("flag", "enabled"), [("--enabled", True), ("--disabled", False)])
+def test_proposals_tier2_config_set_preserves_saved_window_when_omitted(
+    server: tuple[Recorder, str], tmp_path: Path, flag: str, enabled: bool
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    saved_config = _tier2_config_response(enabled=True, veto_window_seconds=3600)
+    updated_config = _tier2_config_response(enabled=enabled, veto_window_seconds=3600)
+    recorder.enqueue(200, saved_config)
+    recorder.enqueue(200, updated_config)
+
+    code, out, err = _run(
+        [
+            "proposals",
+            "tier2-config",
+            "set",
+            "--project",
+            "proj-1",
+            flag,
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+        stdin_text="proj-1\n",
+    )
+
+    assert code == 0, err
+    assert "veto window 3600s" in err
+    assert len(recorder.requests) == 2
+    get_request, put_request = recorder.requests
+    assert get_request.method == "GET"
+    assert get_request.path == "/v1/memory/proposals/config"
+    assert get_request.query == {"project_id": ["proj-1"]}
+    assert "x-mnemora-human" not in get_request.headers
+    assert put_request.method == "PUT"
+    assert put_request.path == "/v1/memory/proposals/config"
+    assert put_request.query == {"project_id": ["proj-1"]}
+    assert put_request.headers["x-mnemora-human"] == HUMAN_TOKEN
+    assert put_request.json_body() == {
+        "enabled": enabled,
+        "veto_window_seconds": 3600,
+        "actor": "mnemora-cli",
+    }
+    assert "tier 2 auto-apply:" in out
+    assert "veto window: 3600 seconds" in out
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_tier2_config_set_cancel_after_reading_saved_window_makes_no_put(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    saved_config = _tier2_config_response(enabled=True, veto_window_seconds=3600)
+    recorder.enqueue(200, saved_config)
+
+    code, out, err = _run(
+        [
+            "proposals",
+            "tier2-config",
+            "set",
+            "--project",
+            "proj-1",
+            "--disabled",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+        stdin_text="wrong-project\n",
+    )
+
+    assert code == 1
+    assert out == ""
+    assert "veto window 3600s" in err
+    assert "cancelled" in err
+    assert [request.method for request in recorder.requests] == ["GET"]
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_tier2_config_set_refuses_to_mutate_when_config_get_fails(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    recorder.enqueue(500, {"detail": "config unavailable"})
+
+    code, out, err = _run(
+        [
+            "proposals",
+            "tier2-config",
+            "set",
+            "--project",
+            "proj-1",
+            "--enabled",
+            "--yes",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+    )
+
+    assert code == 1
+    assert out == ""
+    assert "config unavailable" in err
+    assert [request.method for request in recorder.requests] == ["GET"]
     _assert_no_secrets(out + err)
 
 

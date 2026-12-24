@@ -76,7 +76,6 @@ const HUMAN_ACTOR = 'human';
 const MAX_TOPIC_CHARS = 200;
 const MAX_DELETE_ORIGIN_REASON_CHARS = 200;
 const MAX_UNDO_REASON_CHARS = 200;
-const DEFAULT_TIER2_WINDOW_SECONDS = 86400;
 const MIN_TIER2_WINDOW_SECONDS = 60;
 const MAX_TIER2_WINDOW_SECONDS = 2592000;
 const MAX_PROPOSAL_SUMMARY_CHARS = 200;
@@ -907,7 +906,7 @@ async function handleTier2(args: string, ctx: PiContext, deps: CommandDeps): Pro
     safeNotify(ctx, TIER2_USAGE, 'warning');
     return;
   }
-  let windowSeconds = DEFAULT_TIER2_WINDOW_SECONDS;
+  let windowSeconds: number | null = null;
   if (tokens.length === 2) {
     const raw = tokens[1] ?? '';
     if (!/^\d+$/.test(raw)) {
@@ -935,6 +934,20 @@ async function handleTier2(args: string, ctx: PiContext, deps: CommandDeps): Pro
   if (!ctx.hasUI) {
     safeNotify(ctx, `${action} cancelled: interactive confirmation required`, 'warning');
     return;
+  }
+  if (windowSeconds === null) {
+    let current;
+    try {
+      current = await deps.client.getTier2Config();
+    } catch {
+      safeNotify(ctx, `mnemora:tier2 ${action} failed: unexpected`, 'error');
+      return;
+    }
+    if (!current.ok) {
+      safeNotify(ctx, failureText('mnemora:tier2', current.error.kind), 'error');
+      return;
+    }
+    windowSeconds = current.value.veto_window_seconds;
   }
   const enabled = action === 'enable';
   const effect = enabled

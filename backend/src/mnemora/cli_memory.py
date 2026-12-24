@@ -20,7 +20,7 @@ from mnemora.cli_http import (
     resolve_project,
     sanitize_terminal_stream_text,
 )
-from mnemora.config.tiering import DEFAULT_VETO_WINDOW, MAX_VETO_WINDOW, MIN_VETO_WINDOW
+from mnemora.config.tiering import MAX_VETO_WINDOW, MIN_VETO_WINDOW
 
 _EXIT_OK = 0
 _EXIT_FAILURE = 1
@@ -219,7 +219,10 @@ def add_subcommands(subparsers: Any) -> None:
         "--window-seconds",
         dest="window_seconds",
         default=None,
-        help="veto window in seconds (60-2592000; default: 86400)",
+        help=(
+            "veto window in seconds (60-2592000; keeps the saved window when omitted, "
+            "defaulting to 86400 when no config exists)"
+        ),
     )
     tier2_set.add_argument(
         "--yes",
@@ -285,9 +288,9 @@ def _proposal_operation_line(operation: dict[str, object]) -> str:
     return line
 
 
-def _parse_window_seconds(raw: str | None) -> int:
+def _parse_window_seconds(raw: str | None) -> int | None:
     if raw is None:
-        return int(DEFAULT_VETO_WINDOW.total_seconds())
+        return None
     try:
         value = int(str(raw).strip())
     except ValueError as exc:
@@ -297,6 +300,16 @@ def _parse_window_seconds(raw: str | None) -> int:
     if value < minimum or value > maximum:
         raise CliConfigError(f"--window-seconds must be between {minimum} and {maximum}")
     return value
+
+
+def _tier2_config_window(payload: object) -> int:
+    config = _require_object(payload, what="tier 2 config")
+    raw = config.get("veto_window_seconds")
+    minimum = int(MIN_VETO_WINDOW.total_seconds())
+    maximum = int(MAX_VETO_WINDOW.total_seconds())
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < minimum or raw > maximum:
+        raise CliConfigError("unexpected tier 2 config response from backend")
+    return raw
 
 
 def _clip_proposal_text(value: object, *, max_chars: int) -> str:
@@ -880,7 +893,16 @@ def _tier2_config_set(
     if enabled_flag and disabled_flag:
         raise CliConfigError("--enabled and --disabled are mutually exclusive")
     enabled = enabled_flag
-    window_seconds = _parse_window_seconds(cast(str | None, args.window_seconds))
+    window_override = _parse_window_seconds(cast(str | None, args.window_seconds))
+    client = _client(args, env=env, data_dir=data_dir)
+    window_seconds = window_override
+    if window_seconds is None:
+        current = client.request(
+            "GET",
+            "/v1/memory/proposals/config",
+            query={"project_id": project},
+        )
+        window_seconds = _tier2_config_window(current)
     if not bool(args.yes):
         action = "Enable" if enabled else "Disable"
         stderr.write(
@@ -896,7 +918,7 @@ def _tier2_config_set(
                 file=stderr,
             )
             return _EXIT_FAILURE
-    payload = _client(args, env=env, data_dir=data_dir).request(
+    payload = client.request(
         "PUT",
         "/v1/memory/proposals/config",
         query={"project_id": project},
