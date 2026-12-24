@@ -534,8 +534,8 @@ def test_different_relation_stores_nothing_and_changes_nothing(tmp_path: Path) -
     settings = _settings(tmp_path)
     app = create_app(settings)
     with TestClient(app, base_url="http://127.0.0.1") as client:
-        subject = _ingest(client, "La base de datos es MySQL", key="db-1")
-        candidate = _ingest(client, "El despliegue usa WAL", key="db-2")
+        subject = _ingest(client, "La base de datos es Oracle", key="db-1", topic_key="db-engine")
+        candidate = _ingest(client, "El despliegue usa WAL", key="db-2", topic_key="db-engine")
         before = _table_counts(settings)
 
         response = client.post(
@@ -803,3 +803,111 @@ def test_model_draft_routes_require_the_api_token(tmp_path: Path) -> None:
         assert request_denied.status_code == 401
         assert draft_denied.status_code == 401
         assert _table_counts(settings) == before
+
+
+def test_model_request_scopes_explicit_candidate_ids_by_triggers_and_deduplicates(
+    tmp_path: Path,
+) -> None:
+    settings = _settings(tmp_path)
+    app = create_app(settings)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        subject = _ingest(client, "La base de datos es MySQL", key="db-1", topic_key="db-engine")
+        related = _ingest(
+            client, "La base de datos es PostgreSQL", key="db-2", topic_key="db-engine"
+        )
+        unrelated = _ingest(client, "El despliegue usa WAL", key="db-3")
+        before = _table_counts(settings)
+
+        response = client.post(
+            "/v1/memory/proposals/model-requests",
+            json={
+                **_request_body(subject),
+                "candidate_ids": [related, unrelated, related],
+            },
+            headers=_headers(),
+        )
+
+        assert response.status_code == 200, response.text
+        assert [item["memory_id"] for item in response.json()["request"]["candidates"]] == [related]
+        assert _table_counts(settings) == before
+
+        unrelated_only = client.post(
+            "/v1/memory/proposals/model-requests",
+            json={**_request_body(subject), "candidate_ids": [unrelated]},
+            headers=_headers(),
+        )
+        assert unrelated_only.status_code == 409, unrelated_only.text
+        assert unrelated_only.json() == {"detail": "no_candidates"}
+        assert _table_counts(settings) == before
+
+
+def test_model_draft_rejects_relations_for_candidates_not_actually_sent(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    app = create_app(settings)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        subject = _ingest(client, "La base de datos es MySQL", key="db-1", topic_key="db-engine")
+        sent = _ingest(client, "La base de datos es PostgreSQL", key="db-2", topic_key="db-engine")
+        unrelated = _ingest(client, "El despliegue usa WAL", key="db-3")
+        before = _table_counts(settings)
+
+        response = client.post(
+            "/v1/memory/proposals/model-drafts",
+            json=_draft_body(
+                subject,
+                [sent, unrelated],
+                {
+                    "relations": [
+                        {"memory_id": unrelated, "relation": "same", "reason": "same fact"}
+                    ]
+                },
+            ),
+            headers=_headers(),
+        )
+
+        assert response.status_code == 422, response.text
+        assert _table_counts(settings) == before
+
+        duplicated = client.post(
+            "/v1/memory/proposals/model-drafts",
+            json=_draft_body(
+                subject,
+                [sent],
+                {
+                    "relations": [
+                        {"memory_id": sent, "relation": "same", "reason": "first"},
+                        {"memory_id": sent, "relation": "replaces", "reason": "second"},
+                    ]
+                },
+            ),
+            headers=_headers(),
+        )
+        assert duplicated.status_code == 422, duplicated.text
+        assert _table_counts(settings) == before
+
+
+def test_model_draft_retry_does_not_duplicate_proposals_and_stores_all_or_nothing(
+    tmp_path: Path,
+) -> None:
+    settings = _settings(tmp_path)
+    app = create_app(settings)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        subject = _ingest(client, "La base de datos es MySQL", key="db-1", topic_key="db-engine")
+        candidate = _ingest(
+            client, "La base de datos es PostgreSQL", key="db-2", topic_key="db-engine"
+        )
+        before = _table_counts(settings)
+        body = _draft_body(
+            subject,
+            [candidate],
+            {"relations": [{"memory_id": candidate, "relation": "replaces", "reason": "changed"}]},
+        )
+
+        first = client.post("/v1/memory/proposals/model-drafts", json=body, headers=_headers())
+        assert first.status_code == 201, first.text
+        after_first = _table_counts(settings)
+        assert after_first["memory_proposals"] == before["memory_proposals"] + 1
+
+        retry = client.post("/v1/memory/proposals/model-drafts", json=body, headers=_headers())
+        assert retry.status_code == 409, retry.text
+        assert retry.json() == {"detail": "no_candidates"}
+        assert _table_counts(settings) == after_first

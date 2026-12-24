@@ -59,9 +59,14 @@ machine. Every safeguard below is enforced in code:
    outbound text field (memory content, candidate content, excerpts, topic keys). A hit
    blocks the call; nothing is sent and nothing is retried (`FALLBACK_SECRET_BLOCKED`).
 4. **Bounded in size and time, never retried.** Requests are capped in characters and
-   in response tokens, and time out after `MNEMORA_CURATOR_MODEL_TIMEOUT_SECONDS`
-   (default 30). A timeout, HTTP error or transport failure is reported once and falls
-   back to the rules (`FALLBACK_MODEL_FAILED`); there is no silent retry.
+   in response tokens; the response body is streamed under a `65536`-byte cap
+   (`MAX_CURATOR_MODEL_RESPONSE_BYTES`) and a call has one total deadline of
+   `MNEMORA_CURATOR_MODEL_TIMEOUT_SECONDS` (default 30) across connect, headers and body.
+   An oversized body is discarded as `invalid_response`; a timeout, an exceeded deadline,
+   an HTTP error or a transport failure is reported once and falls back to the rules
+   (`FALLBACK_MODEL_FAILED`) with a sanitized `failure_detail` (credential-like spans
+   redacted to `[REDACTED]`, bounded to `MAX_CURATOR_MODEL_FAILURE_DETAIL_CHARS`) that is
+   also logged as `curator_model.model_failed`; there is no silent retry.
 5. **No telemetry.** The transport sends only the completion request; it sends no usage
    or telemetry calls.
 6. **Fixed response schema.** The response must be one JSON object validating against
@@ -75,6 +80,10 @@ machine. Every safeguard below is enforced in code:
 8. **Keys never persist.** The API key comes from `MNEMORA_CURATOR_MODEL_API_KEY` only;
    it is excluded from `repr`/`str` of the settings and is never written to the memory
    database, the repository or audit events.
+9. **HTTPS-only for non-loopback endpoints.** A plain `http://` endpoint is accepted only
+   for a loopback host (`localhost`, `127.0.0.0/8`, `::1`); any other host must use
+   `https://`. The rule is enforced both when resolving the settings and when
+   constructing the HTTP transport (`validate_curator_endpoint`).
 
 ## HTTP transport (remote by default, local optional)
 
@@ -84,18 +93,19 @@ timeout. It is used for CLI and headless use; a local server (for example an
 OpenAI-compatible server on `http://127.0.0.1:11434`) is the same transport pointed at
 a local endpoint. Configuration (`backend/src/mnemora/config/curator_model.py`):
 
-| Environment variable                    | Default                                 | Meaning                                 |
-| --------------------------------------- | --------------------------------------- | --------------------------------------- |
-| `MNEMORA_CURATOR_MODEL_ENDPOINT`        | unset (off)                             | http(s) chat-completions URL            |
-| `MNEMORA_CURATOR_MODEL`                 | unset (off)                             | model name sent in the request          |
-| `MNEMORA_CURATOR_MODEL_API_KEY`         | unset                                   | bearer token; never persisted or logged |
-| `MNEMORA_CURATOR_MODEL_CONSENT_FILE`    | `<data dir>/curator-model-consent.json` | one-time confirmation store             |
-| `MNEMORA_CURATOR_MODEL_TIMEOUT_SECONDS` | 30                                      | per-request timeout (max 300)           |
-| `MNEMORA_CURATOR_MODEL_MAX_TOKENS`      | 512                                     | response token cap (max 4096)           |
+| Environment variable                    | Default                                 | Meaning                                          |
+| --------------------------------------- | --------------------------------------- | ------------------------------------------------ |
+| `MNEMORA_CURATOR_MODEL_ENDPOINT`        | unset (off)                             | chat-completions URL; `https://` unless loopback |
+| `MNEMORA_CURATOR_MODEL`                 | unset (off)                             | model name sent in the request                   |
+| `MNEMORA_CURATOR_MODEL_API_KEY`         | unset                                   | bearer token; never persisted or logged          |
+| `MNEMORA_CURATOR_MODEL_CONSENT_FILE`    | `<data dir>/curator-model-consent.json` | one-time confirmation store                      |
+| `MNEMORA_CURATOR_MODEL_TIMEOUT_SECONDS` | 30                                      | per-request timeout (max 300)                    |
+| `MNEMORA_CURATOR_MODEL_MAX_TOKENS`      | 512                                     | response token cap (max 4096)                    |
 
 Endpoint and model are set together or neither: setting only one is a configuration
-error, and no endpoint means the model stays off. `build_curator_model(settings, consent=...)`
-returns the transport only when both are configured.
+error, and no endpoint means the model stays off. An `http://` endpoint on a non-loopback
+host is also a configuration error. `build_curator_model(settings, consent=...)` returns the
+transport only when both are configured.
 
 ## Drafting flow
 
@@ -106,16 +116,25 @@ returns the transport only when both are configured.
    requested tenant and project (another tenant's, project's or a deleted memory is
    rejected before any model call). Each candidate is already filtered by the
    deterministic relation triggers and by existing proposals for the same pair, so
-   nothing unrelated and no duplicate pair is sent.
+   nothing unrelated and no duplicate pair is sent. When `candidate_ids` are given
+   explicitly they are scoped by the same relation triggers (an unrelated or
+   already-proposed candidate is dropped), deduplicated, and a repeated call with the
+   same pair finds no candidate left: drafting is idempotent and never repeats a pair.
 2. The drafter builds the bounded request, applies the secret filter and checks the
-   confirmation.
-3. It calls the model once, validates the response against the fixed schema and allowed
-   candidates, and stores one pending proposal per accepted relation (`same` becomes a
-   merge, `replaces` becomes a supersede, `different` drafts nothing).
-4. Any block or failure falls back to the deterministic relation rules
+   confirmation. A request that cannot be built fails with its true reason: an oversized
+   payload is `request_too_large`, any other schema or field error is `request_invalid`
+   (HTTP `409`), never reported as "too large".
+3. It calls the model once, validates the response against the fixed schema and against
+   the candidate ids actually sent (a duplicate or unknown target is `invalid_response`),
+   then stores every accepted relation (`same` becomes a merge, `replaces` becomes a
+   supersede, `different` drafts nothing) in one transaction, so a rejection leaves no
+   partial draft and a retry stores nothing twice.
+4. Any block or failure falls back to the deterministic relation rules scoped to the
+   memory under review and its related candidates, never to a whole-project scan
    (`FALLBACK_MODEL_OFF`, `FALLBACK_NO_CANDIDATES`, `FALLBACK_REQUEST_TOO_LARGE`,
-   `FALLBACK_SECRET_BLOCKED`, `FALLBACK_CONSENT_REQUIRED`, `FALLBACK_MODEL_FAILED`,
-   `FALLBACK_INVALID_RESPONSE`).
+   `FALLBACK_REQUEST_INVALID`, `FALLBACK_SECRET_BLOCKED`, `FALLBACK_CONSENT_REQUIRED`,
+   `FALLBACK_MODEL_FAILED`, `FALLBACK_INVALID_RESPONSE`). A model failure carries a
+   sanitized `failure_detail`.
 
 ## In-process fake model
 
@@ -139,18 +158,21 @@ The two routes are:
   most 5 excerpts, each capped at 500 characters) plus the server-computed `profile_id`.
   It writes nothing. The secret filter runs on every outbound text field before the
   request is returned; a hit answers `409` `{"detail": "secret_blocked"}` and no text
-  leaves. A memory with no related candidate answers `409` `{"detail":
-"no_candidates"}`. A request that would exceed the bound answers `409` `{"detail":
-"request_too_large"}`.
+  leaves. A memory with no related candidate (or only candidates that do not share a
+  relation trigger or already have a proposal) answers `409` `{"detail": "no_candidates"}`.
+  A request that would exceed the bound answers `409` `{"detail": "request_too_large"}`;
+  any other request-build error answers `409` `{"detail": "request_invalid"}`.
 - `POST /v1/memory/proposals/model-drafts` accepts the model response for the sent
   candidates. The server recomputes the profile id from the declared `profile`
   (`provider_id`, `model_id`, optional `reasoning_effort`), re-resolves the scoped
-  context, validates the response against the fixed schema and the sent candidate ids,
-  and stores one pending proposal per accepted relation (`same` becomes a merge,
-  `replaces` becomes a supersede, `different` stores nothing) with origin `reflect`,
-  Tier 3, the summary naming the profile id and an audit payload carrying
-  `model_profile`. Origin, tier and source trust can never be declared by the client
-  (unknown fields are rejected with `422`). Model drafts are stored with auto-apply
+  context, validates the response against the fixed schema and the candidates actually
+  sent (an unknown or repeated target answers `422`), and stores one pending proposal per
+  accepted relation (`same` becomes a merge, `replaces` becomes a supersede, `different`
+  stores nothing) all-or-nothing in one transaction with origin `reflect`, Tier 3, the
+  summary naming the profile id and an audit payload carrying `model_profile`. A retry
+  of the same pair finds no candidate left (`409` `no_candidates`) and stores nothing
+  twice. Origin, tier and source trust can never be declared by the client (unknown
+  fields are rejected with `422`). Model drafts are stored with auto-apply
   disabled, so nothing is applied even when Tier 2 is enabled for the project.
 
 Both routes use the API bearer token; a supplied wrong `X-Mnemora-Human` header is

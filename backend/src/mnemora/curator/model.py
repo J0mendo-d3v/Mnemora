@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 
 from mnemora.embeddings.hashing import length_prefixed_sha256
 from mnemora.ingestion.sanitization import contains_secret_like
@@ -28,7 +29,9 @@ MAX_CURATOR_MODEL_CANDIDATES = 5
 MAX_CURATOR_MODEL_EXCERPTS = 5
 MAX_CURATOR_MODEL_EXCERPT_CHARS = 500
 MAX_CURATOR_MODEL_REQUEST_CHARS = 16000
+MAX_CURATOR_MODEL_RESPONSE_BYTES = 65536
 MAX_CURATOR_MODEL_REASON_CHARS = 1000
+REQUEST_TOO_LARGE_ERROR_TYPE = "curator_request_too_large"
 MAX_CURATOR_MODEL_TOPIC_KEY_CHARS = 200
 
 CuratorRelationKind = Literal["same", "replaces", "different"]
@@ -166,8 +169,10 @@ class CuratorModelRequest(BaseModel):
         if any(candidate.memory_id == self.memory.memory_id for candidate in self.candidates):
             raise ValueError("candidates must not include the memory under review")
         if self.payload_chars > MAX_CURATOR_MODEL_REQUEST_CHARS:
-            raise ValueError(
-                f"request must serialize to at most {MAX_CURATOR_MODEL_REQUEST_CHARS} characters"
+            raise PydanticCustomError(
+                REQUEST_TOO_LARGE_ERROR_TYPE,
+                "request must serialize to at most {limit} characters",
+                {"limit": MAX_CURATOR_MODEL_REQUEST_CHARS},
             )
         return self
 
@@ -265,6 +270,7 @@ __all__ = [
     "MAX_CURATOR_MODEL_EXCERPT_CHARS",
     "MAX_CURATOR_MODEL_REASON_CHARS",
     "MAX_CURATOR_MODEL_REQUEST_CHARS",
+    "MAX_CURATOR_MODEL_RESPONSE_BYTES",
     "MAX_CURATOR_MODEL_TEMPERATURE",
     "MAX_CURATOR_MODEL_TOKENS",
     "MAX_CURATOR_MODEL_TOPIC_KEY_CHARS",

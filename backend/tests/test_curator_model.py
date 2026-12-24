@@ -145,6 +145,7 @@ def _insert_legacy(
     key: str,
     tenant_id: str = TENANT,
     project_id: str = PROJECT,
+    topic_key: str | None = None,
 ) -> str:
     capability = issue_memory_write_capability()
     with SqliteMemoryUnitOfWork(connection).transaction(capability) as repos:
@@ -157,6 +158,7 @@ def _insert_legacy(
             content_hash=content_hash(content),
             created_at=NOW,
             updated_at=NOW,
+            topic_key=topic_key,
         )
         repos.items.add(item)
         version = MemoryVersion(
@@ -442,11 +444,12 @@ def test_model_drafts_only_the_memory_under_review_and_its_bounded_candidates(
 def test_long_memory_content_is_truncated_before_it_is_sent(
     connection: sqlite3.Connection, curator: CuratorService, consent: CuratorModelConsentStore
 ) -> None:
-    candidate = _ingest(curator, "PostgreSQL 16 con pgvector", key="dup-1")
+    candidate = _ingest(curator, "PostgreSQL 16 con pgvector", key="dup-1", topic_key="db-engine")
     subject = _ingest(
         curator,
         "La base de datos es MySQL " + "y un detalle adicional " * 200,
         key="dup-2",
+        topic_key="db-engine",
     )
     _confirm_fake(consent)
     model = FakeCuratorModel()
@@ -471,7 +474,7 @@ def test_model_drafts_nothing_when_every_relation_is_different(
     candidate = _ingest(
         curator, "La base de datos es PostgreSQL", key="db-1", topic_key="db-engine"
     )
-    subject = _ingest(curator, "El despliegue usa WAL", key="db-2")
+    subject = _ingest(curator, "El despliegue usa WAL", key="db-2", topic_key="db-engine")
     _confirm_fake(consent)
     model = FakeCuratorModel(response=_relation_response(candidate, "different"))
     drafter = CuratorModelDrafter(curator, model=model, consent=consent)
@@ -533,9 +536,8 @@ def test_secret_filter_blocks_the_call_before_anything_leaves(
 def test_blocked_model_still_falls_back_to_deterministic_relations(
     connection: sqlite3.Connection, curator: CuratorService, consent: CuratorModelConsentStore
 ) -> None:
-    _ingest(curator, "PostgreSQL 16 con pgvector", key="dup-1")
-    _ingest(curator, "PostgreSQL 16 con pgvector,", key="dup-2")
-    secret_memory = _insert_legacy(connection, SECRET_CONTENT, key="secret")
+    _ingest(curator, "PostgreSQL 16 con pgvector", key="dup-1", topic_key="db-engine")
+    secret_memory = _insert_legacy(connection, SECRET_CONTENT, key="secret", topic_key="db-engine")
     _confirm_fake(consent)
     model = FakeCuratorModel()
     drafter = CuratorModelDrafter(curator, model=model, consent=consent)
@@ -584,11 +586,24 @@ def test_secret_filter_blocks_a_request_carrying_a_secret_in_any_text_field() ->
 def test_consent_is_required_once_naming_provider_and_model_and_blocks_the_call(
     connection: sqlite3.Connection, curator: CuratorService, consent: CuratorModelConsentStore
 ) -> None:
-    candidate = _ingest(curator, "La base de datos es PostgreSQL", key="db-1")
-    subject = _ingest(curator, "El despliegue usa WAL", key="db-2")
+    def related_pair(suffix: str) -> tuple[str, str]:
+        candidate = _ingest(
+            curator,
+            f"La base de datos es PostgreSQL {suffix}",
+            key=f"db-{suffix}-1",
+            topic_key=f"db-engine-{suffix}",
+        )
+        subject = _ingest(
+            curator,
+            f"La base de datos es MySQL {suffix}",
+            key=f"db-{suffix}-2",
+            topic_key=f"db-engine-{suffix}",
+        )
+        return candidate, subject
+
+    candidate, subject = related_pair("a")
     model = FakeCuratorModel(response=_relation_response(candidate, "replaces"))
     drafter = CuratorModelDrafter(curator, model=model, consent=consent)
-    before = _counts(connection)
 
     blocked = drafter.draft_for_memory(
         tenant_id=TENANT,
@@ -599,37 +614,42 @@ def test_consent_is_required_once_naming_provider_and_model_and_blocks_the_call(
 
     assert blocked.used_model is False
     assert blocked.fallback_reason == FALLBACK_CONSENT_REQUIRED
-    assert blocked.proposals == ()
     assert blocked.confirmation_required is not None
     assert FAKE_CURATOR_MODEL_PROFILE.provider_id in blocked.confirmation_required
     assert FAKE_CURATOR_MODEL_PROFILE.model_id in blocked.confirmation_required
     assert model.requests == []
-    assert _counts(connection) == before
+    assert blocked.proposals
+    assert all(proposal.origin is ProposalOrigin.REFLECT for proposal in blocked.proposals)
 
     consent.confirm(
         provider=FAKE_CURATOR_MODEL_PROFILE.provider_id,
         model="another-model",
     )
-    still_blocked = drafter.draft_for_memory(
+    second_candidate, second_subject = related_pair("b")
+    second_model = FakeCuratorModel(response=_relation_response(second_candidate, "replaces"))
+    second_drafter = CuratorModelDrafter(curator, model=second_model, consent=consent)
+    still_blocked = second_drafter.draft_for_memory(
         tenant_id=TENANT,
         project_id=PROJECT,
-        memory_id=subject,
-        candidate_ids=(candidate,),
+        memory_id=second_subject,
+        candidate_ids=(second_candidate,),
     )
     assert still_blocked.used_model is False
     assert still_blocked.fallback_reason == FALLBACK_CONSENT_REQUIRED
-    assert model.requests == []
-    assert _counts(connection) == before
+    assert second_model.requests == []
 
     _confirm_fake(consent)
-    allowed = drafter.draft_for_memory(
+    third_candidate, third_subject = related_pair("c")
+    third_model = FakeCuratorModel(response=_relation_response(third_candidate, "replaces"))
+    third_drafter = CuratorModelDrafter(curator, model=third_model, consent=consent)
+    allowed = third_drafter.draft_for_memory(
         tenant_id=TENANT,
         project_id=PROJECT,
-        memory_id=subject,
-        candidate_ids=(candidate,),
+        memory_id=third_subject,
+        candidate_ids=(third_candidate,),
     )
     assert allowed.used_model is True
-    assert len(model.requests) == 1
+    assert len(third_model.requests) == 1
     assert len(allowed.proposals) == 1
     assert allowed.proposals[0].origin is ProposalOrigin.REFLECT
     assert allowed.proposals[0].status is ProposalStatus.PENDING
@@ -657,11 +677,10 @@ def test_invalid_model_response_is_discarded_and_falls_back(
     connection: sqlite3.Connection, curator: CuratorService, consent: CuratorModelConsentStore
 ) -> None:
     candidate = _ingest(curator, "La base de datos es PostgreSQL", key="db-1")
-    subject = _ingest(curator, "El despliegue usa WAL", key="db-2")
+    subject = _ingest(curator, "La base de datos es MySQL", key="db-2")
     _confirm_fake(consent)
     model = FakeCuratorModel(response=_relation_response("unknown-memory-id", "same"))
     drafter = CuratorModelDrafter(curator, model=model, consent=consent)
-    before = _counts(connection)
 
     result = drafter.draft_for_memory(
         tenant_id=TENANT,
@@ -672,8 +691,14 @@ def test_invalid_model_response_is_discarded_and_falls_back(
 
     assert result.used_model is False
     assert result.fallback_reason == FALLBACK_INVALID_RESPONSE
-    assert result.proposals == ()
-    assert _counts(connection) == before
+    assert len(result.proposals) == 1
+    assert result.proposals[0].origin is ProposalOrigin.REFLECT
+    assert (
+        connection.execute("SELECT actor FROM audit_events ORDER BY created_at, rowid").fetchone()[
+            0
+        ]
+        == RELATION_DETECTOR_ACTOR
+    )
     assert len(model.requests) == 1
 
 
@@ -764,12 +789,14 @@ def test_oversized_outbound_request_falls_back_before_sending(
     connection: sqlite3.Connection, curator: CuratorService, consent: CuratorModelConsentStore
 ) -> None:
     def heavy(index: int) -> str:
-        # Every quote doubles its serialized size; six maximum-length texts then
-        # exceed the bounded outbound request size before anything is sent.
+        # Every quote doubles its serialized size; six same-topic maximum-length
+        # texts then exceed the bounded outbound request size before anything is sent.
         return '"' * 1990 + f"{index:010d}"
 
-    subject = _ingest(curator, heavy(0), key="q-0")
-    candidates = tuple(_ingest(curator, heavy(index), key=f"q-{index}") for index in range(1, 6))
+    subject = _ingest(curator, heavy(0), key="q-0", topic_key="heavy")
+    candidates = tuple(
+        _ingest(curator, heavy(index), key=f"q-{index}", topic_key="heavy") for index in range(1, 6)
+    )
     _confirm_fake(consent)
     model = FakeCuratorModel()
     drafter = CuratorModelDrafter(curator, model=model, consent=consent)
@@ -785,7 +812,13 @@ def test_oversized_outbound_request_falls_back_before_sending(
     assert result.used_model is False
     assert result.fallback_reason == FALLBACK_REQUEST_TOO_LARGE
     assert model.requests == []
-    assert _counts(connection) == before
+    assert len(result.proposals) == len(candidates)
+    assert all(proposal.origin is ProposalOrigin.REFLECT for proposal in result.proposals)
+    actors = {
+        str(row[0]) for row in connection.execute("SELECT actor FROM audit_events").fetchall()
+    }
+    assert actors == {RELATION_DETECTOR_ACTOR}
+    assert _counts(connection)["memory_proposals"] == before["memory_proposals"] + len(candidates)
 
 
 def test_deleted_memory_text_is_never_sent_to_the_model(

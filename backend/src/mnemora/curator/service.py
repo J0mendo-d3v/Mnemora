@@ -179,6 +179,15 @@ def _bounded_excerpt(excerpt: str) -> str:
 
 
 @dataclass(frozen=True)
+class PendingProposal:
+    """One proposal to store inside a shared transaction."""
+
+    summary: str
+    actor: str
+    operations: tuple[ProposalOperation, ...]
+
+
+@dataclass(frozen=True)
 class CuratorModelReviewContext:
     """Scoped memory text handed to the optional curator model (S15)."""
 
@@ -1827,6 +1836,44 @@ class CuratorService:
                 return auto_applied
         return proposal
 
+    def create_proposals(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        origin: ProposalOrigin,
+        entries: Sequence[PendingProposal],
+        model_profile: str | None = None,
+        allow_auto_apply: bool = True,
+    ) -> tuple[MemoryProposal, ...]:
+        """Store every proposal in one transaction: all of them or none."""
+        with self._unit_of_work.transaction(self._capability) as repos:
+            proposals = tuple(
+                self._store_proposal(
+                    repos,
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    origin=origin,
+                    summary=entry.summary,
+                    actor=entry.actor,
+                    operations=entry.operations,
+                    model_profile=model_profile,
+                )
+                for entry in entries
+            )
+        if allow_auto_apply:
+            decided: list[MemoryProposal] = []
+            for proposal in proposals:
+                if proposal.tier is ProposalTier.TIER_2 and self._tier2_enabled_for(
+                    tenant_id, project_id
+                ):
+                    auto_applied = self._try_auto_apply_tier2(proposal)
+                    decided.append(auto_applied if auto_applied is not None else proposal)
+                    continue
+                decided.append(proposal)
+            return tuple(decided)
+        return proposals
+
     def _store_proposal(
         self,
         repos: MemoryRepositories,
@@ -1934,17 +1981,13 @@ class CuratorService:
                 if row.excerpt
             )[:MAX_CURATOR_MODEL_EXCERPTS]
             if candidate_ids is not None:
-                explicit = tuple(
-                    candidate
-                    for candidate in (
-                        self._scoped_relation_memory(
-                            repos, candidate_id, tenant_id=tenant_id, project_id=project_id
-                        )
-                        for candidate_id in candidate_ids
-                    )
-                    if candidate is not None and candidate.memory_id != item.id
+                candidates = self._explicit_relation_candidates(
+                    repos,
+                    memory=memory,
+                    candidate_ids=candidate_ids,
+                    tenant_id=tenant_id,
+                    project_id=project_id,
                 )
-                candidates = explicit[:MAX_CURATOR_MODEL_CANDIDATES]
             else:
                 candidates = self._model_relation_candidates(
                     repos,
@@ -1994,6 +2037,106 @@ class CuratorService:
             related.append((score, candidate.memory_id, candidate))
         related.sort(key=lambda item: (-item[0], item[1]))
         return tuple(candidate for _score, _id, candidate in related)[:MAX_CURATOR_MODEL_CANDIDATES]
+
+    def _explicit_relation_candidates(
+        self,
+        repos: MemoryRepositories,
+        *,
+        memory: RelationMemory,
+        candidate_ids: Sequence[str],
+        tenant_id: str,
+        project_id: str,
+    ) -> tuple[RelationMemory, ...]:
+        """Scope requested candidate ids by the same relation triggers as auto selection."""
+        seen: set[str] = set()
+        requested: list[RelationMemory] = []
+        for candidate_id in candidate_ids:
+            if candidate_id in seen or candidate_id == memory.memory_id:
+                continue
+            seen.add(candidate_id)
+            candidate = self._scoped_relation_memory(
+                repos, candidate_id, tenant_id=tenant_id, project_id=project_id
+            )
+            if candidate is not None:
+                requested.append(candidate)
+        existing = self._existing_relation_keys(repos, tenant_id=tenant_id, project_id=project_id)
+        related: list[tuple[float, str, RelationMemory]] = []
+        for candidate in requested:
+            older, newer = (
+                (candidate, memory)
+                if (candidate.created_at, candidate.memory_id)
+                <= (memory.created_at, memory.memory_id)
+                else (memory, candidate)
+            )
+            relation = relation_candidate(older, newer, excluded_keys=existing)
+            if relation is None:
+                continue
+            score = relation.similarity if relation.similarity is not None else 0.0
+            related.append((score, candidate.memory_id, candidate))
+        related.sort(key=lambda item: (-item[0], item[1]))
+        return tuple(candidate for _score, _id, candidate in related)[:MAX_CURATOR_MODEL_CANDIDATES]
+
+    def detect_relations_for_memory(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        memory_id: str,
+        candidate_ids: Sequence[str] | None = None,
+    ) -> tuple[MemoryProposal, ...]:
+        """Draft deterministic relation proposals scoped to one memory, never the project."""
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ProposalValidationError("tenant_id is required")
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise ProposalValidationError("project_id is required")
+        if not isinstance(memory_id, str) or not memory_id.strip():
+            raise ProposalValidationError("memory_id is required")
+        context = self.model_review_context(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            memory_id=memory_id,
+            candidate_ids=candidate_ids,
+        )
+        with self._unit_of_work.transaction(self._capability) as repos:
+            excluded = self._existing_relation_keys(
+                repos, tenant_id=tenant_id, project_id=project_id
+            )
+            detected: list[RelationCandidate] = []
+            for candidate in context.candidates:
+                older, newer = (
+                    (candidate, context.memory)
+                    if (candidate.created_at, candidate.memory_id)
+                    <= (context.memory.created_at, context.memory.memory_id)
+                    else (context.memory, candidate)
+                )
+                relation = relation_candidate(older, newer, excluded_keys=excluded)
+                if relation is not None:
+                    detected.append(relation)
+            detected.sort(
+                key=lambda candidate: (
+                    -(candidate.similarity if candidate.similarity is not None else 0.0),
+                    candidate.older.memory_id,
+                    candidate.newer.memory_id,
+                )
+            )
+            created: list[MemoryProposal] = []
+            now = self._now()
+            for detected_candidate in detected:
+                operation = build_relation_operation(
+                    detected_candidate, since=self._relation_since(detected_candidate, now)
+                )
+                created.append(
+                    self._store_proposal(
+                        repos,
+                        tenant_id=tenant_id,
+                        project_id=project_id,
+                        origin=ProposalOrigin.REFLECT,
+                        summary=relation_summary(detected_candidate),
+                        actor=RELATION_DETECTOR_ACTOR,
+                        operations=(operation,),
+                    )
+                )
+        return tuple(created)
 
     def _scoped_relation_memory(
         self,

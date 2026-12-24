@@ -8,12 +8,17 @@ outside the fixed schema, the deterministic rules remain the fallback.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+
+import structlog
+from pydantic import ValidationError
 
 from mnemora.curator.model import (
     MAX_CURATOR_MODEL_CANDIDATES,
     MAX_CURATOR_MODEL_CONTENT_CHARS,
+    REQUEST_TOO_LARGE_ERROR_TYPE,
     CuratorModel,
     CuratorModelError,
     CuratorModelMemory,
@@ -31,7 +36,12 @@ from mnemora.curator.relations import (
     RelationSuggestion,
     build_relation_operation,
 )
-from mnemora.curator.service import CuratorModelReviewContext, CuratorService
+from mnemora.curator.service import (
+    CuratorModelReviewContext,
+    CuratorService,
+    PendingProposal,
+)
+from mnemora.memory.redaction import REDACTED_MARKER
 from mnemora.memory.validity import as_utc
 from mnemora.proposals.enums import ProposalOrigin
 from mnemora.proposals.errors import ProposalValidationError
@@ -41,11 +51,15 @@ from mnemora.proposals.models import (
     ProposalOperation,
     SupersedeOperation,
 )
+from mnemora.security import SECRET_PATTERNS, redact_secret_spans
+
+logger = structlog.get_logger("mnemora.curator.model_draft")
 
 CURATOR_MODEL_ACTOR = "system:curator-model"
 BLOCK_SECRET_BLOCKED = "secret_blocked"
 BLOCK_NO_CANDIDATES = "no_candidates"
 BLOCK_REQUEST_TOO_LARGE = "request_too_large"
+BLOCK_REQUEST_INVALID = "request_invalid"
 FALLBACK_MODEL_OFF = "model_off"
 FALLBACK_CONSENT_REQUIRED = "consent_required"
 FALLBACK_SECRET_BLOCKED = "secret_blocked"
@@ -53,6 +67,26 @@ FALLBACK_MODEL_FAILED = "model_failed"
 FALLBACK_INVALID_RESPONSE = "invalid_response"
 FALLBACK_NO_CANDIDATES = "no_candidates"
 FALLBACK_REQUEST_TOO_LARGE = "request_too_large"
+FALLBACK_REQUEST_INVALID = "request_invalid"
+MAX_CURATOR_MODEL_FAILURE_DETAIL_CHARS = 300
+
+
+def sanitized_failure_detail(detail: object) -> str:
+    """Return a bounded failure detail with credential-like spans redacted (S15)."""
+    text = " ".join(str(detail).split())
+    redacted, _ = redact_secret_spans(text, SECRET_PATTERNS, REDACTED_MARKER)
+    if len(redacted) <= MAX_CURATOR_MODEL_FAILURE_DETAIL_CHARS:
+        return redacted
+    return redacted[: MAX_CURATOR_MODEL_FAILURE_DETAIL_CHARS - 3] + "..."
+
+
+def _validation_failure(exc: ValidationError) -> tuple[str, str]:
+    """Return the reason code and sanitized detail of a request-build failure."""
+    errors = exc.errors()
+    kinds = {str(error.get("type")) for error in errors}
+    if kinds == {REQUEST_TOO_LARGE_ERROR_TYPE}:
+        return FALLBACK_REQUEST_TOO_LARGE, sanitized_failure_detail(exc)
+    return FALLBACK_REQUEST_INVALID, sanitized_failure_detail(exc)
 
 
 @dataclass(frozen=True)
@@ -64,6 +98,7 @@ class CuratorModelDraftResult:
     profile_id: str | None
     confirmation_required: str | None
     proposals: tuple[MemoryProposal, ...]
+    failure_detail: str | None = None
 
 
 def _bounded_text(text: str, limit: int) -> str:
@@ -166,8 +201,21 @@ def prepare_curation_request(
     )
     try:
         request = build_curation_request(context)
-    except ValueError as exc:
-        raise CuratorModelBlockedError(BLOCK_REQUEST_TOO_LARGE) from exc
+    except ValidationError as exc:
+        reason, detail = _validation_failure(exc)
+        logger.warning(
+            "curator_model.request_build_failed",
+            tenant_id=tenant_id,
+            project_id=project_id,
+            reason=reason,
+            detail=detail,
+        )
+        blocked = (
+            BLOCK_REQUEST_TOO_LARGE
+            if reason == FALLBACK_REQUEST_TOO_LARGE
+            else BLOCK_REQUEST_INVALID
+        )
+        raise CuratorModelBlockedError(blocked) from exc
     try:
         ensure_curator_request_safe(request)
     except CuratorModelSecretBlockedError as exc:
@@ -184,10 +232,16 @@ def prepare_curation_request(
 
 
 def validate_curation_response(
-    context: CuratorModelReviewContext, response: CuratorModelResponse
+    context: CuratorModelReviewContext,
+    response: CuratorModelResponse,
+    *,
+    sent_candidate_ids: Sequence[str] | None = None,
 ) -> None:
     """Reject model output that repeats or references candidates it was not sent."""
-    allowed = {candidate.memory_id for candidate in context.candidates}
+    if sent_candidate_ids is None:
+        allowed = {candidate.memory_id for candidate in context.candidates}
+    else:
+        allowed = set(sent_candidate_ids)
     seen: set[str] = set()
     for relation in response.relations:
         if relation.memory_id not in allowed:
@@ -204,14 +258,25 @@ def store_curation_response(
     curation: CuratorModelCuration,
     response: CuratorModelResponse,
 ) -> tuple[MemoryProposal, ...]:
-    """Store validated model relations as pending proposals; never applies anything."""
-    validate_curation_response(curation.context, response)
-    allowed = {candidate.memory_id: candidate for candidate in curation.context.candidates}
-    return tuple(
-        _store_relation(
-            curator,
-            tenant_id=curation.tenant_id,
-            project_id=curation.project_id,
+    """Store validated model relations as pending proposals in one transaction.
+
+    Nothing is ever applied, and a rejected response leaves no partial draft.
+    """
+    sent_ids = curation.request.candidate_ids
+    validate_curation_response(curation.context, response, sent_candidate_ids=sent_ids)
+    sent = set(sent_ids)
+    allowed = {
+        candidate.memory_id: candidate
+        for candidate in curation.context.candidates
+        if candidate.memory_id in sent
+    }
+    for relation in response.relations:
+        if relation.memory_id not in allowed:
+            raise CuratorModelValidationError(
+                "curator model response references a candidate that is no longer available"
+            )
+    entries = tuple(
+        _pending_relation(
             profile_id=curation.profile_id,
             memory=curation.context.memory,
             candidate=allowed[relation.memory_id],
@@ -223,6 +288,16 @@ def store_curation_response(
         )
         for relation in response.relations
         if relation.relation != "different"
+    )
+    if not entries:
+        return ()
+    return curator.create_proposals(
+        tenant_id=curation.tenant_id,
+        project_id=curation.project_id,
+        origin=ProposalOrigin.REFLECT,
+        entries=entries,
+        model_profile=curation.profile_id,
+        allow_auto_apply=False,
     )
 
 
@@ -242,19 +317,28 @@ class CuratorModelDrafter:
 
     def _fallback(
         self,
+        *,
         tenant_id: str,
         project_id: str,
+        memory_id: str,
         reason: str,
-        *,
+        candidate_ids: tuple[str, ...] | None = None,
         confirmation_required: str | None = None,
+        failure_detail: str | None = None,
     ) -> CuratorModelDraftResult:
-        rules = self._curator.detect_relations(tenant_id=tenant_id, project_id=project_id)
+        rules = self._curator.detect_relations_for_memory(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            memory_id=memory_id,
+            candidate_ids=candidate_ids,
+        )
         return CuratorModelDraftResult(
             used_model=False,
             fallback_reason=reason,
             profile_id=None,
             confirmation_required=confirmation_required,
             proposals=rules,
+            failure_detail=failure_detail,
         )
 
     def _build_request(self, context: CuratorModelReviewContext) -> CuratorModelRequest:
@@ -283,23 +367,59 @@ class CuratorModelDrafter:
         )
         model = self._model
         if model is None:
-            return self._fallback(tenant_id, project_id, FALLBACK_MODEL_OFF)
+            return self._fallback(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                memory_id=memory_id,
+                reason=FALLBACK_MODEL_OFF,
+                candidate_ids=candidate_ids,
+            )
         profile: CuratorModelProfile = model.get_profile()
         try:
             request = self._build_request(context)
-        except ValueError:
-            return self._fallback(tenant_id, project_id, FALLBACK_REQUEST_TOO_LARGE)
+        except ValidationError as exc:
+            reason, detail = _validation_failure(exc)
+            logger.warning(
+                "curator_model.request_build_failed",
+                tenant_id=tenant_id,
+                project_id=project_id,
+                memory_id=memory_id,
+                reason=reason,
+                detail=detail,
+            )
+            return self._fallback(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                memory_id=memory_id,
+                reason=reason,
+                candidate_ids=candidate_ids,
+                failure_detail=detail,
+            )
         try:
             ensure_curator_request_safe(request)
         except CuratorModelSecretBlockedError:
-            return self._fallback(tenant_id, project_id, FALLBACK_SECRET_BLOCKED)
+            return self._fallback(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                memory_id=memory_id,
+                reason=FALLBACK_SECRET_BLOCKED,
+                candidate_ids=candidate_ids,
+            )
         if not context.candidates:
-            return self._fallback(tenant_id, project_id, FALLBACK_NO_CANDIDATES)
+            return self._fallback(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                memory_id=memory_id,
+                reason=FALLBACK_NO_CANDIDATES,
+                candidate_ids=candidate_ids,
+            )
         if not self._consent.is_confirmed(provider=profile.provider_id, model=profile.model_id):
             return self._fallback(
-                tenant_id,
-                project_id,
-                FALLBACK_CONSENT_REQUIRED,
+                tenant_id=tenant_id,
+                project_id=project_id,
+                memory_id=memory_id,
+                reason=FALLBACK_CONSENT_REQUIRED,
+                candidate_ids=candidate_ids,
                 confirmation_required=confirmation_text(
                     provider=profile.provider_id,
                     model=profile.model_id,
@@ -307,17 +427,70 @@ class CuratorModelDrafter:
             )
         try:
             response = model.draft(request)
-        except CuratorModelValidationError:
-            return self._fallback(tenant_id, project_id, FALLBACK_INVALID_RESPONSE)
-        except CuratorModelError:
-            return self._fallback(tenant_id, project_id, FALLBACK_MODEL_FAILED)
-        allowed = {candidate.memory_id: candidate for candidate in context.candidates}
-        if any(relation.memory_id not in allowed for relation in response.relations):
-            return self._fallback(tenant_id, project_id, FALLBACK_INVALID_RESPONSE)
-        proposals = tuple(
-            self._store_relation(
+        except CuratorModelValidationError as exc:
+            detail = sanitized_failure_detail(exc)
+            logger.warning(
+                "curator_model.invalid_response",
                 tenant_id=tenant_id,
                 project_id=project_id,
+                memory_id=memory_id,
+                profile_id=profile.profile_id,
+                detail=detail,
+            )
+            return self._fallback(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                memory_id=memory_id,
+                reason=FALLBACK_INVALID_RESPONSE,
+                candidate_ids=candidate_ids,
+                failure_detail=detail,
+            )
+        except CuratorModelError as exc:
+            detail = sanitized_failure_detail(exc)
+            logger.warning(
+                "curator_model.model_failed",
+                tenant_id=tenant_id,
+                project_id=project_id,
+                memory_id=memory_id,
+                profile_id=profile.profile_id,
+                detail=detail,
+            )
+            return self._fallback(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                memory_id=memory_id,
+                reason=FALLBACK_MODEL_FAILED,
+                candidate_ids=candidate_ids,
+                failure_detail=detail,
+            )
+        try:
+            validate_curation_response(context, response, sent_candidate_ids=request.candidate_ids)
+        except CuratorModelValidationError as exc:
+            detail = sanitized_failure_detail(exc)
+            logger.warning(
+                "curator_model.invalid_response",
+                tenant_id=tenant_id,
+                project_id=project_id,
+                memory_id=memory_id,
+                profile_id=profile.profile_id,
+                detail=detail,
+            )
+            return self._fallback(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                memory_id=memory_id,
+                reason=FALLBACK_INVALID_RESPONSE,
+                candidate_ids=candidate_ids,
+                failure_detail=detail,
+            )
+        sent = set(request.candidate_ids)
+        allowed = {
+            candidate.memory_id: candidate
+            for candidate in context.candidates
+            if candidate.memory_id in sent
+        }
+        entries = tuple(
+            _pending_relation(
                 profile_id=profile.profile_id,
                 memory=context.memory,
                 candidate=allowed[relation.memory_id],
@@ -330,6 +503,18 @@ class CuratorModelDrafter:
             for relation in response.relations
             if relation.relation != "different"
         )
+        proposals = (
+            self._curator.create_proposals(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                origin=ProposalOrigin.REFLECT,
+                entries=entries,
+                model_profile=profile.profile_id,
+                allow_auto_apply=False,
+            )
+            if entries
+            else ()
+        )
         return CuratorModelDraftResult(
             used_model=True,
             fallback_reason=None,
@@ -338,40 +523,9 @@ class CuratorModelDrafter:
             proposals=proposals,
         )
 
-    def _store_relation(
-        self,
-        *,
-        tenant_id: str,
-        project_id: str,
-        profile_id: str,
-        memory: RelationMemory,
-        candidate: RelationMemory,
-        relation: str,
-        reason: str,
-        kind: object | None,
-        topic_key: str | None,
-        now: datetime,
-    ) -> MemoryProposal:
-        return _store_relation(
-            self._curator,
-            tenant_id=tenant_id,
-            project_id=project_id,
-            profile_id=profile_id,
-            memory=memory,
-            candidate=candidate,
-            relation=relation,
-            reason=reason,
-            kind=kind,
-            topic_key=topic_key,
-            now=now,
-        )
 
-
-def _store_relation(
-    curator: CuratorService,
+def _pending_relation(
     *,
-    tenant_id: str,
-    project_id: str,
     profile_id: str,
     memory: RelationMemory,
     candidate: RelationMemory,
@@ -380,7 +534,7 @@ def _store_relation(
     kind: object | None,
     topic_key: str | None,
     now: datetime,
-) -> MemoryProposal:
+) -> PendingProposal:
     suggestion: RelationSuggestion = "replaces" if relation == "replaces" else "same"
     built = build_relation_operation(
         RelationCandidate(
@@ -405,20 +559,16 @@ def _store_relation(
         operation: ProposalOperation = built.model_copy(update=updates)
     else:
         operation = built.model_copy(update={"reason": reason})
-    return curator.create_proposal(
-        tenant_id=tenant_id,
-        project_id=project_id,
-        origin=ProposalOrigin.REFLECT,
+    return PendingProposal(
         summary=_model_summary(profile_id, relation, candidate, memory, reason),
         actor=CURATOR_MODEL_ACTOR,
         operations=(operation,),
-        model_profile=profile_id,
-        allow_auto_apply=False,
     )
 
 
 __all__ = [
     "BLOCK_NO_CANDIDATES",
+    "BLOCK_REQUEST_INVALID",
     "BLOCK_REQUEST_TOO_LARGE",
     "BLOCK_SECRET_BLOCKED",
     "CURATOR_MODEL_ACTOR",
@@ -427,14 +577,17 @@ __all__ = [
     "FALLBACK_MODEL_FAILED",
     "FALLBACK_MODEL_OFF",
     "FALLBACK_NO_CANDIDATES",
+    "FALLBACK_REQUEST_INVALID",
     "FALLBACK_REQUEST_TOO_LARGE",
     "FALLBACK_SECRET_BLOCKED",
+    "MAX_CURATOR_MODEL_FAILURE_DETAIL_CHARS",
     "CuratorModelBlockedError",
     "CuratorModelCuration",
     "CuratorModelDraftResult",
     "CuratorModelDrafter",
     "build_curation_request",
     "prepare_curation_request",
+    "sanitized_failure_detail",
     "store_curation_response",
     "validate_curation_response",
 ]
