@@ -119,7 +119,12 @@ _POST_MIGRATION_STEPS: dict[tuple[int, str], Callable[[sqlite3.Connection], None
 # Table rebuilds must run with foreign_keys disabled outside the transaction;
 # the runner restores the previous setting and checks integrity before
 # committing.
-_FOREIGN_KEYS_OFF_MIGRATIONS: frozenset[tuple[int, str]] = frozenset({(12, "memory_reappearance")})
+_FOREIGN_KEYS_OFF_MIGRATIONS: frozenset[tuple[int, str]] = frozenset(
+    {
+        (12, "memory_reappearance"),
+        (19, "memory_trust"),
+    }
+)
 
 # Foreign key integrity checks for rebuild migrations are limited to the
 # rebuilt table and its children, and only violations introduced by the
@@ -133,6 +138,13 @@ _FOREIGN_KEY_CHECK_TABLES: dict[tuple[int, str], tuple[str, ...]] = {
         "memory_evidence",
         "memory_events",
         "memory_idempotency",
+    ),
+    (19, "memory_trust"): (
+        "memory_items",
+        "memory_evidence",
+        "memory_proposals",
+        "memory_proposal_decisions",
+        "memory_proposal_inverses",
     ),
 }
 
@@ -186,6 +198,11 @@ def _foreign_key_violations(
 ) -> set[_ForeignKeyViolation]:
     violations: set[_ForeignKeyViolation] = set()
     for table in tables:
+        exists = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+        ).fetchone()
+        if exists is None:
+            continue
         for row in connection.execute(f"PRAGMA foreign_key_check({table})").fetchall():
             row_identity = _violation_row_identity(connection, str(row[0]), int(row[1]))
             violations.add((str(row[0]), row_identity, str(row[2]), int(row[3])))

@@ -1096,3 +1096,36 @@ def test_human_token_settings_validate_env_and_load_local_file(
     from_file = Settings(database_path=data_dir / "mnemora.db", sqlite_busy_timeout_ms=1000)
     assert from_file.human_token == HUMAN_TOKEN
     assert from_file.api_token == API_TOKEN
+
+
+@pytest.mark.parametrize("status", ["AUTO_APPLIED", "VETOED", "REVERTED"])
+def test_widened_proposal_status_does_not_break_the_proposal_api_route(
+    tmp_settings: Settings, status: str
+) -> None:
+    app = create_app(tmp_settings)
+    with TestClient(app, base_url="http://127.0.0.1", raise_server_exceptions=False) as client:
+        with connection(tmp_settings) as conn:
+            conn.execute(
+                """
+                INSERT INTO memory_proposals (
+                    id, tenant_id, project_id, origin, status, summary, operations,
+                    base_versions, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "prop-widened",
+                    "default",
+                    "proj-1",
+                    "agent",
+                    status,
+                    "widened status",
+                    json.dumps([{"op": "create", "content": "new fact"}]),
+                    "{}",
+                    "2026-01-01T00:00:00+00:00",
+                ),
+            )
+        response = client.get("/v1/memory/proposals/prop-widened", params={"project_id": "proj-1"})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == status
+    assert response.json()["tier"] == 3

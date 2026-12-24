@@ -55,9 +55,9 @@ def test_memory_deletion_migration_applies_from_empty_database(tmp_path: Path) -
     try:
         state = apply_migrations(connection)
 
-        assert state.applied_count == 18
-        assert state.latest_version == 18
-        assert state.latest_name == "memory_origin_delete"
+        assert state.applied_count == 20
+        assert state.latest_version == 20
+        assert state.latest_name == "tier2_project_config"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         tables = {
             str(row[0])
@@ -217,9 +217,9 @@ def test_memory_deletion_migration_upgrades_0012_and_is_idempotent(tmp_path: Pat
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 18
-        assert state.latest_version == 18
-        assert state.latest_name == "memory_origin_delete"
+        assert state.applied_count == 20
+        assert state.latest_version == 20
+        assert state.latest_name == "tier2_project_config"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         after_rows = [
             tuple(row)
@@ -228,7 +228,15 @@ def test_memory_deletion_migration_upgrades_0012_and_is_idempotent(tmp_path: Pat
             ).fetchall()
         ]
         assert [row[:10] for row in after_rows] == before_rows
-        assert after_rows[0][10:] == ("fact", None, None, None, None, None)
+        assert after_rows[0][10:] == (
+            "fact",
+            None,
+            None,
+            None,
+            None,
+            None,
+            "UNTRUSTED",
+        )
         migration_rows = [
             tuple(row)
             for row in connection.execute(
@@ -245,8 +253,8 @@ def test_memory_deletion_migration_upgrades_0012_and_is_idempotent(tmp_path: Pat
 
         second = apply_migrations(connection)
 
-        assert second.applied_count == 18
-        assert second.latest_version == 18
+        assert second.applied_count == 20
+        assert second.latest_version == 20
         assert [
             tuple(row)
             for row in connection.execute(

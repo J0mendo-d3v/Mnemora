@@ -38,7 +38,7 @@ from mnemora.api.schemas import (
     MemorySupersedeResponse,
 )
 from mnemora.memory.entities import MemoryItem
-from mnemora.memory.enums import MemoryState
+from mnemora.memory.enums import IngestionChannel, MemoryState
 from mnemora.memory.errors import (
     InvalidMemoryTransitionError,
     MemoryConsentRequiredError,
@@ -170,7 +170,7 @@ def ingest_memory(
     if not tenant_supplied:
         payload = payload.model_copy(update={"tenant_id": tenant_id})
     try:
-        result = services.gateway.ingest(payload)
+        result = services.gateway.ingest(payload, channel=IngestionChannel.AGENT_ADAPTER)
     except MemoryIdempotencyConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except MemoryValidationError as exc:
@@ -509,6 +509,7 @@ def supersede_memory(
             topic_key=payload.topic_key,
             valid_from=payload.valid_from,
             applies_to=payload.applies_to,
+            channel=IngestionChannel.AGENT_ADAPTER,
         )
         result = services.curator.supersede(
             memory_id,

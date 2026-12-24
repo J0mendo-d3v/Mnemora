@@ -7,8 +7,11 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import cast
 
+from pydantic import BaseModel
+
 from mnemora.ingestion.sanitization import ensure_no_secrets
 from mnemora.memory.entities import MemoryItem, ensure_memory_scope
+from mnemora.memory.enums import SourceTrust
 from mnemora.memory.errors import MemoryValidationError
 from mnemora.memory.ingest import IngestRequest
 from mnemora.memory.kinds import normalize_applies_to_terms
@@ -23,6 +26,20 @@ from mnemora.proposals.models import (
     operations_from_json,
     operations_to_json,
     referenced_memory_versions,
+)
+from mnemora.security import SECRET_PATTERNS, redact_secret_spans
+
+_STRUCTURAL_OPERATION_KEYS = frozenset(
+    {
+        "op",
+        "memory_id",
+        "version_id",
+        "memory_type",
+        "kind",
+        "confidence",
+        "since",
+        "timestamp",
+    }
 )
 
 
@@ -60,6 +77,57 @@ def proposal_originates_from_session(proposal: MemoryProposal, session_id: str) 
     )
 
 
+def _redact_free_text(value: str) -> str:
+    redacted, _ = redact_secret_spans(value, SECRET_PATTERNS, REDACTED_MARKER)
+    return redacted
+
+
+def _redact_model_value(value: object, *, key: str) -> object:
+    if isinstance(value, str):
+        if key in _STRUCTURAL_OPERATION_KEYS:
+            return value
+        return _redact_free_text(value)
+    if isinstance(value, BaseModel):
+        return _redact_model(value)
+    if isinstance(value, tuple):
+        return tuple(_redact_model_value(item, key=key) for item in value)
+    if isinstance(value, list):
+        return [_redact_model_value(item, key=key) for item in value]
+    if isinstance(value, dict):
+        return {
+            str(item_key): _redact_model_value(item_value, key=str(item_key))
+            for item_key, item_value in value.items()
+        }
+    return value
+
+
+def _redact_model(model: BaseModel) -> BaseModel:
+    updates: dict[str, object] = {}
+    for field_name in type(model).model_fields:
+        current = getattr(model, field_name)
+        redacted = _redact_model_value(current, key=field_name)
+        if redacted != current:
+            updates[field_name] = redacted
+    if not updates:
+        return model
+    return model.model_copy(update=updates)
+
+
+def redact_proposal_free_text(proposal: MemoryProposal) -> MemoryProposal:
+    """Return a copy with credential-like spans redacted from all free text.
+
+    Redaction never re-validates the redacted operations, so growing a value
+    past a field length limit cannot fail the digest.
+    """
+    redacted_operations = tuple(
+        cast(ProposalOperation, _redact_model(operation)) for operation in proposal.operations
+    )
+    summary = _redact_free_text(proposal.summary)
+    if summary == proposal.summary and redacted_operations == proposal.operations:
+        return proposal
+    return proposal.model_copy(update={"summary": summary, "operations": redacted_operations})
+
+
 def scrub_proposal_text(
     proposal: MemoryProposal, targets: Sequence[str]
 ) -> tuple[MemoryProposal, bool] | None:
@@ -92,6 +160,7 @@ def build_ingest_request(
     proposal: MemoryProposal,
     index: int,
     observed_at: datetime,
+    source_trust: SourceTrust = SourceTrust.UNTRUSTED,
 ) -> IngestRequest:
     """Translate one create-like proposal operation into a Curator request."""
     refs = tuple(operation.evidence_refs)
@@ -135,6 +204,7 @@ def build_ingest_request(
         topic_key=operation.topic_key,
         valid_from=None,
         applies_to=terms,
+        source_trust=source_trust,
     )
 
 

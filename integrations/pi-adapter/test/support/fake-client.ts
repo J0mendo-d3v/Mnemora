@@ -23,6 +23,8 @@ import type {
   ProposalListResponse,
   ProposalStatus,
   ReadyResponse,
+  Tier2Config,
+  Tier2Digest,
   VerdictListResponse,
   VerdictStatus,
 } from '../../src/contracts';
@@ -220,6 +222,37 @@ export class FakeClient {
   ): Promise<FakeResult<ProposalDecisionResponse>> {
     return this.invoke('rejectProposal', [id, actor, idempotencyKey, reason], options) as Promise<
       FakeResult<ProposalDecisionResponse>
+    >;
+  }
+
+  undoProposal(
+    id: string,
+    actor: string,
+    idempotencyKey: string,
+    reason: string,
+    options?: RequestOptions,
+  ): Promise<FakeResult<ProposalDecisionResponse>> {
+    return this.invoke('undoProposal', [id, actor, idempotencyKey, reason], options) as Promise<
+      FakeResult<ProposalDecisionResponse>
+    >;
+  }
+
+  getTier2Digest(limit?: number, options?: RequestOptions): Promise<FakeResult<Tier2Digest>> {
+    return this.invoke('getTier2Digest', [limit], options) as Promise<FakeResult<Tier2Digest>>;
+  }
+
+  getTier2Config(options?: RequestOptions): Promise<FakeResult<Tier2Config>> {
+    return this.invoke('getTier2Config', [], options) as Promise<FakeResult<Tier2Config>>;
+  }
+
+  setTier2Config(
+    enabled: boolean,
+    vetoWindowSeconds: number,
+    actor: string,
+    options?: RequestOptions,
+  ): Promise<FakeResult<Tier2Config>> {
+    return this.invoke('setTier2Config', [enabled, vetoWindowSeconds, actor], options) as Promise<
+      FakeResult<Tier2Config>
     >;
   }
 

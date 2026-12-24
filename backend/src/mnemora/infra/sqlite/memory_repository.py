@@ -16,7 +16,7 @@ from mnemora.memory.entities import (
     MemorySource,
     MemoryVersion,
 )
-from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
+from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType, SourceTrust
 from mnemora.memory.errors import DuplicateMemoryError, MemoryNotFoundError
 from mnemora.memory.kinds import applies_to_from_json, applies_to_to_json
 from mnemora.memory.redaction import scrub_text
@@ -25,7 +25,7 @@ from mnemora.memory.validity import canonical_utc_text, parse_utc_text
 _ITEM_COLUMNS = (
     "id, tenant_id, project_id, memory_type, state, confidence, content_hash, "
     "current_version_id, created_at, updated_at, kind, topic_key, valid_from, valid_to, "
-    "superseded_by, applies_to"
+    "superseded_by, applies_to, source_trust"
 )
 _VERSION_COLUMNS = (
     "id, tenant_id, project_id, memory_id, version_number, content, content_hash, actor, created_at"
@@ -35,7 +35,8 @@ _SOURCE_COLUMNS = (
     "harness, artifact_ref, created_at"
 )
 _EVIDENCE_COLUMNS = (
-    "id, tenant_id, project_id, memory_id, source_id, evidence_type, reference, excerpt, created_at"
+    "id, tenant_id, project_id, memory_id, source_id, evidence_type, reference, excerpt, "
+    "source_trust, created_at"
 )
 _EVENT_COLUMNS = (
     "id, tenant_id, project_id, memory_id, event_type, actor, session_id, "
@@ -80,7 +81,7 @@ class SqliteMemoryItemRepository(MemoryWriteRepository):
             self.connection.execute(
                 f"""
                 INSERT INTO memory_items ({_ITEM_COLUMNS})
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     item.id,
@@ -99,6 +100,7 @@ class SqliteMemoryItemRepository(MemoryWriteRepository):
                     _validity_text(item.valid_to),
                     item.superseded_by,
                     applies_to_to_json(item.applies_to),
+                    item.source_trust.value,
                 ),
             )
         except sqlite3.IntegrityError as exc:
@@ -339,7 +341,7 @@ class SqliteMemoryEvidenceRepository(MemoryWriteRepository):
         self.connection.execute(
             f"""
             INSERT INTO memory_evidence ({_EVIDENCE_COLUMNS})
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 evidence.id,
@@ -350,6 +352,7 @@ class SqliteMemoryEvidenceRepository(MemoryWriteRepository):
                 evidence.evidence_type,
                 evidence.reference,
                 evidence.excerpt,
+                evidence.source_trust.value,
                 _to_text(evidence.created_at),
             ),
         )
@@ -454,6 +457,7 @@ def _evidence_from_row(row: sqlite3.Row) -> MemoryEvidence:
         evidence_type=str(row["evidence_type"]),
         reference=str(row["reference"]),
         excerpt=_optional_text(row["excerpt"]),
+        source_trust=SourceTrust(str(row["source_trust"])),
         created_at=_from_text(row["created_at"]),
     )
 
@@ -501,6 +505,7 @@ def _item_from_row(row: sqlite3.Row) -> MemoryItem:
         valid_to=_optional_datetime(row["valid_to"]),
         superseded_by=_optional_text(row["superseded_by"]),
         applies_to=applies_to_from_json(row["applies_to"]),
+        source_trust=SourceTrust(str(row["source_trust"])),
     )
 
 

@@ -60,6 +60,9 @@ from mnemora.api.proposal_schemas import (
     ProposalListResponse,
     ProposalRejectRequest,
     ProposalResponse,
+    ProposalUndoRequest,
+    Tier2ConfigResponse,
+    Tier2ConfigUpdateRequest,
 )
 from mnemora.api.routers.ready import NotReadyResponse, ReadyResponse
 from mnemora.api.schemas import (
@@ -85,6 +88,7 @@ from mnemora.core.diagnostics import (
     MigrationsDiagnostics,
 )
 from mnemora.core.health import HealthResponse
+from mnemora.proposals.models import Tier2Digest, Tier2DigestEntry
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 CONTRACTS_DIR = REPO_ROOT / "contracts"
@@ -138,6 +142,11 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "memory-proposal-list-response.json": ProposalListResponse,
     "memory-proposal-reject-request.json": ProposalRejectRequest,
     "memory-proposal-response.json": ProposalResponse,
+    "memory-proposal-undo-request.json": ProposalUndoRequest,
+    "memory-tier2-config-update-request.json": Tier2ConfigUpdateRequest,
+    "memory-tier2-config-response.json": Tier2ConfigResponse,
+    "memory-tier2-digest-entry.json": Tier2DigestEntry,
+    "memory-tier2-digest-response.json": Tier2Digest,
     "memory-search-response.json": MemorySearchResponse,
     "migrations-diagnostics.json": MigrationsDiagnostics,
     "project-profile.json": ProjectProfile,

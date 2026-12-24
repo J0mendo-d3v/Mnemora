@@ -840,6 +840,41 @@ def test_memory_delete_origin_typed_confirmation_sends_human_delete(
     _assert_no_secrets(out + err)
 
 
+def test_memory_delete_origin_without_human_credential_omits_header(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    response = _origin_delete_response()
+    recorder.enqueue(200, response)
+
+    code, out, err = _run(
+        [
+            "memory",
+            "delete-origin",
+            "session-1",
+            "--project",
+            "proj-1",
+            "--reason",
+            "cleanup",
+            "--url",
+            url,
+        ],
+        data_dir=data_dir,
+        stdin_text="session-1\n",
+    )
+
+    assert code == 0, err
+    assert len(recorder.requests) == 1
+    request = recorder.requests[0]
+    assert request.method == "DELETE"
+    assert request.path == "/v1/memory/origin/session-1"
+    assert request.headers["authorization"] == f"Bearer {API_TOKEN}"
+    assert "x-mnemora-human" not in request.headers
+    _assert_no_secrets(out + err)
+
+
 def test_memory_delete_origin_yes_skips_confirmation_and_emits_json(
     server: tuple[Recorder, str], tmp_path: Path
 ) -> None:

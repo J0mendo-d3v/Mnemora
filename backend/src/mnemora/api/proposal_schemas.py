@@ -6,8 +6,14 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from mnemora.config.tiering import MAX_VETO_WINDOW, MIN_VETO_WINDOW, Tier2ProjectConfig
 from mnemora.ingestion.sanitization import contains_secret_like
-from mnemora.proposals.enums import ProposalOrigin, ProposalStatus
+from mnemora.proposals.enums import (
+    ProposalAutomationStatus,
+    ProposalOrigin,
+    ProposalStatus,
+    ProposalTier,
+)
 from mnemora.proposals.models import (
     MAX_ACTOR_CHARS,
     MAX_PROPOSAL_OPERATIONS,
@@ -70,6 +76,62 @@ class ProposalRejectRequest(ProposalDecisionRequest):
         return _no_secret(value)
 
 
+class ProposalUndoRequest(BaseModel):
+    """Request body for undoing one auto-applied Tier 2 proposal."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    actor: str = Field(min_length=1, max_length=MAX_ACTOR_CHARS)
+    reason: str = Field(min_length=1, max_length=MAX_REASON_CHARS)
+    idempotency_key: str = Field(min_length=1)
+
+    @field_validator("actor", "reason", "idempotency_key")
+    @classmethod
+    def _no_secret_text(cls, value: str | None) -> str | None:
+        return _no_secret(value)
+
+
+class Tier2ConfigUpdateRequest(BaseModel):
+    """Request body for updating one project's Tier 2 auto-apply config."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    enabled: bool
+    veto_window_seconds: int = Field(
+        ge=int(MIN_VETO_WINDOW.total_seconds()),
+        le=int(MAX_VETO_WINDOW.total_seconds()),
+    )
+    actor: str = Field(min_length=1, max_length=MAX_ACTOR_CHARS)
+
+    @field_validator("actor")
+    @classmethod
+    def _no_secret_text(cls, value: str | None) -> str | None:
+        return _no_secret(value)
+
+
+class Tier2ConfigResponse(BaseModel):
+    """Public representation of one project's Tier 2 auto-apply config."""
+
+    tenant_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    enabled: bool
+    veto_window_seconds: int
+    updated_at: datetime | None = None
+    updated_by: str | None = None
+
+    @classmethod
+    def from_config(cls, config: Tier2ProjectConfig) -> Tier2ConfigResponse:
+        """Map the stored config entity, including implicit defaults, to its contract."""
+        return cls(
+            tenant_id=config.tenant_id,
+            project_id=config.project_id,
+            enabled=config.enabled,
+            veto_window_seconds=int(config.veto_window.total_seconds()),
+            updated_at=config.updated_at,
+            updated_by=config.updated_by,
+        )
+
+
 class ProposalResponse(BaseModel):
     """Public representation of one stored proposal."""
 
@@ -77,7 +139,8 @@ class ProposalResponse(BaseModel):
     tenant_id: str = Field(min_length=1)
     project_id: str = Field(min_length=1)
     origin: ProposalOrigin
-    status: ProposalStatus
+    status: ProposalStatus | ProposalAutomationStatus
+    tier: ProposalTier
     summary: str = Field(min_length=1)
     operations: tuple[ProposalOperation, ...]
     base_versions: dict[str, str]
@@ -88,12 +151,16 @@ class ProposalResponse(BaseModel):
     @classmethod
     def from_proposal(cls, proposal: MemoryProposal) -> ProposalResponse:
         """Map the stored entity to its public contract."""
+        status = proposal.status
+        if not isinstance(status, (ProposalStatus, ProposalAutomationStatus)):
+            raise ValueError(f"unsupported proposal status {status!r}")
         return cls(
             id=proposal.id,
             tenant_id=proposal.tenant_id,
             project_id=proposal.project_id,
             origin=proposal.origin,
-            status=proposal.status,
+            status=status,
+            tier=proposal.tier,
             summary=proposal.summary,
             operations=proposal.operations,
             base_versions=proposal.base_versions,

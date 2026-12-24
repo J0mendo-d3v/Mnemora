@@ -117,7 +117,9 @@ When a human credential is configured, requests to these routes must carry the
 credential in the `X-Mnemora-Human` header in addition to the normal bearer
 token:
 
-- `POST /v1/memory/proposals/{id}/apply` and `POST /v1/memory/proposals/{id}/reject`
+- `POST /v1/memory/proposals/{id}/apply`, `POST /v1/memory/proposals/{id}/reject` and
+  `POST /v1/memory/proposals/{id}/undo`
+- `PUT /v1/memory/proposals/config`
 - `POST /v1/memory/{memory_id}/promote`
 - `POST /v1/memory/{memory_id}/mark-uncertain`
 - `POST /v1/memory/{memory_id}/deprecate`
@@ -253,7 +255,9 @@ The CLI exposes it as
 typed unless `--yes` is passed). The Pi adapter exposes it as the human command
 `/mnemora:delete-origin <session-id> <reason...>`, which requires an interactive
 confirmation and never registers an agent tool; like the other Pi decision
-commands it neither reads nor sends the human credential.
+commands it neither reads nor sends the human credential. The Pi
+`/mnemora:delete-origin` reason is limited to 200 characters, must not contain
+credential-like text, and is confirmed verbatim.
 
 Behavior, scoped to the effective tenant and required `project_id`:
 
@@ -430,19 +434,38 @@ leave the validated backend URL.
 | `mnemora proposals show ID`                                                                 | `GET /v1/memory/proposals/{id}`                                                          |
 | `mnemora proposals apply ID`                                                                | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/apply?project_id=`  |
 | `mnemora proposals reject ID [--reason TEXT]`                                               | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/reject?project_id=` |
+| `mnemora proposals digest [--project P] [--limit N]`                                        | `GET /v1/memory/proposals/digest?project_id=&limit=`                                     |
+| `mnemora proposals undo ID --reason TEXT [--yes]`                                           | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/undo?project_id=`   |
+| `mnemora proposals tier2-config show [--project P]`                                         | `GET /v1/memory/proposals/config?project_id=`                                            |
+| `mnemora proposals tier2-config set --enabled\|--disabled [--window-seconds N] [--yes]`     | `PUT /v1/memory/proposals/config?project_id=`                                            |
 | `mnemora code register ROOT --project P [--language LANG ...] [--extra-ignore PATTERN ...]` | `PUT /v1/projects/{project}/code`                                                        |
 | `mnemora code index --project P`                                                            | `POST /v1/projects/{project}/code/index`                                                 |
 | `mnemora code sync --project P`                                                             | `POST /v1/projects/{project}/code/sync`                                                  |
 | `mnemora code status --project P`                                                           | `GET /v1/projects/{project}/code/status`                                                 |
 
 `memory list` reuses the existing read-only, project-scoped, paginated
-`GET /v1/console/memories` route. `proposals apply` and `reject` first read the
-proposal to obtain its `project_id` before calling the decision route. The `code`
-commands reuse the existing `/v1/projects/{project_id}/code` routes: `register`
-sends the authorized root plus optional `languages` and `extra_ignores` when those
-flags are given, `index` and `sync` start the synchronous runs, and `status` shows
-freshness and the last run. Code commands send only the API credential, never the
-human credential.
+`GET /v1/console/memories` route. `proposals apply`, `reject` and `undo` first read
+the proposal to obtain its `project_id` before calling the decision route. The
+`code` commands reuse the existing `/v1/projects/{project_id}/code` routes:
+`register` sends the authorized root plus optional `languages` and `extra_ignores`
+when those flags are given, `index` and `sync` start the synchronous runs, and
+`status` shows freshness and the last run. Code commands send only the API
+credential, never the human credential.
+
+`proposals list` and `proposals show` display the server-assigned `tier` and the
+proposal status, including the Tier 2 automation statuses `AUTO_APPLIED`,
+`VETOED` and `REVERTED`, and show evidence trust when the response carries it.
+`proposals digest` renders the bounded Tier 2 digest with each proposal's
+`tier=2` marker, `evidence_trust`, applied-at and window-end times,
+`undo_available` and sanitized operation details. `proposals undo` asks for the
+proposal id to be typed unless `--yes` is passed and sends the human credential,
+like `apply` and `reject`. `proposals tier2-config show` is read-only and sends
+only the API credential. `proposals tier2-config set` requires exactly one of
+`--enabled` or `--disabled`, asks for the project id to be typed unless `--yes`
+is passed, uses the documented
+default window of 86400 seconds when `--window-seconds` is omitted, and sends the
+human credential; its PUT body carries `enabled`, `veto_window_seconds` and the
+CLI actor.
 
 `--project` falls back to `MNEMORA_PROJECT_ID`; when both are unset the command
 exits with an error asking for `--project` and does not derive an id from the
@@ -457,22 +480,199 @@ Credentials follow the backend settings: the API credential comes from
 `MNEMORA_API_TOKEN` or `<data dir>/api-token` and is sent as
 `Authorization: Bearer`; the human credential comes from `MNEMORA_HUMAN_TOKEN` or
 `<data dir>/human-token` and is sent as `X-Mnemora-Human` only for the reserved
-human actions (`apply`, `reject`, `promote`, `deprecate`, `mark-uncertain`,
-`delete`, including its approval step, and `delete-origin`). Credential values
+human actions (`apply`, `reject`, `undo`, `tier2-config set`, `promote`,
+`deprecate`, `mark-uncertain`, `delete`, including its approval step, and
+`delete-origin`). Credential values
 are never printed. `mnemora memory delete` asks for the memory id to be typed
 unless `--yes` is passed, then records the approval and performs the delete in
 sequence. `mnemora memory delete-origin` asks for the session id to be typed
 unless `--yes` is passed, then sends the delete-by-origin request.
 
+## Source trust and proposal inverses (S16)
+
+Migration `0019_memory_trust.sql` adds a server-assigned `source_trust`
+(`USER`, `AGENT` or `UNTRUSTED`) to `memory_items` and `memory_evidence`. The
+column is constrained by a CHECK and defaults to `UNTRUSTED` so memories and
+evidence stored before the migration can never be treated as trusted. The value
+is readable on the memory item and evidence read models and is never accepted
+from a request payload: client-supplied trust fields are ignored or rejected,
+and the server derives trust from the ingestion channel. Human, CLI and console
+writes map to `USER`; agent tool and agent adapter writes map to `AGENT`; tool
+output, web and unknown or invalid channels map to `UNTRUSTED`. The HTTP ingest
+and supersede routes are server-side agent-adapter channels, so a caller cannot
+raise its trust by spoofing a request field.
+
+`memory_proposals` gains a `tier` column (`2` or `3`, default `3` so existing
+and unclassified drafts stay human-only) and the `AUTO_APPLIED`, `VETOED` and
+`REVERTED` statuses. `memory_proposal_inverses` stores one append-only
+before-snapshot per proposal operation, scoped by tenant and project with
+foreign keys to the proposal and optional memory. Inserts verify the tenant and
+project scope, updates are rejected, and deletes are allowed only as cleanup
+for a proposal invalidated by memory deletion; deleting a memory or an origin
+invalidates its proposals and clears their inverse rows, and any inverse
+snapshot quoting removed text is invalidated rather than retained. The schema
+alone enables no behavior; tiering, automatic apply and undo through the stored
+inverse are described next.
+
+## Proposal tiering and Tier 2 auto-apply (S16)
+
+The server classifies every proposal with a pure, deterministic function
+(`mnemora.proposals.tiering.classify_proposal_tier`) that never calls a language
+model. It reads the proposal operations plus the server-assigned source trust
+and session origin of all evidence attached to the referenced memories. A
+proposal is Tier 2 only when every operation is `reinforce` (a
+confidence-neutral, state-preserving change), every referenced memory item and
+every evidence row is `USER` or `AGENT`, and each reinforced memory has evidence.
+The pure classifier also models a hypothetical multi-origin rule for a
+`decision` or `preference`, but the service fails closed in this unit: a
+proposal that references a `decision` or `preference` memory is always Tier 3
+because independent origin attestation is future work. Everything else is Tier
+3, including any `UNTRUSTED` or legacy row (the migration backfills
+`UNTRUSTED`), supersede, deprecate, delete, merge, promote or create, missing
+evidence, unknown operation kinds and classifier errors. The tier is computed
+by the server when the proposal is created and persisted; clients cannot declare
+it. A classifier exception falls back to Tier 3 and logs a warning event
+(`proposal.tier_classification_failed`) carrying only the error type, never
+memory content or excerpts.
+
+Automatic apply sits behind a per-project configuration persisted in
+`memory_tier2_project_config` (migration 0020), keyed by `(tenant_id,
+project_id)` and tenant/project scoped. Each row stores the `enabled` switch
+(0 or 1), the veto-window length in seconds (CHECK between 60 and 2592000, i.e.
+1 minute to 30 days), `updated_at` and `updated_by`. A missing row means
+auto-apply is disabled with the documented default veto window of 24 hours.
+`CuratorService` reads the persisted config for the proposal's tenant and
+project on every auto-apply, digest and undo decision, falling back to disabled
+with the default window; an injected `Tier2AutoApplyConfig` remains available as
+an explicit override for tests. The process-wide `Tier2AutoApplyConfig` object is
+no longer the only switch. Before applying, the service re-runs the classifier on the current
+evidence; if the proposal no longer classifies as Tier 2 it stays `PENDING` and
+nothing is applied. When a project is enabled and a newly created proposal
+classifies as Tier 2, the service applies it in one Curator transaction through
+the existing apply path with the system actor `system:tier2`, a deterministic
+idempotency key derived from the tenant, project and proposal id, proposal
+status `AUTO_APPLIED`, an audit event `memory.proposal_auto_applied` attributed
+to that actor, and one before-snapshot row per operation in
+`memory_proposal_inverses` written before any memory change. A failed auto-apply
+rolls the transaction back and leaves the proposal `PENDING` for a human, with
+no inverse rows, decision row or partial memory change. Replaying the same tier
+decision returns the stored result and writes nothing new. Tier 3 behavior is
+unchanged and stays human-only through the credential-gated apply and reject
+routes; the auto-apply path is an internal service call with server-authoritative
+tenant and project scope, not an HTTP route or agent tool.
+
+### Tier 2 project configuration (S16)
+
+`GET /v1/memory/proposals/config?project_id=<id>` returns the tenant/project
+config with the server tenant and normal bearer authentication; when no row
+exists it returns the effective default (`enabled: false`, the default
+`veto_window_seconds` of 86400 and null `updated_at`/`updated_by`).
+`PUT /v1/memory/proposals/config?project_id=<id>` accepts `enabled`,
+`veto_window_seconds` and a human `actor`, validates the window bounds with
+`422` on out-of-range or invalid input, and requires `X-Mnemora-Human` when a
+human credential is configured exactly like apply and reject; an agent token
+alone cannot enable auto-apply and returns `403` without changing anything. A
+change upserts the row and appends a `memory.tier2_config_updated` audit event
+attributed to the human actor with the new and previous values. Repeating a PUT
+with identical values is idempotent: it returns the stored config and writes no
+new audit event or timestamp.
+
+Evidence created by a proposal operation inherits server-assigned trust; it is
+never taken from the proposal payload. A `reinforce` operation sets the new
+evidence row's trust to the minimum trust of the evidence rows already attached
+to the reinforced memory (`USER` > `AGENT` > `UNTRUSTED`; a mixed set yields the
+least trusted value), and a `supersede` proposal operation applies the same
+minimum from the previous memory to the replacement memory and its evidence. A
+`create` operation has no cited source evidence and stays `UNTRUSTED`, and any
+operation on a memory with no cited evidence creates `UNTRUSTED` evidence. This
+keeps later proposals over an already-trusted memory eligible for Tier 2 while
+never raising trust above the cited evidence.
+
+### Undo inside the veto window (S16)
+
+`CuratorService.undo_tier2_proposal` reverts an `AUTO_APPLIED` proposal as a
+human actor while the veto window is open. The window starts at the auto-apply
+time stored on the proposal (`decided_at`) and is measured on the server with an
+injectable clock. Undo is all-or-nothing in one Curator transaction, restores the
+memory item and evidence to the stored `memory_proposal_inverses` before-snapshot,
+sets the proposal status to `REVERTED`, records a `memory.proposal_reverted` audit
+event naming the human actor, and replays idempotently per the supplied
+idempotency key (when none is supplied directly to the service it uses the
+deterministic key `tier2-undo:<tenant>:<project>:<proposal>`). The inverse
+before-snapshot also records the source trust of every evidence row present at
+auto-apply time; undo refuses as stale when the target memory changed after
+auto-apply (reusing the apply staleness check), when an evidence row's trust
+changed after auto-apply, or when the evidence added by the proposal no longer
+matches its expected inherited trust. It also refuses with a domain error and
+writes nothing when the window has expired, the proposal is not `AUTO_APPLIED`,
+the inverse rows are missing or invalid, or the actor is blank or the
+`system:tier2` system actor. The inverse ledger itself remains append-only and
+is never deleted by undo.
+
+Undo does not overwrite the auto-apply `decided_at` or `decided_by` on the
+proposal row: those keep the original system actor and time (the veto-window
+anchor and auto-apply audit identity). The human undo actor and time are stored
+on the idempotent decision row (action `reject`) and on the
+`memory.proposal_reverted` audit event, whose payload also carries the original
+`applied_at` and `applied_by`. There is no separate reverted-at/reverted-by
+column on `memory_proposals` (no migration is added for this); the decision and
+audit rows are the authoritative record of the undo.
+
+### Tier 2 review digest (S16)
+
+`CuratorService.list_tier2_digest(tenant_id=..., project_id=..., limit=...)` is a
+read-only, tenant/project-scoped query over `AUTO_APPLIED` proposals whose
+veto-window end is either still in the future or within a bounded recent-past
+lookback of seven days (`TIER2_DIGEST_RECENT_PAST`). It writes nothing and audits
+nothing. Each entry carries the proposal id, summary, operations, the distinct
+server-assigned evidence trust values of the referenced memories' evidence,
+applied-at, window-end and `undo_available` (`now < window_end`). Entries are
+ordered newest applied first with the proposal id ascending as tie-break. Page
+size defaults to 20 entries (`DEFAULT_TIER2_DIGEST_LIMIT`) and is capped at 100
+(`MAX_TIER2_DIGEST_LIMIT`); out-of-range limits raise a proposal validation
+error and write nothing. All free text (summary and operation free-text fields)
+passes the shared credential redaction before being returned; structural fields
+such as ids, operation names and timestamps are preserved. Redaction does not
+re-validate the redacted operations, so a value that grows past a field limit
+when a secret span is replaced cannot fail the digest.
+
+HTTP surface: `GET /v1/memory/proposals/digest?project_id=<id>&limit=<n>` returns
+the same tenant/project-scoped read-only digest with the server tenant. `limit`
+defaults to 20 and is bounded to 1..100; out-of-range values return `422`
+without writes. The response exposes each entry's `evidence_trust` read-only and
+never accepts a client-supplied trust or tier. Auto-apply itself remains
+unreachable from every HTTP route.
+
+### Tier 2 review surfaces in Pi and the CLI (S16)
+
+The Pi adapter exposes three human-only commands and registers none of them as an
+agent tool: `/mnemora:digest` lists the auto-applied Tier 2 digest with sanitized
+summary, operations, evidence trust and `undo available` or `window closed`;
+`/mnemora:undo <proposal-id> <reason...>` requires interactive confirmation and
+sends the undo with the `human` actor; `/mnemora:tier2 show|enable|disable
+[window-seconds]` shows the project configuration or changes it after interactive
+confirmation, defaulting to 86400 seconds when the window is omitted. The undo
+reason is limited to 200 characters, refuses credential-like text and is
+confirmed verbatim, matching `/mnemora:delete-origin`. Like the other Pi decision
+commands these commands never read the human-token file or send
+`X-Mnemora-Human`; the API bearer token alone authenticates them, and a backend
+with a configured human credential therefore answers `403` without changing
+anything. `/mnemora:review` displays each proposal's status (including
+`AUTO_APPLIED`, `VETOED` and `REVERTED`) and tier. The pending proposal counter
+continues to count only `PENDING` proposals.
+
 ## Reviewable proposals (S5)
 
 `memory_proposals` stores grouped memory changes awaiting a decision. A proposal
 keeps `origin` (`agent`, `reflect`, `rationale` or `human`), `status`
-(`PENDING`, `APPLIED`, `REJECTED`, `STALE`), a short `summary`, a JSON array of
-`operations` (1 to 20) and the `base_versions` map `memory_id -> version_id`
-that it read when drafted. It also keeps the internal `base_states` snapshot
-used to detect state or validity changes before applying. Offsets and metadata
-only are audited; operation text is never copied to audit rows.
+(`PENDING`, `APPLIED`, `REJECTED`, `STALE`, plus the Tier 2 automation statuses
+`AUTO_APPLIED`, `VETOED` and `REVERTED`), `tier` (`2` or `3`), a short
+`summary`, a JSON array of `operations` (1 to 20) and the `base_versions` map
+`memory_id -> version_id` that it read when drafted. It also keeps the internal
+`base_states` snapshot used to detect state or validity changes before applying.
+Offsets and metadata only are audited; operation text is never copied to audit
+rows. Proposal responses expose the server-assigned `tier` read-only; clients
+cannot declare a tier or a source trust.
 
 Operations: `create` (a new `CANDIDATE` memory), `supersede` (close a current
 memory at `since` and create its `ACTIVE` replacement with a `valid_from`,
@@ -486,21 +686,33 @@ with `422` before storage; nothing is written on rejection.
 
 Routes:
 
-| Route                                   | Effect                                                                               |
-| --------------------------------------- | ------------------------------------------------------------------------------------ |
-| `POST /v1/memory/proposals`             | Draft a proposal (`201`)                                                             |
-| `GET /v1/memory/proposals`              | List proposals with optional `project_id` and `status` filters                       |
-| `GET /v1/memory/proposals/{id}`         | Read one proposal                                                                    |
-| `POST /v1/memory/proposals/{id}/apply`  | Apply every operation in one transaction (human credential required when configured) |
-| `POST /v1/memory/proposals/{id}/reject` | Reject with an optional reason (human credential required when configured)           |
+| Route                                   | Effect                                                                                             |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `POST /v1/memory/proposals`             | Draft a proposal (`201`)                                                                           |
+| `GET /v1/memory/proposals`              | List proposals with optional `project_id` and `status` filters                                     |
+| `GET /v1/memory/proposals/digest`       | Read the bounded Tier 2 auto-apply digest for one `project_id`                                     |
+| `GET /v1/memory/proposals/config`       | Read one project's Tier 2 auto-apply config (defaults to disabled)                                 |
+| `PUT /v1/memory/proposals/config`       | Set the project switch and veto window (human credential required when configured)                 |
+| `GET /v1/memory/proposals/{id}`         | Read one proposal                                                                                  |
+| `POST /v1/memory/proposals/{id}/apply`  | Apply every operation in one transaction (human credential required when configured)               |
+| `POST /v1/memory/proposals/{id}/reject` | Reject with an optional reason (human credential required when configured)                         |
+| `POST /v1/memory/proposals/{id}/undo`   | Undo an `AUTO_APPLIED` proposal inside its veto window (human credential required when configured) |
 
 All routes use the same bearer-token authentication and server-side tenant
-authority as the other memory routes. Applying and rejecting additionally require
-`X-Mnemora-Human` when a human credential is configured; without it or with a
-wrong value they return `403` `{"detail": "human action requires the human
-credential"}` and change nothing. Drafting verifies that every referenced memory
-exists in the tenant/project scope and that the supplied version is the current
-one; missing references return `404` and no proposal is stored.
+authority as the other memory routes. Applying, rejecting, undoing and updating
+the Tier 2 config additionally require `X-Mnemora-Human` when a human credential is configured;
+without it or with a wrong value they return `403` `{"detail": "human action
+requires the human credential"}` and change nothing. When no human token is
+configured those routes accept the API token alone, matching the existing apply
+and reject behavior. The undo body carries a human `actor`, a required `reason`
+and an `idempotency_key`; the reason and actor are recorded on the decision row
+and the `memory.proposal_reverted` audit event, and the undo maps an unknown
+proposal or memory to `404`, an expired window, wrong status, stale target,
+invalid transition, constraint failure, idempotency conflict or invalid
+inverse snapshot to `409`, a memory validation error to `422` and a
+missing/wrong credential to `403`, never a `500`. Drafting verifies that every referenced
+memory exists in the tenant/project scope and that the supplied version is the
+current one; missing references return `404` and no proposal is stored.
 
 Applying re-reads every referenced memory first. If its current version,
 state, validity closing (`valid_to`) or `superseded_by` link differs from the

@@ -81,6 +81,9 @@ describe('extension factory shape', () => {
       'mnemora:reject',
       'mnemora:history',
       'mnemora:delete-origin',
+      'mnemora:digest',
+      'mnemora:undo',
+      'mnemora:tier2',
     ]);
     for (const command of host.commands) {
       expect(command.definition.description.length).toBeGreaterThan(0);

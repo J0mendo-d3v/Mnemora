@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { MnemoraClient } from './client';
 import { describeConfig, type AdapterConfig } from './config';
-import type { DecisionOutcome, MemoryProposal, ProposalOperation } from './contracts';
+import type {
+  DecisionOutcome,
+  MemoryProposal,
+  ProposalOperation,
+  Tier2Config,
+  Tier2Digest,
+} from './contracts';
 import {
   clipProposalText,
   clipText,
@@ -31,6 +37,10 @@ export type CommandClient = Pick<
   | 'rejectProposal'
   | 'memoryHistory'
   | 'deleteMemoryOrigin'
+  | 'getTier2Digest'
+  | 'undoProposal'
+  | 'getTier2Config'
+  | 'setTier2Config'
 >;
 
 export interface SinkDiagnostics {
@@ -59,9 +69,15 @@ const APPLY_USAGE = 'usage: /mnemora:apply <proposal-id>';
 const REJECT_USAGE = 'usage: /mnemora:reject <proposal-id> [reason...]';
 const HISTORY_USAGE = 'usage: /mnemora:history <topic>';
 const DELETE_ORIGIN_USAGE = 'usage: /mnemora:delete-origin <session-id> <reason...>';
+const DIGEST_USAGE = 'usage: /mnemora:digest';
+const UNDO_USAGE = 'usage: /mnemora:undo <proposal-id> <reason...>';
+const TIER2_USAGE = 'usage: /mnemora:tier2 show|enable|disable [window-seconds]';
 const HUMAN_ACTOR = 'human';
 const MAX_TOPIC_CHARS = 200;
 const MAX_DELETE_ORIGIN_REASON_CHARS = 200;
+const MAX_UNDO_REASON_CHARS = 200;
+const MIN_TIER2_WINDOW_SECONDS = 60;
+const MAX_TIER2_WINDOW_SECONDS = 2592000;
 const MAX_PROPOSAL_SUMMARY_CHARS = 200;
 const MAX_PROPOSAL_OPERATION_CHARS = 160;
 const MAX_PROPOSAL_EXCERPT_CHARS = 500;
@@ -259,22 +275,23 @@ function operationNames(proposal: MemoryProposal): string {
     : proposal.operations.map((operation) => operation.op).join(', ');
 }
 
+function formatProposalOperationLine(operation: ProposalOperation): string {
+  const target = operation.memory_id === undefined ? '' : ` ${clipText(operation.memory_id, 128)}`;
+  const content =
+    operation.content === undefined
+      ? ''
+      : `: ${clipProposalText(operation.content, MAX_PROPOSAL_OPERATION_CHARS)}`;
+  const reason =
+    operation.reason === undefined ? '' : ` (reason: ${clipProposalText(operation.reason, 100)})`;
+  const excerpt =
+    operation.excerpt === undefined || operation.excerpt === null
+      ? ''
+      : ` (excerpt: ${clipProposalText(operation.excerpt, MAX_PROPOSAL_EXCERPT_CHARS)})`;
+  return `  - ${operation.op}${target}${content}${reason}${excerpt}`;
+}
+
 function formatProposalOperations(proposal: MemoryProposal): string[] {
-  return proposal.operations.map((operation) => {
-    const target =
-      operation.memory_id === undefined ? '' : ` ${clipText(operation.memory_id, 128)}`;
-    const content =
-      operation.content === undefined
-        ? ''
-        : `: ${clipProposalText(operation.content, MAX_PROPOSAL_OPERATION_CHARS)}`;
-    const reason =
-      operation.reason === undefined ? '' : ` (reason: ${clipProposalText(operation.reason, 100)})`;
-    const excerpt =
-      operation.excerpt === undefined || operation.excerpt === null
-        ? ''
-        : ` (excerpt: ${clipProposalText(operation.excerpt, MAX_PROPOSAL_EXCERPT_CHARS)})`;
-    return `  - ${operation.op}${target}${content}${reason}${excerpt}`;
-  });
+  return proposal.operations.map(formatProposalOperationLine);
 }
 
 function formatOperationFieldList(values: readonly string[]): string {
@@ -333,7 +350,8 @@ function formatConfirmationOperations(proposal: MemoryProposal): string[] {
 
 function formatProposalSummary(proposal: MemoryProposal): string {
   return [
-    `- ${proposal.id} [${proposal.origin}] ${proposal.created_at}: ` +
+    `- ${proposal.id} [${proposal.origin}] ${proposal.status} tier=${proposal.tier} ` +
+      `${proposal.created_at}: ` +
       `${clipProposalText(proposal.summary, MAX_PROPOSAL_SUMMARY_CHARS)} (ops: ${operationNames(proposal)})`,
     ...formatProposalOperations(proposal),
   ].join('\n');
@@ -698,6 +716,266 @@ async function handleDeleteOrigin(args: string, ctx: PiContext, deps: CommandDep
   refreshPending(deps);
 }
 
+function formatTier2Config(config: Tier2Config): string {
+  const updatedAt = config.updated_at === null ? 'never' : clipText(config.updated_at, 64);
+  const updatedBy = config.updated_by === null ? 'never' : clipProposalText(config.updated_by, 128);
+  return [
+    `tier 2 auto-apply: ${config.enabled ? 'enabled' : 'disabled'}`,
+    `project: ${clipText(config.project_id, 128)}`,
+    `veto window: ${config.veto_window_seconds} seconds`,
+    `updated at: ${updatedAt}`,
+    `updated by: ${updatedBy}`,
+  ].join('\n');
+}
+
+function formatTier2Digest(digest: Tier2Digest): string {
+  if (digest.entries.length === 0) return 'no auto-applied tier 2 proposals';
+  const lines = [`tier 2 digest (${digest.entries.length} entries):`];
+  for (const entry of digest.entries) {
+    const window = entry.undo_available ? 'undo available' : 'window closed';
+    const trust =
+      entry.evidence_trust.length === 0
+        ? 'none'
+        : entry.evidence_trust.map((value) => clipText(value, 32)).join(', ');
+    lines.push(
+      `- ${clipText(entry.proposal_id, 128)} [${window}] ` +
+        `${clipText(entry.applied_at, 64)} -> ${clipText(entry.window_end, 64)}: ` +
+        `${clipProposalText(entry.summary, MAX_PROPOSAL_SUMMARY_CHARS)}`,
+    );
+    lines.push(`  evidence_trust: ${trust}`);
+    for (const operation of entry.operations) {
+      lines.push(formatProposalOperationLine(operation));
+    }
+  }
+  return lines.join('\n');
+}
+
+async function handleDigest(args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
+  if (args.trim() !== '') {
+    safeNotify(ctx, DIGEST_USAGE, 'warning');
+    return;
+  }
+  if (!isEnabled(deps.config)) {
+    safeNotify(ctx, disabledFailureText('mnemora:digest', deps.config), 'error');
+    return;
+  }
+  let result;
+  try {
+    result = await deps.client.getTier2Digest();
+  } catch {
+    safeNotify(ctx, 'mnemora:digest failed: unexpected', 'error');
+    return;
+  }
+  if (!result.ok) {
+    safeNotify(ctx, failureText('mnemora:digest', result.error.kind), 'error');
+    return;
+  }
+  safeNotify(ctx, formatTier2Digest(result.value), 'info');
+}
+
+async function handleUndo(args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
+  const trimmed = args.trim();
+  const tokens = trimmed === '' ? [] : trimmed.split(/\s+/);
+  if (tokens.length < 2) {
+    safeNotify(ctx, UNDO_USAGE, 'warning');
+    return;
+  }
+  const proposalId = tokens[0] ?? '';
+  if (!isValidId(proposalId)) {
+    safeNotify(ctx, `${UNDO_USAGE} (invalid proposal id)`, 'warning');
+    return;
+  }
+  const reason = tokens.slice(1).join(' ');
+  if (reason.length > MAX_REASON_CHARS) {
+    safeNotify(ctx, `reason must be at most ${MAX_REASON_CHARS} characters`, 'warning');
+    return;
+  }
+  if (reason.length > MAX_UNDO_REASON_CHARS) {
+    safeNotify(ctx, `reason must be at most ${MAX_UNDO_REASON_CHARS} characters`, 'warning');
+    return;
+  }
+  if (redactText(reason).redactions > 0) {
+    safeNotify(ctx, 'reason must not contain credential-like text', 'warning');
+    return;
+  }
+  if (!isEnabled(deps.config)) {
+    safeNotify(ctx, disabledFailureText('mnemora:undo', deps.config), 'error');
+    return;
+  }
+  if (!ctx.hasUI) {
+    safeNotify(ctx, 'undo cancelled: interactive confirmation required', 'warning');
+    return;
+  }
+  const confirmedReason = clipProposalText(reason, MAX_UNDO_REASON_CHARS);
+  const message = sanitizeTerminalText(
+    [
+      `Proposal: ${clipText(proposalId, 128)}`,
+      `Reason: ${confirmedReason}`,
+      'Effect: reverts the auto-applied Tier 2 change inside its veto window.',
+      'Action: UNDO',
+    ].join('\n'),
+  );
+  const confirmed = await confirmDecision(
+    ctx,
+    'Confirm undo proposal',
+    message,
+    'undo cancelled: confirmation denied',
+  );
+  if (!confirmed) return;
+
+  let result;
+  try {
+    result = await deps.client.undoProposal(proposalId, HUMAN_ACTOR, randomUUID(), confirmedReason);
+  } catch {
+    safeNotify(ctx, `mnemora:undo ${proposalId} failed: unexpected`, 'error');
+    refreshPending(deps);
+    return;
+  }
+  if (result.ok) {
+    const value = result.value;
+    const changed = value.changed_memory_ids.length;
+    const stale =
+      value.stale_memory_id === null ? '' : `, stale: ${clipText(value.stale_memory_id, 128)}`;
+    safeNotify(
+      ctx,
+      `proposal ${clipText(value.proposal.id, 128)}: ${value.proposal.status} ` +
+        `(${changed} changed${stale})`,
+      'info',
+    );
+  } else if (result.error.kind === 'conflict') {
+    safeNotify(
+      ctx,
+      `proposal ${proposalId} not undone: conflict (window expired, stale, or not auto-applied)`,
+      'warning',
+    );
+  } else {
+    safeNotify(ctx, failureText('mnemora:undo', result.error.kind), 'error');
+  }
+  refreshPending(deps);
+}
+
+async function handleTier2(args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
+  const trimmed = args.trim();
+  const tokens = trimmed === '' ? [] : trimmed.split(/\s+/);
+  const action = tokens[0];
+  if (action !== 'show' && action !== 'enable' && action !== 'disable') {
+    safeNotify(ctx, TIER2_USAGE, 'warning');
+    return;
+  }
+  if (action === 'show') {
+    if (tokens.length !== 1) {
+      safeNotify(ctx, TIER2_USAGE, 'warning');
+      return;
+    }
+    if (!isEnabled(deps.config)) {
+      safeNotify(ctx, disabledFailureText('mnemora:tier2', deps.config), 'error');
+      return;
+    }
+    let result;
+    try {
+      result = await deps.client.getTier2Config();
+    } catch {
+      safeNotify(ctx, 'mnemora:tier2 failed: unexpected', 'error');
+      return;
+    }
+    if (!result.ok) {
+      safeNotify(ctx, failureText('mnemora:tier2', result.error.kind), 'error');
+      return;
+    }
+    safeNotify(ctx, formatTier2Config(result.value), 'info');
+    return;
+  }
+
+  if (tokens.length > 2) {
+    safeNotify(ctx, TIER2_USAGE, 'warning');
+    return;
+  }
+  let windowSeconds: number | null = null;
+  if (tokens.length === 2) {
+    const raw = tokens[1] ?? '';
+    if (!/^\d+$/.test(raw)) {
+      safeNotify(ctx, `${TIER2_USAGE} (window seconds must be an integer)`, 'warning');
+      return;
+    }
+    windowSeconds = Number(raw);
+    if (
+      !Number.isSafeInteger(windowSeconds) ||
+      windowSeconds < MIN_TIER2_WINDOW_SECONDS ||
+      windowSeconds > MAX_TIER2_WINDOW_SECONDS
+    ) {
+      safeNotify(
+        ctx,
+        `${TIER2_USAGE} (window seconds must be between ${MIN_TIER2_WINDOW_SECONDS} and ${MAX_TIER2_WINDOW_SECONDS})`,
+        'warning',
+      );
+      return;
+    }
+  }
+  if (!isEnabled(deps.config)) {
+    safeNotify(ctx, disabledFailureText('mnemora:tier2', deps.config), 'error');
+    return;
+  }
+  if (!ctx.hasUI) {
+    safeNotify(ctx, `${action} cancelled: interactive confirmation required`, 'warning');
+    return;
+  }
+  if (windowSeconds === null) {
+    let current;
+    try {
+      current = await deps.client.getTier2Config();
+    } catch {
+      safeNotify(ctx, `mnemora:tier2 ${action} failed: unexpected`, 'error');
+      return;
+    }
+    if (!current.ok) {
+      safeNotify(ctx, failureText('mnemora:tier2', current.error.kind), 'error');
+      return;
+    }
+    windowSeconds = current.value.veto_window_seconds;
+  }
+  const enabled = action === 'enable';
+  const effect = enabled
+    ? 'new low-risk Tier 2 proposals in this project are applied automatically and listed in the digest with a veto window.'
+    : 'new low-risk Tier 2 proposals in this project stay pending for human review.';
+  const message = sanitizeTerminalText(
+    [
+      `Project: ${clipText(deps.config.projectId, 128)}`,
+      `Action: ${enabled ? 'ENABLE' : 'DISABLE'} TIER 2 AUTO-APPLY`,
+      `Veto window: ${windowSeconds} seconds`,
+      `Effect: ${effect}`,
+    ].join('\n'),
+  );
+  const confirmed = await confirmDecision(
+    ctx,
+    `Confirm ${action} Tier 2 auto-apply`,
+    message,
+    `${action} cancelled: confirmation denied`,
+  );
+  if (!confirmed) return;
+
+  let result;
+  try {
+    result = await deps.client.setTier2Config(enabled, windowSeconds, HUMAN_ACTOR);
+  } catch {
+    safeNotify(ctx, `mnemora:tier2 ${action} failed: unexpected`, 'error');
+    refreshPending(deps);
+    return;
+  }
+  if (result.ok) {
+    const value = result.value;
+    safeNotify(
+      ctx,
+      `tier 2 auto-apply for ${clipText(value.project_id, 128)}: ` +
+        `${value.enabled ? 'enabled' : 'disabled'} ` +
+        `(veto window ${value.veto_window_seconds}s)`,
+      'info',
+    );
+  } else {
+    safeNotify(ctx, failureText('mnemora:tier2', result.error.kind), 'error');
+  }
+  refreshPending(deps);
+}
+
 async function handleSnapshot(_args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
   if (!isEnabled(deps.config)) {
     safeNotify(ctx, disabledFailureText('mnemora:snapshot', deps.config), 'error');
@@ -793,5 +1071,22 @@ export function registerCommands(host: PiHost, deps: CommandDeps): void {
     handler: wrap('mnemora:delete-origin', deps, (args, ctx) =>
       handleDeleteOrigin(args, ctx, deps),
     ),
+  });
+  host.registerCommand('mnemora:digest', {
+    description: 'Show the auto-applied Tier 2 proposals awaiting human review',
+    handler: wrap('mnemora:digest', deps, (args, ctx) => handleDigest(args, ctx, deps)),
+  });
+  host.registerCommand('mnemora:undo', {
+    description:
+      'Undo an auto-applied Tier 2 proposal after human confirmation: ' +
+      '/mnemora:undo <proposal-id> <reason...> ' +
+      '(reason at most 200 characters, no credential-like text; confirmed verbatim)',
+    handler: wrap('mnemora:undo', deps, (args, ctx) => handleUndo(args, ctx, deps)),
+  });
+  host.registerCommand('mnemora:tier2', {
+    description:
+      'Show or change Tier 2 auto-apply configuration: ' +
+      '/mnemora:tier2 show|enable|disable [window-seconds]',
+    handler: wrap('mnemora:tier2', deps, (args, ctx) => handleTier2(args, ctx, deps)),
   });
 }

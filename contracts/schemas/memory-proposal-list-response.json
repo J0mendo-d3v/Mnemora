@@ -320,6 +320,16 @@
       "title": "PromoteOperation",
       "type": "object"
     },
+    "ProposalAutomationStatus": {
+      "description": "Additional migration-backed statuses for tiered apply and undo (S16).",
+      "enum": [
+        "AUTO_APPLIED",
+        "VETOED",
+        "REVERTED"
+      ],
+      "title": "ProposalAutomationStatus",
+      "type": "string"
+    },
     "ProposalOperation": {
       "discriminator": {
         "mapping": {
@@ -425,7 +435,15 @@
           "type": "string"
         },
         "status": {
-          "$ref": "#/$defs/ProposalStatus"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProposalStatus"
+            },
+            {
+              "$ref": "#/$defs/ProposalAutomationStatus"
+            }
+          ],
+          "title": "Status"
         },
         "summary": {
           "minLength": 1,
@@ -436,6 +454,9 @@
           "minLength": 1,
           "title": "Tenant Id",
           "type": "string"
+        },
+        "tier": {
+          "$ref": "#/$defs/ProposalTier"
         }
       },
       "required": [
@@ -444,6 +465,7 @@
         "project_id",
         "origin",
         "status",
+        "tier",
         "summary",
         "operations",
         "base_versions",
@@ -462,6 +484,15 @@
       ],
       "title": "ProposalStatus",
       "type": "string"
+    },
+    "ProposalTier": {
+      "description": "Approval risk tier; Tier 3 is the human-only default (S16).",
+      "enum": [
+        2,
+        3
+      ],
+      "title": "ProposalTier",
+      "type": "integer"
     },
     "ReinforceOperation": {
       "additionalProperties": false,

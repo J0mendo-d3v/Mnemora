@@ -47,3 +47,24 @@ class Confidence(StrEnum):
     MEDIUM = "MEDIUM"
     HIGH = "HIGH"
     VERIFIED = "VERIFIED"
+
+
+class SourceTrust(StrEnum):
+    """Server-assigned trust of a memory or evidence origin (S16)."""
+
+    USER = "USER"
+    AGENT = "AGENT"
+    UNTRUSTED = "UNTRUSTED"
+
+
+class IngestionChannel(StrEnum):
+    """Server-side channel that delivered an ingestion write."""
+
+    HUMAN = "human"
+    CLI = "cli"
+    CONSOLE = "console"
+    AGENT_TOOL = "agent_tool"
+    AGENT_ADAPTER = "agent_adapter"
+    TOOL_OUTPUT = "tool_output"
+    WEB = "web"
+    UNKNOWN = "unknown"

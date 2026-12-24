@@ -107,7 +107,10 @@ export type InterventionLevel = 'OBSERVATION' | 'OBJECTION' | 'BLOCK' | 'ESCALAT
 export type VerdictStatus = 'PROPOSED' | 'ACCEPTED' | 'REJECTED' | 'SUPERSEDED';
 export type DecisionOutcome = 'ACCEPT' | 'REJECT';
 export type ProposalOrigin = 'agent' | 'reflect' | 'rationale' | 'human';
-export type ProposalStatus = 'PENDING' | 'APPLIED' | 'REJECTED' | 'STALE';
+export type ProposalStatus =
+  'PENDING' | 'APPLIED' | 'REJECTED' | 'STALE' | 'AUTO_APPLIED' | 'VETOED' | 'REVERTED';
+export type ProposalTier = 2 | 3;
+export type SourceTrust = 'USER' | 'AGENT' | 'UNTRUSTED';
 export type ProposalOperationName =
   'create' | 'supersede' | 'reinforce' | 'merge' | 'deprecate' | 'promote';
 export type MemoryKind =
@@ -403,6 +406,7 @@ export interface MemoryProposal {
   readonly project_id: string;
   readonly origin: ProposalOrigin;
   readonly status: ProposalStatus;
+  readonly tier: ProposalTier;
   readonly summary: string;
   readonly operations: readonly ProposalOperation[];
   readonly base_versions: Readonly<Record<string, string>>;
@@ -413,6 +417,33 @@ export interface MemoryProposal {
 
 export interface ProposalListResponse {
   readonly proposals: readonly MemoryProposal[];
+}
+
+export interface Tier2DigestEntry {
+  readonly proposal_id: string;
+  readonly summary: string;
+  readonly operations: readonly ProposalOperation[];
+  readonly evidence_trust: readonly SourceTrust[];
+  readonly applied_at: string;
+  readonly window_end: string;
+  readonly undo_available: boolean;
+}
+
+export interface Tier2Digest {
+  readonly tenant_id: string;
+  readonly project_id: string;
+  readonly generated_at: string;
+  readonly limit: number;
+  readonly entries: readonly Tier2DigestEntry[];
+}
+
+export interface Tier2Config {
+  readonly tenant_id: string;
+  readonly project_id: string;
+  readonly enabled: boolean;
+  readonly veto_window_seconds: number;
+  readonly updated_at: string | null;
+  readonly updated_by: string | null;
 }
 
 export interface ProposalDecisionResponse {
@@ -507,7 +538,16 @@ const CONTEXT_KINDS = [
   'UNCERTAIN_FACT',
 ] as const;
 const PROPOSAL_ORIGINS = ['agent', 'reflect', 'rationale', 'human'] as const;
-const PROPOSAL_STATUSES = ['PENDING', 'APPLIED', 'REJECTED', 'STALE'] as const;
+const PROPOSAL_STATUSES = [
+  'PENDING',
+  'APPLIED',
+  'REJECTED',
+  'STALE',
+  'AUTO_APPLIED',
+  'VETOED',
+  'REVERTED',
+] as const;
+const SOURCE_TRUSTS = ['USER', 'AGENT', 'UNTRUSTED'] as const;
 const PROPOSAL_OPERATIONS = [
   'create',
   'supersede',
@@ -1150,6 +1190,10 @@ function parseProposalOperation(value: unknown): ProposalOperation | null {
   return parsed as unknown as ProposalOperation;
 }
 
+function isProposalTier(value: unknown): value is ProposalTier {
+  return value === 2 || value === 3;
+}
+
 function parseMemoryProposal(value: unknown): MemoryProposal | null {
   if (!isRecord(value)) return null;
   if (
@@ -1158,6 +1202,7 @@ function parseMemoryProposal(value: unknown): MemoryProposal | null {
     !isString(value.project_id) ||
     !isOneOf(value.origin, PROPOSAL_ORIGINS) ||
     !isOneOf(value.status, PROPOSAL_STATUSES) ||
+    !isProposalTier(value.tier) ||
     !isString(value.summary) ||
     !Array.isArray(value.operations) ||
     !isStringRecord(value.base_versions) ||
@@ -1175,6 +1220,7 @@ function parseMemoryProposal(value: unknown): MemoryProposal | null {
     project_id: value.project_id,
     origin: value.origin,
     status: value.status,
+    tier: value.tier,
     summary: value.summary,
     operations,
     base_versions: value.base_versions,
@@ -1205,6 +1251,77 @@ export function parseProposalDecisionResponse(value: unknown): ProposalDecisionR
     proposal,
     changed_memory_ids: value.changed_memory_ids,
     stale_memory_id: value.stale_memory_id,
+  };
+}
+
+function parseTier2DigestEntry(value: unknown): Tier2DigestEntry | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.proposal_id) ||
+    !isString(value.summary) ||
+    !isString(value.applied_at) ||
+    !isString(value.window_end) ||
+    typeof value.undo_available !== 'boolean'
+  ) {
+    return null;
+  }
+  const operations = parseArray(value.operations, parseProposalOperation);
+  const trust = parseArray(value.evidence_trust, (item) =>
+    isOneOf(item, SOURCE_TRUSTS) ? item : null,
+  );
+  if (operations === null || trust === null) return null;
+  return {
+    proposal_id: value.proposal_id,
+    summary: value.summary,
+    operations,
+    evidence_trust: trust,
+    applied_at: value.applied_at,
+    window_end: value.window_end,
+    undo_available: value.undo_available,
+  };
+}
+
+export function parseTier2DigestResponse(value: unknown): Tier2Digest | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.tenant_id) ||
+    !isString(value.project_id) ||
+    !isString(value.generated_at) ||
+    !isInteger(value.limit) ||
+    value.limit < 1
+  ) {
+    return null;
+  }
+  const entries = parseArray(value.entries, parseTier2DigestEntry);
+  if (entries === null) return null;
+  return {
+    tenant_id: value.tenant_id,
+    project_id: value.project_id,
+    generated_at: value.generated_at,
+    limit: value.limit,
+    entries,
+  };
+}
+
+export function parseTier2ConfigResponse(value: unknown): Tier2Config | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.tenant_id) ||
+    !isString(value.project_id) ||
+    typeof value.enabled !== 'boolean' ||
+    !isInteger(value.veto_window_seconds) ||
+    !isNullableString(value.updated_at) ||
+    !isNullableString(value.updated_by)
+  ) {
+    return null;
+  }
+  return {
+    tenant_id: value.tenant_id,
+    project_id: value.project_id,
+    enabled: value.enabled,
+    veto_window_seconds: value.veto_window_seconds,
+    updated_at: value.updated_at,
+    updated_by: value.updated_by,
   };
 }
 

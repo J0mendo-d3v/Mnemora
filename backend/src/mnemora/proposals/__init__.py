@@ -20,6 +20,8 @@ from mnemora.proposals.models import (
     ProposalDecisionResult,
     ReinforceOperation,
     SupersedeOperation,
+    Tier2Digest,
+    Tier2DigestEntry,
     operations_from_json,
     operations_to_json,
 )
@@ -43,6 +45,8 @@ __all__ = [
     "ProposalValidationError",
     "ReinforceOperation",
     "SupersedeOperation",
+    "Tier2Digest",
+    "Tier2DigestEntry",
     "operations_from_json",
     "operations_to_json",
 ]

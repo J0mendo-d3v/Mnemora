@@ -1,19 +1,28 @@
 """Curator service: the only writer of memory content and state (spec 7.3, D5)."""
 
 import json
-from collections.abc import Sequence
-from datetime import UTC, datetime
+from collections.abc import Callable, Iterable, Sequence
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import structlog
 
 from mnemora.audit.models import AuditEvent
+from mnemora.config.tiering import (
+    DEFAULT_TIER2_DIGEST_LIMIT,
+    DEFAULT_VETO_WINDOW,
+    MAX_TIER2_DIGEST_LIMIT,
+    TIER2_DIGEST_RECENT_PAST,
+    Tier2AutoApplyConfig,
+    Tier2ProjectConfig,
+)
 from mnemora.curator.proposals import (
     build_ingest_request,
     memory_snapshot,
     operation_names,
     proposal_originates_from_session,
     proposal_references_any_memory,
+    redact_proposal_free_text,
     result_from_json,
     result_to_json,
     scrub_proposal_text,
@@ -32,7 +41,7 @@ from mnemora.memory.entities import (
     MemoryVersion,
     ensure_memory_scope,
 )
-from mnemora.memory.enums import MemoryState
+from mnemora.memory.enums import MemoryState, SourceTrust
 from mnemora.memory.errors import (
     InvalidMemoryTransitionError,
     MemoryConsentRequiredError,
@@ -48,9 +57,15 @@ from mnemora.memory.ingest import (
 )
 from mnemora.memory.kinds import suggest_memory_kind
 from mnemora.memory.ports import MemoryRepositories, MemoryUnitOfWork, MemoryVersionIndexer
+from mnemora.memory.redaction import scrub_json_value
 from mnemora.memory.transitions import EVENT_TYPES, ensure_transition
 from mnemora.memory.validity import as_utc, canonical_utc_text
-from mnemora.proposals.enums import ProposalOrigin, ProposalStatus
+from mnemora.proposals.enums import (
+    ProposalAutomationStatus,
+    ProposalOrigin,
+    ProposalStatus,
+    ProposalTier,
+)
 from mnemora.proposals.errors import (
     ProposalConflictError,
     ProposalNotFoundError,
@@ -66,10 +81,19 @@ from mnemora.proposals.models import (
     PromoteOperation,
     ProposalDecisionRecord,
     ProposalDecisionResult,
+    ProposalInverse,
     ProposalOperation,
     ReinforceOperation,
     SupersedeOperation,
+    Tier2Digest,
+    Tier2DigestEntry,
     referenced_memory_versions,
+)
+from mnemora.proposals.tiering import (
+    MULTI_ORIGIN_KINDS,
+    TierEvidence,
+    TierMemory,
+    classify_proposal_tier,
 )
 
 CREATED_EVENT = "MEMORY_CREATED"
@@ -92,13 +116,41 @@ APPROVAL_AUDIT_ACTION = "memory.delete_approved"
 DELETE_AUDIT_ACTION = "memory.delete"
 PROPOSAL_CREATED_AUDIT_ACTION = "memory.proposal_created"
 PROPOSAL_APPLIED_AUDIT_ACTION = "memory.proposal_applied"
+PROPOSAL_AUTO_APPLIED_AUDIT_ACTION = "memory.proposal_auto_applied"
+PROPOSAL_REVERTED_AUDIT_ACTION = "memory.proposal_reverted"
 PROPOSAL_REJECTED_AUDIT_ACTION = "memory.proposal_rejected"
 PROPOSAL_STALE_AUDIT_ACTION = "memory.proposal_stale"
+TIER2_CONFIG_AUDIT_ACTION = "memory.tier2_config_updated"
+TIER2_SYSTEM_ACTOR = "system:tier2"
+TIER2_IDEMPOTENCY_PREFIX = "tier2-auto-apply"
+TIER2_UNDO_PREFIX = "tier2-undo"
 PROPOSAL_INVALIDATED_SUMMARY = "referenced memory deleted; proposal invalidated"
 ORIGIN_DELETE_AUDIT_ACTION = "memory.delete_by_origin"
 ORIGIN_EVIDENCE_REMOVED_EVENT = "MEMORY_ORIGIN_EVIDENCE_REMOVED"
 
 logger = structlog.get_logger("mnemora.curator.service")
+
+_SOURCE_TRUST_RANK: dict[SourceTrust, int] = {
+    SourceTrust.UNTRUSTED: 0,
+    SourceTrust.AGENT: 1,
+    SourceTrust.USER: 2,
+}
+
+
+def minimum_source_trust(values: Iterable[SourceTrust | str | None]) -> SourceTrust:
+    """Return the least trusted cited value, or UNTRUSTED when nothing is cited."""
+    resolved: list[SourceTrust] = []
+    for value in values:
+        if isinstance(value, SourceTrust):
+            resolved.append(value)
+            continue
+        try:
+            resolved.append(SourceTrust(str(value)))
+        except (TypeError, ValueError):
+            resolved.append(SourceTrust.UNTRUSTED)
+    if not resolved:
+        return SourceTrust.UNTRUSTED
+    return min(resolved, key=lambda trust: _SOURCE_TRUST_RANK[trust])
 
 
 def _evidence_refs(request: IngestRequest) -> tuple[str, ...]:
@@ -108,6 +160,16 @@ def _evidence_refs(request: IngestRequest) -> tuple[str, ...]:
         if ref is not None and ref not in ordered:
             ordered.append(ref)
     return tuple(ordered)
+
+
+def tier2_auto_apply_key(tenant_id: str, project_id: str, proposal_id: str) -> str:
+    """Return the deterministic idempotency key for one Tier 2 decision."""
+    return f"{TIER2_IDEMPOTENCY_PREFIX}:{tenant_id}:{project_id}:{proposal_id}"
+
+
+def tier2_undo_key(tenant_id: str, project_id: str, proposal_id: str) -> str:
+    """Return the deterministic idempotency key for undoing one Tier 2 decision."""
+    return f"{TIER2_UNDO_PREFIX}:{tenant_id}:{project_id}:{proposal_id}"
 
 
 def _origin_result_to_json(result: OriginDeleteResult) -> str:
@@ -150,10 +212,17 @@ class CuratorService:
         unit_of_work: MemoryUnitOfWork,
         *,
         embedding_index: MemoryVersionIndexer | None = None,
+        tier2_config: Tier2AutoApplyConfig | None = None,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._unit_of_work = unit_of_work
         self._embedding_index = embedding_index
+        self._tier2_override = tier2_config
+        self._clock = clock if clock is not None else lambda: datetime.now(UTC)
         self._capability = issue_memory_write_capability()
+
+    def _now(self) -> datetime:
+        return as_utc(self._clock())
 
     def ingest(self, request: IngestRequest) -> IngestResult:
         ensure_memory_scope(request.memory_type, request.project_id)
@@ -741,6 +810,7 @@ class CuratorService:
             project_id=proposal.project_id,
             origin=proposal.origin,
             status=ProposalStatus.REJECTED,
+            tier=proposal.tier,
             summary=PROPOSAL_INVALIDATED_SUMMARY,
             operations=(),
             base_versions={},
@@ -751,6 +821,11 @@ class CuratorService:
         )
         repos.proposals.update(updated)
         repos.proposal_decisions.delete_for_proposal(proposal.id)
+        repos.proposal_inverses.delete_for_proposal(
+            tenant_id=proposal.tenant_id,
+            project_id=proposal.project_id,
+            proposal_id=proposal.id,
+        )
 
     def _cleanup_deleted_content(
         self,
@@ -771,8 +846,22 @@ class CuratorService:
         )
         updated_proposals = 0
         for proposal in proposals:
-            if proposal_references_any_memory(proposal, deleted_memory_ids) or (
-                session_id is not None and proposal_originates_from_session(proposal, session_id)
+            inverse_rows = repos.proposal_inverses.list_for_proposal(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                proposal_id=proposal.id,
+            )
+            inverse_quotes_deleted_text = bool(texts) and any(
+                scrub_json_value(row.before_snapshot, texts) != row.before_snapshot
+                for row in inverse_rows
+            )
+            if (
+                proposal_references_any_memory(proposal, deleted_memory_ids)
+                or (
+                    session_id is not None
+                    and proposal_originates_from_session(proposal, session_id)
+                )
+                or inverse_quotes_deleted_text
             ):
                 self._invalidate_proposal(
                     repos,
@@ -841,6 +930,7 @@ class CuratorService:
             topic_key=resolved_topic_key,
             valid_from=resolved_valid_from,
             applies_to=request.applies_to,
+            source_trust=request.source_trust,
         )
         # The item is inserted before its version because current_version_id
         # references memory_versions(id); the link is set right after.
@@ -890,6 +980,7 @@ class CuratorService:
                     evidence_type=request.evidence_type,
                     reference=ref,
                     excerpt=request.excerpt,
+                    source_trust=request.source_trust,
                     created_at=observed_at,
                 )
             )
@@ -1154,6 +1245,7 @@ class CuratorService:
                     evidence_type=request.evidence_type,
                     reference=ref,
                     excerpt=request.excerpt,
+                    source_trust=request.source_trust,
                     created_at=observed_at,
                 )
             )
@@ -1376,7 +1468,7 @@ class CuratorService:
         actor: str,
         operations: Sequence[ProposalOperation],
     ) -> MemoryProposal:
-        """Validate references, store the read versions and audit the draft."""
+        """Validate references, classify the tier, store versions and audit the draft."""
         ops = tuple(operations)
         if not 1 <= len(ops) <= MAX_PROPOSAL_OPERATIONS:
             raise ProposalValidationError(
@@ -1385,6 +1477,7 @@ class CuratorService:
         with self._unit_of_work.transaction(self._capability) as repos:
             base_versions: dict[str, str] = {}
             base_states: dict[str, str] = {}
+            items: dict[str, MemoryItem] = {}
             for operation in ops:
                 for memory_id, version_id in referenced_memory_versions(operation):
                     item = repos.items.get(memory_id)
@@ -1401,12 +1494,19 @@ class CuratorService:
                         )
                     base_versions[memory_id] = version_id
                     base_states[memory_id] = memory_snapshot(item)
-            created_at = datetime.now(UTC)
+                    items[memory_id] = item
+            tier = self._classify_proposal_tier(
+                repos,
+                operations=ops,
+                items=items,
+            )
+            created_at = self._now()
             proposal = MemoryProposal(
                 tenant_id=tenant_id,
                 project_id=project_id,
                 origin=origin,
                 status=ProposalStatus.PENDING,
+                tier=tier,
                 summary=summary,
                 operations=ops,
                 base_versions=base_versions,
@@ -1432,7 +1532,708 @@ class CuratorService:
                     }
                 )
             )
-            return proposal
+        if proposal.tier is ProposalTier.TIER_2 and self._tier2_enabled_for(tenant_id, project_id):
+            auto_applied = self._try_auto_apply_tier2(proposal)
+            if auto_applied is not None:
+                return auto_applied
+        return proposal
+
+    def _resolve_tier2_config(
+        self,
+        repos: MemoryRepositories,
+        *,
+        tenant_id: str,
+        project_id: str,
+    ) -> Tier2ProjectConfig:
+        if self._tier2_override is not None:
+            return Tier2ProjectConfig(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                enabled=self._tier2_override.enabled_for(tenant_id, project_id),
+                veto_window=self._tier2_override.veto_window_for(tenant_id, project_id),
+            )
+        stored = repos.tier2_config.get(tenant_id=tenant_id, project_id=project_id)
+        if stored is not None:
+            return stored
+        return Tier2ProjectConfig(tenant_id=tenant_id, project_id=project_id)
+
+    def _tier2_enabled_for(self, tenant_id: str, project_id: str) -> bool:
+        if self._tier2_override is not None:
+            return self._tier2_override.enabled_for(tenant_id, project_id)
+        with self._unit_of_work.transaction(self._capability) as repos:
+            stored = repos.tier2_config.get(tenant_id=tenant_id, project_id=project_id)
+        return stored.enabled if stored is not None else False
+
+    def get_tier2_config(self, *, tenant_id: str, project_id: str) -> Tier2ProjectConfig:
+        """Return the persisted per-project config, defaulting to disabled."""
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ProposalValidationError("tenant_id is required")
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise ProposalValidationError("project_id is required")
+        with self._unit_of_work.transaction(self._capability) as repos:
+            stored = repos.tier2_config.get(tenant_id=tenant_id, project_id=project_id)
+        if stored is not None:
+            return stored
+        return Tier2ProjectConfig(tenant_id=tenant_id, project_id=project_id)
+
+    def set_tier2_config(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        enabled: bool,
+        veto_window: timedelta,
+        actor: str,
+    ) -> Tier2ProjectConfig:
+        """Persist one project's Tier 2 config and audit every real change."""
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ProposalValidationError("tenant_id is required")
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise ProposalValidationError("project_id is required")
+        normalized_actor = actor.strip() if isinstance(actor, str) else ""
+        if not normalized_actor:
+            raise ProposalValidationError("actor is required")
+        try:
+            requested = Tier2ProjectConfig(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                enabled=enabled,
+                veto_window=veto_window,
+            )
+        except (TypeError, ValueError) as exc:
+            raise ProposalValidationError(str(exc)) from exc
+        now = self._now()
+        with self._unit_of_work.transaction(self._capability) as repos:
+            existing = repos.tier2_config.get(tenant_id=tenant_id, project_id=project_id)
+            current_enabled = existing.enabled if existing is not None else False
+            current_window = existing.veto_window if existing is not None else DEFAULT_VETO_WINDOW
+            if existing is not None and (
+                current_enabled == requested.enabled and current_window == requested.veto_window
+            ):
+                return existing
+            if (
+                existing is None
+                and not requested.enabled
+                and requested.veto_window == DEFAULT_VETO_WINDOW
+            ):
+                return requested
+            saved = Tier2ProjectConfig(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                enabled=requested.enabled,
+                veto_window=requested.veto_window,
+                updated_at=now,
+                updated_by=normalized_actor,
+            )
+            repos.tier2_config.upsert(saved)
+            repos.audit.append(
+                AuditEvent.parse(
+                    {
+                        "tenant_id": tenant_id,
+                        "project_id": project_id,
+                        "actor": normalized_actor,
+                        "action": TIER2_CONFIG_AUDIT_ACTION,
+                        "subject_type": "memory_tier2_config",
+                        "subject_id": f"{tenant_id}:{project_id}",
+                        "payload": {
+                            "project_id": project_id,
+                            "enabled": saved.enabled,
+                            "veto_window_seconds": int(saved.veto_window.total_seconds()),
+                            "previous_enabled": current_enabled,
+                            "previous_veto_window_seconds": int(current_window.total_seconds()),
+                        },
+                        "created_at": now,
+                    }
+                )
+            )
+            return saved
+
+    def _classify_proposal_tier(
+        self,
+        repos: MemoryRepositories,
+        *,
+        operations: Sequence[ProposalOperation],
+        items: dict[str, MemoryItem],
+    ) -> ProposalTier:
+        try:
+            if any(item.kind in MULTI_ORIGIN_KINDS for item in items.values()):
+                return ProposalTier.TIER_3
+            memories = [
+                TierMemory(
+                    memory_id=item.id,
+                    kind=item.kind,
+                    source_trust=item.source_trust,
+                )
+                for item in items.values()
+            ]
+            evidence: list[TierEvidence] = []
+            for memory_id in items:
+                rows = repos.evidence.list_for_memory(memory_id)
+                if not rows:
+                    continue
+                sources = repos.sources.list_for_memory(memory_id)
+                sessions = {source.id: source.session_id for source in sources}
+                evidence.extend(
+                    TierEvidence(
+                        memory_id=row.memory_id,
+                        source_trust=row.source_trust,
+                        origin=(sessions.get(row.source_id) if row.source_id is not None else None),
+                    )
+                    for row in rows
+                )
+            return classify_proposal_tier(
+                tuple(operations),
+                evidence=evidence,
+                memories=memories,
+            )
+        except Exception as exc:
+            logger.warning(
+                "proposal.tier_classification_failed",
+                error_type=type(exc).__name__,
+            )
+            return ProposalTier.TIER_3
+
+    def _try_auto_apply_tier2(self, proposal: MemoryProposal) -> MemoryProposal | None:
+        try:
+            result = self.auto_apply_tier2_proposal(
+                proposal.id,
+                tenant_id=proposal.tenant_id,
+                project_id=proposal.project_id,
+            )
+        except Exception as exc:
+            logger.warning(
+                "proposal.tier2_auto_apply_failed",
+                proposal_id=proposal.id,
+                tenant_id=proposal.tenant_id,
+                project_id=proposal.project_id,
+                error_type=type(exc).__name__,
+            )
+            return None
+        return result.proposal
+
+    def auto_apply_tier2_proposal(
+        self,
+        proposal_id: str,
+        *,
+        tenant_id: str,
+        project_id: str,
+    ) -> ProposalDecisionResult:
+        """Apply one Tier 2 proposal as the system actor (internal service call only).
+
+        The per-project switch, Tier 2 class and tenant/project scope are
+        re-checked here. Any failure rolls the whole transaction back and leaves
+        the proposal PENDING for a human.
+        """
+        new_versions: list[MemoryVersion] = []
+        result: ProposalDecisionResult | None = None
+        with self._unit_of_work.transaction(self._capability) as repos:
+            if not self._resolve_tier2_config(
+                repos, tenant_id=tenant_id, project_id=project_id
+            ).enabled:
+                raise ProposalConflictError("tier 2 auto-apply is disabled for this project")
+            proposal = self._require_proposal(repos, proposal_id, tenant_id, project_id)
+            if proposal.tier is not ProposalTier.TIER_2:
+                raise ProposalConflictError("proposal is not eligible for tier 2 auto-apply")
+            idempotency_key = tier2_auto_apply_key(tenant_id, project_id, proposal.id)
+            existing = repos.proposal_decisions.get_by_key(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                idempotency_key=idempotency_key,
+            )
+            if existing is not None:
+                if existing.proposal_id != proposal.id or existing.action != "apply":
+                    raise ProposalConflictError(
+                        "idempotency key already used for a different request"
+                    )
+                if existing.status is ProposalStatus.STALE:
+                    raise ProposalStaleError(existing.stale_memory_id or "unknown")
+                return result_from_json(existing.result_json)
+            if proposal.status is not ProposalStatus.PENDING:
+                if proposal.status is ProposalStatus.STALE:
+                    raise ProposalConflictError("proposal is stale")
+                raise ProposalConflictError(f"proposal already {proposal.status.value.lower()}")
+            stale_memory_id = self._find_stale_memory(repos, proposal)
+            if stale_memory_id is not None:
+                raise ProposalStaleError(stale_memory_id)
+            current_items: dict[str, MemoryItem] = {}
+            for operation in proposal.operations:
+                for memory_id, _version_id in referenced_memory_versions(operation):
+                    if memory_id not in current_items:
+                        current_items[memory_id] = self._proposal_item(repos, memory_id, proposal)
+            if (
+                self._classify_proposal_tier(
+                    repos,
+                    operations=proposal.operations,
+                    items=current_items,
+                )
+                is not ProposalTier.TIER_2
+            ):
+                raise ProposalConflictError("proposal no longer classifies as tier 2")
+            decided_at = self._now()
+            self._write_tier2_inverses(repos, proposal=proposal, created_at=decided_at)
+            changed = self._apply_proposal_operations(
+                repos,
+                proposal=proposal,
+                actor=TIER2_SYSTEM_ACTOR,
+                new_versions=new_versions,
+            )
+            updated = proposal.model_copy(
+                update={
+                    "status": ProposalAutomationStatus.AUTO_APPLIED,
+                    "decided_at": decided_at,
+                    "decided_by": TIER2_SYSTEM_ACTOR,
+                }
+            )
+            repos.proposals.update(updated)
+            result = ProposalDecisionResult(
+                proposal=updated,
+                changed_memory_ids=tuple(changed),
+            )
+            # The decisions table still constrains status to APPLIED/REJECTED/STALE;
+            # the proposal's AUTO_APPLIED outcome is carried in result_json.
+            repos.proposal_decisions.add(
+                ProposalDecisionRecord(
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    proposal_id=proposal.id,
+                    action="apply",
+                    idempotency_key=idempotency_key,
+                    status=ProposalStatus.APPLIED,
+                    actor=TIER2_SYSTEM_ACTOR,
+                    result_json=result_to_json(result),
+                    created_at=decided_at,
+                )
+            )
+            repos.audit.append(
+                AuditEvent.parse(
+                    {
+                        "tenant_id": tenant_id,
+                        "project_id": project_id,
+                        "actor": TIER2_SYSTEM_ACTOR,
+                        "action": PROPOSAL_AUTO_APPLIED_AUDIT_ACTION,
+                        "subject_type": "memory_proposal",
+                        "subject_id": proposal.id,
+                        "payload": {
+                            "proposal_id": proposal.id,
+                            "operations": operation_names(proposal.operations),
+                            "changed_memory_ids": changed,
+                            "tier": ProposalTier.TIER_2.value,
+                        },
+                        "created_at": decided_at,
+                    }
+                )
+            )
+        if result is not None:
+            for version in new_versions:
+                self._index_version_best_effort(version)
+            return result
+        raise ProposalConflictError("proposal decision produced no result")
+
+    def _write_tier2_inverses(
+        self,
+        repos: MemoryRepositories,
+        *,
+        proposal: MemoryProposal,
+        created_at: datetime,
+    ) -> None:
+        """Write one before-snapshot per operation before any memory change."""
+        for index, operation in enumerate(proposal.operations):
+            if not isinstance(operation, ReinforceOperation):
+                raise ProposalValidationError(
+                    "tier 2 auto-apply only supports reinforce operations"
+                )
+            item = self._proposal_item(repos, operation.memory_id, proposal)
+            evidence_rows = repos.evidence.list_for_memory(item.id)
+            evidence_ids = sorted(row.id for row in evidence_rows)
+            evidence_trust = {row.id: row.source_trust.value for row in evidence_rows}
+            before_snapshot: dict[str, object] = {
+                "memory_id": item.id,
+                "state": item.state.value,
+                "confidence": item.confidence.value,
+                "kind": item.kind.value,
+                "valid_from": (
+                    None if item.valid_from is None else canonical_utc_text(item.valid_from)
+                ),
+                "valid_to": (None if item.valid_to is None else canonical_utc_text(item.valid_to)),
+                "superseded_by": item.superseded_by,
+                "source_trust": item.source_trust.value,
+                "current_version_id": item.current_version_id,
+                "evidence_ids": evidence_ids,
+                "evidence_trust": evidence_trust,
+            }
+            repos.proposal_inverses.add(
+                ProposalInverse(
+                    tenant_id=proposal.tenant_id,
+                    project_id=proposal.project_id,
+                    proposal_id=proposal.id,
+                    operation_index=index,
+                    operation_name=operation.op,
+                    memory_id=item.id,
+                    before_snapshot=before_snapshot,
+                    created_at=created_at,
+                )
+            )
+
+    def undo_tier2_proposal(
+        self,
+        proposal_id: str,
+        *,
+        tenant_id: str,
+        project_id: str,
+        actor: str,
+        reason: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> ProposalDecisionResult:
+        """Revert an AUTO_APPLIED proposal inside its veto window as a human actor."""
+        normalized_actor = actor.strip() if isinstance(actor, str) else ""
+        if not normalized_actor:
+            raise ProposalValidationError("undo requires a human actor")
+        if normalized_actor == TIER2_SYSTEM_ACTOR or normalized_actor.startswith("system:"):
+            raise ProposalValidationError("the system actor cannot undo a tier 2 proposal")
+        normalized_reason = reason.strip() if isinstance(reason, str) else None
+        if reason is not None and not normalized_reason:
+            raise ProposalValidationError("undo reason must not be blank")
+        requested_key: str | None = None
+        if idempotency_key is not None:
+            requested_key = idempotency_key.strip() if isinstance(idempotency_key, str) else ""
+            if not requested_key:
+                raise ProposalValidationError("undo requires an idempotency key")
+        now = self._now()
+        with self._unit_of_work.transaction(self._capability) as repos:
+            proposal = self._require_proposal(repos, proposal_id, tenant_id, project_id)
+            undo_key = (
+                requested_key
+                if requested_key is not None
+                else tier2_undo_key(tenant_id, project_id, proposal.id)
+            )
+            existing = repos.proposal_decisions.get_by_key(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                idempotency_key=undo_key,
+            )
+            if existing is not None:
+                if existing.proposal_id != proposal.id or existing.action != "reject":
+                    raise ProposalConflictError(
+                        "idempotency key already used for a different request"
+                    )
+                replay = result_from_json(existing.result_json)
+                if replay.proposal.status is not ProposalAutomationStatus.REVERTED:
+                    raise ProposalConflictError(
+                        "idempotency key already used for a different request"
+                    )
+                return replay
+            if proposal.status is not ProposalAutomationStatus.AUTO_APPLIED:
+                if proposal.status is ProposalStatus.STALE:
+                    raise ProposalConflictError("proposal is stale")
+                raise ProposalConflictError(
+                    f"proposal is not AUTO_APPLIED: {proposal.status.value.lower()}"
+                )
+            if proposal.decided_at is None:
+                raise ProposalConflictError("proposal has no auto-apply time")
+            applied_at = as_utc(proposal.decided_at)
+            window = self._resolve_tier2_config(
+                repos, tenant_id=tenant_id, project_id=project_id
+            ).veto_window
+            if now >= applied_at + window:
+                raise ProposalConflictError("veto window for tier 2 undo has expired")
+            stale_memory_id = self._find_stale_memory(repos, proposal)
+            if stale_memory_id is not None:
+                raise ProposalStaleError(stale_memory_id)
+            inverse_rows = repos.proposal_inverses.list_for_proposal(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                proposal_id=proposal.id,
+            )
+            self._validate_tier2_inverses(proposal, inverse_rows)
+            applied_by = proposal.decided_by
+            reverted_memory_ids = self._revert_tier2_inverses(
+                repos,
+                proposal=proposal,
+                inverse_rows=inverse_rows,
+            )
+            # Keep the original auto-apply time and actor on the proposal row:
+            # they remain the veto-window anchor and the auto-apply audit trail.
+            # The human undo actor and time live on the decision row and audit.
+            updated = proposal.model_copy(update={"status": ProposalAutomationStatus.REVERTED})
+            repos.proposals.update(updated)
+            result = ProposalDecisionResult(
+                proposal=updated,
+                changed_memory_ids=tuple(reverted_memory_ids),
+            )
+            repos.proposal_decisions.add(
+                ProposalDecisionRecord(
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    proposal_id=proposal.id,
+                    action="reject",
+                    idempotency_key=undo_key,
+                    status=ProposalStatus.REJECTED,
+                    actor=normalized_actor,
+                    reason=normalized_reason,
+                    result_json=result_to_json(result),
+                    created_at=now,
+                )
+            )
+            repos.audit.append(
+                AuditEvent.parse(
+                    {
+                        "tenant_id": tenant_id,
+                        "project_id": project_id,
+                        "actor": normalized_actor,
+                        "action": PROPOSAL_REVERTED_AUDIT_ACTION,
+                        "subject_type": "memory_proposal",
+                        "subject_id": proposal.id,
+                        "payload": {
+                            "proposal_id": proposal.id,
+                            "operations": operation_names(proposal.operations),
+                            "reverted_memory_ids": reverted_memory_ids,
+                            "tier": ProposalTier.TIER_2.value,
+                            "applied_at": canonical_utc_text(applied_at),
+                            "applied_by": applied_by,
+                            **(
+                                {"reason": normalized_reason}
+                                if normalized_reason is not None
+                                else {}
+                            ),
+                        },
+                        "created_at": now,
+                    }
+                )
+            )
+            return result
+
+    def _validate_tier2_inverses(
+        self,
+        proposal: MemoryProposal,
+        inverse_rows: Sequence[ProposalInverse],
+    ) -> None:
+        if not inverse_rows or len(inverse_rows) != len(proposal.operations):
+            raise ProposalConflictError("proposal inverse rows are missing")
+        for index, (row, operation) in enumerate(
+            zip(inverse_rows, proposal.operations, strict=True)
+        ):
+            if not isinstance(operation, ReinforceOperation):
+                raise ProposalValidationError("tier 2 undo only supports reinforce operations")
+            if (
+                row.operation_index != index
+                or row.operation_name != operation.op
+                or row.memory_id != operation.memory_id
+                or row.tenant_id != proposal.tenant_id
+                or row.project_id != proposal.project_id
+            ):
+                raise ProposalConflictError("proposal inverse rows are invalid")
+
+    def _revert_tier2_inverses(
+        self,
+        repos: MemoryRepositories,
+        *,
+        proposal: MemoryProposal,
+        inverse_rows: Sequence[ProposalInverse],
+    ) -> list[str]:
+        expected_additions: dict[str, list[tuple[str, str]]] = {}
+        for operation in proposal.operations:
+            if not isinstance(operation, ReinforceOperation):
+                raise ProposalValidationError("tier 2 undo only supports reinforce operations")
+            if operation.evidence_ref is not None:
+                expected_additions.setdefault(operation.memory_id, []).append(
+                    (operation.evidence_ref, operation.evidence_type)
+                )
+        snapshots: dict[str, dict[str, object]] = {}
+        for row in inverse_rows:
+            if row.memory_id is None:
+                raise ProposalConflictError("proposal inverse rows are missing memory scope")
+            snapshots.setdefault(row.memory_id, row.before_snapshot)
+        reverted: list[str] = []
+        for memory_id, snapshot in snapshots.items():
+            item = repos.items.get(memory_id)
+            if (
+                item is None
+                or item.tenant_id != proposal.tenant_id
+                or item.project_id != proposal.project_id
+            ):
+                raise ProposalStaleError(memory_id)
+            current_rows = repos.evidence.list_for_memory(memory_id)
+            before_ids, before_trust = self._validate_before_snapshot(item, snapshot, current_rows)
+            unexpected = [row for row in current_rows if row.id not in before_ids]
+            expected = sorted(expected_additions.get(memory_id, []))
+            inherited_trust = minimum_source_trust(before_trust.values())
+            actual = sorted(
+                (row.reference, row.evidence_type, row.source_trust.value)
+                for row in unexpected
+                if row.source_id is None
+            )
+            expected_trusted = sorted(
+                (reference, evidence_type, inherited_trust.value)
+                for reference, evidence_type in expected
+            )
+            if len(actual) != len(unexpected) or actual != expected_trusted:
+                raise ProposalStaleError(memory_id)
+            if unexpected:
+                repos.evidence.delete_for_ids([row.id for row in unexpected])
+            reverted.append(memory_id)
+        return reverted
+
+    def _validate_before_snapshot(
+        self,
+        item: MemoryItem,
+        snapshot: dict[str, object],
+        current_rows: Sequence[MemoryEvidence],
+    ) -> tuple[set[str], dict[str, SourceTrust]]:
+        required = {
+            "memory_id",
+            "state",
+            "confidence",
+            "kind",
+            "valid_from",
+            "valid_to",
+            "superseded_by",
+            "source_trust",
+            "current_version_id",
+            "evidence_ids",
+        }
+        if not required.issubset(snapshot):
+            raise ProposalConflictError("proposal inverse snapshot is invalid")
+        raw_evidence_ids = snapshot["evidence_ids"]
+        if not isinstance(raw_evidence_ids, list) or not all(
+            isinstance(value, str) for value in raw_evidence_ids
+        ):
+            raise ProposalConflictError("proposal inverse snapshot is invalid")
+        legacy_snapshot = "evidence_trust" not in snapshot
+        raw_evidence_trust = snapshot.get("evidence_trust", {})
+        if not isinstance(raw_evidence_trust, dict) or not all(
+            isinstance(key, str) and isinstance(value, str)
+            for key, value in raw_evidence_trust.items()
+        ):
+            raise ProposalConflictError("proposal inverse snapshot is invalid")
+        evidence_ids = {str(value) for value in raw_evidence_ids}
+        if not legacy_snapshot and set(raw_evidence_trust) != evidence_ids:
+            raise ProposalConflictError("proposal inverse snapshot is invalid")
+        before_trust: dict[str, SourceTrust] = {}
+        for evidence_id in () if legacy_snapshot else raw_evidence_ids:
+            try:
+                before_trust[str(evidence_id)] = SourceTrust(
+                    str(raw_evidence_trust[str(evidence_id)])
+                )
+            except ValueError as exc:
+                raise ProposalConflictError("proposal inverse snapshot is invalid") from exc
+        current_by_id = {row.id: row for row in current_rows}
+        for evidence_id in evidence_ids:
+            row = current_by_id.get(evidence_id)
+            if (
+                row is None
+                or row.tenant_id != item.tenant_id
+                or row.project_id != item.project_id
+                or (not legacy_snapshot and row.source_trust is not before_trust[evidence_id])
+            ):
+                raise ProposalStaleError(item.id)
+        if legacy_snapshot:
+            before_trust = {
+                evidence_id: current_by_id[evidence_id].source_trust for evidence_id in evidence_ids
+            }
+        expected_valid_from = (
+            None if item.valid_from is None else canonical_utc_text(item.valid_from)
+        )
+        expected_valid_to = None if item.valid_to is None else canonical_utc_text(item.valid_to)
+        expected = {
+            "memory_id": item.id,
+            "state": item.state.value,
+            "confidence": item.confidence.value,
+            "kind": item.kind.value,
+            "valid_from": expected_valid_from,
+            "valid_to": expected_valid_to,
+            "superseded_by": item.superseded_by,
+            "source_trust": item.source_trust.value,
+            "current_version_id": item.current_version_id,
+        }
+        for key, expected_value in expected.items():
+            value = snapshot[key]
+            if value is not None and not isinstance(value, str):
+                raise ProposalConflictError("proposal inverse snapshot is invalid")
+            if value != expected_value:
+                raise ProposalStaleError(item.id)
+        return evidence_ids, before_trust
+
+    def list_tier2_digest(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        limit: int = DEFAULT_TIER2_DIGEST_LIMIT,
+    ) -> Tier2Digest:
+        """List auto-applied Tier 2 proposals still inside or recently past the window."""
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ProposalValidationError("tenant_id is required")
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise ProposalValidationError("project_id is required")
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or limit < 1
+            or limit > MAX_TIER2_DIGEST_LIMIT
+        ):
+            raise ProposalValidationError(f"limit must be between 1 and {MAX_TIER2_DIGEST_LIMIT}")
+        now = self._now()
+        entries: list[Tier2DigestEntry] = []
+        with self._unit_of_work.transaction(self._capability) as repos:
+            window = self._resolve_tier2_config(
+                repos, tenant_id=tenant_id, project_id=project_id
+            ).veto_window
+            not_before = now - window - TIER2_DIGEST_RECENT_PAST
+            proposals = repos.proposals.list_auto_applied_for_scope(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                not_before=not_before,
+                limit=limit,
+            )
+            for proposal in proposals:
+                if proposal.decided_at is None:
+                    continue
+                applied_at = as_utc(proposal.decided_at)
+                window_end = applied_at + window
+                redacted = redact_proposal_free_text(proposal)
+                entries.append(
+                    Tier2DigestEntry(
+                        proposal_id=proposal.id,
+                        summary=redacted.summary,
+                        operations=redacted.operations,
+                        evidence_trust=self._digest_evidence_trust(repos, proposal),
+                        applied_at=applied_at,
+                        window_end=window_end,
+                        undo_available=now < window_end,
+                    )
+                )
+        return Tier2Digest(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            generated_at=now,
+            limit=limit,
+            entries=tuple(entries),
+        )
+
+    def _digest_evidence_trust(
+        self,
+        repos: MemoryRepositories,
+        proposal: MemoryProposal,
+    ) -> tuple[SourceTrust, ...]:
+        trusts: set[SourceTrust] = set()
+        seen: set[str] = set()
+        for operation in proposal.operations:
+            for memory_id, _version_id in referenced_memory_versions(operation):
+                if memory_id in seen:
+                    continue
+                seen.add(memory_id)
+                item = repos.items.get(memory_id)
+                if (
+                    item is None
+                    or item.tenant_id != proposal.tenant_id
+                    or item.project_id != proposal.project_id
+                ):
+                    continue
+                for row in repos.evidence.list_for_memory(memory_id):
+                    if row.tenant_id != proposal.tenant_id or row.project_id != proposal.project_id:
+                        continue
+                    trusts.add(row.source_trust)
+        return tuple(sorted(trusts, key=lambda trust: trust.value))
 
     def list_proposals(
         self,
@@ -1556,18 +2357,12 @@ class CuratorService:
                     )
                 )
             else:
-                changed: list[str] = []
-                for index, operation in enumerate(proposal.operations):
-                    for memory_id in self._apply_proposal_operation(
-                        repos,
-                        proposal=proposal,
-                        operation=operation,
-                        index=index,
-                        actor=actor,
-                        new_versions=new_versions,
-                    ):
-                        if memory_id not in changed:
-                            changed.append(memory_id)
+                changed = self._apply_proposal_operations(
+                    repos,
+                    proposal=proposal,
+                    actor=actor,
+                    new_versions=new_versions,
+                )
                 decided_at = datetime.now(UTC)
                 updated = proposal.model_copy(
                     update={
@@ -1733,6 +2528,28 @@ class CuratorService:
             raise ProposalNotFoundError(f"referenced memory {memory_id!r} not found")
         return item
 
+    def _apply_proposal_operations(
+        self,
+        repos: MemoryRepositories,
+        *,
+        proposal: MemoryProposal,
+        actor: str,
+        new_versions: list[MemoryVersion],
+    ) -> list[str]:
+        changed: list[str] = []
+        for index, operation in enumerate(proposal.operations):
+            for memory_id in self._apply_proposal_operation(
+                repos,
+                proposal=proposal,
+                operation=operation,
+                index=index,
+                actor=actor,
+                new_versions=new_versions,
+            ):
+                if memory_id not in changed:
+                    changed.append(memory_id)
+        return changed
+
     def _apply_proposal_operation(
         self,
         repos: MemoryRepositories,
@@ -1760,13 +2577,15 @@ class CuratorService:
             observed_at = (
                 operation.timestamp if operation.timestamp is not None else operation.since
             )
+            item = self._proposal_item(repos, operation.memory_id, proposal)
+            inherited_trust = self._inherited_evidence_trust(repos, item.id)
             request = build_ingest_request(
                 operation,
                 proposal=proposal,
                 index=index,
                 observed_at=observed_at,
+                source_trust=inherited_trust,
             )
-            item = self._proposal_item(repos, operation.memory_id, proposal)
             supersede_result, version = self._apply_supersede(
                 repos,
                 item=item,
@@ -1805,6 +2624,10 @@ class CuratorService:
             return self._apply_merge(repos, proposal, operation, actor)
         raise ProposalValidationError(f"unsupported operation {operation!r}")
 
+    def _inherited_evidence_trust(self, repos: MemoryRepositories, memory_id: str) -> SourceTrust:
+        rows = repos.evidence.list_for_memory(memory_id)
+        return minimum_source_trust(row.source_trust for row in rows)
+
     def _apply_reinforce(
         self,
         repos: MemoryRepositories,
@@ -1813,9 +2636,10 @@ class CuratorService:
         actor: str,
     ) -> str:
         item = self._proposal_item(repos, operation.memory_id, proposal)
-        now = datetime.now(UTC)
+        now = self._now()
         refs: list[str] = []
         if operation.evidence_ref is not None:
+            inherited_trust = self._inherited_evidence_trust(repos, item.id)
             repos.evidence.add(
                 MemoryEvidence(
                     tenant_id=item.tenant_id,
@@ -1825,6 +2649,7 @@ class CuratorService:
                     evidence_type=operation.evidence_type,
                     reference=operation.evidence_ref,
                     excerpt=operation.excerpt,
+                    source_trust=inherited_trust,
                     created_at=now,
                 )
             )
@@ -1874,6 +2699,7 @@ class CuratorService:
                         evidence_type=evidence.evidence_type,
                         reference=evidence.reference,
                         excerpt=evidence.excerpt,
+                        source_trust=evidence.source_trust,
                         created_at=now,
                     )
                 )

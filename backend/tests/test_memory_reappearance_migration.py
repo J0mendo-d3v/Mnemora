@@ -225,12 +225,21 @@ def test_memory_reappearance_migration_upgrades_0011_with_active_and_deleted_dat
         assert state.latest_version >= 13
         _assert_migration_13_applied(connection)
         after = _snapshot(connection)
-        assert {key: value for key, value in after.items() if key != "memory_items"} == {
-            key: value for key, value in before.items() if key != "memory_items"
+        assert {
+            key: value
+            for key, value in after.items()
+            if key not in ("memory_items", "memory_evidence")
+        } == {
+            key: value
+            for key, value in before.items()
+            if key not in ("memory_items", "memory_evidence")
         }
+        assert after["memory_evidence"] == [
+            (*row, "UNTRUSTED") for row in before["memory_evidence"]
+        ]
         assert [row[:10] for row in after["memory_items"]] == before["memory_items"]
         assert all(
-            row[10] == "fact" and row[11:] == (None, None, None, None, None)
+            row[10] == "fact" and row[11:] == (None, None, None, None, None, "UNTRUSTED")
             for row in after["memory_items"]
         )
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -323,6 +332,7 @@ def test_memory_reappearance_migration_allows_reappearance_and_is_idempotent(
             None,
             None,
             None,
+            "UNTRUSTED",
         )
         with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
             _insert_item(connection, "active-duplicate", state="ACTIVE", content_hash="hash-shared")

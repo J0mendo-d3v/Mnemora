@@ -3,9 +3,11 @@
 from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 from mnemora.audit.ports import AuditEventRepository
+from mnemora.config.tiering import Tier2ProjectConfig
 from mnemora.memory.authorization import MemoryWriteCapability
 from mnemora.memory.entities import (
     MemoryApproval,
@@ -22,7 +24,7 @@ from mnemora.memory.entities import (
 from mnemora.memory.enums import MemoryState, MemoryType
 from mnemora.memory.ingest import IngestRequest, IngestResult
 from mnemora.proposals.enums import ProposalStatus
-from mnemora.proposals.models import MemoryProposal, ProposalDecisionRecord
+from mnemora.proposals.models import MemoryProposal, ProposalDecisionRecord, ProposalInverse
 
 
 class MemoryItemRepository(Protocol):
@@ -181,6 +183,23 @@ class MemoryProposalRepository(Protocol):
         status: ProposalStatus | None,
     ) -> list[MemoryProposal]: ...
 
+    def list_auto_applied_for_scope(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        not_before: datetime,
+        limit: int,
+    ) -> list[MemoryProposal]: ...
+
+
+class MemoryTier2ConfigRepository(Protocol):
+    """Persistence port for per-project Tier 2 auto-apply configuration (S16)."""
+
+    def get(self, *, tenant_id: str, project_id: str) -> Tier2ProjectConfig | None: ...
+
+    def upsert(self, config: Tier2ProjectConfig) -> None: ...
+
 
 class MemoryOriginDeleteRepository(Protocol):
     """Persistence port for delete-by-origin idempotency results."""
@@ -214,6 +233,22 @@ class MemoryProposalDecisionRepository(Protocol):
     def delete_for_proposal(self, proposal_id: str) -> int: ...
 
 
+class MemoryProposalInverseRepository(Protocol):
+    """Persistence port for append-only proposal inverse snapshots (S16)."""
+
+    def add(self, inverse: ProposalInverse) -> None: ...
+
+    def list_for_proposal(
+        self, *, tenant_id: str, project_id: str, proposal_id: str
+    ) -> list[ProposalInverse]: ...
+
+    def list_for_memory(
+        self, *, tenant_id: str, project_id: str, memory_id: str
+    ) -> list[ProposalInverse]: ...
+
+    def delete_for_proposal(self, *, tenant_id: str, project_id: str, proposal_id: str) -> int: ...
+
+
 @dataclass(frozen=True)
 class MemoryRepositories:
     """All memory repositories bound to one open transaction."""
@@ -229,6 +264,8 @@ class MemoryRepositories:
     origin_delete: MemoryOriginDeleteRepository
     proposals: MemoryProposalRepository
     proposal_decisions: MemoryProposalDecisionRepository
+    proposal_inverses: MemoryProposalInverseRepository
+    tier2_config: MemoryTier2ConfigRepository
     approvals: MemoryApprovalRepository
     search_index: MemoryIndexRepository
     embeddings: MemoryEmbeddingCleanupRepository
