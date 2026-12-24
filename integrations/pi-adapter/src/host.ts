@@ -123,7 +123,10 @@ export type PiEventResult<K extends PiEventName> = K extends keyof PiEventResult
   : void;
 
 // Notification and transform handlers are documented as sync or async (() => void | Promise<...>).
-export type PiEventHandler<E, R = void> = (event: E, ctx: PiContext) => R | void | Promise<R | void>;
+export type PiEventHandler<E, R = void> = (
+  event: E,
+  ctx: PiContext,
+) => R | void | Promise<R | void>;
 
 // pi.registerTool definition subset (docs/extensions.md "pi.registerTool(definition)").
 export interface ToolTextContent {

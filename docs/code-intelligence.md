@@ -402,12 +402,12 @@ endpoints. `--project` falls back to `MNEMORA_PROJECT_ID`, and `--url` accepted 
 `memory`, `proposals` and `code` keeps the CLI's loopback-first URL policy,
 redirect refusal and proxy bypass.
 
-| Command | HTTP request |
-| --- | --- |
+| Command                                                                                     | HTTP request                                                                           |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | `mnemora code register ROOT --project P [--language LANG ...] [--extra-ignore PATTERN ...]` | `PUT /v1/projects/{project}/code` with `root` and optional `languages`/`extra_ignores` |
-| `mnemora code index --project P` | `POST /v1/projects/{project}/code/index` |
-| `mnemora code sync --project P` | `POST /v1/projects/{project}/code/sync` |
-| `mnemora code status --project P` | `GET /v1/projects/{project}/code/status` |
+| `mnemora code index --project P`                                                            | `POST /v1/projects/{project}/code/index`                                               |
+| `mnemora code sync --project P`                                                             | `POST /v1/projects/{project}/code/sync`                                                |
+| `mnemora code status --project P`                                                           | `GET /v1/projects/{project}/code/status`                                               |
 
 The commands send only the API credential (`Authorization: Bearer`), never the
 human decision credential. Human output summarizes the canonical root, languages,

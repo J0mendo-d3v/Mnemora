@@ -233,9 +233,7 @@ export class MnemoraClient {
     );
   }
 
-  memorySessionIndex(
-    options?: RequestOptions,
-  ): Promise<Result<MemorySessionIndexResponse>> {
+  memorySessionIndex(options?: RequestOptions): Promise<Result<MemorySessionIndexResponse>> {
     return this.request(
       'GET',
       '/v1/memory/session-index',
@@ -368,10 +366,7 @@ export class MnemoraClient {
     );
   }
 
-  getTier2Digest(
-    limit?: number,
-    options?: RequestOptions,
-  ): Promise<Result<Tier2Digest>> {
+  getTier2Digest(limit?: number, options?: RequestOptions): Promise<Result<Tier2Digest>> {
     return this.request(
       'GET',
       '/v1/memory/proposals/digest',

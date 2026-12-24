@@ -421,28 +421,28 @@ unless `MNEMORA_ALLOW_REMOTE=1` is set with an HTTPS URL and an API token. The C
 ignores proxy environment variables and refuses redirects, so credentials never
 leave the validated backend URL.
 
-| Command | HTTP request |
-| --- | --- |
-| `mnemora memory list [--project P] [--state S] [--limit N]` | `GET /v1/console/memories?project_id=&state=&limit=` |
-| `mnemora memory show ID --project P` | `GET /v1/memory/{id}?project_id=` |
-| `mnemora memory search QUERY --project P [--as-of DATE] [--state S]` | `GET /v1/memory/search?q=&project_id=&as_of=&states=` |
-| `mnemora memory history TOPIC --project P` | `GET /v1/memory/history?topic_key=&project_id=` |
-| `mnemora memory promote\|deprecate\|mark-uncertain ID --project P --reason TEXT` | `POST /v1/memory/{id}/{action}?project_id=` |
-| `mnemora memory delete ID --project P --reason TEXT [--yes]` | `POST /v1/memory/{id}/approvals?project_id=` then `DELETE /v1/memory/{id}?project_id=` |
-| `mnemora memory delete-origin SESSION --project P --reason TEXT [--yes]` | `DELETE /v1/memory/origin/{session_id}?project_id=` |
-| `mnemora proposals list [--project P] [--status S]` | `GET /v1/memory/proposals?project_id=&status=` |
-| `mnemora proposals show ID` | `GET /v1/memory/proposals/{id}` |
-| `mnemora proposals apply ID` | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/apply?project_id=` |
-| `mnemora proposals reject ID [--reason TEXT]` | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/reject?project_id=` |
-| `mnemora proposals digest [--project P] [--limit N]` | `GET /v1/memory/proposals/digest?project_id=&limit=` |
-| `mnemora proposals undo ID --reason TEXT [--yes]` | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/undo?project_id=` |
-| `mnemora proposals tier2-config show [--project P]` | `GET /v1/memory/proposals/config?project_id=` |
-| `mnemora proposals tier2-config set --enabled\|--disabled [--window-seconds N] [--yes]` | `PUT /v1/memory/proposals/config?project_id=` |
-| `mnemora reflect --project P` | `POST /v1/memory/proposals/reflect` |
-| `mnemora code register ROOT --project P [--language LANG ...] [--extra-ignore PATTERN ...]` | `PUT /v1/projects/{project}/code` |
-| `mnemora code index --project P` | `POST /v1/projects/{project}/code/index` |
-| `mnemora code sync --project P` | `POST /v1/projects/{project}/code/sync` |
-| `mnemora code status --project P` | `GET /v1/projects/{project}/code/status` |
+| Command                                                                                     | HTTP request                                                                             |
+| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `mnemora memory list [--project P] [--state S] [--limit N]`                                 | `GET /v1/console/memories?project_id=&state=&limit=`                                     |
+| `mnemora memory show ID --project P`                                                        | `GET /v1/memory/{id}?project_id=`                                                        |
+| `mnemora memory search QUERY --project P [--as-of DATE] [--state S]`                        | `GET /v1/memory/search?q=&project_id=&as_of=&states=`                                    |
+| `mnemora memory history TOPIC --project P`                                                  | `GET /v1/memory/history?topic_key=&project_id=`                                          |
+| `mnemora memory promote\|deprecate\|mark-uncertain ID --project P --reason TEXT`            | `POST /v1/memory/{id}/{action}?project_id=`                                              |
+| `mnemora memory delete ID --project P --reason TEXT [--yes]`                                | `POST /v1/memory/{id}/approvals?project_id=` then `DELETE /v1/memory/{id}?project_id=`   |
+| `mnemora memory delete-origin SESSION --project P --reason TEXT [--yes]`                    | `DELETE /v1/memory/origin/{session_id}?project_id=`                                      |
+| `mnemora proposals list [--project P] [--status S]`                                         | `GET /v1/memory/proposals?project_id=&status=`                                           |
+| `mnemora proposals show ID`                                                                 | `GET /v1/memory/proposals/{id}`                                                          |
+| `mnemora proposals apply ID`                                                                | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/apply?project_id=`  |
+| `mnemora proposals reject ID [--reason TEXT]`                                               | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/reject?project_id=` |
+| `mnemora proposals digest [--project P] [--limit N]`                                        | `GET /v1/memory/proposals/digest?project_id=&limit=`                                     |
+| `mnemora proposals undo ID --reason TEXT [--yes]`                                           | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/undo?project_id=`   |
+| `mnemora proposals tier2-config show [--project P]`                                         | `GET /v1/memory/proposals/config?project_id=`                                            |
+| `mnemora proposals tier2-config set --enabled\|--disabled [--window-seconds N] [--yes]`     | `PUT /v1/memory/proposals/config?project_id=`                                            |
+| `mnemora reflect --project P`                                                               | `POST /v1/memory/proposals/reflect`                                                      |
+| `mnemora code register ROOT --project P [--language LANG ...] [--extra-ignore PATTERN ...]` | `PUT /v1/projects/{project}/code`                                                        |
+| `mnemora code index --project P`                                                            | `POST /v1/projects/{project}/code/index`                                                 |
+| `mnemora code sync --project P`                                                             | `POST /v1/projects/{project}/code/sync`                                                  |
+| `mnemora code status --project P`                                                           | `GET /v1/projects/{project}/code/status`                                                 |
 
 `memory list` reuses the existing read-only, project-scoped, paginated
 `GET /v1/console/memories` route. `proposals apply`, `reject` and `undo` first read
@@ -693,16 +693,16 @@ with `422` before storage; nothing is written on rejection.
 
 Routes:
 
-| Route                                   | Effect                                                                               |
-| --------------------------------------- | ------------------------------------------------------------------------------------ |
-| `POST /v1/memory/proposals`             | Draft a proposal (`201`)                                                             |
-| `GET /v1/memory/proposals`              | List proposals with optional `project_id` and `status` filters                       |
-| `GET /v1/memory/proposals/digest`       | Read the bounded Tier 2 auto-apply digest for one `project_id`                       |
-| `GET /v1/memory/proposals/config`       | Read one project's Tier 2 auto-apply config (defaults to disabled)                    |
-| `PUT /v1/memory/proposals/config`       | Set the project switch and veto window (human credential required when configured)    |
-| `GET /v1/memory/proposals/{id}`         | Read one proposal                                                                    |
-| `POST /v1/memory/proposals/{id}/apply`  | Apply every operation in one transaction (human credential required when configured) |
-| `POST /v1/memory/proposals/{id}/reject` | Reject with an optional reason (human credential required when configured)           |
+| Route                                   | Effect                                                                                             |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `POST /v1/memory/proposals`             | Draft a proposal (`201`)                                                                           |
+| `GET /v1/memory/proposals`              | List proposals with optional `project_id` and `status` filters                                     |
+| `GET /v1/memory/proposals/digest`       | Read the bounded Tier 2 auto-apply digest for one `project_id`                                     |
+| `GET /v1/memory/proposals/config`       | Read one project's Tier 2 auto-apply config (defaults to disabled)                                 |
+| `PUT /v1/memory/proposals/config`       | Set the project switch and veto window (human credential required when configured)                 |
+| `GET /v1/memory/proposals/{id}`         | Read one proposal                                                                                  |
+| `POST /v1/memory/proposals/{id}/apply`  | Apply every operation in one transaction (human credential required when configured)               |
+| `POST /v1/memory/proposals/{id}/reject` | Reject with an optional reason (human credential required when configured)                         |
 | `POST /v1/memory/proposals/{id}/undo`   | Undo an `AUTO_APPLIED` proposal inside its veto window (human credential required when configured) |
 
 All routes use the same bearer-token authentication and server-side tenant
