@@ -210,7 +210,7 @@ describe('/mnemora:models selection surface', () => {
       'Select curator reasoning effort': 'medium',
       'Select consultant model': 'off (no model)',
     };
-    const { host, ctx } = setupCommands({
+    const { host, client, ctx } = setupCommands({
       env: envFor(dir),
       context: {
         modelRegistry: registry,
@@ -221,10 +221,22 @@ describe('/mnemora:models selection surface', () => {
 
     await runCommand(host, 'mnemora:models', '', ctx);
 
+    expect(client.calls).toEqual([]);
+    const curatorSelect = ctx.ui.selects.find((call) => call.title === 'Select curator model');
+    expect(curatorSelect?.options).toEqual(['off (no model)', 'anthropic/claude-x']);
+    const curatorEffort = ctx.ui.selects.find(
+      (call) => call.title === 'Select curator reasoning effort',
+    );
+    expect(curatorEffort).toBeUndefined();
     const consultantSelect = ctx.ui.selects.find(
       (call) => call.title === 'Select consultant model',
     );
     expect(consultantSelect?.options).toEqual(['off (no model)', 'anthropic/claude-x']);
+    const saved = JSON.parse(readFileSync(join(dir, 'mnemora', 'models.json'), 'utf8'));
+    expect(saved).toEqual({ curator: { model: 'anthropic/claude-x', thinking: 'high' } });
+    expect(notifiedText(ctx)).toContain(
+      'models saved: curator=anthropic/claude-x thinking=high; consultant=off',
+    );
   });
 
   it('changes nothing on rejected input, cancellation, missing UI or missing catalogue', async () => {
@@ -647,6 +659,30 @@ describe('/mnemora:curate harness curator model flow', () => {
     await runCommand(outOfCandidates.host, 'mnemora:curate', 'mem-1', outOfCandidates.ctx);
     expect(outOfCandidates.client.callsOf('submitCuratorModelDraft')).toEqual([]);
     expect(notifiedText(outOfCandidates.ctx)).toContain('invalid model response');
+  });
+
+  it('sends nothing and calls no model when the adapter is disabled (inert)', async () => {
+    const dir = configDir();
+    const registry = await configureCurator(dir);
+    const { host, client, ctx } = setupCommands({
+      env: envFor(dir, { MNEMORA_ADAPTER_MODE: 'off' }),
+      context: modelSelectionContext(dir, registry),
+      configure: (fake) => {
+        fake.handlers.requestCuratorModelContext = async () => {
+          throw new Error('must not request the curator model context');
+        };
+        fake.handlers.submitCuratorModelDraft = async () => {
+          throw new Error('must not submit a curator model draft');
+        };
+      },
+    });
+
+    await runCommand(host, 'mnemora:curate', 'mem-1', ctx);
+
+    expect(client.calls).toEqual([]);
+    expect(registry.calls).toEqual([]);
+    expect(ctx.ui.confirms).toEqual([]);
+    expect(notifiedText(ctx)).toContain('mnemora:curate failed: disabled (mode-off)');
   });
 
   it('reports backend failures without detail and never touches the model', async () => {

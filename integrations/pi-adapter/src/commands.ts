@@ -1103,6 +1103,12 @@ async function selectRoleRow(
     safeNotify(ctx, `${MODELS_USAGE} (unknown model ${clipText(choice, 100)})`, 'warning');
     return { cancelled: true };
   }
+  if (entry.pinnedThinking !== undefined) {
+    return {
+      cancelled: false,
+      selection: { model: entry.reference, thinking: entry.pinnedThinking },
+    };
+  }
   const levels = supportedThinkingLevels(entry.model);
   const effortPrompt = promptSelect(
     ctx,
@@ -1326,6 +1332,10 @@ async function handleCurate(args: string, ctx: PiContext, deps: CommandDeps): Pr
   const memoryId = tokens[0] ?? '';
   if (!isValidId(memoryId)) {
     safeNotify(ctx, `${CURATE_USAGE} (invalid memory id)`, 'warning');
+    return;
+  }
+  if (!isEnabled(deps.config)) {
+    safeNotify(ctx, disabledFailureText('mnemora:curate', deps.config), 'error');
     return;
   }
   const env = envOf(deps);
