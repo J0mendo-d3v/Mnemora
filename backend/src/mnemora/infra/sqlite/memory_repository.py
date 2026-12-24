@@ -137,6 +137,23 @@ class SqliteMemoryItemRepository(MemoryWriteRepository):
         ).fetchone()
         return None if row is None else _item_from_row(row)
 
+    def list_current_for_scope(
+        self, *, tenant_id: str, project_id: str, limit: int
+    ) -> list[MemoryItem]:
+        rows = self.connection.execute(
+            f"""
+            SELECT {_ITEM_COLUMNS} FROM memory_items
+            WHERE tenant_id = ? AND project_id = ?
+              AND state NOT IN ('DELETED', 'DEPRECATED')
+              AND valid_to IS NULL
+              AND current_version_id IS NOT NULL
+            ORDER BY created_at, id
+            LIMIT ?
+            """,
+            (tenant_id, project_id, limit),
+        ).fetchall()
+        return [_item_from_row(row) for row in rows]
+
     def update(self, item: MemoryItem) -> None:
         self._require_write()
         try:

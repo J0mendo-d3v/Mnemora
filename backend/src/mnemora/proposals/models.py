@@ -10,10 +10,10 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import Annotated, Literal, cast
+from typing import Annotated, Literal, Self, cast
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
 from mnemora.ingestion.sanitization import contains_secret_like
 from mnemora.memory.enums import Confidence, MemoryKind, MemoryType, SourceTrust
@@ -117,18 +117,34 @@ class _ReferencedOperation(_FrozenOperation):
 
 
 class SupersedeOperation(CreateFields):
-    """Replace one current memory with a new valid fact."""
+    """Replace one current memory with a new valid fact or an existing replacement."""
 
     op: Literal["supersede"]
     memory_id: str = Field(min_length=1)
     version_id: str = Field(min_length=1)
     since: datetime
     reason: str = Field(min_length=1, max_length=MAX_REASON_CHARS)
+    replacement_memory_id: str | None = Field(default=None, min_length=1)
+    replacement_version_id: str | None = Field(default=None, min_length=1)
 
-    @field_validator("memory_id", "version_id", "reason")
+    @field_validator(
+        "memory_id",
+        "version_id",
+        "reason",
+        "replacement_memory_id",
+        "replacement_version_id",
+    )
     @classmethod
-    def _text_no_secret(cls, value: str) -> str:
-        return _no_secret(value) or ""
+    def _text_no_secret(cls, value: str | None) -> str | None:
+        return _no_secret(value)
+
+    @model_validator(mode="after")
+    def _validate_existing_replacement(self) -> Self:
+        if (self.replacement_memory_id is None) != (self.replacement_version_id is None):
+            raise ValueError(
+                "replacement_memory_id and replacement_version_id must be provided together"
+            )
+        return self
 
 
 class PromoteOperation(_ReferencedOperation):
@@ -204,6 +220,15 @@ def referenced_memory_versions(operation: ProposalOperation) -> tuple[tuple[str,
         return (
             (operation.memory_id, operation.version_id),
             *((source.memory_id, source.version_id) for source in operation.sources),
+        )
+    if (
+        isinstance(operation, SupersedeOperation)
+        and operation.replacement_memory_id is not None
+        and operation.replacement_version_id is not None
+    ):
+        return (
+            (operation.memory_id, operation.version_id),
+            (operation.replacement_memory_id, operation.replacement_version_id),
         )
     return ((operation.memory_id, operation.version_id),)
 
