@@ -221,7 +221,6 @@ def add_subcommands(subparsers: Any) -> None:
         default=None,
         help="veto window in seconds (60-2592000; default: 86400)",
     )
-    tier2_set.add_argument("--reason", default=None, help="audited reason for the change")
     tier2_set.add_argument(
         "--yes",
         action="store_true",
@@ -874,7 +873,6 @@ def _tier2_config_set(
     data_dir: Path,
 ) -> int:
     project = resolve_project(cast(str | None, args.project), env=env)
-    reason = _require_value(cast(str | None, args.reason), name="--reason")
     enabled_flag = bool(getattr(args, "tier2_enabled", False))
     disabled_flag = bool(getattr(args, "tier2_disabled", False))
     if not enabled_flag and not disabled_flag:
@@ -887,7 +885,7 @@ def _tier2_config_set(
         action = "Enable" if enabled else "Disable"
         stderr.write(
             f"{action} Tier 2 auto-apply for project {project} "
-            f"(veto window {window_seconds}s). Reason: {reason}\n"
+            f"(veto window {window_seconds}s).\n"
             f"Type the project id to confirm ({project}): "
         )
         stderr.flush()

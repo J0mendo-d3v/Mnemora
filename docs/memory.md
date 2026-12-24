@@ -437,7 +437,7 @@ leave the validated backend URL.
 | `mnemora proposals digest [--project P] [--limit N]` | `GET /v1/memory/proposals/digest?project_id=&limit=` |
 | `mnemora proposals undo ID --reason TEXT [--yes]` | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/undo?project_id=` |
 | `mnemora proposals tier2-config show [--project P]` | `GET /v1/memory/proposals/config?project_id=` |
-| `mnemora proposals tier2-config set --enabled\|--disabled [--window-seconds N] --reason TEXT [--yes]` | `PUT /v1/memory/proposals/config?project_id=` |
+| `mnemora proposals tier2-config set --enabled\|--disabled [--window-seconds N] [--yes]` | `PUT /v1/memory/proposals/config?project_id=` |
 | `mnemora code register ROOT --project P [--language LANG ...] [--extra-ignore PATTERN ...]` | `PUT /v1/projects/{project}/code` |
 | `mnemora code index --project P` | `POST /v1/projects/{project}/code/index` |
 | `mnemora code sync --project P` | `POST /v1/projects/{project}/code/sync` |
@@ -461,8 +461,8 @@ proposal status, including the Tier 2 automation statuses `AUTO_APPLIED`,
 proposal id to be typed unless `--yes` is passed and sends the human credential,
 like `apply` and `reject`. `proposals tier2-config show` is read-only and sends
 only the API credential. `proposals tier2-config set` requires exactly one of
-`--enabled` or `--disabled` and a `--reason` for the confirmation prompt, asks
-for the project id to be typed unless `--yes` is passed, uses the documented
+`--enabled` or `--disabled`, asks for the project id to be typed unless `--yes`
+is passed, uses the documented
 default window of 86400 seconds when `--window-seconds` is omitted, and sends the
 human credential; its PUT body carries `enabled`, `veto_window_seconds` and the
 CLI actor.

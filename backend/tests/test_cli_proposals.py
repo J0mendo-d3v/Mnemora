@@ -937,8 +937,6 @@ def test_proposals_tier2_config_set_cancels_when_confirmation_does_not_match(
             "--enabled",
             "--window-seconds",
             "3600",
-            "--reason",
-            "turn on",
             "--url",
             url,
         ],
@@ -973,8 +971,6 @@ def test_proposals_tier2_config_set_confirmation_sends_human_put(
             "--disabled",
             "--window-seconds",
             "120",
-            "--reason",
-            "turn off",
             "--url",
             url,
         ],
@@ -1020,8 +1016,6 @@ def test_proposals_tier2_config_set_yes_default_window_and_json(
             "--project",
             "proj-1",
             "--enabled",
-            "--reason",
-            "turn on",
             "--yes",
             "--json",
             "--url",
@@ -1059,8 +1053,6 @@ def test_proposals_tier2_config_set_without_human_credential_omits_header(
             "--enabled",
             "--window-seconds",
             "60",
-            "--reason",
-            "turn on",
             "--yes",
             "--url",
             url,
@@ -1073,7 +1065,7 @@ def test_proposals_tier2_config_set_without_human_credential_omits_header(
     assert "x-mnemora-human" not in request.headers
 
 
-def test_proposals_tier2_config_set_validates_flags_reason_and_window(
+def test_proposals_tier2_config_set_validates_flags_and_window(
     server: tuple[Recorder, str], tmp_path: Path
 ) -> None:
     recorder, url = server
@@ -1088,8 +1080,6 @@ def test_proposals_tier2_config_set_validates_flags_reason_and_window(
                 "set",
                 "--project",
                 "proj-1",
-                "--reason",
-                "missing switch",
                 "--url",
                 url,
             ],
@@ -1103,23 +1093,8 @@ def test_proposals_tier2_config_set_validates_flags_reason_and_window(
                 "--project",
                 "proj-1",
                 "--enabled",
-                "--url",
-                url,
-            ],
-            "--reason",
-        ),
-        (
-            [
-                "proposals",
-                "tier2-config",
-                "set",
-                "--project",
-                "proj-1",
-                "--enabled",
                 "--window-seconds",
                 "abc",
-                "--reason",
-                "bad window",
                 "--url",
                 url,
             ],
@@ -1135,8 +1110,6 @@ def test_proposals_tier2_config_set_validates_flags_reason_and_window(
                 "--enabled",
                 "--window-seconds",
                 "59",
-                "--reason",
-                "bad window",
                 "--url",
                 url,
             ],
@@ -1152,8 +1125,6 @@ def test_proposals_tier2_config_set_validates_flags_reason_and_window(
                 "--enabled",
                 "--window-seconds",
                 "2592001",
-                "--reason",
-                "bad window",
                 "--url",
                 url,
             ],
@@ -1167,6 +1138,25 @@ def test_proposals_tier2_config_set_validates_flags_reason_and_window(
         assert expected in err
     assert recorder.requests == []
     _assert_no_secrets(err)
+
+
+def test_proposals_tier2_config_set_rejects_unknown_reason_option(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    argv = ["proposals", "tier2-config", "set", "--project", "proj-1", "--enabled", "--yes"]
+    argv += ["--reason", "turn on", "--url", url]
+
+    code, out, err = _run(argv, data_dir=data_dir)
+
+    assert code == 2
+    assert out == ""
+    assert "--reason" in err
+    assert recorder.requests == []
+    _assert_no_secrets(out + err)
 
 
 def test_proposals_list_and_show_render_tier_statuses_and_evidence_trust(
@@ -1231,7 +1221,7 @@ def test_proposals_help_lists_digest_undo_and_tier2_config(
         (["proposals", "--help"], ("digest", "undo", "tier2-config")),
         (
             ["proposals", "tier2-config", "set", "--help"],
-            ("--enabled", "--disabled", "--window-seconds", "--reason", "--yes"),
+            ("--enabled", "--disabled", "--window-seconds", "--yes"),
         ),
         (["proposals", "undo", "--help"], ("--reason", "--yes")),
         (["proposals", "digest", "--help"], ("--limit", "--json", "--project")),
