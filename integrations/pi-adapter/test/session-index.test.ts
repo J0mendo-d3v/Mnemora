@@ -140,7 +140,11 @@ describe('session index injection (S8)', () => {
     });
     await startSession(host, ctx, time);
 
-    const first = await host.emitResults('before_agent_start', { messageType: 'user', prompt: 'one' }, ctx);
+    const first = await host.emitResults(
+      'before_agent_start',
+      { messageType: 'user', prompt: 'one' },
+      ctx,
+    );
     const second = await host.emitResults(
       'before_agent_start',
       { messageType: 'user', prompt: 'two' },

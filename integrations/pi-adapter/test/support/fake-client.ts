@@ -103,9 +103,7 @@ export class FakeClient {
     return this.invoke('memoryGet', [id], options) as Promise<FakeResult<MemoryDetailResponse>>;
   }
 
-  memorySessionIndex(
-    options?: RequestOptions,
-  ): Promise<FakeResult<MemorySessionIndexResponse>> {
+  memorySessionIndex(options?: RequestOptions): Promise<FakeResult<MemorySessionIndexResponse>> {
     return this.invoke('memorySessionIndex', [], options) as Promise<
       FakeResult<MemorySessionIndexResponse>
     >;
@@ -241,20 +239,13 @@ export class FakeClient {
     reason: string,
     options?: RequestOptions,
   ): Promise<FakeResult<ProposalDecisionResponse>> {
-    return this.invoke(
-      'undoProposal',
-      [id, actor, idempotencyKey, reason],
-      options,
-    ) as Promise<FakeResult<ProposalDecisionResponse>>;
+    return this.invoke('undoProposal', [id, actor, idempotencyKey, reason], options) as Promise<
+      FakeResult<ProposalDecisionResponse>
+    >;
   }
 
-  getTier2Digest(
-    limit?: number,
-    options?: RequestOptions,
-  ): Promise<FakeResult<Tier2Digest>> {
-    return this.invoke('getTier2Digest', [limit], options) as Promise<
-      FakeResult<Tier2Digest>
-    >;
+  getTier2Digest(limit?: number, options?: RequestOptions): Promise<FakeResult<Tier2Digest>> {
+    return this.invoke('getTier2Digest', [limit], options) as Promise<FakeResult<Tier2Digest>>;
   }
 
   getTier2Config(options?: RequestOptions): Promise<FakeResult<Tier2Config>> {
@@ -267,14 +258,15 @@ export class FakeClient {
     actor: string,
     options?: RequestOptions,
   ): Promise<FakeResult<Tier2Config>> {
-    return this.invoke(
-      'setTier2Config',
-      [enabled, vetoWindowSeconds, actor],
-      options,
-    ) as Promise<FakeResult<Tier2Config>>;
+    return this.invoke('setTier2Config', [enabled, vetoWindowSeconds, actor], options) as Promise<
+      FakeResult<Tier2Config>
+    >;
   }
 
-  memoryHistory(topicKey: string, options?: RequestOptions): Promise<FakeResult<MemoryHistoryResponse>> {
+  memoryHistory(
+    topicKey: string,
+    options?: RequestOptions,
+  ): Promise<FakeResult<MemoryHistoryResponse>> {
     return this.invoke('memoryHistory', [topicKey], options) as Promise<
       FakeResult<MemoryHistoryResponse>
     >;

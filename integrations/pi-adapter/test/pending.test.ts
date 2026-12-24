@@ -448,9 +448,7 @@ describe('PendingTracker review proposal count', () => {
     let proposalCount = 1;
     const { time, tracker } = setup((fake) => {
       fake.handlers.advisorListVerdicts = async () =>
-        verdictsOk
-          ? { ok: true, value: sampleVerdictListWith(2, 2) }
-          : unavailable();
+        verdictsOk ? { ok: true, value: sampleVerdictListWith(2, 2) } : unavailable();
       fake.handlers.listProposals = async () => ({
         ok: true,
         value: {
@@ -585,12 +583,12 @@ describe('footerStatusText', () => {
     expect(footerStatusText('ok', { count: 3, display: '3' })).toBe('mnemora: pending 3');
     expect(footerStatusText('ok', { count: 150, display: '99+' })).toBe('mnemora: pending 99+');
     expect(footerStatusText('ok', null, { count: 2, display: '2' })).toBe('mnemora: review 2');
-    expect(
-      footerStatusText('ok', { count: 3, display: '3' }, { count: 2, display: '2' }),
-    ).toBe('mnemora: pending 3 · review 2');
-    expect(footerStatusText('degraded', { count: 3, display: '3' }, { count: 2, display: '2' })).toBe(
-      'mnemora: degraded',
+    expect(footerStatusText('ok', { count: 3, display: '3' }, { count: 2, display: '2' })).toBe(
+      'mnemora: pending 3 · review 2',
     );
+    expect(
+      footerStatusText('degraded', { count: 3, display: '3' }, { count: 2, display: '2' }),
+    ).toBe('mnemora: degraded');
     expect(footerStatusText('off', { count: 3, display: '3' }, { count: 2, display: '2' })).toBe(
       'mnemora: off',
     );
