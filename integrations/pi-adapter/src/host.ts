@@ -4,7 +4,8 @@
 // Mirrors:
 // - docs/extensions.md "ExtensionAPI Methods": pi.on, pi.registerTool, pi.registerCommand
 // - docs/extensions.md "ExtensionContext": ctx.cwd, ctx.hasUI, ctx.mode, ctx.ui,
-//   ctx.sessionManager.getSessionId()
+//   ctx.sessionManager.getSessionId(), ctx.modelRegistry, ctx.scopedModels,
+//   ctx.thinkingLevel
 // - docs/extensions.md "Custom UI > Dialogs" and "Widgets, Status, and Footer":
 //   ui.notify(message, level?), ui.setStatus(key, text | undefined), ui.confirm(title, message)
 // - docs/extensions.md "Session Events": session_start, session_before_compact,
@@ -30,6 +31,79 @@ export interface UiApi {
   notify(message: string, level?: UiNotifyLevel): void;
   setStatus(key: string, text: string | undefined): void;
   confirm(title: string, message: string): Promise<boolean>;
+  // Present in interactive Pi hosts; missing or undefined means "cancelled".
+  select?(title: string, options: string[]): Promise<string | undefined>;
+}
+
+// Thinking levels Pi understands for a model (docs/models.md "Map thinking levels").
+export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+// Model catalogue entry subset (ctx.modelRegistry / ctx.scopedModels).
+export interface HarnessModel {
+  readonly id: string;
+  readonly provider: string;
+  readonly api?: string;
+  readonly reasoning?: boolean;
+  readonly thinkingLevelMap?: Readonly<Record<string, string | null | undefined>>;
+}
+
+export interface HarnessScopedModel {
+  readonly model: HarnessModel;
+  readonly thinkingLevel?: ThinkingLevel;
+}
+
+export interface HarnessTextContent {
+  readonly type: 'text';
+  readonly text: string;
+}
+
+export interface HarnessUserMessage {
+  readonly role: 'user';
+  readonly content: readonly HarnessTextContent[];
+  readonly timestamp: number;
+}
+
+export interface HarnessModelContext {
+  readonly systemPrompt?: string;
+  readonly messages: readonly HarnessUserMessage[];
+}
+
+export interface HarnessModelRequestOptions {
+  readonly reasoning?: ThinkingLevel;
+  readonly maxTokens?: number;
+  readonly temperature?: number;
+  readonly signal?: AbortSignal;
+}
+
+export interface HarnessAssistantContent {
+  readonly type: string;
+  readonly text?: string;
+}
+
+export interface HarnessAssistantMessage {
+  readonly content: readonly HarnessAssistantContent[];
+  readonly stopReason?: string;
+  readonly errorMessage?: string;
+}
+
+export interface HarnessModelStream {
+  result(): Promise<HarnessAssistantMessage>;
+}
+
+// ModelRegistry subset: the catalogue registered in Pi and its provider-neutral calls.
+export interface HarnessModelRegistry {
+  getAvailable(): readonly HarnessModel[];
+  find?(provider: string, modelId: string): HarnessModel | undefined;
+  complete?(
+    model: HarnessModel,
+    context: HarnessModelContext,
+    options?: HarnessModelRequestOptions,
+  ): Promise<HarnessAssistantMessage>;
+  streamSimple?(
+    model: HarnessModel,
+    context: HarnessModelContext,
+    options?: HarnessModelRequestOptions,
+  ): HarnessModelStream;
 }
 
 // ExtensionContext.sessionManager subset (docs/extensions.md "ctx.sessionManager").
@@ -44,6 +118,9 @@ export interface PiContext {
   readonly mode: ExtensionMode;
   readonly ui: UiApi;
   readonly sessionManager: SessionManagerApi;
+  readonly modelRegistry?: HarnessModelRegistry | undefined;
+  readonly scopedModels?: readonly HarnessScopedModel[] | undefined;
+  readonly thinkingLevel?: ThinkingLevel | undefined;
 }
 
 // Session events (docs/extensions.md "Session Events").

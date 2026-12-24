@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import type { MnemoraClient } from './client';
 import { describeConfig, type AdapterConfig } from './config';
 import type {
+  CuratorModelProfileRequest,
+  CuratorModelRequestPayload,
+  CuratorModelResponse,
   DecisionOutcome,
+  MemoryKind,
   MemoryProposal,
   ProposalOperation,
   Tier2Config,
@@ -18,7 +22,31 @@ import {
   formatVerdictLine,
   sanitizeTerminalText,
 } from './format';
-import type { ArgumentCompletionItem, CommandDefinition, PiContext, PiHost } from './host';
+import type {
+  ArgumentCompletionItem,
+  CommandDefinition,
+  HarnessAssistantMessage,
+  HarnessModel,
+  HarnessModelContext,
+  PiContext,
+  PiHost,
+  ThinkingLevel,
+} from './host';
+import {
+  catalogueFromContext,
+  clampThinkingLevel,
+  curatorDisclosureText,
+  formatModelProfiles,
+  isModelConfirmed,
+  loadModelProfiles,
+  MODEL_ROLES,
+  recordModelConfirmation,
+  saveModelProfiles,
+  supportedThinkingLevels,
+  type ModelCatalogueEntry,
+  type ModelRole,
+  type ModelSelection,
+} from './models';
 import type { PendingHandle } from './pending';
 import { looksLikeSecret, redactText } from './redact';
 import { readSessionId } from './tools/session';
@@ -41,6 +69,8 @@ export type CommandClient = Pick<
   | 'undoProposal'
   | 'getTier2Config'
   | 'setTier2Config'
+  | 'requestCuratorModelContext'
+  | 'submitCuratorModelDraft'
 >;
 
 export interface SinkDiagnostics {
@@ -62,6 +92,8 @@ export interface CommandDeps {
   readonly pending?: PendingHandle | undefined;
   readonly sink?: DiagnosticsSink | undefined;
   readonly source?: (() => string) | undefined;
+  readonly env?: Record<string, string | undefined> | undefined;
+  readonly clock?: { now(): number } | undefined;
 }
 
 const DECIDE_USAGE = 'usage: /mnemora:decide <verdict-id> accept|reject [reason...]';
@@ -72,6 +104,30 @@ const DELETE_ORIGIN_USAGE = 'usage: /mnemora:delete-origin <session-id> <reason.
 const DIGEST_USAGE = 'usage: /mnemora:digest';
 const UNDO_USAGE = 'usage: /mnemora:undo <proposal-id> <reason...>';
 const TIER2_USAGE = 'usage: /mnemora:tier2 show|enable|disable [window-seconds]';
+const MODELS_USAGE = 'usage: /mnemora:models [show]';
+const CURATE_USAGE = 'usage: /mnemora:curate <memory-id>';
+const CURATOR_OFF_OPTION = 'off (no model)';
+const CURATOR_SYSTEM_PROMPT =
+  'You draft reviewable memory proposals. Reply with a single JSON object and nothing ' +
+  'else, using exactly this schema: ' +
+  '{"relations": [{"memory_id": "<candidate id>", "relation": "same|replaces|different", ' +
+  '"reason": "<short reason>"}], "kind": "<fact|decision|constraint|convention|gotcha|' +
+  'dead_end|preference>", "topic_key": "<optional topic key>"}. ' +
+  'Reference only candidate ids from the request. Never apply, merge or delete anything. ' +
+  "Answer 'different' when there is no relation.";
+const CURATOR_KINDS: readonly MemoryKind[] = [
+  'fact',
+  'decision',
+  'constraint',
+  'convention',
+  'gotcha',
+  'dead_end',
+  'preference',
+];
+const CURATOR_RELATIONS = ['same', 'replaces', 'different'] as const;
+const MAX_CURATOR_REASON_CHARS = 1000;
+const MAX_CURATOR_TOPIC_KEY_CHARS = 200;
+const CURATOR_MAX_TOKENS = 512;
 const HUMAN_ACTOR = 'human';
 const MAX_TOPIC_CHARS = 200;
 const MAX_DELETE_ORIGIN_REASON_CHARS = 200;
@@ -1000,6 +1056,391 @@ async function handleSnapshot(_args: string, ctx: PiContext, deps: CommandDeps):
   safeNotify(ctx, formatSnapshotSummary(result.value), 'info');
 }
 
+function envOf(deps: CommandDeps): Record<string, string | undefined> {
+  return deps.env ?? process.env;
+}
+
+function modelRowText(role: ModelRole, selection: ModelSelection | undefined): string {
+  return selection === undefined
+    ? `${role}=off`
+    : `${role}=${selection.model} thinking=${selection.thinking}`;
+}
+
+function findCatalogueEntry(
+  catalogue: readonly ModelCatalogueEntry[],
+  reference: string,
+): ModelCatalogueEntry | undefined {
+  return catalogue.find((entry) => entry.reference === reference);
+}
+
+function promptSelect(
+  ctx: PiContext,
+  title: string,
+  options: readonly string[],
+): Promise<string | undefined> | null {
+  const select = ctx.ui.select;
+  if (select === undefined) return null;
+  try {
+    return Promise.resolve(select.call(ctx.ui, title, [...options]));
+  } catch {
+    return null;
+  }
+}
+
+async function selectRoleRow(
+  ctx: PiContext,
+  role: ModelRole,
+  catalogue: readonly ModelCatalogueEntry[],
+): Promise<{ cancelled: true } | { cancelled: false; selection: ModelSelection | null }> {
+  const options = [CURATOR_OFF_OPTION, ...catalogue.map((entry) => entry.reference)];
+  const modelPrompt = promptSelect(ctx, `Select ${role} model`, options);
+  if (modelPrompt === null) return { cancelled: true };
+  const choice = await modelPrompt;
+  if (choice === undefined) return { cancelled: true };
+  if (choice === CURATOR_OFF_OPTION) return { cancelled: false, selection: null };
+  const entry = findCatalogueEntry(catalogue, choice);
+  if (entry === undefined) {
+    safeNotify(ctx, `${MODELS_USAGE} (unknown model ${clipText(choice, 100)})`, 'warning');
+    return { cancelled: true };
+  }
+  const levels = supportedThinkingLevels(entry.model);
+  const effortPrompt = promptSelect(
+    ctx,
+    `Select ${role} reasoning effort`,
+    levels.length > 0 ? levels : ['off'],
+  );
+  if (effortPrompt === null) return { cancelled: true };
+  const effort = await effortPrompt;
+  if (effort === undefined) return { cancelled: true };
+  const thinking = clampThinkingLevel(entry.model, effort);
+  return {
+    cancelled: false,
+    selection: { model: entry.reference, thinking },
+  };
+}
+
+async function handleModels(args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
+  const trimmed = args.trim();
+  const env = envOf(deps);
+  if (trimmed === 'show') {
+    safeNotify(ctx, formatModelProfiles(loadModelProfiles(env)), 'info');
+    return;
+  }
+  if (trimmed !== '') {
+    safeNotify(ctx, MODELS_USAGE, 'warning');
+    return;
+  }
+  if (!ctx.hasUI) {
+    safeNotify(ctx, 'models cancelled: interactive selection required', 'warning');
+    return;
+  }
+  const catalogue = catalogueFromContext(ctx);
+  if (catalogue.length === 0) {
+    safeNotify(ctx, 'no models registered in Pi', 'warning');
+    return;
+  }
+  const previous = loadModelProfiles(env);
+  const next: Partial<Record<ModelRole, ModelSelection>> = {};
+  for (const role of MODEL_ROLES) {
+    const result = await selectRoleRow(ctx, role, catalogue);
+    if (result.cancelled) {
+      safeNotify(ctx, 'models cancelled: selection cancelled', 'info');
+      return;
+    }
+    if (result.selection !== null) next[role] = result.selection;
+  }
+  const message = sanitizeTerminalText(
+    [
+      'Save Mnemora model selection (adapter configuration, never the memory database):',
+      ...MODEL_ROLES.map(
+        (role) =>
+          `${role}: ${next[role] === undefined ? 'off' : `${clipText(next[role]!.model, 128)} thinking=${next[role]!.thinking}`}`,
+      ),
+      `Previous: ${MODEL_ROLES.map((role) => modelRowText(role, previous[role])).join('; ')}`,
+      'Action: SAVE MODELS',
+    ].join('\n'),
+  );
+  const confirmed = await confirmDecision(
+    ctx,
+    'Confirm Mnemora model selection',
+    message,
+    'models cancelled: confirmation denied',
+  );
+  if (!confirmed) return;
+  try {
+    saveModelProfiles(env, next);
+  } catch {
+    safeNotify(ctx, 'models failed: selection not saved', 'error');
+    return;
+  }
+  const summary = MODEL_ROLES.map((role) =>
+    next[role] === undefined ? `${role}=off` : modelRowText(role, next[role]),
+  ).join('; ');
+  safeNotify(ctx, `models saved: ${summary}`, 'info');
+}
+
+function payloadContainsSecret(payload: CuratorModelRequestPayload): boolean {
+  const values: (string | null | undefined)[] = [
+    payload.memory.content,
+    payload.memory.topic_key,
+    ...payload.candidates.flatMap((candidate) => [candidate.content, candidate.topic_key]),
+    ...payload.excerpts,
+  ];
+  return values.some((value) => value !== null && value !== undefined && looksLikeSecret(value));
+}
+
+function parseCuratorModelResponse(
+  raw: string,
+  candidateIds: readonly string[],
+): CuratorModelResponse | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (key !== 'relations' && key !== 'kind' && key !== 'topic_key') return null;
+  }
+  const relationsRaw = record.relations;
+  if (!Array.isArray(relationsRaw)) return null;
+  const allowed = new Set(candidateIds);
+  const seen = new Set<string>();
+  const relations: {
+    memory_id: string;
+    relation: 'same' | 'replaces' | 'different';
+    reason: string;
+  }[] = [];
+  for (const item of relationsRaw) {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) return null;
+    const entry = item as Record<string, unknown>;
+    for (const key of Object.keys(entry)) {
+      if (key !== 'memory_id' && key !== 'relation' && key !== 'reason') return null;
+    }
+    const { memory_id: memoryId, relation, reason } = entry;
+    if (typeof memoryId !== 'string' || !allowed.has(memoryId) || seen.has(memoryId)) {
+      return null;
+    }
+    if (
+      typeof relation !== 'string' ||
+      !(CURATOR_RELATIONS as readonly string[]).includes(relation)
+    ) {
+      return null;
+    }
+    if (
+      typeof reason !== 'string' ||
+      reason.trim() === '' ||
+      reason.trim().length > MAX_CURATOR_REASON_CHARS ||
+      looksLikeSecret(reason)
+    ) {
+      return null;
+    }
+    seen.add(memoryId);
+    relations.push({
+      memory_id: memoryId,
+      relation: relation as 'same' | 'replaces' | 'different',
+      reason: reason.trim(),
+    });
+  }
+  const result: { relations: typeof relations; kind?: MemoryKind; topic_key?: string } = {
+    relations,
+  };
+  if (record.kind !== undefined) {
+    if (
+      typeof record.kind !== 'string' ||
+      !(CURATOR_KINDS as readonly string[]).includes(record.kind)
+    ) {
+      return null;
+    }
+    result.kind = record.kind as MemoryKind;
+  }
+  if (record.topic_key !== undefined) {
+    if (
+      typeof record.topic_key !== 'string' ||
+      record.topic_key.trim() === '' ||
+      record.topic_key.trim().length > MAX_CURATOR_TOPIC_KEY_CHARS ||
+      looksLikeSecret(record.topic_key)
+    ) {
+      return null;
+    }
+    result.topic_key = record.topic_key.trim();
+  }
+  return result;
+}
+
+function assistantText(message: HarnessAssistantMessage): string | null {
+  if (message.stopReason === 'error' || message.stopReason === 'aborted') return null;
+  const text = message.content
+    .filter((block) => block.type === 'text' && typeof block.text === 'string')
+    .map((block) => block.text ?? '')
+    .join('');
+  return text.trim() === '' ? null : text;
+}
+
+async function callHarnessModel(
+  ctx: PiContext,
+  model: HarnessModel,
+  payload: CuratorModelRequestPayload,
+  thinking: ThinkingLevel,
+  timestamp: number,
+): Promise<HarnessAssistantMessage | null> {
+  const registry = ctx.modelRegistry;
+  if (registry === undefined) return null;
+  const context: HarnessModelContext = {
+    systemPrompt: CURATOR_SYSTEM_PROMPT,
+    messages: [
+      {
+        role: 'user',
+        content: [{ type: 'text', text: JSON.stringify(payload) }],
+        timestamp,
+      },
+    ],
+  };
+  const options = {
+    reasoning: thinking,
+    maxTokens: CURATOR_MAX_TOKENS,
+    temperature: 0,
+  };
+  try {
+    if (registry.complete !== undefined) {
+      return await registry.complete(model, context, options);
+    }
+    if (registry.streamSimple !== undefined) {
+      return await registry.streamSimple(model, context, options).result();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function handleCurate(args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
+  const trimmed = args.trim();
+  const tokens = trimmed === '' ? [] : trimmed.split(/\s+/);
+  if (tokens.length !== 1) {
+    safeNotify(ctx, CURATE_USAGE, 'warning');
+    return;
+  }
+  const memoryId = tokens[0] ?? '';
+  if (!isValidId(memoryId)) {
+    safeNotify(ctx, `${CURATE_USAGE} (invalid memory id)`, 'warning');
+    return;
+  }
+  const env = envOf(deps);
+  const selection = loadModelProfiles(env).curator;
+  if (selection === undefined) {
+    safeNotify(ctx, 'curator model off: choose a model with /mnemora:models', 'info');
+    return;
+  }
+  const catalogue = catalogueFromContext(ctx);
+  const entry = findCatalogueEntry(catalogue, selection.model);
+  if (entry === undefined) {
+    safeNotify(
+      ctx,
+      `curator model ${clipText(selection.model, 100)} is not registered in Pi`,
+      'warning',
+    );
+    return;
+  }
+  const profile: CuratorModelProfileRequest = {
+    provider_id: entry.provider,
+    model_id: entry.id,
+    reasoning_effort: selection.thinking,
+  };
+  if (!isModelConfirmed(env, entry.provider, entry.id)) {
+    if (!ctx.hasUI) {
+      safeNotify(ctx, 'curate cancelled: interactive confirmation required', 'warning');
+      return;
+    }
+    const message = curatorDisclosureText(entry.provider, entry.id);
+    let confirmed = false;
+    try {
+      confirmed = await ctx.ui.confirm('Confirm curator model disclosure', message);
+    } catch {
+      confirmed = false;
+    }
+    if (!confirmed) {
+      safeNotify(ctx, 'curate cancelled: confirmation denied', 'info');
+      return;
+    }
+    try {
+      recordModelConfirmation(env, entry.provider, entry.id);
+    } catch {
+      safeNotify(ctx, 'curate failed: consent not stored', 'error');
+      return;
+    }
+  }
+  let requestResult;
+  try {
+    requestResult = await deps.client.requestCuratorModelContext({
+      project_id: deps.config.projectId,
+      memory_id: memoryId,
+      profile,
+    });
+  } catch {
+    safeNotify(ctx, 'mnemora:curate failed: unexpected', 'error');
+    return;
+  }
+  if (!requestResult.ok) {
+    safeNotify(ctx, failureText('mnemora:curate', requestResult.error.kind), 'error');
+    return;
+  }
+  const payload = requestResult.value.request;
+  if (payloadContainsSecret(payload)) {
+    safeNotify(
+      ctx,
+      'mnemora:curate blocked: outbound request contains secret-like text; nothing sent',
+      'warning',
+    );
+    return;
+  }
+  const answer = await callHarnessModel(
+    ctx,
+    entry.model,
+    payload,
+    selection.thinking,
+    deps.clock?.now() ?? Date.now(),
+  );
+  if (answer === null) {
+    safeNotify(ctx, 'curator model call failed; nothing stored', 'error');
+    return;
+  }
+  const text = assistantText(answer);
+  const candidateIds = payload.candidates.map((candidate) => candidate.memory_id);
+  const response = text === null ? null : parseCuratorModelResponse(text, candidateIds);
+  if (response === null) {
+    safeNotify(ctx, 'invalid model response discarded; nothing stored', 'warning');
+    return;
+  }
+  let submitResult;
+  try {
+    submitResult = await deps.client.submitCuratorModelDraft({
+      project_id: deps.config.projectId,
+      memory_id: memoryId,
+      candidate_ids: candidateIds,
+      profile,
+      response,
+    });
+  } catch {
+    safeNotify(ctx, 'mnemora:curate failed: unexpected', 'error');
+    return;
+  }
+  if (!submitResult.ok) {
+    safeNotify(ctx, failureText('mnemora:curate', submitResult.error.kind), 'error');
+    return;
+  }
+  const proposals = submitResult.value.proposals;
+  refreshPending(deps);
+  if (proposals.length === 0) {
+    safeNotify(ctx, 'curator drafted no proposals', 'info');
+    return;
+  }
+  const ids = proposals.map((proposal) => clipText(proposal.id, 128)).join(', ');
+  safeNotify(ctx, `curator drafted ${proposals.length} proposal(s): ${ids}`, 'info');
+}
+
 function decideCompletions(prefix: string): readonly ArgumentCompletionItem[] | null {
   const items: readonly ArgumentCompletionItem[] = [
     { value: 'accept', label: 'accept' },
@@ -1088,5 +1529,17 @@ export function registerCommands(host: PiHost, deps: CommandDeps): void {
       'Show or change Tier 2 auto-apply configuration: ' +
       '/mnemora:tier2 show|enable|disable [window-seconds]',
     handler: wrap('mnemora:tier2', deps, (args, ctx) => handleTier2(args, ctx, deps)),
+  });
+  host.registerCommand('mnemora:models', {
+    description:
+      'Choose the curator and consultant models from those registered in Pi and their ' +
+      'reasoning effort: /mnemora:models [show]',
+    handler: wrap('mnemora:models', deps, (args, ctx) => handleModels(args, ctx, deps)),
+  });
+  host.registerCommand('mnemora:curate', {
+    description:
+      'Draft pending proposals for one memory with the chosen curator model: ' +
+      '/mnemora:curate <memory-id>',
+    handler: wrap('mnemora:curate', deps, (args, ctx) => handleCurate(args, ctx, deps)),
   });
 }

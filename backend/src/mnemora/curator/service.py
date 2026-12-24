@@ -1803,6 +1803,7 @@ class CuratorService:
         actor: str,
         operations: Sequence[ProposalOperation],
         model_profile: str | None = None,
+        allow_auto_apply: bool = True,
     ) -> MemoryProposal:
         """Validate references, classify the tier, store versions and audit the draft."""
         with self._unit_of_work.transaction(self._capability) as repos:
@@ -1816,7 +1817,11 @@ class CuratorService:
                 operations=operations,
                 model_profile=model_profile,
             )
-        if proposal.tier is ProposalTier.TIER_2 and self._tier2_enabled_for(tenant_id, project_id):
+        if (
+            allow_auto_apply
+            and proposal.tier is ProposalTier.TIER_2
+            and self._tier2_enabled_for(tenant_id, project_id)
+        ):
             auto_applied = self._try_auto_apply_tier2(proposal)
             if auto_applied is not None:
                 return auto_applied

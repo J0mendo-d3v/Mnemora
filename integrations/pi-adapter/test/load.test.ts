@@ -67,7 +67,7 @@ describe('extension module loading', () => {
     }
 
     expect(host.tools).toHaveLength(4);
-    expect(host.commands).toHaveLength(12);
+    expect(host.commands).toHaveLength(14);
     expect(new Set(host.eventNames())).toEqual(
       new Set([
         'before_agent_start',

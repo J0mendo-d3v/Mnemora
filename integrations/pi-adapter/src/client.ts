@@ -10,6 +10,8 @@ import {
   parseCodeImpactResponse,
   parseCodeSearchResponse,
   parseContextBuildResponse,
+  parseCuratorModelDraftResponse,
+  parseCuratorModelRequestResponse,
   parseDecisionResponse,
   parseMemoryDetailResponse,
   parseMemoryHistoryResponse,
@@ -37,6 +39,10 @@ import {
   type CodeSearchResponse,
   type ContextBuildRequest,
   type ContextBuildResponse,
+  type CuratorModelDraftRequest,
+  type CuratorModelDraftResponse,
+  type CuratorModelRequestRequest,
+  type CuratorModelRequestResponse,
   type DecisionOutcome,
   type DecisionResponse,
   type MemoryDetailResponse,
@@ -362,6 +368,34 @@ export class MnemoraClient {
       { project_id: this.projectId },
       { actor, idempotency_key: idempotencyKey, reason },
       parseProposalDecisionResponse,
+      options,
+    );
+  }
+
+  requestCuratorModelContext(
+    args: CuratorModelRequestRequest,
+    options?: RequestOptions,
+  ): Promise<Result<CuratorModelRequestResponse>> {
+    return this.request(
+      'POST',
+      '/v1/memory/proposals/model-requests',
+      {},
+      stripTenant(args),
+      parseCuratorModelRequestResponse,
+      options,
+    );
+  }
+
+  submitCuratorModelDraft(
+    args: CuratorModelDraftRequest,
+    options?: RequestOptions,
+  ): Promise<Result<CuratorModelDraftResponse>> {
+    return this.request(
+      'POST',
+      '/v1/memory/proposals/model-drafts',
+      {},
+      stripTenant(args),
+      parseCuratorModelDraftResponse,
       options,
     );
   }

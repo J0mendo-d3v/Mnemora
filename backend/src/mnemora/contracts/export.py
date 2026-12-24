@@ -54,6 +54,10 @@ from mnemora.api.console_schemas import (
     ConsoleProjectListResponse,
 )
 from mnemora.api.proposal_schemas import (
+    CuratorModelDraftRequest,
+    CuratorModelDraftResponse,
+    CuratorModelRequestRequest,
+    CuratorModelRequestResponse,
     ProposalCreateRequest,
     ProposalDecisionRequest,
     ProposalDecisionResponse,
@@ -108,6 +112,10 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "advisor-verdict-list-response.json": VerdictListResponse,
     "advisor-verdict-response.json": VerdictResponseModel,
     "capture-events-request.json": CaptureEventsRequest,
+    "curator-model-draft-request.json": CuratorModelDraftRequest,
+    "curator-model-draft-response.json": CuratorModelDraftResponse,
+    "curator-model-request-request.json": CuratorModelRequestRequest,
+    "curator-model-request-response.json": CuratorModelRequestResponse,
     "capture-events-response.json": CaptureEventsResponse,
     "capture-session-list-response.json": CaptureSessionListResponse,
     "capture-snapshot-response.json": CaptureSnapshotResponse,

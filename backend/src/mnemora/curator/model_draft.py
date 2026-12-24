@@ -19,6 +19,7 @@ from mnemora.curator.model import (
     CuratorModelMemory,
     CuratorModelProfile,
     CuratorModelRequest,
+    CuratorModelResponse,
     CuratorModelSecretBlockedError,
     CuratorModelValidationError,
     ensure_curator_request_safe,
@@ -42,6 +43,9 @@ from mnemora.proposals.models import (
 )
 
 CURATOR_MODEL_ACTOR = "system:curator-model"
+BLOCK_SECRET_BLOCKED = "secret_blocked"
+BLOCK_NO_CANDIDATES = "no_candidates"
+BLOCK_REQUEST_TOO_LARGE = "request_too_large"
 FALLBACK_MODEL_OFF = "model_off"
 FALLBACK_CONSENT_REQUIRED = "consent_required"
 FALLBACK_SECRET_BLOCKED = "secret_blocked"
@@ -103,6 +107,125 @@ def _relation_since(candidate: RelationMemory, memory: RelationMemory, now: date
     return as_utc(older_from)
 
 
+class CuratorModelBlockedError(Exception):
+    """Raised when adapter-produced memory text may not leave the machine (S15)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class CuratorModelCuration:
+    """The bounded request a harness model may draft from, with its profile id."""
+
+    tenant_id: str
+    project_id: str
+    context: CuratorModelReviewContext
+    request: CuratorModelRequest
+    profile_id: str
+
+
+def build_curation_request(context: CuratorModelReviewContext) -> CuratorModelRequest:
+    """Build the bounded outbound request for one memory and its related candidates."""
+    return CuratorModelRequest(
+        memory=CuratorModelMemory.model_validate(_memory_payload(context.memory)),
+        candidates=tuple(
+            CuratorModelMemory.model_validate(_memory_payload(candidate))
+            for candidate in context.candidates[:MAX_CURATOR_MODEL_CANDIDATES]
+        ),
+        excerpts=context.excerpts,
+    )
+
+
+def prepare_curation_request(
+    curator: CuratorService,
+    *,
+    tenant_id: str,
+    project_id: str,
+    memory_id: str,
+    profile: CuratorModelProfile,
+    candidate_ids: tuple[str, ...] | None = None,
+) -> CuratorModelCuration:
+    """Resolve the scoped context and return the bounded request a harness may send.
+
+    Raises `CuratorModelBlockedError` when the request would exceed the bound,
+    carry credential-like text, or have no related candidate to compare with.
+    """
+    if not isinstance(tenant_id, str) or not tenant_id.strip():
+        raise ProposalValidationError("tenant_id is required")
+    if not isinstance(project_id, str) or not project_id.strip():
+        raise ProposalValidationError("project_id is required")
+    if not isinstance(memory_id, str) or not memory_id.strip():
+        raise ProposalValidationError("memory_id is required")
+    context = curator.model_review_context(
+        tenant_id=tenant_id,
+        project_id=project_id,
+        memory_id=memory_id,
+        candidate_ids=candidate_ids,
+    )
+    try:
+        request = build_curation_request(context)
+    except ValueError as exc:
+        raise CuratorModelBlockedError(BLOCK_REQUEST_TOO_LARGE) from exc
+    try:
+        ensure_curator_request_safe(request)
+    except CuratorModelSecretBlockedError as exc:
+        raise CuratorModelBlockedError(BLOCK_SECRET_BLOCKED) from exc
+    if not context.candidates:
+        raise CuratorModelBlockedError(BLOCK_NO_CANDIDATES)
+    return CuratorModelCuration(
+        tenant_id=tenant_id,
+        project_id=project_id,
+        context=context,
+        request=request,
+        profile_id=profile.profile_id,
+    )
+
+
+def validate_curation_response(
+    context: CuratorModelReviewContext, response: CuratorModelResponse
+) -> None:
+    """Reject model output that repeats or references candidates it was not sent."""
+    allowed = {candidate.memory_id for candidate in context.candidates}
+    seen: set[str] = set()
+    for relation in response.relations:
+        if relation.memory_id not in allowed:
+            raise CuratorModelValidationError(
+                "curator model response references an unknown candidate"
+            )
+        if relation.memory_id in seen:
+            raise CuratorModelValidationError("curator model response repeats a candidate relation")
+        seen.add(relation.memory_id)
+
+
+def store_curation_response(
+    curator: CuratorService,
+    curation: CuratorModelCuration,
+    response: CuratorModelResponse,
+) -> tuple[MemoryProposal, ...]:
+    """Store validated model relations as pending proposals; never applies anything."""
+    validate_curation_response(curation.context, response)
+    allowed = {candidate.memory_id: candidate for candidate in curation.context.candidates}
+    return tuple(
+        _store_relation(
+            curator,
+            tenant_id=curation.tenant_id,
+            project_id=curation.project_id,
+            profile_id=curation.profile_id,
+            memory=curation.context.memory,
+            candidate=allowed[relation.memory_id],
+            relation=relation.relation,
+            reason=relation.reason,
+            kind=response.kind,
+            topic_key=response.topic_key,
+            now=curation.context.now,
+        )
+        for relation in response.relations
+        if relation.relation != "different"
+    )
+
+
 class CuratorModelDrafter:
     """Drafts proposals for one memory with the curator model or the rules."""
 
@@ -135,14 +258,7 @@ class CuratorModelDrafter:
         )
 
     def _build_request(self, context: CuratorModelReviewContext) -> CuratorModelRequest:
-        return CuratorModelRequest(
-            memory=CuratorModelMemory.model_validate(_memory_payload(context.memory)),
-            candidates=tuple(
-                CuratorModelMemory.model_validate(_memory_payload(candidate))
-                for candidate in context.candidates[:MAX_CURATOR_MODEL_CANDIDATES]
-            ),
-            excerpts=context.excerpts,
-        )
+        return build_curation_request(context)
 
     def draft_for_memory(
         self,
@@ -236,42 +352,75 @@ class CuratorModelDrafter:
         topic_key: str | None,
         now: datetime,
     ) -> MemoryProposal:
-        suggestion: RelationSuggestion = "replaces" if relation == "replaces" else "same"
-        built = build_relation_operation(
-            RelationCandidate(
-                older=candidate,
-                newer=memory,
-                similarity=None,
-                triggers=("model",),
-                same_topic_key=(
-                    candidate.topic_key is not None and candidate.topic_key == memory.topic_key
-                ),
-                semantic=False,
-                suggestion=suggestion,
-            ),
-            since=_relation_since(candidate, memory, now),
-        )
-        if isinstance(built, SupersedeOperation):
-            updates: dict[str, object] = {"reason": reason}
-            if kind is not None:
-                updates["kind"] = kind
-            if topic_key is not None:
-                updates["topic_key"] = topic_key
-            operation: ProposalOperation = built.model_copy(update=updates)
-        else:
-            operation = built.model_copy(update={"reason": reason})
-        return self._curator.create_proposal(
+        return _store_relation(
+            self._curator,
             tenant_id=tenant_id,
             project_id=project_id,
-            origin=ProposalOrigin.REFLECT,
-            summary=_model_summary(profile_id, relation, candidate, memory, reason),
-            actor=CURATOR_MODEL_ACTOR,
-            operations=(operation,),
-            model_profile=profile_id,
+            profile_id=profile_id,
+            memory=memory,
+            candidate=candidate,
+            relation=relation,
+            reason=reason,
+            kind=kind,
+            topic_key=topic_key,
+            now=now,
         )
+
+
+def _store_relation(
+    curator: CuratorService,
+    *,
+    tenant_id: str,
+    project_id: str,
+    profile_id: str,
+    memory: RelationMemory,
+    candidate: RelationMemory,
+    relation: str,
+    reason: str,
+    kind: object | None,
+    topic_key: str | None,
+    now: datetime,
+) -> MemoryProposal:
+    suggestion: RelationSuggestion = "replaces" if relation == "replaces" else "same"
+    built = build_relation_operation(
+        RelationCandidate(
+            older=candidate,
+            newer=memory,
+            similarity=None,
+            triggers=("model",),
+            same_topic_key=(
+                candidate.topic_key is not None and candidate.topic_key == memory.topic_key
+            ),
+            semantic=False,
+            suggestion=suggestion,
+        ),
+        since=_relation_since(candidate, memory, now),
+    )
+    if isinstance(built, SupersedeOperation):
+        updates: dict[str, object] = {"reason": reason}
+        if kind is not None:
+            updates["kind"] = kind
+        if topic_key is not None:
+            updates["topic_key"] = topic_key
+        operation: ProposalOperation = built.model_copy(update=updates)
+    else:
+        operation = built.model_copy(update={"reason": reason})
+    return curator.create_proposal(
+        tenant_id=tenant_id,
+        project_id=project_id,
+        origin=ProposalOrigin.REFLECT,
+        summary=_model_summary(profile_id, relation, candidate, memory, reason),
+        actor=CURATOR_MODEL_ACTOR,
+        operations=(operation,),
+        model_profile=profile_id,
+        allow_auto_apply=False,
+    )
 
 
 __all__ = [
+    "BLOCK_NO_CANDIDATES",
+    "BLOCK_REQUEST_TOO_LARGE",
+    "BLOCK_SECRET_BLOCKED",
     "CURATOR_MODEL_ACTOR",
     "FALLBACK_CONSENT_REQUIRED",
     "FALLBACK_INVALID_RESPONSE",
@@ -280,6 +429,12 @@ __all__ = [
     "FALLBACK_NO_CANDIDATES",
     "FALLBACK_REQUEST_TOO_LARGE",
     "FALLBACK_SECRET_BLOCKED",
+    "CuratorModelBlockedError",
+    "CuratorModelCuration",
     "CuratorModelDraftResult",
     "CuratorModelDrafter",
+    "build_curation_request",
+    "prepare_curation_request",
+    "store_curation_response",
+    "validate_curation_response",
 ]

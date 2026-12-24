@@ -472,6 +472,53 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/memory/proposals/model-drafts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Submit Curator Model Draft
+     * @description Store a harness-produced model draft as pending Tier 3 proposals (S15).
+     *
+     *     The server recomputes the profile id, re-resolves the scoped context, and
+     *     stores only proposals: nothing is applied, and origin and tier are never
+     *     taken from the client.
+     */
+    post: operations['submit_curator_model_draft_v1_memory_proposals_model_drafts_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/memory/proposals/model-requests': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Request Curator Model Context
+     * @description Return the bounded review request a harness model may draft from (S15).
+     *
+     *     Nothing leaves the machine here and nothing is stored: the harness runs its
+     *     own model and submits only the validated draft back.
+     */
+    post: operations['request_curator_model_context_v1_memory_proposals_model_requests_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/memory/proposals/reflect': {
     parameters: {
       query?: never;
@@ -2668,6 +2715,106 @@ export interface components {
       source_type: string;
       /** Timestamp */
       timestamp?: string | null;
+      /** Topic Key */
+      topic_key?: string | null;
+    };
+    /**
+     * CuratorModelDraftRequest
+     * @description Request body submitting one model response for the sent candidates.
+     */
+    CuratorModelDraftRequest: {
+      /** Candidate Ids */
+      candidate_ids: string[];
+      /** Memory Id */
+      memory_id: string;
+      profile: components['schemas']['CuratorModelProfileRequest'];
+      /** Project Id */
+      project_id: string;
+      response: components['schemas']['CuratorModelResponse'];
+      /** Tenant Id */
+      tenant_id?: string | null;
+    };
+    /**
+     * CuratorModelDraftResponse
+     * @description Pending proposals drafted from one validated model response.
+     */
+    CuratorModelDraftResponse: {
+      /** Project Id */
+      project_id: string;
+      /** Proposals */
+      proposals: components['schemas']['ProposalResponse'][];
+      /** Tenant Id */
+      tenant_id: string;
+    };
+    /**
+     * CuratorModelProfileRequest
+     * @description Harness-supplied model choice; the profile id is computed by the server.
+     */
+    CuratorModelProfileRequest: {
+      /** Model Id */
+      model_id: string;
+      /** Provider Id */
+      provider_id: string;
+      /** Reasoning Effort */
+      reasoning_effort?: string | null;
+    };
+    /**
+     * CuratorModelRelation
+     * @description One relation the model drafted between the memory under review and a candidate.
+     */
+    CuratorModelRelation: {
+      /** Memory Id */
+      memory_id: string;
+      /** Reason */
+      reason: string;
+      /**
+       * Relation
+       * @enum {string}
+       */
+      relation: 'same' | 'replaces' | 'different';
+    };
+    /**
+     * CuratorModelRequestRequest
+     * @description Request body for the bounded review request a harness model may draft from.
+     */
+    CuratorModelRequestRequest: {
+      /** Candidate Ids */
+      candidate_ids?: string[] | null;
+      /** Memory Id */
+      memory_id: string;
+      profile: components['schemas']['CuratorModelProfileRequest'];
+      /** Project Id */
+      project_id: string;
+      /** Tenant Id */
+      tenant_id?: string | null;
+    };
+    /**
+     * CuratorModelRequestResponse
+     * @description The exact bounded payload the harness may send to its model (S15).
+     */
+    CuratorModelRequestResponse: {
+      /** Profile Id */
+      profile_id: string;
+      /** Project Id */
+      project_id: string;
+      /** Request */
+      request: {
+        [key: string]: unknown;
+      };
+      /** Tenant Id */
+      tenant_id: string;
+    };
+    /**
+     * CuratorModelResponse
+     * @description Fixed response schema; anything that does not validate is discarded.
+     */
+    CuratorModelResponse: {
+      kind?: components['schemas']['MemoryKind'] | null;
+      /**
+       * Relations
+       * @default []
+       */
+      relations: components['schemas']['CuratorModelRelation'][];
       /** Topic Key */
       topic_key?: string | null;
     };
@@ -6150,6 +6297,176 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['Tier2Digest'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Proposal or referenced memory not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Stale proposal, decided proposal or invalid transition */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid proposal input */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  submit_curator_model_draft_v1_memory_proposals_model_drafts_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CuratorModelDraftRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CuratorModelDraftResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Proposal or referenced memory not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Stale proposal, decided proposal or invalid transition */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid proposal input */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  request_curator_model_context_v1_memory_proposals_model_requests_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CuratorModelRequestRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CuratorModelRequestResponse'];
         };
       };
       /** @description Missing or invalid bearer token */
