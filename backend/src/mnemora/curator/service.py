@@ -1975,7 +1975,6 @@ class CuratorService:
             "source_trust",
             "current_version_id",
             "evidence_ids",
-            "evidence_trust",
         }
         if not required.issubset(snapshot):
             raise ProposalConflictError("proposal inverse snapshot is invalid")
@@ -1984,17 +1983,18 @@ class CuratorService:
             isinstance(value, str) for value in raw_evidence_ids
         ):
             raise ProposalConflictError("proposal inverse snapshot is invalid")
-        raw_evidence_trust = snapshot["evidence_trust"]
+        legacy_snapshot = "evidence_trust" not in snapshot
+        raw_evidence_trust = snapshot.get("evidence_trust", {})
         if not isinstance(raw_evidence_trust, dict) or not all(
             isinstance(key, str) and isinstance(value, str)
             for key, value in raw_evidence_trust.items()
         ):
             raise ProposalConflictError("proposal inverse snapshot is invalid")
         evidence_ids = {str(value) for value in raw_evidence_ids}
-        if set(raw_evidence_trust) != evidence_ids:
+        if not legacy_snapshot and set(raw_evidence_trust) != evidence_ids:
             raise ProposalConflictError("proposal inverse snapshot is invalid")
         before_trust: dict[str, SourceTrust] = {}
-        for evidence_id in raw_evidence_ids:
+        for evidence_id in () if legacy_snapshot else raw_evidence_ids:
             try:
                 before_trust[str(evidence_id)] = SourceTrust(
                     str(raw_evidence_trust[str(evidence_id)])
@@ -2008,9 +2008,13 @@ class CuratorService:
                 row is None
                 or row.tenant_id != item.tenant_id
                 or row.project_id != item.project_id
-                or row.source_trust is not before_trust[evidence_id]
+                or (not legacy_snapshot and row.source_trust is not before_trust[evidence_id])
             ):
                 raise ProposalStaleError(item.id)
+        if legacy_snapshot:
+            before_trust = {
+                evidence_id: current_by_id[evidence_id].source_trust for evidence_id in evidence_ids
+            }
         expected_valid_from = (
             None if item.valid_from is None else canonical_utc_text(item.valid_from)
         )

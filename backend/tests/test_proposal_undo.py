@@ -294,6 +294,44 @@ def test_undo_restores_exact_prior_state_and_audits_the_human_actor(
     assert tuple(decision) == ("reject", tier2_undo_key(TENANT, PROJECT, proposal.id), HUMAN)
 
 
+def test_undo_accepts_legacy_inverse_snapshot_without_evidence_trust(
+    db: sqlite3.Connection,
+) -> None:
+    curator = _enabled(db)
+    memory_id = _ingest(curator, "trusted fact with a legacy inverse")
+    curator.promote(memory_id, actor="reviewer")
+    item_before = _item_row(db, memory_id)
+    evidence_before = _evidence_ids(db, memory_id)
+    proposal = _reinforce_proposal(curator, db, memory_id)
+    assert proposal.status is ProposalAutomationStatus.AUTO_APPLIED
+
+    db.execute(
+        "CREATE TEMP TABLE legacy_inverse AS "
+        "SELECT * FROM memory_proposal_inverses WHERE proposal_id = ?",
+        (proposal.id,),
+    )
+    db.execute(
+        "UPDATE legacy_inverse "
+        "SET before_snapshot = json_remove(before_snapshot, '$.evidence_trust')"
+    )
+    db.execute("UPDATE memory_proposals SET status = 'REJECTED' WHERE id = ?", (proposal.id,))
+    db.execute("DELETE FROM memory_proposal_inverses WHERE proposal_id = ?", (proposal.id,))
+    db.execute("UPDATE memory_proposals SET status = 'AUTO_APPLIED' WHERE id = ?", (proposal.id,))
+    db.execute("INSERT INTO memory_proposal_inverses SELECT * FROM legacy_inverse")
+
+    result = curator.undo_tier2_proposal(
+        proposal.id,
+        tenant_id=TENANT,
+        project_id=PROJECT,
+        actor=HUMAN,
+    )
+
+    assert result.proposal.status is ProposalAutomationStatus.REVERTED
+    assert result.changed_memory_ids == (memory_id,)
+    assert _item_row(db, memory_id) == item_before
+    assert _evidence_ids(db, memory_id) == evidence_before
+
+
 def test_undo_rolls_back_everything_on_failure(
     db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
