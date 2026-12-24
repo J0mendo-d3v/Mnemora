@@ -169,7 +169,6 @@ describe('client proposal and history endpoints', () => {
   });
 });
 
-
 describe('client delete by origin and operation excerpts', () => {
   const originDeleted = {
     session_id: 'sess/1',
@@ -220,9 +219,9 @@ describe('client delete by origin and operation excerpts', () => {
       idempotency_key: 'idem-origin',
       reason: 'remove session',
     });
-    expect(
-      Object.keys(deletion?.headers ?? {}).map((key) => key.toLowerCase()),
-    ).not.toContain('x-mnemora-human');
+    expect(Object.keys(deletion?.headers ?? {}).map((key) => key.toLowerCase())).not.toContain(
+      'x-mnemora-human',
+    );
   });
 
   it('maps malformed delete-by-origin responses to protocol errors', async () => {

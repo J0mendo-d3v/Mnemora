@@ -51,7 +51,13 @@ describe('/mnemora:review', () => {
     const proposal = sampleProposal({
       operations: [
         { op: 'create', content: 'fact from evidence', kind: 'fact', excerpt },
-        { op: 'reinforce', memory_id: 'mem-1', version_id: 'v1', reason: 'more', excerpt: 'second excerpt' },
+        {
+          op: 'reinforce',
+          memory_id: 'mem-1',
+          version_id: 'v1',
+          reason: 'more',
+          excerpt: 'second excerpt',
+        },
       ],
     });
     const { host, ctx } = setupCommands({
@@ -600,7 +606,6 @@ describe('/mnemora:history', () => {
   });
 });
 
-
 describe('/mnemora:delete-origin', () => {
   const originResponse = {
     session_id: 'sess-1',
@@ -619,7 +624,13 @@ describe('/mnemora:delete-origin', () => {
 
   it('validates arguments, UI and enabled state before any client call', async () => {
     const invalid = setupCommands();
-    for (const args of ['', '   ', 'sess-1', '../bad reason', 'sk-abcdefghijklmnopqrstuvwx reason']) {
+    for (const args of [
+      '',
+      '   ',
+      'sess-1',
+      '../bad reason',
+      'sk-abcdefghijklmnopqrstuvwx reason',
+    ]) {
       await runCommand(invalid.host, 'mnemora:delete-origin', args, invalid.ctx);
     }
     expect(invalid.client.calls).toEqual([]);
@@ -658,12 +669,7 @@ describe('/mnemora:delete-origin', () => {
       },
     });
 
-    await runCommand(
-      host,
-      'mnemora:delete-origin',
-      `sess-1 cleanup ${ESCAPE}`,
-      ctx,
-    );
+    await runCommand(host, 'mnemora:delete-origin', `sess-1 cleanup ${ESCAPE}`, ctx);
 
     expect(ctx.ui.confirms).toHaveLength(1);
     const confirm = ctx.ui.confirms[0];

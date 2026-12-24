@@ -1249,9 +1249,7 @@ export function parseMemoryHistoryResponse(value: unknown): MemoryHistoryRespons
   return { entries };
 }
 
-export function parseMemoryOriginDeleteResponse(
-  value: unknown,
-): MemoryOriginDeleteResponse | null {
+export function parseMemoryOriginDeleteResponse(value: unknown): MemoryOriginDeleteResponse | null {
   if (!isRecord(value)) return null;
   if (
     !isString(value.session_id) ||

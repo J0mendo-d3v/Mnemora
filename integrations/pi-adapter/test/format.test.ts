@@ -80,9 +80,7 @@ describe('clipProposalText', () => {
   it('redacts credentials before clipping', () => {
     const secret = `${'s'}${'k-'}${'a'.repeat(20)}`;
     expect(clipProposalText(`note ${secret} tail`, 200)).toBe('note [REDACTED] tail');
-    expect(clipProposalText(`config password=${'p'.repeat(12)}`, 200)).toBe(
-      'config [REDACTED]',
-    );
+    expect(clipProposalText(`config password=${'p'.repeat(12)}`, 200)).toBe('config [REDACTED]');
   });
 
   it('leaves ordinary ids, long words and prose with numbers unchanged', () => {
