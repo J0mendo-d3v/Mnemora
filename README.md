@@ -39,7 +39,12 @@ real-backend e2e checks are recorded in `docs/release-evidence.md`.
 
 Documentation index: [`docs/README.md`](docs/README.md). Phase 6 results,
 measured evaluation numbers, security model and remaining limits are summarized in
-[`docs/phase-6-report.md`](docs/phase-6-report.md).
+[`docs/phase-6-report.md`](docs/phase-6-report.md). The memory lifecycle feature set
+(kinds, validity and `as_of`, supersede, proposals, risk-tiered approval, evidence
+excerpts, anchors, the opt-in session index, outcome feedback, `mnemora reflect`,
+the command table, the memory/proposal API reference, configuration variables,
+privacy notes and troubleshooting) is documented in
+[`docs/memory-lifecycle.md`](docs/memory-lifecycle.md).
 
 ## Install
 

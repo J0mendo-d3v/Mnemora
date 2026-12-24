@@ -211,6 +211,23 @@
   Verify with `mnemora --version` (expected `mnemora 0.1.0`), `mnemora doctor`
   or `make doctor`.
 
+## Memory lifecycle additions
+
+Beyond the MVP scope above, the memory lifecycle adds kinds and constraints,
+validity with `as_of` and supersede, global preferences, reviewable proposals with
+human-only decisions, risk-tiered approval (Tier 2 auto-apply with a review digest
+and veto-window undo), bounded evidence excerpts and delete by origin,
+near-duplicate and conflict proposals, code-linked memories (anchors), the opt-in
+session index behind `MNEMORA_SESSION_INDEX=1`, outcome feedback with the
+`reflect` command, and an optional curator model that only drafts proposals. The
+task-oriented guide, command table, API reference, configuration variables,
+privacy notes and troubleshooting are in
+[`memory-lifecycle.md`](memory-lifecycle.md); the curator model is in
+[`curator-model.md`](curator-model.md). Migrations `0014` through `0022` extend a
+version-13 database in place; existing memories become kind `fact` and source
+trust `UNTRUSTED`, and Tier 2 auto-apply stays disabled until it is enabled per
+project.
+
 ## Evidence
 
 - Release-candidate local runs (backend, real-model, migration, evaluation,

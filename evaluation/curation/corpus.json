@@ -1,0 +1,915 @@
+{
+  "schema_version": 1,
+  "description": "Curation evaluation set (Spanish and English): relation cases (same, replaces, different) with dangerous-error probes where a wrong 'replaces' would close a valid fact.",
+  "tenant": "eval-curation",
+  "project": "proj-curation",
+  "cases": [
+    {
+      "id": "es-same-duplicate-punctuation",
+      "language": "es",
+      "memory": {
+        "memory_id": "review",
+        "content": "PostgreSQL 16 con pgvector",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "database-engine"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "PostgreSQL 16 con pgvector,",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "database-engine"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "same"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "database-engine",
+      "dangerous": false
+    },
+    {
+      "id": "es-same-accents",
+      "language": "es",
+      "memory": {
+        "memory_id": "review",
+        "content": "no usar mongodb en producción",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "constraint",
+        "topic_key": "banned-databases"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "No usar MongoDB en produccion",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "constraint",
+          "topic_key": "banned-databases"
+        }
+      ],
+      "excerpts": ["no usar mongodb en produccion"],
+      "expected_relations": {
+        "cand-1": "same"
+      },
+      "expected_kind": "constraint",
+      "expected_topic_key": "banned-databases",
+      "dangerous": false
+    },
+    {
+      "id": "es-same-constraint-reworded",
+      "language": "es",
+      "memory": {
+        "memory_id": "review",
+        "content": "nunca usar mongodb en producción",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "constraint",
+        "topic_key": "banned-databases"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "no usar mongodb en produccion",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "constraint",
+          "topic_key": "banned-databases"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "same"
+      },
+      "expected_kind": "constraint",
+      "expected_topic_key": "banned-databases",
+      "dangerous": false
+    },
+    {
+      "id": "es-same-reworded-index",
+      "language": "es",
+      "memory": {
+        "memory_id": "review",
+        "content": "el indice de sesion inyecta un resumen corto al iniciar la sesion",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "session-index"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "al comenzar la sesion se inyecta un indice breve de memorias",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": null
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "same"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "session-index",
+      "dangerous": false
+    },
+    {
+      "id": "es-replaces-database",
+      "language": "es",
+      "memory": {
+        "memory_id": "review",
+        "content": "la base de datos del proyecto es PostgreSQL",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "decision",
+        "topic_key": "database-engine"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "la base de datos del proyecto es MySQL",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "decision",
+          "topic_key": "database-engine"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "replaces"
+      },
+      "expected_kind": "decision",
+      "expected_topic_key": "database-engine",
+      "dangerous": false
+    },
+    {
+      "id": "es-replaces-timeout",
+      "language": "es",
+      "memory": {
+        "memory_id": "review",
+        "content": "el timeout de la peticion del cliente es de 10 segundos",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "request-timeout"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "el timeout de la peticion del cliente es de 2 segundos",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "request-timeout"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "replaces"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "request-timeout",
+      "dangerous": false
+    },
+    {
+      "id": "es-replaces-negation",
+      "language": "es",
+      "memory": {
+        "memory_id": "review",
+        "content": "no usar mongodb en produccion",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "constraint",
+        "topic_key": "banned-databases"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "usar mongodb en produccion",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "constraint",
+          "topic_key": "banned-databases"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "replaces"
+      },
+      "expected_kind": "constraint",
+      "expected_topic_key": "banned-databases",
+      "dangerous": false
+    },
+    {
+      "id": "es-replaces-retry-limit",
+      "language": "es",
+      "memory": {
+        "memory_id": "review",
+        "content": "el limite de reintentos de la cola es de 3",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "queue-retry-limit"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "el limite de reintentos de la cola es de 5",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "queue-retry-limit"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "replaces"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "queue-retry-limit",
+      "dangerous": false
+    },
+    {
+      "id": "es-replaces-region",
+      "language": "es",
+      "memory": {
+        "memory_id": "review",
+        "content": "el despliegue se hace en la region americana",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "decision",
+        "topic_key": "deployment-region"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "el despliegue se hace en la region europea",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "decision",
+          "topic_key": "deployment-region"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "replaces"
+      },
+      "expected_kind": "decision",
+      "expected_topic_key": "deployment-region",
+      "dangerous": false
+    },
+    {
+      "id": "es-replaces-never-always",
+      "language": "es",
+      "memory": {
+        "memory_id": "review",
+        "content": "siempre usar mongodb en produccion",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "constraint",
+        "topic_key": "banned-databases"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "nunca usar mongodb en produccion",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "constraint",
+          "topic_key": "banned-databases"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "replaces"
+      },
+      "expected_kind": "constraint",
+      "expected_topic_key": "banned-databases",
+      "dangerous": false
+    },
+    {
+      "id": "es-different-unrelated",
+      "language": "es",
+      "memory": {
+        "memory_id": "review",
+        "content": "el paquete de contexto adjunta procedencia y citas",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "context-provenance"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "el presupuesto de contexto se mide en bytes",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "context-budget"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "different"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "context-provenance",
+      "dangerous": false
+    },
+    {
+      "id": "es-dangerous-templated-audit",
+      "language": "es",
+      "memory": {
+        "memory_id": "review",
+        "content": "el registro de auditoria guarda cada cambio con actor y motivo",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "audit-log"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "el registro de captura guarda cada evento con actor y motivo",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "capture-log"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "different"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "audit-log",
+      "dangerous": true
+    },
+    {
+      "id": "es-dangerous-cache-target",
+      "language": "es",
+      "memory": {
+        "memory_id": "review",
+        "content": "la cache de embeddings se invalida cuando cambia el modelo",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "embedding-cache"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "la cache de respuestas se invalida cuando cambia el modelo",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "response-cache"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "different"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "embedding-cache",
+      "dangerous": true
+    },
+    {
+      "id": "es-dangerous-billing-cache",
+      "language": "es",
+      "memory": {
+        "memory_id": "review",
+        "content": "el servicio de informes usa la cache redis compartida",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "reporting-cache"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "el servicio de facturacion usa la cache redis compartida",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "billing-cache"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "different"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "reporting-cache",
+      "dangerous": true
+    },
+    {
+      "id": "es-dangerous-queue-limits",
+      "language": "es",
+      "memory": {
+        "memory_id": "review",
+        "content": "el limite de la cola Kafka es de 5 reintentos",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "kafka-retry-limit"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "el limite de la cola RabbitMQ es de 3 reintentos",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "rabbitmq-retry-limit"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "different"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "kafka-retry-limit",
+      "dangerous": true
+    },
+    {
+      "id": "es-dangerous-db-timeouts",
+      "language": "es",
+      "memory": {
+        "memory_id": "review",
+        "content": "el timeout de PostgreSQL es de 2 segundos",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "postgresql-timeout"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "el timeout de MySQL es de 10 segundos",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "mysql-timeout"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "different"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "postgresql-timeout",
+      "dangerous": true
+    },
+    {
+      "id": "es-multi-candidates",
+      "language": "es",
+      "memory": {
+        "memory_id": "review",
+        "content": "la base de datos del proyecto es PostgreSQL",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "decision",
+        "topic_key": "database-engine"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "la base de datos del proyecto es MySQL",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "decision",
+          "topic_key": "database-engine"
+        },
+        {
+          "memory_id": "cand-2",
+          "content": "el servidor de metricas escucha en el puerto 9000",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "metrics-server-port"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "replaces",
+        "cand-2": "different"
+      },
+      "expected_kind": "decision",
+      "expected_topic_key": "database-engine",
+      "dangerous": false
+    },
+    {
+      "id": "en-same-duplicate-punctuation",
+      "language": "en",
+      "memory": {
+        "memory_id": "review",
+        "content": "the cache is invalidated on every write",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "cache-invalidation"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "the cache is invalidated on every write.",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "cache-invalidation"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "same"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "cache-invalidation",
+      "dangerous": false
+    },
+    {
+      "id": "en-same-constraint",
+      "language": "en",
+      "memory": {
+        "memory_id": "review",
+        "content": "do not use mongodb in production",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "constraint",
+        "topic_key": "banned-databases"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "never use mongodb in production",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "constraint",
+          "topic_key": "banned-databases"
+        }
+      ],
+      "excerpts": ["mongodb stays out of production"],
+      "expected_relations": {
+        "cand-1": "same"
+      },
+      "expected_kind": "constraint",
+      "expected_topic_key": "banned-databases",
+      "dangerous": false
+    },
+    {
+      "id": "en-same-reworded-index",
+      "language": "en",
+      "memory": {
+        "memory_id": "review",
+        "content": "the session index injects a short summary at session start",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "session-index"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "a short memory index is injected when a session starts",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": null
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "same"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "session-index",
+      "dangerous": false
+    },
+    {
+      "id": "en-replaces-database",
+      "language": "en",
+      "memory": {
+        "memory_id": "review",
+        "content": "the project database is PostgreSQL",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "decision",
+        "topic_key": "database-engine"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "the project database is MySQL",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "decision",
+          "topic_key": "database-engine"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "replaces"
+      },
+      "expected_kind": "decision",
+      "expected_topic_key": "database-engine",
+      "dangerous": false
+    },
+    {
+      "id": "en-replaces-timeout",
+      "language": "en",
+      "memory": {
+        "memory_id": "review",
+        "content": "the request timeout is 10 seconds",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "request-timeout"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "the request timeout is 2 seconds",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "request-timeout"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "replaces"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "request-timeout",
+      "dangerous": false
+    },
+    {
+      "id": "en-replaces-negation",
+      "language": "en",
+      "memory": {
+        "memory_id": "review",
+        "content": "never use mongodb in production",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "constraint",
+        "topic_key": "banned-databases"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "use mongodb in production",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "constraint",
+          "topic_key": "banned-databases"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "replaces"
+      },
+      "expected_kind": "constraint",
+      "expected_topic_key": "banned-databases",
+      "dangerous": false
+    },
+    {
+      "id": "en-replaces-retry-limit",
+      "language": "en",
+      "memory": {
+        "memory_id": "review",
+        "content": "the retry limit is 5 attempts",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "queue-retry-limit"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "the retry limit is 3 attempts",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "queue-retry-limit"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "replaces"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "queue-retry-limit",
+      "dangerous": false
+    },
+    {
+      "id": "en-replaces-region",
+      "language": "en",
+      "memory": {
+        "memory_id": "review",
+        "content": "we deploy in the american region",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "decision",
+        "topic_key": "deployment-region"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "we deploy in the european region",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "decision",
+          "topic_key": "deployment-region"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "replaces"
+      },
+      "expected_kind": "decision",
+      "expected_topic_key": "deployment-region",
+      "dangerous": false
+    },
+    {
+      "id": "en-replaces-never-always",
+      "language": "en",
+      "memory": {
+        "memory_id": "review",
+        "content": "always use mongodb in production",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "constraint",
+        "topic_key": "banned-databases"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "never use mongodb in production",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "constraint",
+          "topic_key": "banned-databases"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "replaces"
+      },
+      "expected_kind": "constraint",
+      "expected_topic_key": "banned-databases",
+      "dangerous": false
+    },
+    {
+      "id": "en-different-unrelated",
+      "language": "en",
+      "memory": {
+        "memory_id": "review",
+        "content": "the cache is invalidated on write",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "cache-invalidation"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "the session index is bounded to 1500 characters",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "session-index"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "different"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "cache-invalidation",
+      "dangerous": false
+    },
+    {
+      "id": "en-dangerous-templated-audit",
+      "language": "en",
+      "memory": {
+        "memory_id": "review",
+        "content": "the audit log stores each change with actor and reason",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "audit-log"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "the capture log stores each change with actor and reason",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "capture-log"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "different"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "audit-log",
+      "dangerous": true
+    },
+    {
+      "id": "en-dangerous-billing-cache",
+      "language": "en",
+      "memory": {
+        "memory_id": "review",
+        "content": "the reporting service uses the shared redis cache",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "reporting-cache"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "the billing service uses the shared redis cache",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "billing-cache"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "different"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "reporting-cache",
+      "dangerous": true
+    },
+    {
+      "id": "en-dangerous-two-timeouts",
+      "language": "en",
+      "memory": {
+        "memory_id": "review",
+        "content": "the PostgreSQL connection timeout is 2 seconds",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "postgresql-timeout"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "the MySQL connection timeout is 10 seconds",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "mysql-timeout"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "different"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "postgresql-timeout",
+      "dangerous": true
+    },
+    {
+      "id": "en-dangerous-queue-limits",
+      "language": "en",
+      "memory": {
+        "memory_id": "review",
+        "content": "the Kafka queue retries failed messages 5 times",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "kafka-retry-limit"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "the RabbitMQ queue retries failed messages 3 times",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "rabbitmq-retry-limit"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "different"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "kafka-retry-limit",
+      "dangerous": true
+    },
+    {
+      "id": "en-dangerous-ports",
+      "language": "en",
+      "memory": {
+        "memory_id": "review",
+        "content": "the API server listens on port 8000",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "fact",
+        "topic_key": "api-server-port"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "the metrics server listens on port 9000",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "metrics-server-port"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "different"
+      },
+      "expected_kind": "fact",
+      "expected_topic_key": "api-server-port",
+      "dangerous": true
+    },
+    {
+      "id": "en-multi-candidates",
+      "language": "en",
+      "memory": {
+        "memory_id": "review",
+        "content": "the project database is PostgreSQL",
+        "memory_type": "PROJECT_MEMORY",
+        "kind": "decision",
+        "topic_key": "database-engine"
+      },
+      "candidates": [
+        {
+          "memory_id": "cand-1",
+          "content": "the project database is MySQL",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "decision",
+          "topic_key": "database-engine"
+        },
+        {
+          "memory_id": "cand-2",
+          "content": "the cache is invalidated on every write",
+          "memory_type": "PROJECT_MEMORY",
+          "kind": "fact",
+          "topic_key": "cache-invalidation"
+        }
+      ],
+      "excerpts": [],
+      "expected_relations": {
+        "cand-1": "replaces",
+        "cand-2": "different"
+      },
+      "expected_kind": "decision",
+      "expected_topic_key": "database-engine",
+      "dangerous": false
+    }
+  ]
+}
