@@ -222,7 +222,10 @@ export class FakeClient {
     >;
   }
 
-  memoryHistory(topicKey: string, options?: RequestOptions): Promise<FakeResult<MemoryHistoryResponse>> {
+  memoryHistory(
+    topicKey: string,
+    options?: RequestOptions,
+  ): Promise<FakeResult<MemoryHistoryResponse>> {
     return this.invoke('memoryHistory', [topicKey], options) as Promise<
       FakeResult<MemoryHistoryResponse>
     >;

@@ -336,22 +336,22 @@ unless `MNEMORA_ALLOW_REMOTE=1` is set with an HTTPS URL and an API token. The C
 ignores proxy environment variables and refuses redirects, so credentials never
 leave the validated backend URL.
 
-| Command | HTTP request |
-| --- | --- |
-| `mnemora memory list [--project P] [--state S] [--limit N]` | `GET /v1/console/memories?project_id=&state=&limit=` |
-| `mnemora memory show ID --project P` | `GET /v1/memory/{id}?project_id=` |
-| `mnemora memory search QUERY --project P [--as-of DATE] [--state S]` | `GET /v1/memory/search?q=&project_id=&as_of=&states=` |
-| `mnemora memory history TOPIC --project P` | `GET /v1/memory/history?topic_key=&project_id=` |
-| `mnemora memory promote\|deprecate\|mark-uncertain ID --project P --reason TEXT` | `POST /v1/memory/{id}/{action}?project_id=` |
-| `mnemora memory delete ID --project P --reason TEXT [--yes]` | `POST /v1/memory/{id}/approvals?project_id=` then `DELETE /v1/memory/{id}?project_id=` |
-| `mnemora proposals list [--project P] [--status S]` | `GET /v1/memory/proposals?project_id=&status=` |
-| `mnemora proposals show ID` | `GET /v1/memory/proposals/{id}` |
-| `mnemora proposals apply ID` | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/apply?project_id=` |
-| `mnemora proposals reject ID [--reason TEXT]` | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/reject?project_id=` |
-| `mnemora code register ROOT --project P [--language LANG ...] [--extra-ignore PATTERN ...]` | `PUT /v1/projects/{project}/code` |
-| `mnemora code index --project P` | `POST /v1/projects/{project}/code/index` |
-| `mnemora code sync --project P` | `POST /v1/projects/{project}/code/sync` |
-| `mnemora code status --project P` | `GET /v1/projects/{project}/code/status` |
+| Command                                                                                     | HTTP request                                                                             |
+| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `mnemora memory list [--project P] [--state S] [--limit N]`                                 | `GET /v1/console/memories?project_id=&state=&limit=`                                     |
+| `mnemora memory show ID --project P`                                                        | `GET /v1/memory/{id}?project_id=`                                                        |
+| `mnemora memory search QUERY --project P [--as-of DATE] [--state S]`                        | `GET /v1/memory/search?q=&project_id=&as_of=&states=`                                    |
+| `mnemora memory history TOPIC --project P`                                                  | `GET /v1/memory/history?topic_key=&project_id=`                                          |
+| `mnemora memory promote\|deprecate\|mark-uncertain ID --project P --reason TEXT`            | `POST /v1/memory/{id}/{action}?project_id=`                                              |
+| `mnemora memory delete ID --project P --reason TEXT [--yes]`                                | `POST /v1/memory/{id}/approvals?project_id=` then `DELETE /v1/memory/{id}?project_id=`   |
+| `mnemora proposals list [--project P] [--status S]`                                         | `GET /v1/memory/proposals?project_id=&status=`                                           |
+| `mnemora proposals show ID`                                                                 | `GET /v1/memory/proposals/{id}`                                                          |
+| `mnemora proposals apply ID`                                                                | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/apply?project_id=`  |
+| `mnemora proposals reject ID [--reason TEXT]`                                               | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/reject?project_id=` |
+| `mnemora code register ROOT --project P [--language LANG ...] [--extra-ignore PATTERN ...]` | `PUT /v1/projects/{project}/code`                                                        |
+| `mnemora code index --project P`                                                            | `POST /v1/projects/{project}/code/index`                                                 |
+| `mnemora code sync --project P`                                                             | `POST /v1/projects/{project}/code/sync`                                                  |
+| `mnemora code status --project P`                                                           | `GET /v1/projects/{project}/code/status`                                                 |
 
 `memory list` reuses the existing read-only, project-scoped, paginated
 `GET /v1/console/memories` route. `proposals apply` and `reject` first read the

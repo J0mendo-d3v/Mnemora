@@ -81,9 +81,7 @@ describe('sanitizeTerminalText', () => {
     expect(sanitizeTerminalText('a\u001b[31mb\u001b[0m\r\nc')).toBe('ab\nc');
     expect(sanitizeTerminalText('safe\rEVIL')).toBe('safe?EVIL');
     expect(sanitizeTerminalText('safe\rEVIL')).not.toContain('\r');
-    expect(sanitizeTerminalText('a\x0bb\x0cc\x08d\x0ae\tf\x7fg')).toBe(
-      'a?b?c?d\ne\tf?g',
-    );
+    expect(sanitizeTerminalText('a\x0bb\x0cc\x08d\x0ae\tf\x7fg')).toBe('a?b?c?d\ne\tf?g');
     expect(truncateText('win\r\nline')).toBe('win\nline');
     expect(truncateText('safe\rEVIL')).toBe('safe?EVIL');
     expect(clipText('win\r\nline', 100)).toBe('win line');

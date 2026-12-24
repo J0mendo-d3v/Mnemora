@@ -109,20 +109,9 @@ export type DecisionOutcome = 'ACCEPT' | 'REJECT';
 export type ProposalOrigin = 'agent' | 'reflect' | 'rationale' | 'human';
 export type ProposalStatus = 'PENDING' | 'APPLIED' | 'REJECTED' | 'STALE';
 export type ProposalOperationName =
-  | 'create'
-  | 'supersede'
-  | 'reinforce'
-  | 'merge'
-  | 'deprecate'
-  | 'promote';
+  'create' | 'supersede' | 'reinforce' | 'merge' | 'deprecate' | 'promote';
 export type MemoryKind =
-  | 'fact'
-  | 'decision'
-  | 'constraint'
-  | 'convention'
-  | 'gotcha'
-  | 'dead_end'
-  | 'preference';
+  'fact' | 'decision' | 'constraint' | 'convention' | 'gotcha' | 'dead_end' | 'preference';
 export type ContextItemKind =
   'CONSTRAINT' | 'MEMORY' | 'EVIDENCE' | 'CODE_SYMBOL' | 'DECISION' | 'UNCERTAIN_FACT';
 export type Language = 'python' | 'typescript' | 'tsx' | 'javascript' | 'jsx';
@@ -1131,11 +1120,7 @@ function parseProposalOperation(value: unknown): ProposalOperation | null {
     if (!Array.isArray(value.sources)) return null;
     const sources: { readonly memory_id: string; readonly version_id: string }[] = [];
     for (const source of value.sources) {
-      if (
-        !isRecord(source) ||
-        !isString(source.memory_id) ||
-        !isString(source.version_id)
-      ) {
+      if (!isRecord(source) || !isString(source.memory_id) || !isString(source.version_id)) {
         return null;
       }
       sources.push({ memory_id: source.memory_id, version_id: source.version_id });
@@ -1217,10 +1202,7 @@ function parseMemoryHistoryEntry(value: unknown): MemoryHistoryEntry | null {
     !isNullableString(value.valid_to) ||
     !isNullableString(value.superseded_by) ||
     !isNullableStringArray(value.applies_to) ||
-    !(
-      value.suggested_kind === null ||
-      isOneOf(value.suggested_kind, MEMORY_KINDS)
-    )
+    !(value.suggested_kind === null || isOneOf(value.suggested_kind, MEMORY_KINDS))
   ) {
     return null;
   }

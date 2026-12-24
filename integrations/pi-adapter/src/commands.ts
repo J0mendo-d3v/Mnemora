@@ -256,15 +256,14 @@ function operationNames(proposal: MemoryProposal): string {
 
 function formatProposalOperations(proposal: MemoryProposal): string[] {
   return proposal.operations.map((operation) => {
-    const target = operation.memory_id === undefined ? '' : ` ${clipText(operation.memory_id, 128)}`;
+    const target =
+      operation.memory_id === undefined ? '' : ` ${clipText(operation.memory_id, 128)}`;
     const content =
       operation.content === undefined
         ? ''
         : `: ${clipText(operation.content, MAX_PROPOSAL_OPERATION_CHARS)}`;
     const reason =
-      operation.reason === undefined
-        ? ''
-        : ` (reason: ${clipText(operation.reason, 100)})`;
+      operation.reason === undefined ? '' : ` (reason: ${clipText(operation.reason, 100)})`;
     return `  - ${operation.op}${target}${content}${reason}`;
   });
 }
@@ -275,9 +274,12 @@ function formatOperationFieldList(values: readonly string[]): string {
 
 function formatConfirmationOperation(operation: ProposalOperation): string {
   const fields: string[] = [];
-  if (operation.memory_id !== undefined) fields.push(`memory_id=${clipText(operation.memory_id, 128)}`);
-  if (operation.version_id !== undefined) fields.push(`version_id=${clipText(operation.version_id, 128)}`);
-  if (operation.content !== undefined) fields.push(`content=${clipText(operation.content, MAX_PROPOSAL_OPERATION_CHARS)}`);
+  if (operation.memory_id !== undefined)
+    fields.push(`memory_id=${clipText(operation.memory_id, 128)}`);
+  if (operation.version_id !== undefined)
+    fields.push(`version_id=${clipText(operation.version_id, 128)}`);
+  if (operation.content !== undefined)
+    fields.push(`content=${clipText(operation.content, MAX_PROPOSAL_OPERATION_CHARS)}`);
   if (operation.kind !== undefined) fields.push(`kind=${clipText(operation.kind, 64)}`);
   if (operation.topic_key !== undefined) {
     const topic = operation.topic_key === null ? 'null' : clipText(operation.topic_key, 128);
@@ -285,15 +287,16 @@ function formatConfirmationOperation(operation: ProposalOperation): string {
   }
   if (operation.applies_to !== undefined) {
     const value =
-      operation.applies_to === null
-        ? 'null'
-        : formatOperationFieldList(operation.applies_to);
+      operation.applies_to === null ? 'null' : formatOperationFieldList(operation.applies_to);
     fields.push(`applies_to=${clipText(value, MAX_PROPOSAL_OPERATION_CHARS)}`);
   }
   if (operation.since !== undefined) fields.push(`since=${clipText(operation.since, 64)}`);
   if (operation.reason !== undefined) fields.push(`reason=${clipText(operation.reason, 100)}`);
   if (operation.evidence_refs !== undefined) {
-    const value = clipText(formatOperationFieldList(operation.evidence_refs), MAX_PROPOSAL_OPERATION_CHARS);
+    const value = clipText(
+      formatOperationFieldList(operation.evidence_refs),
+      MAX_PROPOSAL_OPERATION_CHARS,
+    );
     fields.push(`evidence_refs=${value}`);
   }
   if (operation.sources !== undefined) {
@@ -412,11 +415,7 @@ async function confirmDecision(
   return true;
 }
 
-function readSingleProposalId(
-  args: string,
-  usage: string,
-  ctx: PiContext,
-): string | null {
+function readSingleProposalId(args: string, usage: string, ctx: PiContext): string | null {
   const trimmed = args.trim();
   const tokens = trimmed === '' ? [] : trimmed.split(/\s+/);
   if (tokens.length !== 1) {
@@ -465,9 +464,7 @@ async function handleApply(args: string, ctx: PiContext, deps: CommandDeps): Pro
     const value = result.value;
     const changed = value.changed_memory_ids.length;
     const stale =
-      value.stale_memory_id === null
-        ? ''
-        : `, stale: ${clipText(value.stale_memory_id, 128)}`;
+      value.stale_memory_id === null ? '' : `, stale: ${clipText(value.stale_memory_id, 128)}`;
     safeNotify(
       ctx,
       `proposal ${value.proposal.id}: ${value.proposal.status} (${changed} changed${stale})`,
@@ -591,9 +588,7 @@ async function handleHistory(args: string, ctx: PiContext, deps: CommandDeps): P
   for (const entry of entries) {
     const period = `${entry.valid_from ?? 'start'} -> ${entry.valid_to ?? 'current'}`;
     const content =
-      entry.content === null
-        ? '(no content)'
-        : clipText(entry.content, MAX_HISTORY_CONTENT_CHARS);
+      entry.content === null ? '(no content)' : clipText(entry.content, MAX_HISTORY_CONTENT_CHARS);
     let line = `- ${entry.memory_id} [${entry.kind}/${entry.state}] ${period}: ${content}`;
     if (entry.superseded_by !== null) line += ` superseded_by=${entry.superseded_by}`;
     if (entry.applies_to !== null && entry.applies_to.length > 0) {
