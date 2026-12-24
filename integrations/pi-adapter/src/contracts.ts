@@ -108,13 +108,7 @@ export type VerdictStatus = 'PROPOSED' | 'ACCEPTED' | 'REJECTED' | 'SUPERSEDED';
 export type DecisionOutcome = 'ACCEPT' | 'REJECT';
 export type ProposalOrigin = 'agent' | 'reflect' | 'rationale' | 'human';
 export type ProposalStatus =
-  | 'PENDING'
-  | 'APPLIED'
-  | 'REJECTED'
-  | 'STALE'
-  | 'AUTO_APPLIED'
-  | 'VETOED'
-  | 'REVERTED';
+  'PENDING' | 'APPLIED' | 'REJECTED' | 'STALE' | 'AUTO_APPLIED' | 'VETOED' | 'REVERTED';
 export type ProposalTier = 2 | 3;
 export type SourceTrust = 'USER' | 'AGENT' | 'UNTRUSTED';
 export type ProposalOperationName =
