@@ -19,8 +19,9 @@ _SESSION_INDEX_REF = re.compile(r"^[a-z][0-9]+$")
 class RetrievalService:
     """Searches memories and hydrates them through the retrieval port."""
 
-    def __init__(self, port: MemoryRetrievalPort) -> None:
+    def __init__(self, port: MemoryRetrievalPort, *, session_index_enabled: bool = False) -> None:
         self._port = port
+        self._session_index_enabled = session_index_enabled
 
     def search(self, query: SearchQuery) -> list[MemorySearchResult]:
         states = tuple(state for state in query.states if state is not MemoryState.DELETED)
@@ -40,6 +41,7 @@ class RetrievalService:
         resolved_global_ref = False
         if (
             retrieved is None
+            and self._session_index_enabled
             and tenant_id is not None
             and project_id is not None
             and _SESSION_INDEX_REF.fullmatch(memory_id)

@@ -369,6 +369,63 @@ def _settings(tmp_path: Path, *, session_index: bool) -> Settings:
     )
 
 
+def _approved_api(client: TestClient, content: str, *, key: str, **overrides: object) -> str:
+    body = payload(content=content, idempotency_key=key, **overrides)
+    created = client.post("/v1/memory/ingest", json=body)
+    assert created.status_code == 201, created.text
+    memory_id = str(created.json()["memory_id"])
+    promoted = client.post(
+        f"/v1/memory/{memory_id}/promote",
+        params={"project_id": str(body["project_id"])},
+        json={"actor": "reviewer", "reason": "review", "idempotency_key": f"promote-{key}"},
+    )
+    assert promoted.status_code == 200, promoted.text
+    return memory_id
+
+
+@pytest.mark.parametrize("session_index", [False, True])
+def test_memory_detail_short_ref_respects_session_index_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, session_index: bool
+) -> None:
+    settings = _settings(tmp_path, session_index=session_index)
+    calls: list[tuple[str, str]] = []
+    original = SqliteMemoryRetrievalRepository.session_index
+
+    def _spy(self, *, tenant_id: str, project_id: str):
+        calls.append((tenant_id, project_id))
+        return original(self, tenant_id=tenant_id, project_id=project_id)
+
+    monkeypatch.setattr(SqliteMemoryRetrievalRepository, "session_index", _spy)
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as client:
+        project_id = _approved_api(
+            client, "restricción real", key="flag-project", kind="constraint"
+        )
+        global_id = _approved_api(
+            client,
+            "preferencia global",
+            key="flag-global",
+            project_id="*",
+            memory_type="PERSONAL_GLOBAL_KNOWLEDGE",
+            kind="preference",
+        )
+        with app_connection(settings) as conn:
+            index = _service(conn).session_index(tenant_id="default", project_id="proj-1")
+        calls.clear()
+        assert {item.memory_id for item in index.items} == {project_id, global_id}
+        for item in index.items:
+            response = client.get(f"/v1/memory/{item.ref}", params={"project_id": "proj-1"})
+            if session_index:
+                assert response.status_code == 200, response.text
+                assert response.json()["memory_id"] == item.memory_id
+            else:
+                assert response.status_code == 404, response.text
+                assert response.json() == {"detail": "memory not found"}
+        real = client.get(f"/v1/memory/{project_id}", params={"project_id": "proj-1"})
+        assert real.status_code == 200, real.text
+        assert real.json()["memory_id"] == project_id
+        assert bool(calls) is session_index
+
+
 def test_session_index_api_is_off_by_default_and_enabled_by_setting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
