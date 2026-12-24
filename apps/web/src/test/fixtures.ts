@@ -159,6 +159,7 @@ export const memorySearchFixture: MemorySearch = {
       state: 'ACTIVE',
       confidence: 'HIGH',
       content: 'deploy uses wal mode',
+      preferred: false,
       score: 1.5,
     },
   ],
