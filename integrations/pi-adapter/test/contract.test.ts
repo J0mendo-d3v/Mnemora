@@ -125,6 +125,15 @@ const schemaFields: Record<string, string[]> = {
     'version_id',
     'version_number',
   ],
+  MemorySessionIndexResponse: [
+    'tenant_id',
+    'project_id',
+    'text',
+    'current_count',
+    'candidate_count',
+    'items',
+  ],
+  SessionIndexItem: ['ref', 'memory_id', 'kind', 'content', 'valid_from', 'scope'],
   CodeExploreRequest: [
     'query',
     'focus_paths',
@@ -316,6 +325,12 @@ const checks: OperationCheck[] = [
     method: 'get',
     params: ['memory_id', 'project_id'],
     response: { status: '200', schema: 'MemoryDetailResponse' },
+  },
+  {
+    path: '/v1/memory/session-index',
+    method: 'get',
+    params: ['project_id'],
+    response: { status: '200', schema: 'MemorySessionIndexResponse' },
   },
   {
     path: '/v1/memory/ingest',

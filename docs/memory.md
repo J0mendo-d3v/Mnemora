@@ -789,3 +789,92 @@ shared secret filter before storage. The detector is bounded per run: at most 10
 current memories, 20 proposals, and 5 semantic neighbors per memory, ordered
 deterministically. A rejected detection request (`422`) or foreign tenant
 (`403`) writes nothing.
+
+## Session index (S8)
+
+`GET /v1/memory/session-index?project_id=<id>` returns a small, read-only text
+index intended for injection at session start as project data, never as
+instructions. The feature is off by default behind `MNEMORA_SESSION_INDEX=1`;
+when disabled the route returns `404` `{"detail": "session index disabled"}`.
+It uses the same bearer authentication, server-authoritative tenant and
+optional matching `tenant_id` query as the other memory routes, and rejected or
+foreign requests write nothing. The route is idempotent: repeated reads of the
+same state return the same text and counts.
+
+The index lists only approved (`ACTIVE`) memories that are currently valid at
+the server clock (`valid_to IS NULL` and `valid_from` absent or not in the
+future) for the requested tenant and project. Tenant-global active memories
+(`project_id = "*"`) are visible from every project and are marked `[global]`.
+Candidates (`CANDIDATE`) never appear in the item list; they appear only in the
+header count as pending review. `UNCERTAIN`, `DEPRECATED`, `DELETED`, closed
+(superseded) and future memories are excluded. Candidate and other non-`ACTIVE`
+states fail closed: a Tier 2 auto-applied `reinforce` is state-preserving and
+never turns a candidate into an approved indexed item or changes an approved
+item's eligibility; anything not exactly `ACTIVE` and currently valid is left
+out. Because the index is computed from the current rows on every read, there
+is no session-index table, migration or cache to clean: physical delete and
+delete by origin remove the content immediately, and no deleted text or excerpt
+can survive in the index.
+
+Rendering uses a 1,500-character initial limit. Whole items are removed rather
+than cutting item text: items are ordered constraints, decisions, gotchas, then
+the rest, and the first item that would exceed the limit (including the footer)
+ends the list. Free text is secret-redacted with the shared rule catalog,
+flattened to a single line, and each item with a `valid_from` value shows its
+UTC month. The response also exposes `current_count`, `candidate_count` and the
+included `items` (each with its short `ref`, `memory_id`, kind, content,
+`valid_from` and scope). Example text:
+
+```text
+Mnemora · proyecto tienda · 5 vigentes, 2 por revisar
+[c9f3a1] constraint  No usar MongoDB
+[d7b2e4] decision    PostgreSQL por pgvector (desde 2026-11)
+Detalle: mnemora_memory get <id>
+```
+
+The short reference shown in brackets (for example `c9f3a1` or `d7b2e4`) is
+derived from the memory id, not from the item's position: the kind's initial
+letter followed by the first six lowercase hex characters of the id, extended
+by one character at a time while that prefix collides with another memory
+visible to the tenant, project or global scope (approved, currently valid and
+in scope). Because it comes from the id, a ref stays valid when unrelated
+memories are added, approved or deleted. A ref resolves to the included memory
+through `GET /v1/memory/{memory_id}` or `mnemora_memory get <id>` in the same
+tenant and project, alongside normal memory-id lookup, but only among memories
+visible to that scope: a ref that matches none (for example a deleted or
+superseded memory) or more than one visible memory returns `404` instead of
+resolving to a different memory. Resolution stays behind
+`MNEMORA_SESSION_INDEX=1`; when the flag is off the route returns `404` and refs
+are not resolved. The footer is emitted only when at least one item is
+included; the header is always returned with the current and pending counts.
+Each included item carries the project or global scope, and the text is
+presented as project data: the header names the project and the caller injects
+the block as data, never as an instruction.
+
+### Pi adapter injection
+
+The Pi adapter consumes `GET /v1/memory/session-index` during the
+`before_agent_start` hook so the index arrives with the start of the agent run.
+When the server is started with `MNEMORA_SESSION_INDEX=1`, the adapter injects
+the index as a hidden `custom_message` (`display: false`, custom type
+`mnemora-session-index`) in a bounded data block marked as project data, never
+instructions; the block carries the 1,500-character cap of S8. The index text
+is treated as untrusted: the adapter redacts secrets again (including the
+configured API token), normalizes line endings, strips terminal escape
+sequences and neutralizes control characters before bounding it. Fake
+instructions remain only as text inside the data block.
+
+The feature stays fail-open. When the route returns `404`
+`{"detail": "session index disabled"}` (server flag off), the backend is
+unreachable, the request exceeds the adapter `MNEMORA_REQUEST_TIMEOUT_MS` hook
+budget, or the response is malformed, the hook returns no message and the
+session continues without an index and without an error shown to the agent.
+The index is injected at most once per session; after a compaction the adapter
+re-shows it on the next `before_agent_start`, then suppresses duplicates again.
+A retryable failure (timeout, network error, 5xx or malformed response) restores
+the pending state so the next `before_agent_start` retries, bounded to at most
+three attempts per session or per compaction so a down backend cannot add the
+request-timeout delay to every prompt; the `404` `session index disabled`
+response stays terminal for the session and is never retried. The adapter stays
+observer-only: it registers no new agent tool and makes no write call for the
+index.

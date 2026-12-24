@@ -96,6 +96,55 @@ class SemanticSearchQuery(BaseModel):
         return value
 
 
+class SessionIndexRow(BaseModel):
+    """One stored memory row read for the session index (S8)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    memory_id: str = Field(min_length=1)
+    kind: MemoryKind
+    content: str
+    valid_from: datetime | None = None
+    scope: MemoryScope = MemoryScope.PROJECT
+
+
+class SessionIndexSource(BaseModel):
+    """Storage read result before rendering the bounded session index."""
+
+    model_config = ConfigDict(frozen=True)
+
+    current_count: int = Field(ge=0)
+    candidate_count: int = Field(ge=0)
+    rows: tuple[SessionIndexRow, ...] = ()
+    visible_ids: tuple[str, ...] = ()
+
+
+class SessionIndexItem(BaseModel):
+    """One rendered item in the session index."""
+
+    model_config = ConfigDict(frozen=True)
+
+    ref: str = Field(min_length=1)
+    memory_id: str = Field(min_length=1)
+    kind: MemoryKind
+    content: str
+    valid_from: datetime | None = None
+    scope: MemoryScope = MemoryScope.PROJECT
+
+
+class SessionIndex(BaseModel):
+    """Bounded, redacted project-memory index for session start (S8)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    tenant_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    text: str
+    current_count: int = Field(ge=0)
+    candidate_count: int = Field(ge=0)
+    items: tuple[SessionIndexItem, ...] = ()
+
+
 @dataclass(frozen=True, slots=True)
 class SemanticSearchResult:
     """One semantic hit with its memory identity, score and profile."""

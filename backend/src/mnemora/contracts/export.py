@@ -81,6 +81,7 @@ from mnemora.api.schemas import (
     MemoryOriginDeleteRequest,
     MemoryOriginDeleteResponse,
     MemorySearchResponse,
+    MemorySessionIndexResponse,
 )
 from mnemora.config.pip import ProjectProfile
 from mnemora.config.settings import Settings
@@ -152,6 +153,7 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "memory-tier2-digest-entry.json": Tier2DigestEntry,
     "memory-tier2-digest-response.json": Tier2Digest,
     "memory-search-response.json": MemorySearchResponse,
+    "memory-session-index-response.json": MemorySessionIndexResponse,
     "migrations-diagnostics.json": MigrationsDiagnostics,
     "project-profile.json": ProjectProfile,
     "project-profile-response.json": ProfileResponse,

@@ -10,7 +10,7 @@ from mnemora.ingestion.sanitization import contains_secret_like
 from mnemora.memory.enums import Confidence, MemoryKind, MemoryState, MemoryType
 from mnemora.memory.ingest import MAX_EXCERPT_CHARS
 from mnemora.memory.kinds import normalize_applies_to_terms
-from mnemora.retrieval.models import MemoryHistoryEntry, MemorySearchResult
+from mnemora.retrieval.models import MemoryHistoryEntry, MemorySearchResult, SessionIndexItem
 
 
 class ErrorResponse(BaseModel):
@@ -230,6 +230,17 @@ class MemoryHistoryResponse(BaseModel):
     """Response contract for `GET /v1/memory/history`."""
 
     entries: list[MemoryHistoryEntry]
+
+
+class MemorySessionIndexResponse(BaseModel):
+    """Response contract for `GET /v1/memory/session-index` (S8)."""
+
+    tenant_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    text: str
+    current_count: int = Field(ge=0)
+    candidate_count: int = Field(ge=0)
+    items: list[SessionIndexItem]
 
 
 class MemoryDetailResponse(BaseModel):

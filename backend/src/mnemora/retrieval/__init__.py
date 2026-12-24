@@ -5,6 +5,8 @@ from mnemora.retrieval.models import (
     MemorySearchResult,
     RetrievedMemory,
     SearchQuery,
+    SessionIndex,
+    SessionIndexItem,
 )
 from mnemora.retrieval.ports import MemoryRetrievalPort
 from mnemora.retrieval.service import RetrievalService
@@ -16,4 +18,6 @@ __all__ = [
     "RetrievalService",
     "RetrievedMemory",
     "SearchQuery",
+    "SessionIndex",
+    "SessionIndexItem",
 ]

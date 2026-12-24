@@ -8,7 +8,7 @@ import type {
   UiNotifyLevel,
 } from '../../src/host';
 
-type StoredHandler = (event: unknown, ctx: PiContext) => void | Promise<void>;
+type StoredHandler = (event: unknown, ctx: PiContext) => unknown | Promise<unknown>;
 
 export interface UiStatusCall {
   readonly key: string;
@@ -91,7 +91,7 @@ export class FakeHost implements PiHost {
 
   on<K extends PiEventName>(
     event: K,
-    handler: (event: PiEventMap[K], ctx: PiContext) => void | Promise<void>,
+    handler: (event: PiEventMap[K], ctx: PiContext) => unknown | Promise<unknown>,
   ): () => void {
     const entry = { event, handler: handler as unknown as StoredHandler };
     this.registrations.push(entry);
@@ -114,13 +114,19 @@ export class FakeHost implements PiHost {
   }
 
   async emit(event: PiEventName, payload: unknown, ctx: FakeContext): Promise<void> {
+    await this.emitResults(event, payload, ctx);
+  }
+
+  async emitResults(event: PiEventName, payload: unknown, ctx: FakeContext): Promise<unknown[]> {
+    const results: unknown[] = [];
     for (const entry of this.registrations) {
       if (entry.event !== event) continue;
       try {
-        await entry.handler(payload, ctx);
+        results.push(await entry.handler(payload, ctx));
       } catch (error) {
         this.handlerErrors.push(error);
       }
     }
+    return results;
   }
 }

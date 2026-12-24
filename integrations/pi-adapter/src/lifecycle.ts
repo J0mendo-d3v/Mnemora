@@ -68,6 +68,9 @@ export interface LifecycleDeps {
   // defaults keep direct lifecycle installs quiet.
   readonly periodicFlush?: boolean | undefined;
   readonly disabledNotice?: boolean | undefined;
+  // Session-start index state is reset on session start and re-armed after compaction.
+  readonly sessionIndex?:
+    { readonly reset: () => void; readonly markCompacted: () => void } | undefined;
 }
 
 export interface LifecycleStats {
@@ -457,7 +460,26 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
       );
   }
 
+  function resetSessionIndex(): void {
+    if (deps.sessionIndex === undefined) return;
+    try {
+      deps.sessionIndex.reset();
+    } catch {
+      errors += 1;
+    }
+  }
+
+  function markSessionIndexCompacted(): void {
+    if (deps.sessionIndex === undefined) return;
+    try {
+      deps.sessionIndex.markCompacted();
+    } catch {
+      errors += 1;
+    }
+  }
+
   function handleSessionStart(_payload: unknown, ctx: PiContext): void {
+    resetSessionIndex();
     if (!enabled) {
       clearReprobe();
       clearPeriodicFlush();
@@ -563,6 +585,7 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
   }
 
   function handleCompaction(_payload: unknown, ctx: PiContext): void {
+    markSessionIndexCompacted();
     if (!enabled) return;
     if (compactionReported) return;
     compactionReported = true;
@@ -596,6 +619,7 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
   }
 
   async function handleShutdown(_payload: unknown, ctx: PiContext): Promise<void> {
+    resetSessionIndex();
     const hadSession = sessionId !== null;
     if (enabled && hadSession) {
       record(ctx, buildSessionEnded);

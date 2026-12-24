@@ -277,7 +277,10 @@ def _open_memory_services(request: Request, *, resolve_indexing: bool) -> Iterat
         )
         yield MemoryServices(
             gateway=IngestionGateway(curator),
-            retrieval=RetrievalService(SqliteMemoryRetrievalRepository(connection)),
+            retrieval=RetrievalService(
+                SqliteMemoryRetrievalRepository(connection),
+                session_index_enabled=settings.session_index,
+            ),
             curator=curator,
         )
     finally:

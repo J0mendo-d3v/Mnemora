@@ -1,0 +1,118 @@
+{
+  "$defs": {
+    "MemoryKind": {
+      "description": "Kinds a memory can carry; `fact` is the default for older rows.",
+      "enum": [
+        "fact",
+        "decision",
+        "constraint",
+        "convention",
+        "gotcha",
+        "dead_end",
+        "preference"
+      ],
+      "title": "MemoryKind",
+      "type": "string"
+    },
+    "MemoryScope": {
+      "description": "Visibility scope of a memory result: the target project or global.",
+      "enum": [
+        "project",
+        "global"
+      ],
+      "title": "MemoryScope",
+      "type": "string"
+    },
+    "SessionIndexItem": {
+      "description": "One rendered item in the session index.",
+      "properties": {
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/MemoryKind"
+        },
+        "memory_id": {
+          "minLength": 1,
+          "title": "Memory Id",
+          "type": "string"
+        },
+        "ref": {
+          "minLength": 1,
+          "title": "Ref",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/MemoryScope",
+          "default": "project"
+        },
+        "valid_from": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Valid From"
+        }
+      },
+      "required": [
+        "ref",
+        "memory_id",
+        "kind",
+        "content"
+      ],
+      "title": "SessionIndexItem",
+      "type": "object"
+    }
+  },
+  "description": "Response contract for `GET /v1/memory/session-index` (S8).",
+  "properties": {
+    "candidate_count": {
+      "minimum": 0,
+      "title": "Candidate Count",
+      "type": "integer"
+    },
+    "current_count": {
+      "minimum": 0,
+      "title": "Current Count",
+      "type": "integer"
+    },
+    "items": {
+      "items": {
+        "$ref": "#/$defs/SessionIndexItem"
+      },
+      "title": "Items",
+      "type": "array"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "tenant_id": {
+      "minLength": 1,
+      "title": "Tenant Id",
+      "type": "string"
+    },
+    "text": {
+      "title": "Text",
+      "type": "string"
+    }
+  },
+  "required": [
+    "tenant_id",
+    "project_id",
+    "text",
+    "current_count",
+    "candidate_count",
+    "items"
+  ],
+  "title": "MemorySessionIndexResponse",
+  "type": "object"
+}

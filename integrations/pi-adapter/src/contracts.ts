@@ -170,6 +170,24 @@ export interface MemoryDetailResponse {
   readonly version_number: number;
 }
 
+export interface MemorySessionIndexItem {
+  readonly ref: string;
+  readonly memory_id: string;
+  readonly kind: MemoryKind;
+  readonly content: string;
+  readonly valid_from: string | null;
+  readonly scope: MemoryScope;
+}
+
+export interface MemorySessionIndexResponse {
+  readonly tenant_id: string;
+  readonly project_id: string;
+  readonly text: string;
+  readonly current_count: number;
+  readonly candidate_count: number;
+  readonly items: readonly MemorySessionIndexItem[];
+}
+
 export interface CodeExploreRequest {
   readonly query: string;
   readonly focus_paths?: readonly string[];
@@ -786,6 +804,59 @@ export function parseMemoryDetailResponse(value: unknown): MemoryDetailResponse 
     content: value.content,
     version_id: value.version_id,
     version_number: value.version_number,
+  };
+}
+
+function parseMemorySessionIndexItem(value: unknown): MemorySessionIndexItem | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.ref) ||
+    value.ref === '' ||
+    !isString(value.memory_id) ||
+    value.memory_id === '' ||
+    !isOneOf(value.kind, MEMORY_KINDS) ||
+    !isString(value.content)
+  ) {
+    return null;
+  }
+  const validFrom = value.valid_from === undefined ? null : value.valid_from;
+  if (!isNullableString(validFrom)) return null;
+  const scope = value.scope === undefined ? 'project' : value.scope;
+  if (!isOneOf(scope, MEMORY_SCOPES)) return null;
+  return {
+    ref: value.ref,
+    memory_id: value.memory_id,
+    kind: value.kind,
+    content: value.content,
+    valid_from: validFrom,
+    scope,
+  };
+}
+
+export function parseMemorySessionIndexResponse(value: unknown): MemorySessionIndexResponse | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.tenant_id) ||
+    value.tenant_id === '' ||
+    !isString(value.project_id) ||
+    value.project_id === '' ||
+    !isString(value.text) ||
+    !isInteger(value.current_count) ||
+    value.current_count < 0 ||
+    !isInteger(value.candidate_count) ||
+    value.candidate_count < 0
+  ) {
+    return null;
+  }
+  const items = parseArray(value.items, parseMemorySessionIndexItem);
+  if (items === null) return null;
+  return {
+    tenant_id: value.tenant_id,
+    project_id: value.project_id,
+    text: value.text,
+    current_count: value.current_count,
+    candidate_count: value.candidate_count,
+    items,
   };
 }
 

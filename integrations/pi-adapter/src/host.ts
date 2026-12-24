@@ -72,6 +72,22 @@ export interface SessionCompactEvent {
   readonly willRetry: boolean;
 }
 
+export interface BeforeAgentStartEvent {
+  readonly messageType?: 'user' | 'custom';
+  readonly prompt?: string;
+}
+
+export interface HiddenMessage {
+  readonly customType: string;
+  readonly content: string;
+  readonly display: false;
+  readonly details?: Readonly<Record<string, unknown>>;
+}
+
+export interface BeforeAgentStartResult {
+  readonly message?: HiddenMessage;
+}
+
 // Tool execution events (docs/extensions.md "tool_execution_start / tool_execution_update /
 // tool_execution_end"). `result` is typed unknown and never read by the adapter.
 export interface ToolExecutionStartEvent {
@@ -88,6 +104,7 @@ export interface ToolExecutionEndEvent {
 }
 
 export interface PiEventMap {
+  before_agent_start: BeforeAgentStartEvent;
   session_start: SessionStartEvent;
   session_before_compact: SessionBeforeCompactEvent;
   session_compact: SessionCompactEvent;
@@ -96,10 +113,20 @@ export interface PiEventMap {
   tool_execution_end: ToolExecutionEndEvent;
 }
 
+export interface PiEventResultMap {
+  before_agent_start: BeforeAgentStartResult;
+}
+
 export type PiEventName = keyof PiEventMap;
+export type PiEventResult<K extends PiEventName> = K extends keyof PiEventResultMap
+  ? PiEventResultMap[K]
+  : void;
 
 // Notification and transform handlers are documented as sync or async (() => void | Promise<...>).
-export type PiEventHandler<E> = (event: E, ctx: PiContext) => void | Promise<void>;
+export type PiEventHandler<E, R = void> = (
+  event: E,
+  ctx: PiContext,
+) => R | void | Promise<R | void>;
 
 // pi.registerTool definition subset (docs/extensions.md "pi.registerTool(definition)").
 export interface ToolTextContent {
@@ -151,7 +178,10 @@ export interface CommandDefinition {
 
 // ExtensionAPI subset used by the adapter (docs/extensions.md "ExtensionAPI Methods").
 export interface PiHost {
-  on<K extends PiEventName>(event: K, handler: PiEventHandler<PiEventMap[K]>): () => void;
+  on<K extends PiEventName>(
+    event: K,
+    handler: PiEventHandler<PiEventMap[K], PiEventResult<K>>,
+  ): () => void;
   registerTool(definition: ToolDefinition): void;
   registerCommand(name: string, definition: CommandDefinition): void;
 }

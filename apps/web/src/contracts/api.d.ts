@@ -572,6 +572,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/memory/session-index': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Session Index
+     * @description Return the bounded, approved-only session index for one project.
+     */
+    get: operations['get_session_index_v1_memory_session_index_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/memory/{memory_id}': {
     parameters: {
       query?: never;
@@ -3136,6 +3156,24 @@ export interface components {
       tenant_id: string;
     };
     /**
+     * MemorySessionIndexResponse
+     * @description Response contract for `GET /v1/memory/session-index` (S8).
+     */
+    MemorySessionIndexResponse: {
+      /** Candidate Count */
+      candidate_count: number;
+      /** Current Count */
+      current_count: number;
+      /** Items */
+      items: components['schemas']['SessionIndexItem'][];
+      /** Project Id */
+      project_id: string;
+      /** Tenant Id */
+      tenant_id: string;
+      /** Text */
+      text: string;
+    };
+    /**
      * MemoryState
      * @description Memory lifecycle states; DELETED is terminal.
      * @enum {string}
@@ -3638,6 +3676,23 @@ export interface components {
        */
       k: number;
       weights?: components['schemas']['ChannelWeights'];
+    };
+    /**
+     * SessionIndexItem
+     * @description One rendered item in the session index.
+     */
+    SessionIndexItem: {
+      /** Content */
+      content: string;
+      kind: components['schemas']['MemoryKind'];
+      /** Memory Id */
+      memory_id: string;
+      /** Ref */
+      ref: string;
+      /** @default project */
+      scope: components['schemas']['MemoryScope'];
+      /** Valid From */
+      valid_from?: string | null;
     };
     /**
      * SourceTrust
@@ -6378,6 +6433,79 @@ export interface operations {
         };
       };
       /** @description Invalid search parameters */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_session_index_v1_memory_session_index_get: {
+    parameters: {
+      query: {
+        project_id: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MemorySessionIndexResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Session index disabled */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid session index scope */
       422: {
         headers: {
           [name: string]: unknown;
