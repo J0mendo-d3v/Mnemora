@@ -8,6 +8,7 @@ from uuid import uuid4
 import structlog
 
 from mnemora.audit.models import AuditEvent
+from mnemora.code_intel.paths import validate_relative_path
 from mnemora.config.tiering import (
     DEFAULT_TIER2_DIGEST_LIMIT,
     DEFAULT_VETO_WINDOW,
@@ -42,6 +43,7 @@ from mnemora.curator.relations import (
 )
 from mnemora.memory.authorization import issue_memory_write_capability
 from mnemora.memory.entities import (
+    MemoryAnchor,
     MemoryApproval,
     MemoryEvent,
     MemoryEvidence,
@@ -292,6 +294,53 @@ class CuratorService:
             self._index_version_best_effort(new_version)
         return result
 
+    def add_anchor(
+        self,
+        memory_id: str,
+        *,
+        relative_path: str,
+        qualified_name: str = "",
+        file_sha256: str,
+        tenant_id: str | None = None,
+        project_id: str | None = None,
+    ) -> MemoryAnchor:
+        """Link one memory to a repository-relative file and symbol (S9)."""
+        try:
+            checked_path = validate_relative_path(relative_path)
+        except ValueError as exc:
+            raise MemoryValidationError(f"invalid anchor path: {exc}") from exc
+        normalized_name = qualified_name.strip() if isinstance(qualified_name, str) else ""
+        if "\x00" in normalized_name or len(normalized_name) > 512:
+            raise MemoryValidationError("invalid anchor qualified_name")
+        with self._unit_of_work.transaction(self._capability) as repos:
+            item = self._require_item(repos, memory_id, tenant_id, project_id)
+            try:
+                anchor = MemoryAnchor(
+                    memory_id=item.id,
+                    tenant_id=item.tenant_id,
+                    project_id=item.project_id,
+                    relative_path=checked_path,
+                    qualified_name=normalized_name,
+                    file_sha256=file_sha256,
+                    created_at=self._now(),
+                )
+            except ValueError as exc:
+                raise MemoryValidationError(str(exc)) from exc
+            repos.anchors.upsert(anchor)
+            return anchor
+
+    def list_anchors(
+        self,
+        memory_id: str,
+        *,
+        tenant_id: str | None = None,
+        project_id: str | None = None,
+    ) -> tuple[MemoryAnchor, ...]:
+        """List anchors of one memory inside its tenant and project scope."""
+        with self._unit_of_work.transaction(self._capability) as repos:
+            self._require_item(repos, memory_id, tenant_id, project_id)
+            return tuple(repos.anchors.list_for_memory(memory_id))
+
     def _index_version_best_effort(self, version: MemoryVersion) -> None:
         indexer = self._embedding_index
         if indexer is None:
@@ -507,6 +556,7 @@ class CuratorService:
             evidence_count = repos.evidence.delete_for_memory(item.id)
             source_count = repos.sources.delete_for_memory(item.id)
             version_count = repos.versions.delete_for_memory(item.id)
+            anchor_count = repos.anchors.delete_for_memory(item.id)
             (
                 updated_proposals,
                 updated_verdicts,
@@ -546,6 +596,8 @@ class CuratorService:
                 "embedding_vectors": embedding_vectors,
                 "embedding_cache": embedding_cache,
             }
+            if anchor_count:
+                purged["memory_anchors"] = anchor_count
             if updated_proposals:
                 purged["memory_proposals"] = updated_proposals
             if updated_verdicts:
@@ -626,6 +678,7 @@ class CuratorService:
             removed_evidence = 0
             removed_sources = 0
             removed_supersede = 0
+            removed_anchors = 0
             removed_texts: set[str] = set()
             now = datetime.now(UTC)
             for memory_id in touched_ids:
@@ -658,6 +711,7 @@ class CuratorService:
                     removed_sources += repos.sources.delete_for_ids(
                         [source.id for source in sources if source.id in origin_source_ids]
                     )
+                    removed_anchors += repos.anchors.delete_for_memory(memory_id)
                     continue
                 if other_evidence or other_sources:
                     kept_ids.append(memory_id)
@@ -713,6 +767,7 @@ class CuratorService:
                 repos.search_index.remove(memory_id)
                 removed_evidence += repos.evidence.delete_for_memory(memory_id)
                 removed_sources += repos.sources.delete_for_memory(memory_id)
+                removed_anchors += repos.anchors.delete_for_memory(memory_id)
                 repos.versions.delete_for_memory(memory_id)
                 deleted_ids.append(memory_id)
                 repos.events.append(
@@ -771,6 +826,7 @@ class CuratorService:
                             "updated_verdicts": updated_verdicts,
                             "removed_verdict_evidence": removed_verdict_evidence,
                             "removed_supersede_rows": removed_supersede,
+                            "removed_anchors": removed_anchors,
                         },
                         "created_at": now,
                     }
@@ -2824,6 +2880,18 @@ class CuratorService:
             )
             created_result, version = self._create_candidate(repos, request)
             new_versions.append(version)
+            if operation.anchor_path is not None and operation.anchor_file_sha256 is not None:
+                repos.anchors.upsert(
+                    MemoryAnchor(
+                        memory_id=created_result.memory_id,
+                        tenant_id=proposal.tenant_id,
+                        project_id=proposal.project_id,
+                        relative_path=operation.anchor_path,
+                        qualified_name=operation.anchor_qualified_name,
+                        file_sha256=operation.anchor_file_sha256,
+                        created_at=self._now(),
+                    )
+                )
             return [created_result.memory_id]
         if isinstance(operation, SupersedeOperation):
             if operation.replacement_memory_id is not None:

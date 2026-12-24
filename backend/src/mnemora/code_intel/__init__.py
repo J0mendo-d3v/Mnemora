@@ -7,11 +7,13 @@ The domain imports no tree-sitter, SQLite or web framework modules (S2, D1).
 from mnemora.code_intel.discovery import ProjectTooLargeError
 from mnemora.code_intel.explore import CodeExploreService, ExploreQuery
 from mnemora.code_intel.extraction import (
+    ExtractedComment,
     ExtractedReference,
     ExtractedSymbol,
     ExtractionError,
     ExtractionResult,
     SourceSpan,
+    collect_rationale_comments,
 )
 from mnemora.code_intel.freshness import (
     STALE,
@@ -119,6 +121,7 @@ __all__ = [
     "CodeUnresolvedView",
     "EdgeKind",
     "ExploreQuery",
+    "ExtractedComment",
     "ExtractedReference",
     "ExtractedSymbol",
     "ExtractionError",
@@ -160,6 +163,7 @@ __all__ = [
     "SystemClock",
     "UnresolvedReason",
     "UnresolvedReference",
+    "collect_rationale_comments",
     "freshness_info",
     "language_for_path",
     "length_prefixed_sha256",

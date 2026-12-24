@@ -18,7 +18,13 @@ The engine reads through pure ports and fuses up to three ranked channels:
   kept first. Ranking orders by BM25, then term coverage plus an exact-phrase
   bonus, then the stable memory id. If no term matches a query with meaningful
   tokens, the channel returns the valid memories in the same filter scope
-  ordered by creation time and memory id instead of an empty channel.
+  ordered by creation time and memory id instead of an empty channel. When a
+  request declares `focus_paths` or `focus_symbols`, memories anchored to a
+  focus file through `memory_anchors` are placed first, before memories anchored
+  to files one code-edge hop away; anchored memories surface even when the query
+  shares no words with them. An anchor whose stored file hash no longer matches
+  the indexed file hash is rendered with the marker `revisar: el código cambió`
+  while the memory stays `ACTIVE`.
 - Semantic (`semantic`): SQLite-Vector search, wired on the HTTP request path
   when the request and profile enable the channel. The embedding provider is
   resolved lazily only when the channel actually runs (or, when embedding

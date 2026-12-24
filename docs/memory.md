@@ -790,6 +790,62 @@ current memories, 20 proposals, and 5 semantic neighbors per memory, ordered
 deterministically. A rejected detection request (`422`) or foreign tenant
 (`403`) writes nothing.
 
+## Code-linked memories (S9)
+
+Migration `0021_memory_anchors.sql` creates `memory_anchors` with
+`memory_id` (foreign key to `memory_items`, `ON DELETE CASCADE`), `tenant_id`,
+`project_id`, `relative_path`, `qualified_name` (default `''`), `file_sha256`
+(a 64-character hex hash) and `created_at`, keyed by
+`(memory_id, relative_path, qualified_name)` and indexed by
+`(tenant_id, project_id, relative_path)`. There is no foreign key to
+`code_symbols` or `code_files` because symbols and files are recreated on every
+reindex; anchors survive indexing, sync and reindexing. `CuratorService`
+exposes `add_anchor(...)` and `list_anchors(...)` scoped by tenant and project;
+re-anchoring the same memory/path/symbol updates its hash instead of creating a
+duplicate row, and invalid paths, hashes or out-of-scope memories are rejected
+without writing anything.
+
+While indexing Python and TypeScript/JavaScript files, the Tree-sitter
+extractors collect comments that begin with the markers `WHY:`, `DECISION:` or
+`NOTE:` (after the comment syntax), normalizing block comments to one line and
+attaching the enclosing symbol's qualified name (or the module when the
+comment is outside a symbol). Comments longer than 1,000 characters and
+comments containing credential-like text are dropped by the shared secret
+filter before any proposal is stored. Each remaining comment becomes a single
+`create` proposal with origin `rationale` and Tier 3 (human-only): the
+proposal is classified fail-closed to Tier 3 and is never auto-applied even
+when Tier 2 auto-apply is enabled for the project. The operation carries the
+comment text as content, the relative path as evidence reference, and the
+anchor path, symbol qualified name and file hash found during indexing.
+`GET /v1/projects/{project_id}/code/index` and `.../sync` wire this sink, while
+direct indexer construction without a sink still indexes code normally.
+Re-indexing is idempotent: a comment already proposed for the same path,
+symbol and text is not proposed again; a changed comment creates a new
+proposal, a removed comment creates none, and at most 20 comments per file are
+processed per run. Applying a rationale proposal creates a `CANDIDATE` memory
+whose memory and evidence carry server-assigned `UNTRUSTED` source trust (it
+came from tool-indexed repository content) and inserts the anchor with the
+indexed file hash in the same transaction.
+
+Physical delete and delete-by-origin also remove the deleted memories' anchors
+(the delete audit records `memory_anchors` in `purged` when rows were removed);
+anchors of kept or unrelated memories are untouched.
+
+### Context ranking and stale anchors
+
+Context builds that declare files in focus rank anchored memories first:
+anchors whose `relative_path` matches a `focus_paths` prefix (or the file of a
+resolved `focus_symbols` entry) come before anchors whose file is one code-edge
+hop away from a focus file (a definitive edge to or from any symbol of the
+focus file). Both groups are returned even when the query shares no words with
+the memory; lexical matches follow and duplicates are removed, all inside the
+existing tenant/project, state and validity filters. If the anchor's stored
+`file_sha256` differs from the current indexed `code_files.sha256` for that
+path (or the file is no longer indexed), the memory is marked in the context
+item text with `revisar: el código cambió`; the memory stays `ACTIVE` and is
+never deactivated or deleted by the change, and anchor rows remain after the
+file is edited, synced or reindexed.
+
 ## Session index (S8)
 
 `GET /v1/memory/session-index?project_id=<id>` returns a small, read-only text
