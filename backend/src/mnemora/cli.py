@@ -6,6 +6,7 @@ import argparse
 import contextlib
 import errno
 import http.client
+import io
 import json
 import os
 import secrets
@@ -18,7 +19,9 @@ from pathlib import Path
 from typing import TextIO, cast
 
 import mnemora
-from mnemora.config.settings import API_TOKEN_FILENAME
+from mnemora import cli_code, cli_memory
+from mnemora.cli_http import sanitize_terminal_stream_text
+from mnemora.config.settings import API_TOKEN_FILENAME, HUMAN_TOKEN_FILENAME
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
@@ -37,6 +40,23 @@ ProbePort = Callable[[str, int], tuple[str, str]]
 
 class PiSettingsError(Exception):
     """Raised when the Pi settings file cannot be read or parsed."""
+
+
+class _SanitizingWriter(io.TextIOBase):
+    """Strip terminal escape sequences from CLI output without touching line breaks."""
+
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        self._stream.write(sanitize_terminal_stream_text(text))
+        return len(text)
+
+    def flush(self) -> None:
+        self._stream.flush()
 
 
 def default_settings_path() -> Path:
@@ -156,9 +176,9 @@ def _run_subprocess(argv: Sequence[str]) -> int:
     return int(completed.returncode)
 
 
-def _ensure_local_api_token(data_dir: Path) -> Path:
-    """Create an owner-only local API token once when none exists."""
-    token_path = data_dir / API_TOKEN_FILENAME
+def _ensure_local_token(data_dir: Path, filename: str) -> Path:
+    """Create an owner-only local token once when none exists."""
+    token_path = data_dir / filename
     if token_path.exists():
         return token_path
     if not data_dir.exists():
@@ -173,6 +193,11 @@ def _ensure_local_api_token(data_dir: Path) -> Path:
         os.fchmod(handle.fileno(), 0o600)
         handle.write(token + "\n")
     return token_path
+
+
+def _ensure_local_api_token(data_dir: Path) -> Path:
+    """Create an owner-only local API token once when none exists."""
+    return _ensure_local_token(data_dir, API_TOKEN_FILENAME)
 
 
 def _is_number(value: object) -> bool:
@@ -256,6 +281,11 @@ def build_parser() -> argparse.ArgumentParser:
         version=f"mnemora {mnemora.__version__}",
         help="print the installed Mnemora version and exit",
     )
+    parser.add_argument(
+        "--url",
+        default=None,
+        help="Mnemora backend base URL (default: MNEMORA_URL or http://127.0.0.1:8000)",
+    )
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("version", help="print the installed Mnemora version")
 
@@ -278,6 +308,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     subparsers.add_parser("doctor", help="run read-only installation checks")
+    cli_memory.add_subcommands(subparsers)
+    cli_code.add_subcommands(subparsers)
     return parser
 
 
@@ -305,13 +337,18 @@ def _cmd_setup_pi(
         print(shlex.join([_PI_EXECUTABLE, "install", source]), file=stdout)
         return _EXIT_OK
 
-    if os.environ.get("MNEMORA_API_TOKEN") is None:
+    for env_name, filename, label in (
+        ("MNEMORA_API_TOKEN", API_TOKEN_FILENAME, "API"),
+        ("MNEMORA_HUMAN_TOKEN", HUMAN_TOKEN_FILENAME, "human"),
+    ):
+        if os.environ.get(env_name) is not None:
+            continue
         try:
-            _ensure_local_api_token(data_dir)
+            _ensure_local_token(data_dir, filename)
         except OSError as exc:
             detail = exc.strerror or str(exc)
             print(
-                f"mnemora setup pi: cannot create local API token in {data_dir}: {detail}",
+                f"mnemora setup pi: cannot create local {label} token in {data_dir}: {detail}",
                 file=stderr,
             )
             return _EXIT_FAILURE
@@ -413,6 +450,7 @@ def main(
     *,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
+    stdin: TextIO | None = None,
     serve_entry: ServeEntry | None = None,
     which: Which | None = None,
     run_command: RunCommand | None = None,
@@ -423,6 +461,7 @@ def main(
     """Run the CLI and return the process exit code."""
     out = sys.stdout if stdout is None else stdout
     err = sys.stderr if stderr is None else stderr
+    inp = sys.stdin if stdin is None else stdin
     parser = build_parser()
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -432,6 +471,30 @@ def main(
             return exc.code
         return _EXIT_FAILURE if exc.code else _EXIT_OK
 
+    if args.command not in {"memory", "proposals", "code"} and args.url is not None:
+        print(
+            "mnemora: --url is only supported by the memory, proposals and code commands",
+            file=err,
+        )
+        return _EXIT_USAGE
+    if args.command in {"memory", "proposals"}:
+        resolved_data = default_data_dir() if data_dir is None else data_dir
+        return cli_memory.run_command(
+            args,
+            stdout=cast(TextIO, _SanitizingWriter(out)),
+            stderr=cast(TextIO, _SanitizingWriter(err)),
+            stdin=inp,
+            data_dir=resolved_data,
+        )
+    if args.command == "code":
+        resolved_data = default_data_dir() if data_dir is None else data_dir
+        return cli_code.run_command(
+            args,
+            stdout=cast(TextIO, _SanitizingWriter(out)),
+            stderr=cast(TextIO, _SanitizingWriter(err)),
+            env=os.environ,
+            data_dir=resolved_data,
+        )
     if args.command == "version":
         return _cmd_version(out)
     if args.command == "serve":

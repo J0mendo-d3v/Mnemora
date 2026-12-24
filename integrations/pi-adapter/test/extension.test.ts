@@ -76,6 +76,10 @@ describe('extension factory shape', () => {
       'mnemora:pending',
       'mnemora:decide',
       'mnemora:snapshot',
+      'mnemora:review',
+      'mnemora:apply',
+      'mnemora:reject',
+      'mnemora:history',
     ]);
     for (const command of host.commands) {
       expect(command.definition.description.length).toBeGreaterThan(0);
@@ -197,6 +201,7 @@ describe('extension observer wiring', () => {
       if (request.url.pathname === '/health') return jsonResponse(mnemoraHealth);
       if (request.url.pathname === '/ready') return jsonResponse(sampleReady);
       if (request.url.pathname === '/v1/advisor/verdicts') return jsonResponse(emptyVerdicts());
+      if (request.url.pathname === '/v1/memory/proposals') return jsonResponse({ proposals: [] });
       if (request.url.pathname === '/v1/capture/events') {
         return jsonResponse(sampleCaptureResponse);
       }

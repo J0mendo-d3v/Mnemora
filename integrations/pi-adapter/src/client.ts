@@ -12,8 +12,12 @@ import {
   parseContextBuildResponse,
   parseDecisionResponse,
   parseMemoryDetailResponse,
+  parseMemoryHistoryResponse,
   parseMemoryIngestResponse,
   parseMemorySearchResponse,
+  parseProposalDecisionResponse,
+  parseProposalListResponse,
+  parseProposalResponse,
   parseReadyResponse,
   parseVerdictListResponse,
   type AdvisorEvaluateRequest,
@@ -32,9 +36,14 @@ import {
   type DecisionOutcome,
   type DecisionResponse,
   type MemoryDetailResponse,
+  type MemoryHistoryResponse,
   type MemoryIngestRequest,
   type MemoryIngestResponse,
+  type MemoryProposal,
   type MemorySearchResponse,
+  type ProposalDecisionResponse,
+  type ProposalListResponse,
+  type ProposalStatus,
   type ReadyResponse,
   type VerdictListResponse,
   type VerdictStatus,
@@ -226,6 +235,80 @@ export class MnemoraClient {
       {},
       stripTenant(observation),
       parseMemoryIngestResponse,
+      options,
+    );
+  }
+
+  memoryHistory(
+    topicKey: string,
+    options?: RequestOptions,
+  ): Promise<Result<MemoryHistoryResponse>> {
+    return this.request(
+      'GET',
+      '/v1/memory/history',
+      { project_id: this.projectId, topic_key: topicKey },
+      undefined,
+      parseMemoryHistoryResponse,
+      options,
+    );
+  }
+
+  listProposals(
+    status: ProposalStatus | null = null,
+    options?: RequestOptions,
+  ): Promise<Result<ProposalListResponse>> {
+    return this.request(
+      'GET',
+      '/v1/memory/proposals',
+      { project_id: this.projectId, status: status === null ? undefined : status },
+      undefined,
+      parseProposalListResponse,
+      options,
+    );
+  }
+
+  getProposal(id: string, options?: RequestOptions): Promise<Result<MemoryProposal>> {
+    return this.request(
+      'GET',
+      `/v1/memory/proposals/${encodeURIComponent(id)}`,
+      { project_id: this.projectId },
+      undefined,
+      parseProposalResponse,
+      options,
+    );
+  }
+
+  applyProposal(
+    id: string,
+    actor: string,
+    idempotencyKey: string,
+    options?: RequestOptions,
+  ): Promise<Result<ProposalDecisionResponse>> {
+    return this.request(
+      'POST',
+      `/v1/memory/proposals/${encodeURIComponent(id)}/apply`,
+      { project_id: this.projectId },
+      { actor, idempotency_key: idempotencyKey },
+      parseProposalDecisionResponse,
+      options,
+    );
+  }
+
+  rejectProposal(
+    id: string,
+    actor: string,
+    idempotencyKey: string,
+    reason?: string,
+    options?: RequestOptions,
+  ): Promise<Result<ProposalDecisionResponse>> {
+    const body: Record<string, string> = { actor, idempotency_key: idempotencyKey };
+    if (reason !== undefined) body.reason = reason;
+    return this.request(
+      'POST',
+      `/v1/memory/proposals/${encodeURIComponent(id)}/reject`,
+      { project_id: this.projectId },
+      body,
+      parseProposalDecisionResponse,
       options,
     );
   }

@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import type { MnemoraClient } from './client';
 import { describeConfig, type AdapterConfig } from './config';
-import type { DecisionOutcome } from './contracts';
+import type { DecisionOutcome, MemoryProposal, ProposalOperation } from './contracts';
 import {
   clipText,
   disabledFailureText,
@@ -8,16 +9,26 @@ import {
   failureText,
   formatSnapshotSummary,
   formatVerdictLine,
+  sanitizeTerminalText,
 } from './format';
 import type { ArgumentCompletionItem, CommandDefinition, PiContext, PiHost } from './host';
 import type { PendingHandle } from './pending';
+import { looksLikeSecret } from './redact';
 import { readSessionId } from './tools/session';
 import { isValidId, MAX_REASON_CHARS } from './tools/validate';
 import { safeNotify } from './tools/result';
 
 export type CommandClient = Pick<
   MnemoraClient,
-  'ready' | 'advisorListVerdicts' | 'advisorDecide' | 'getSnapshot'
+  | 'ready'
+  | 'advisorListVerdicts'
+  | 'advisorDecide'
+  | 'getSnapshot'
+  | 'listProposals'
+  | 'getProposal'
+  | 'applyProposal'
+  | 'rejectProposal'
+  | 'memoryHistory'
 >;
 
 export interface SinkDiagnostics {
@@ -42,6 +53,15 @@ export interface CommandDeps {
 }
 
 const DECIDE_USAGE = 'usage: /mnemora:decide <verdict-id> accept|reject [reason...]';
+const APPLY_USAGE = 'usage: /mnemora:apply <proposal-id>';
+const REJECT_USAGE = 'usage: /mnemora:reject <proposal-id> [reason...]';
+const HISTORY_USAGE = 'usage: /mnemora:history <topic>';
+const HUMAN_ACTOR = 'human';
+const MAX_TOPIC_CHARS = 200;
+const MAX_PROPOSAL_SUMMARY_CHARS = 200;
+const MAX_PROPOSAL_OPERATION_CHARS = 160;
+const MAX_CONFIRM_OPERATIONS = 20;
+const MAX_HISTORY_CONTENT_CHARS = 200;
 
 function isEnabled(config: AdapterConfig): boolean {
   return config.mode === 'observer' && config.canSend;
@@ -228,6 +248,358 @@ async function handleDecide(args: string, ctx: PiContext, deps: CommandDeps): Pr
   refreshPending(deps);
 }
 
+function operationNames(proposal: MemoryProposal): string {
+  return proposal.operations.length === 0
+    ? 'none'
+    : proposal.operations.map((operation) => operation.op).join(', ');
+}
+
+function formatProposalOperations(proposal: MemoryProposal): string[] {
+  return proposal.operations.map((operation) => {
+    const target =
+      operation.memory_id === undefined ? '' : ` ${clipText(operation.memory_id, 128)}`;
+    const content =
+      operation.content === undefined
+        ? ''
+        : `: ${clipText(operation.content, MAX_PROPOSAL_OPERATION_CHARS)}`;
+    const reason =
+      operation.reason === undefined ? '' : ` (reason: ${clipText(operation.reason, 100)})`;
+    return `  - ${operation.op}${target}${content}${reason}`;
+  });
+}
+
+function formatOperationFieldList(values: readonly string[]): string {
+  return `[${values.map((value) => clipText(value, 80)).join(', ')}]`;
+}
+
+function formatConfirmationOperation(operation: ProposalOperation): string {
+  const fields: string[] = [];
+  if (operation.memory_id !== undefined)
+    fields.push(`memory_id=${clipText(operation.memory_id, 128)}`);
+  if (operation.version_id !== undefined)
+    fields.push(`version_id=${clipText(operation.version_id, 128)}`);
+  if (operation.content !== undefined)
+    fields.push(`content=${clipText(operation.content, MAX_PROPOSAL_OPERATION_CHARS)}`);
+  if (operation.kind !== undefined) fields.push(`kind=${clipText(operation.kind, 64)}`);
+  if (operation.topic_key !== undefined) {
+    const topic = operation.topic_key === null ? 'null' : clipText(operation.topic_key, 128);
+    fields.push(`topic_key=${topic}`);
+  }
+  if (operation.applies_to !== undefined) {
+    const value =
+      operation.applies_to === null ? 'null' : formatOperationFieldList(operation.applies_to);
+    fields.push(`applies_to=${clipText(value, MAX_PROPOSAL_OPERATION_CHARS)}`);
+  }
+  if (operation.since !== undefined) fields.push(`since=${clipText(operation.since, 64)}`);
+  if (operation.reason !== undefined) fields.push(`reason=${clipText(operation.reason, 100)}`);
+  if (operation.evidence_refs !== undefined) {
+    const value = clipText(
+      formatOperationFieldList(operation.evidence_refs),
+      MAX_PROPOSAL_OPERATION_CHARS,
+    );
+    fields.push(`evidence_refs=${value}`);
+  }
+  if (operation.sources !== undefined) {
+    const sources = operation.sources.map((source) =>
+      clipText(`${source.memory_id}@${source.version_id}`, 128),
+    );
+    const value = clipText(`[${sources.join(', ')}]`, MAX_PROPOSAL_OPERATION_CHARS);
+    fields.push(`sources=${value}`);
+  }
+  const tail = fields.length === 0 ? '' : ` ${fields.join(' ')}`;
+  return `  - ${operation.op}${tail}`;
+}
+
+function formatConfirmationOperations(proposal: MemoryProposal): string[] {
+  const shown = proposal.operations.slice(0, MAX_CONFIRM_OPERATIONS);
+  const lines = shown.map(formatConfirmationOperation);
+  const remaining = proposal.operations.length - shown.length;
+  if (remaining > 0) lines.push(`  +${remaining} more operations`);
+  return lines;
+}
+
+function formatProposalSummary(proposal: MemoryProposal): string {
+  return [
+    `- ${proposal.id} [${proposal.origin}] ${proposal.created_at}: ` +
+      `${clipText(proposal.summary, MAX_PROPOSAL_SUMMARY_CHARS)} (ops: ${operationNames(proposal)})`,
+    ...formatProposalOperations(proposal),
+  ].join('\n');
+}
+
+async function handleReview(_args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
+  if (!isEnabled(deps.config)) {
+    safeNotify(ctx, disabledFailureText('mnemora:review', deps.config), 'error');
+    return;
+  }
+  let result;
+  try {
+    result = await deps.client.listProposals('PENDING');
+  } catch {
+    safeNotify(ctx, 'mnemora:review failed: unexpected', 'error');
+    return;
+  }
+  if (!result.ok) {
+    safeNotify(ctx, failureText('mnemora:review', result.error.kind), 'error');
+    return;
+  }
+  const proposals = result.value.proposals;
+  if (proposals.length === 0) {
+    safeNotify(ctx, 'no pending proposals', 'info');
+    return;
+  }
+  const lines = [`pending proposals (${proposals.length} total):`];
+  for (const proposal of proposals) lines.push(formatProposalSummary(proposal));
+  safeNotify(ctx, lines.join('\n'), 'info');
+}
+
+async function loadProposalForDecision(
+  ctx: PiContext,
+  deps: CommandDeps,
+  proposalId: string,
+  action: 'apply' | 'reject',
+): Promise<MemoryProposal | null> {
+  let result;
+  try {
+    result = await deps.client.getProposal(proposalId);
+  } catch {
+    safeNotify(ctx, `mnemora:${action} failed: unexpected`, 'error');
+    return null;
+  }
+  if (!result.ok) {
+    safeNotify(ctx, failureText(`mnemora:${action}`, result.error.kind), 'error');
+    return null;
+  }
+  if (result.value.status !== 'PENDING') {
+    safeNotify(ctx, `proposal ${proposalId} is ${result.value.status}; not pending`, 'warning');
+    return null;
+  }
+  return result.value;
+}
+
+function decisionConfirmationMessage(
+  proposal: MemoryProposal,
+  action: 'apply' | 'reject',
+  reason: string,
+): string {
+  const lines = [
+    `Proposal: ${clipText(proposal.id, 128)}`,
+    `Status: ${proposal.status}`,
+    `Origin: ${proposal.origin}`,
+    `Summary: ${clipText(proposal.summary, MAX_PROPOSAL_SUMMARY_CHARS)}`,
+    `Operations: ${operationNames(proposal)}`,
+    ...formatConfirmationOperations(proposal),
+  ];
+  if (action === 'reject') {
+    lines.push(`Reason: ${reason === '' ? '(none)' : clipText(reason, 200)}`);
+  }
+  lines.push(`Action: ${action.toUpperCase()}`);
+  return sanitizeTerminalText(lines.join('\n'));
+}
+
+async function confirmDecision(
+  ctx: PiContext,
+  title: string,
+  message: string,
+  cancelled: string,
+): Promise<boolean> {
+  let confirmed = false;
+  try {
+    confirmed = await ctx.ui.confirm(title, message);
+  } catch {
+    confirmed = false;
+  }
+  if (!confirmed) {
+    safeNotify(ctx, cancelled, 'info');
+    return false;
+  }
+  return true;
+}
+
+function readSingleProposalId(args: string, usage: string, ctx: PiContext): string | null {
+  const trimmed = args.trim();
+  const tokens = trimmed === '' ? [] : trimmed.split(/\s+/);
+  if (tokens.length !== 1) {
+    safeNotify(ctx, usage, 'warning');
+    return null;
+  }
+  const id = tokens[0] ?? '';
+  if (!isValidId(id)) {
+    safeNotify(ctx, `${usage} (invalid proposal id)`, 'warning');
+    return null;
+  }
+  return id;
+}
+
+async function handleApply(args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
+  const proposalId = readSingleProposalId(args, APPLY_USAGE, ctx);
+  if (proposalId === null) return;
+  if (!isEnabled(deps.config)) {
+    safeNotify(ctx, disabledFailureText('mnemora:apply', deps.config), 'error');
+    return;
+  }
+  if (!ctx.hasUI) {
+    safeNotify(ctx, 'apply cancelled: interactive confirmation required', 'warning');
+    return;
+  }
+  const proposal = await loadProposalForDecision(ctx, deps, proposalId, 'apply');
+  if (proposal === null) return;
+  const message = decisionConfirmationMessage(proposal, 'apply', '');
+  const confirmed = await confirmDecision(
+    ctx,
+    'Confirm apply proposal',
+    message,
+    'apply cancelled: confirmation denied',
+  );
+  if (!confirmed) return;
+
+  let result;
+  try {
+    result = await deps.client.applyProposal(proposalId, HUMAN_ACTOR, randomUUID());
+  } catch {
+    safeNotify(ctx, `mnemora:apply ${proposalId} failed: unexpected`, 'error');
+    refreshPending(deps);
+    return;
+  }
+  if (result.ok) {
+    const value = result.value;
+    const changed = value.changed_memory_ids.length;
+    const stale =
+      value.stale_memory_id === null ? '' : `, stale: ${clipText(value.stale_memory_id, 128)}`;
+    safeNotify(
+      ctx,
+      `proposal ${value.proposal.id}: ${value.proposal.status} (${changed} changed${stale})`,
+      'info',
+    );
+  } else if (result.error.kind === 'conflict') {
+    safeNotify(
+      ctx,
+      `proposal ${proposalId} not applied: conflict (stale or already decided)`,
+      'warning',
+    );
+  } else {
+    safeNotify(ctx, failureText('mnemora:apply', result.error.kind), 'error');
+  }
+  refreshPending(deps);
+}
+
+async function handleReject(args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
+  const trimmed = args.trim();
+  const tokens = trimmed === '' ? [] : trimmed.split(/\s+/);
+  if (tokens.length < 1) {
+    safeNotify(ctx, REJECT_USAGE, 'warning');
+    return;
+  }
+  const proposalId = tokens[0] ?? '';
+  if (!isValidId(proposalId)) {
+    safeNotify(ctx, `${REJECT_USAGE} (invalid proposal id)`, 'warning');
+    return;
+  }
+  const reason = tokens.slice(1).join(' ');
+  if (reason.length > MAX_REASON_CHARS) {
+    safeNotify(ctx, `reason must be at most ${MAX_REASON_CHARS} characters`, 'warning');
+    return;
+  }
+  if (!isEnabled(deps.config)) {
+    safeNotify(ctx, disabledFailureText('mnemora:reject', deps.config), 'error');
+    return;
+  }
+  if (!ctx.hasUI) {
+    safeNotify(ctx, 'reject cancelled: interactive confirmation required', 'warning');
+    return;
+  }
+  const proposal = await loadProposalForDecision(ctx, deps, proposalId, 'reject');
+  if (proposal === null) return;
+  const message = decisionConfirmationMessage(proposal, 'reject', reason);
+  const confirmed = await confirmDecision(
+    ctx,
+    'Confirm reject proposal',
+    message,
+    'reject cancelled: confirmation denied',
+  );
+  if (!confirmed) return;
+
+  let result;
+  try {
+    result = await deps.client.rejectProposal(
+      proposalId,
+      HUMAN_ACTOR,
+      randomUUID(),
+      reason === '' ? undefined : reason,
+    );
+  } catch {
+    safeNotify(ctx, `mnemora:reject ${proposalId} failed: unexpected`, 'error');
+    refreshPending(deps);
+    return;
+  }
+  if (result.ok) {
+    const value = result.value;
+    safeNotify(ctx, `proposal ${value.proposal.id}: ${value.proposal.status}`, 'info');
+  } else if (result.error.kind === 'conflict') {
+    safeNotify(
+      ctx,
+      `proposal ${proposalId} not rejected: conflict (already decided or not pending)`,
+      'warning',
+    );
+  } else {
+    safeNotify(ctx, failureText('mnemora:reject', result.error.kind), 'error');
+  }
+  refreshPending(deps);
+}
+
+function readHistoryTopic(args: string, ctx: PiContext): string | null {
+  const trimmed = args.trim();
+  if (
+    trimmed === '' ||
+    trimmed.length > MAX_TOPIC_CHARS ||
+    /[\x00-\x1f\x7f]/.test(trimmed) ||
+    looksLikeSecret(trimmed)
+  ) {
+    safeNotify(ctx, `${HISTORY_USAGE} (invalid topic)`, 'warning');
+    return null;
+  }
+  return trimmed;
+}
+
+async function handleHistory(args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
+  const topic = readHistoryTopic(args, ctx);
+  if (topic === null) return;
+  if (!isEnabled(deps.config)) {
+    safeNotify(ctx, disabledFailureText('mnemora:history', deps.config), 'error');
+    return;
+  }
+  let result;
+  try {
+    result = await deps.client.memoryHistory(topic);
+  } catch {
+    safeNotify(ctx, 'mnemora:history failed: unexpected', 'error');
+    return;
+  }
+  if (!result.ok) {
+    safeNotify(ctx, failureText('mnemora:history', result.error.kind), 'error');
+    return;
+  }
+  const entries = result.value.entries;
+  const label = clipText(topic, 100);
+  if (entries.length === 0) {
+    safeNotify(ctx, `no history for topic "${label}"`, 'info');
+    return;
+  }
+  const lines = [`history for topic "${label}" (${entries.length} entries):`];
+  for (const entry of entries) {
+    const period = `${entry.valid_from ?? 'start'} -> ${entry.valid_to ?? 'current'}`;
+    const content =
+      entry.content === null ? '(no content)' : clipText(entry.content, MAX_HISTORY_CONTENT_CHARS);
+    let line = `- ${entry.memory_id} [${entry.kind}/${entry.state}] ${period}: ${content}`;
+    if (entry.superseded_by !== null) line += ` superseded_by=${entry.superseded_by}`;
+    if (entry.applies_to !== null && entry.applies_to.length > 0) {
+      line += ` applies_to: ${entry.applies_to.map((item) => clipText(item, 60)).join(', ')}`;
+    }
+    if (entry.suggested_kind !== null) line += ` suggested_kind=${entry.suggested_kind}`;
+    lines.push(line);
+  }
+  safeNotify(ctx, lines.join('\n'), 'info');
+}
+
 async function handleSnapshot(_args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
   if (!isEnabled(deps.config)) {
     safeNotify(ctx, disabledFailureText('mnemora:snapshot', deps.config), 'error');
@@ -297,5 +669,22 @@ export function registerCommands(host: PiHost, deps: CommandDeps): void {
   host.registerCommand('mnemora:snapshot', {
     description: 'Show the compact capture snapshot of the current session',
     handler: wrap('mnemora:snapshot', deps, (args, ctx) => handleSnapshot(args, ctx, deps)),
+  });
+  host.registerCommand('mnemora:review', {
+    description: 'List pending memory proposals awaiting human review',
+    handler: wrap('mnemora:review', deps, (args, ctx) => handleReview(args, ctx, deps)),
+  });
+  host.registerCommand('mnemora:apply', {
+    description: 'Apply a pending memory proposal after human confirmation: /mnemora:apply <id>',
+    handler: wrap('mnemora:apply', deps, (args, ctx) => handleApply(args, ctx, deps)),
+  });
+  host.registerCommand('mnemora:reject', {
+    description:
+      'Reject a pending memory proposal after human confirmation: /mnemora:reject <id> [reason...]',
+    handler: wrap('mnemora:reject', deps, (args, ctx) => handleReject(args, ctx, deps)),
+  });
+  host.registerCommand('mnemora:history', {
+    description: 'Show the validity history of a memory topic: /mnemora:history <topic>',
+    handler: wrap('mnemora:history', deps, (args, ctx) => handleHistory(args, ctx, deps)),
   });
 }

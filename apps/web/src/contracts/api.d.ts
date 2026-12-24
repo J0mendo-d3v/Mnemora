@@ -364,6 +364,90 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/memory/proposals': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Proposals
+     * @description List proposals filtered by optional project and status.
+     */
+    get: operations['list_proposals_v1_memory_proposals_get'];
+    put?: never;
+    /**
+     * Create Proposal
+     * @description Draft a reviewable proposal storing the memory versions it read.
+     */
+    post: operations['create_proposal_v1_memory_proposals_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/memory/proposals/{proposal_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Proposal
+     * @description Return one proposal scoped to tenant and optional project.
+     */
+    get: operations['get_proposal_v1_memory_proposals__proposal_id__get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/memory/proposals/{proposal_id}/apply': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Apply Proposal
+     * @description Apply every operation in one transaction or report a stale proposal.
+     */
+    post: operations['apply_proposal_v1_memory_proposals__proposal_id__apply_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/memory/proposals/{proposal_id}/reject': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Reject Proposal
+     * @description Reject a pending proposal without applying any operation.
+     */
+    post: operations['reject_proposal_v1_memory_proposals__proposal_id__reject_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/memory/search': {
     parameters: {
       query?: never;
@@ -2278,6 +2362,130 @@ export interface components {
       recoverable_pointers: string[];
     };
     /**
+     * CreateOperation
+     * @description Create a new memory candidate.
+     */
+    'CreateOperation-Input': {
+      /**
+       * Actor
+       * @default proposal
+       */
+      actor: string;
+      /** Applies To */
+      applies_to?: string[] | null;
+      /** Artifact Ref */
+      artifact_ref?: string | null;
+      /** @default MEDIUM */
+      confidence: components['schemas']['Confidence-Input'];
+      /** Content */
+      content: string;
+      /**
+       * Event Type
+       * @default observation
+       */
+      event_type: string;
+      /**
+       * Evidence Refs
+       * @default []
+       */
+      evidence_refs: string[];
+      /**
+       * Evidence Type
+       * @default artifact
+       */
+      evidence_type: string;
+      /**
+       * Harness
+       * @default proposal
+       */
+      harness: string;
+      /** @default fact */
+      kind: components['schemas']['MemoryKind'];
+      /** @default PROJECT_MEMORY */
+      memory_type: components['schemas']['MemoryType'];
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      op: 'create';
+      /**
+       * Session Id
+       * @default proposal
+       */
+      session_id: string;
+      /**
+       * Source Type
+       * @default session
+       */
+      source_type: string;
+      /** Timestamp */
+      timestamp?: string | null;
+      /** Topic Key */
+      topic_key?: string | null;
+    };
+    /**
+     * CreateOperation
+     * @description Create a new memory candidate.
+     */
+    'CreateOperation-Output': {
+      /**
+       * Actor
+       * @default proposal
+       */
+      actor: string;
+      /** Applies To */
+      applies_to?: string[] | null;
+      /** Artifact Ref */
+      artifact_ref?: string | null;
+      /** @default MEDIUM */
+      confidence: components['schemas']['mnemora__memory__enums__Confidence'];
+      /** Content */
+      content: string;
+      /**
+       * Event Type
+       * @default observation
+       */
+      event_type: string;
+      /**
+       * Evidence Refs
+       * @default []
+       */
+      evidence_refs: string[];
+      /**
+       * Evidence Type
+       * @default artifact
+       */
+      evidence_type: string;
+      /**
+       * Harness
+       * @default proposal
+       */
+      harness: string;
+      /** @default fact */
+      kind: components['schemas']['MemoryKind'];
+      /** @default PROJECT_MEMORY */
+      memory_type: components['schemas']['MemoryType'];
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      op: 'create';
+      /**
+       * Session Id
+       * @default proposal
+       */
+      session_id: string;
+      /**
+       * Source Type
+       * @default session
+       */
+      source_type: string;
+      /** Timestamp */
+      timestamp?: string | null;
+      /** Topic Key */
+      topic_key?: string | null;
+    };
+    /**
      * DecisionOutcome
      * @description Human decision outcomes on a proposed verdict (D6).
      * @enum {string}
@@ -2318,6 +2526,23 @@ export interface components {
       tenant_id: string;
       /** Verdict Id */
       verdict_id: string;
+    };
+    /**
+     * DeprecateOperation
+     * @description Deprecate one memory.
+     */
+    DeprecateOperation: {
+      /** Memory Id */
+      memory_id: string;
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      op: 'deprecate';
+      /** Reason */
+      reason: string;
+      /** Version Id */
+      version_id: string;
     };
     /**
      * DiagnosticsResponse
@@ -2865,6 +3090,35 @@ export interface components {
      */
     MemoryType: 'PROJECT_MEMORY' | 'PERSONAL_GLOBAL_KNOWLEDGE' | 'USER_MEMORY';
     /**
+     * MergeOperation
+     * @description Reinforce a target memory and retire the source memories merged into it.
+     */
+    MergeOperation: {
+      /** Memory Id */
+      memory_id: string;
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      op: 'merge';
+      /** Reason */
+      reason: string;
+      /** Sources */
+      sources: components['schemas']['MergeSource'][];
+      /** Version Id */
+      version_id: string;
+    };
+    /**
+     * MergeSource
+     * @description One source memory merged into a target memory.
+     */
+    MergeSource: {
+      /** Memory Id */
+      memory_id: string;
+      /** Version Id */
+      version_id: string;
+    };
+    /**
      * MigrationsDiagnostics
      * @description Applied migration summary.
      */
@@ -2938,6 +3192,139 @@ export interface components {
       rrf?: components['schemas']['RrfParams'];
     };
     /**
+     * PromoteOperation
+     * @description Promote one CANDIDATE memory to ACTIVE.
+     */
+    PromoteOperation: {
+      /** Memory Id */
+      memory_id: string;
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      op: 'promote';
+      /** Reason */
+      reason: string;
+      /** Version Id */
+      version_id: string;
+    };
+    /**
+     * ProposalCreateRequest
+     * @description Request body for drafting one reviewable memory proposal.
+     */
+    ProposalCreateRequest: {
+      /** Actor */
+      actor: string;
+      /** Operations */
+      operations: components['schemas']['ProposalOperation-Input'][];
+      /** @default agent */
+      origin: components['schemas']['ProposalOrigin'];
+      /** Project Id */
+      project_id: string;
+      /** Summary */
+      summary: string;
+      /** Tenant Id */
+      tenant_id?: string | null;
+    };
+    /**
+     * ProposalDecisionRequest
+     * @description Request body for applying one pending proposal.
+     */
+    ProposalDecisionRequest: {
+      /** Actor */
+      actor: string;
+      /** Idempotency Key */
+      idempotency_key: string;
+    };
+    /**
+     * ProposalDecisionResponse
+     * @description Response contract for apply and reject decisions.
+     */
+    ProposalDecisionResponse: {
+      /** Changed Memory Ids */
+      changed_memory_ids: string[];
+      proposal: components['schemas']['ProposalResponse'];
+      /** Stale Memory Id */
+      stale_memory_id?: string | null;
+    };
+    /**
+     * ProposalListResponse
+     * @description Response contract for `GET /v1/memory/proposals`.
+     */
+    ProposalListResponse: {
+      /** Proposals */
+      proposals: components['schemas']['ProposalResponse'][];
+    };
+    'ProposalOperation-Input':
+      | components['schemas']['CreateOperation-Input']
+      | components['schemas']['SupersedeOperation-Input']
+      | components['schemas']['PromoteOperation']
+      | components['schemas']['DeprecateOperation']
+      | components['schemas']['ReinforceOperation']
+      | components['schemas']['MergeOperation'];
+    'ProposalOperation-Output':
+      | components['schemas']['CreateOperation-Output']
+      | components['schemas']['SupersedeOperation-Output']
+      | components['schemas']['PromoteOperation']
+      | components['schemas']['DeprecateOperation']
+      | components['schemas']['ReinforceOperation']
+      | components['schemas']['MergeOperation'];
+    /**
+     * ProposalOrigin
+     * @description Who or what drafted a proposal.
+     * @enum {string}
+     */
+    ProposalOrigin: 'agent' | 'reflect' | 'rationale' | 'human';
+    /**
+     * ProposalRejectRequest
+     * @description Request body for rejecting one pending proposal with an optional reason.
+     */
+    ProposalRejectRequest: {
+      /** Actor */
+      actor: string;
+      /** Idempotency Key */
+      idempotency_key: string;
+      /** Reason */
+      reason?: string | null;
+    };
+    /**
+     * ProposalResponse
+     * @description Public representation of one stored proposal.
+     */
+    ProposalResponse: {
+      /** Base Versions */
+      base_versions: {
+        [key: string]: string;
+      };
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Decided At */
+      decided_at?: string | null;
+      /** Decided By */
+      decided_by?: string | null;
+      /** Id */
+      id: string;
+      /** Operations */
+      operations: components['schemas']['ProposalOperation-Output'][];
+      origin: components['schemas']['ProposalOrigin'];
+      /** Project Id */
+      project_id: string;
+      status: components['schemas']['ProposalStatus'];
+      /** Summary */
+      summary: string;
+      /** Tenant Id */
+      tenant_id: string;
+    };
+    /**
+     * ProposalStatus
+     * @description Proposal lifecycle status.
+     * @enum {string}
+     */
+    ProposalStatus: 'PENDING' | 'APPLIED' | 'REJECTED' | 'STALE';
+    /**
      * ProvenanceModel
      * @description Traceable origin of one context item.
      */
@@ -2970,6 +3357,8 @@ export interface components {
      * @description Readiness payload when the database and migrations are healthy.
      */
     ReadyResponse: {
+      /** Human Credential */
+      human_credential?: string | null;
       /** Migrations */
       migrations: number;
       /**
@@ -2985,6 +3374,30 @@ export interface components {
      * @enum {string}
      */
     ReferenceKind: 'CALLS' | 'IMPORTS' | 'EXTENDS' | 'IMPLEMENTS' | 'REFERENCES' | 'EXPORTS';
+    /**
+     * ReinforceOperation
+     * @description Add evidence and a lineage event to one memory without changing state.
+     */
+    ReinforceOperation: {
+      /** Evidence Ref */
+      evidence_ref?: string | null;
+      /**
+       * Evidence Type
+       * @default artifact
+       */
+      evidence_type: string;
+      /** Memory Id */
+      memory_id: string;
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      op: 'reinforce';
+      /** Reason */
+      reason: string;
+      /** Version Id */
+      version_id: string;
+    };
     /**
      * ResolutionConfidence
      * @description Confidence of a reference resolution (S7).
@@ -3034,6 +3447,152 @@ export interface components {
       start_column: number;
       /** Start Line */
       start_line: number;
+    };
+    /**
+     * SupersedeOperation
+     * @description Replace one current memory with a new valid fact.
+     */
+    'SupersedeOperation-Input': {
+      /**
+       * Actor
+       * @default proposal
+       */
+      actor: string;
+      /** Applies To */
+      applies_to?: string[] | null;
+      /** Artifact Ref */
+      artifact_ref?: string | null;
+      /** @default MEDIUM */
+      confidence: components['schemas']['Confidence-Input'];
+      /** Content */
+      content: string;
+      /**
+       * Event Type
+       * @default observation
+       */
+      event_type: string;
+      /**
+       * Evidence Refs
+       * @default []
+       */
+      evidence_refs: string[];
+      /**
+       * Evidence Type
+       * @default artifact
+       */
+      evidence_type: string;
+      /**
+       * Harness
+       * @default proposal
+       */
+      harness: string;
+      /** @default fact */
+      kind: components['schemas']['MemoryKind'];
+      /** Memory Id */
+      memory_id: string;
+      /** @default PROJECT_MEMORY */
+      memory_type: components['schemas']['MemoryType'];
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      op: 'supersede';
+      /** Reason */
+      reason: string;
+      /**
+       * Session Id
+       * @default proposal
+       */
+      session_id: string;
+      /**
+       * Since
+       * Format: date-time
+       */
+      since: string;
+      /**
+       * Source Type
+       * @default session
+       */
+      source_type: string;
+      /** Timestamp */
+      timestamp?: string | null;
+      /** Topic Key */
+      topic_key?: string | null;
+      /** Version Id */
+      version_id: string;
+    };
+    /**
+     * SupersedeOperation
+     * @description Replace one current memory with a new valid fact.
+     */
+    'SupersedeOperation-Output': {
+      /**
+       * Actor
+       * @default proposal
+       */
+      actor: string;
+      /** Applies To */
+      applies_to?: string[] | null;
+      /** Artifact Ref */
+      artifact_ref?: string | null;
+      /** @default MEDIUM */
+      confidence: components['schemas']['mnemora__memory__enums__Confidence'];
+      /** Content */
+      content: string;
+      /**
+       * Event Type
+       * @default observation
+       */
+      event_type: string;
+      /**
+       * Evidence Refs
+       * @default []
+       */
+      evidence_refs: string[];
+      /**
+       * Evidence Type
+       * @default artifact
+       */
+      evidence_type: string;
+      /**
+       * Harness
+       * @default proposal
+       */
+      harness: string;
+      /** @default fact */
+      kind: components['schemas']['MemoryKind'];
+      /** Memory Id */
+      memory_id: string;
+      /** @default PROJECT_MEMORY */
+      memory_type: components['schemas']['MemoryType'];
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      op: 'supersede';
+      /** Reason */
+      reason: string;
+      /**
+       * Session Id
+       * @default proposal
+       */
+      session_id: string;
+      /**
+       * Since
+       * Format: date-time
+       */
+      since: string;
+      /**
+       * Source Type
+       * @default session
+       */
+      source_type: string;
+      /** Timestamp */
+      timestamp?: string | null;
+      /** Topic Key */
+      topic_key?: string | null;
+      /** Version Id */
+      version_id: string;
     };
     /**
      * SymbolKind
@@ -4510,6 +5069,434 @@ export interface operations {
         };
       };
       /** @description Invalid input or secret-looking content */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  list_proposals_v1_memory_proposals_get: {
+    parameters: {
+      query?: {
+        project_id?: string | null;
+        status?: components['schemas']['ProposalStatus'] | null;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProposalListResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Proposal or referenced memory not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Stale proposal, decided proposal or invalid transition */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid proposal input */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  create_proposal_v1_memory_proposals_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ProposalCreateRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProposalResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Proposal or referenced memory not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Stale proposal, decided proposal or invalid transition */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid proposal input */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_proposal_v1_memory_proposals__proposal_id__get: {
+    parameters: {
+      query?: {
+        project_id?: string | null;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        proposal_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProposalResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Proposal or referenced memory not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Stale proposal, decided proposal or invalid transition */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid proposal input */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  apply_proposal_v1_memory_proposals__proposal_id__apply_post: {
+    parameters: {
+      query: {
+        project_id: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        proposal_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ProposalDecisionRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProposalDecisionResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Proposal or referenced memory not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Stale proposal, decided proposal or invalid transition */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid proposal input */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  reject_proposal_v1_memory_proposals__proposal_id__reject_post: {
+    parameters: {
+      query: {
+        project_id: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        proposal_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ProposalRejectRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProposalDecisionResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Proposal or referenced memory not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Stale proposal, decided proposal or invalid transition */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid proposal input */
       422: {
         headers: {
           [name: string]: unknown;

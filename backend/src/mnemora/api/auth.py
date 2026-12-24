@@ -59,6 +59,25 @@ def require_api_token(
         raise _unauthorized()
 
 
+HUMAN_CREDENTIAL_REQUIRED_DETAIL = "human action requires the human credential"
+
+
+def require_human_credential(request: Request) -> None:
+    """Require `X-Mnemora-Human` when a human token is configured.
+
+    Old installations without a human token keep accepting the API token alone.
+    """
+    settings: Settings = request.app.state.settings
+    configured = settings.human_token
+    if configured is None:
+        return
+    supplied = request.headers.get("X-Mnemora-Human")
+    if supplied is None:
+        raise HTTPException(status_code=403, detail=HUMAN_CREDENTIAL_REQUIRED_DETAIL)
+    if not hmac.compare_digest(supplied.encode("utf-8"), configured.encode("utf-8")):
+        raise HTTPException(status_code=403, detail=HUMAN_CREDENTIAL_REQUIRED_DETAIL)
+
+
 def get_effective_tenant(
     request: Request,
     tenant_id: Annotated[

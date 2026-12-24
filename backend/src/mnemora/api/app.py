@@ -32,6 +32,7 @@ from mnemora.api.routers import (
     health,
     memory,
     profile,
+    proposals,
     ready,
 )
 from mnemora.capture.models import MAX_BATCH_BYTES
@@ -125,6 +126,7 @@ def create_app(
     app.include_router(health.router)
     app.include_router(ready.router)
     app.include_router(diagnostics.router)
+    app.include_router(proposals.router)
     app.include_router(memory.router)
     app.include_router(code.router)
     app.include_router(advisor.router)

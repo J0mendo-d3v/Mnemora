@@ -374,6 +374,31 @@ Property-style tests cover budgets from 4096 bytes to 256 KiB on both corpora an
 a dense synthetic project. Graph query endpoints still use the D10 traversal
 bounds. Results are deterministic for the same index state.
 
+## CLI commands (S5)
+
+The `mnemora code` command group manages registered projects and their index over
+HTTP using the existing `/v1/projects/{project_id}/code` routes; it adds no new
+endpoints. `--project` falls back to `MNEMORA_PROJECT_ID`, and `--url` accepted by
+`memory`, `proposals` and `code` keeps the CLI's loopback-first URL policy,
+redirect refusal and proxy bypass.
+
+| Command                                                                                     | HTTP request                                                                           |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `mnemora code register ROOT --project P [--language LANG ...] [--extra-ignore PATTERN ...]` | `PUT /v1/projects/{project}/code` with `root` and optional `languages`/`extra_ignores` |
+| `mnemora code index --project P`                                                            | `POST /v1/projects/{project}/code/index`                                               |
+| `mnemora code sync --project P`                                                             | `POST /v1/projects/{project}/code/sync`                                                |
+| `mnemora code status --project P`                                                           | `GET /v1/projects/{project}/code/status`                                               |
+
+The commands send only the API credential (`Authorization: Bearer`), never the
+human decision credential. Human output summarizes the canonical root, languages,
+extra ignores and freshness for `register`; run status and file/graph counts for
+`index` and `sync`; and freshness, file counts, reasons and the last run for
+`status`. `--json` prints the backend response. Terminal escape sequences from
+server data are stripped from printed output and remaining control characters are
+neutralized. Exit codes are `0` on success, `1` for usage or HTTP errors (the
+server's `detail` is shown without credentials) and `2` for connection failures
+with a message pointing to `mnemora doctor`.
+
 ## HTTP endpoints (S13)
 
 All endpoints are under `/v1/projects/{project_id}/code` and take an optional

@@ -1,0 +1,126 @@
+"""Pydantic request and response contracts for memory proposals (S5, S12)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from mnemora.ingestion.sanitization import contains_secret_like
+from mnemora.proposals.enums import ProposalOrigin, ProposalStatus
+from mnemora.proposals.models import (
+    MAX_ACTOR_CHARS,
+    MAX_PROPOSAL_OPERATIONS,
+    MAX_REASON_CHARS,
+    MAX_SUMMARY_CHARS,
+    MemoryProposal,
+    ProposalDecisionResult,
+    ProposalOperation,
+)
+
+
+def _no_secret(value: str | None) -> str | None:
+    if value is not None and contains_secret_like(value):
+        raise ValueError("must not contain credential-like content")
+    return value
+
+
+class ProposalCreateRequest(BaseModel):
+    """Request body for drafting one reviewable memory proposal."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    tenant_id: str | None = None
+    project_id: str = Field(min_length=1)
+    origin: ProposalOrigin = ProposalOrigin.AGENT
+    summary: str = Field(min_length=1, max_length=MAX_SUMMARY_CHARS)
+    actor: str = Field(min_length=1, max_length=MAX_ACTOR_CHARS)
+    operations: tuple[ProposalOperation, ...] = Field(
+        min_length=1, max_length=MAX_PROPOSAL_OPERATIONS
+    )
+
+    @field_validator("summary", "actor")
+    @classmethod
+    def _no_secret_text(cls, value: str | None) -> str | None:
+        return _no_secret(value)
+
+
+class ProposalDecisionRequest(BaseModel):
+    """Request body for applying one pending proposal."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    actor: str = Field(min_length=1, max_length=MAX_ACTOR_CHARS)
+    idempotency_key: str = Field(min_length=1)
+
+    @field_validator("actor", "idempotency_key")
+    @classmethod
+    def _no_secret_text(cls, value: str | None) -> str | None:
+        return _no_secret(value)
+
+
+class ProposalRejectRequest(ProposalDecisionRequest):
+    """Request body for rejecting one pending proposal with an optional reason."""
+
+    reason: str | None = Field(default=None, min_length=1, max_length=MAX_REASON_CHARS)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_no_secret(cls, value: str | None) -> str | None:
+        return _no_secret(value)
+
+
+class ProposalResponse(BaseModel):
+    """Public representation of one stored proposal."""
+
+    id: str = Field(min_length=1)
+    tenant_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    origin: ProposalOrigin
+    status: ProposalStatus
+    summary: str = Field(min_length=1)
+    operations: tuple[ProposalOperation, ...]
+    base_versions: dict[str, str]
+    created_at: datetime
+    decided_at: datetime | None = None
+    decided_by: str | None = None
+
+    @classmethod
+    def from_proposal(cls, proposal: MemoryProposal) -> ProposalResponse:
+        """Map the stored entity to its public contract."""
+        return cls(
+            id=proposal.id,
+            tenant_id=proposal.tenant_id,
+            project_id=proposal.project_id,
+            origin=proposal.origin,
+            status=proposal.status,
+            summary=proposal.summary,
+            operations=proposal.operations,
+            base_versions=proposal.base_versions,
+            created_at=proposal.created_at,
+            decided_at=proposal.decided_at,
+            decided_by=proposal.decided_by,
+        )
+
+
+class ProposalListResponse(BaseModel):
+    """Response contract for `GET /v1/memory/proposals`."""
+
+    proposals: list[ProposalResponse]
+
+
+class ProposalDecisionResponse(BaseModel):
+    """Response contract for apply and reject decisions."""
+
+    proposal: ProposalResponse
+    changed_memory_ids: list[str]
+    stale_memory_id: str | None = None
+
+    @classmethod
+    def from_result(cls, result: ProposalDecisionResult) -> ProposalDecisionResponse:
+        """Map a decision result to its public contract."""
+        return cls(
+            proposal=ProposalResponse.from_proposal(result.proposal),
+            changed_memory_ids=list(result.changed_memory_ids),
+            stale_memory_id=result.stale_memory_id,
+        )

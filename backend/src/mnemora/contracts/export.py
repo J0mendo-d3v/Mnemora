@@ -53,6 +53,14 @@ from mnemora.api.console_schemas import (
     ConsoleProjectIndexResponse,
     ConsoleProjectListResponse,
 )
+from mnemora.api.proposal_schemas import (
+    ProposalCreateRequest,
+    ProposalDecisionRequest,
+    ProposalDecisionResponse,
+    ProposalListResponse,
+    ProposalRejectRequest,
+    ProposalResponse,
+)
 from mnemora.api.routers.ready import NotReadyResponse, ReadyResponse
 from mnemora.api.schemas import (
     ErrorResponse,
@@ -120,6 +128,12 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "memory-ingest-response.json": MemoryIngestResponse,
     "memory-maintenance-request.json": MemoryMaintenanceRequest,
     "memory-maintenance-response.json": MemoryMaintenanceResponse,
+    "memory-proposal-create-request.json": ProposalCreateRequest,
+    "memory-proposal-decision-request.json": ProposalDecisionRequest,
+    "memory-proposal-decision-response.json": ProposalDecisionResponse,
+    "memory-proposal-list-response.json": ProposalListResponse,
+    "memory-proposal-reject-request.json": ProposalRejectRequest,
+    "memory-proposal-response.json": ProposalResponse,
     "memory-search-response.json": MemorySearchResponse,
     "migrations-diagnostics.json": MigrationsDiagnostics,
     "project-profile.json": ProjectProfile,

@@ -4,13 +4,17 @@ import { sampleReady, sampleSnapshot } from './samples';
 import { sampleVerdictListWith } from './support/tool-samples';
 
 describe('command registration', () => {
-  it('registers exactly the four mnemora commands', () => {
+  it('registers exactly the eight mnemora commands', () => {
     const { host } = setupCommands();
     expect(host.commands.map((command) => command.name)).toEqual([
       'mnemora:status',
       'mnemora:pending',
       'mnemora:decide',
       'mnemora:snapshot',
+      'mnemora:review',
+      'mnemora:apply',
+      'mnemora:reject',
+      'mnemora:history',
     ]);
     expect(host.tools).toEqual([]);
     for (const command of host.commands) {

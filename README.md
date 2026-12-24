@@ -54,15 +54,24 @@ mnemora doctor
 No clone is required. The first command installs the backend as the `mnemora` CLI
 on your `PATH`; `mnemora setup pi` registers the Pi adapter package from
 `git:github.com/J0mendo-d3v/Mnemora` (skipping when it is already registered and
-never printing your Pi settings) and, when neither `MNEMORA_API_TOKEN` nor a
-local token file exists, generates `~/.local/share/mnemora/api-token` with mode
-`0600` without printing the token; the backend reads that file automatically.
+never printing your Pi settings) and, when the corresponding environment variable
+is unset, generates `~/.local/share/mnemora/api-token` and
+`~/.local/share/mnemora/human-token` with mode `0600` in the `0700` data
+directory without printing either token; the backend reads both files
+automatically. `api-token` authenticates the normal API client (and the Pi
+adapter); `human-token` is the local credential a person uses to decide about
+memories, sent in the `X-Mnemora-Human` header on proposal apply/reject and memory
+promote, mark-uncertain, deprecate, delete-approval and delete. The Pi adapter
+never reads or sends `human-token`.
 `mnemora doctor` prints the installed version and runs read-only checks for `pi`
 on `PATH`, adapter registration, port 8000 free or already serving Mnemora
 `/health`, and a writable data directory (`~/.local/share/mnemora`). The Pi
-adapter and web console read `MNEMORA_API_TOKEN` from the environment, so export
-it from the token file without printing it
-(`export MNEMORA_API_TOKEN="$(cat ~/.local/share/mnemora/api-token)"`), and set
+adapter and web console read `MNEMORA_API_TOKEN` (or `<data dir>/api-token`) and
+the web console also reads `MNEMORA_HUMAN_TOKEN` (or `<data dir>/human-token`);
+export them from the token files without printing when you prefer environment
+configuration
+(`export MNEMORA_API_TOKEN="$(cat ~/.local/share/mnemora/api-token)"` and
+`export MNEMORA_HUMAN_TOKEN="$(cat ~/.local/share/mnemora/human-token)"`), and set
 `MNEMORA_URL` (default `http://127.0.0.1:8000`) when needed; then run
 `/mnemora:status` inside Pi.
 
@@ -92,6 +101,56 @@ uv tool upgrade mnemora-backend
 pi remove git:github.com/J0mendo-d3v/Mnemora
 uv tool uninstall mnemora-backend
 ```
+
+### CLI
+
+The `mnemora` CLI includes `memory`, `proposals` and `code` command groups that
+talk to a running backend over HTTP. The backend URL defaults to
+`http://127.0.0.1:8000` and can be overridden with `--url` or `MNEMORA_URL`;
+`--url` is accepted only by `memory`, `proposals` and `code`. Non-loopback URLs are
+refused unless `MNEMORA_ALLOW_REMOTE=1` is set with an HTTPS URL and an API token.
+The CLI ignores proxy environment variables and refuses HTTP redirects, so
+credentials go only to the validated backend URL.
+
+```bash
+mnemora memory list --project demo
+mnemora memory show <id> --project demo
+mnemora memory search "deploy database" --project demo --as-of 2026-01-01
+mnemora memory history database --project demo
+mnemora memory promote <id> --project demo --reason "reviewed"
+mnemora memory deprecate <id> --project demo --reason "obsolete"
+mnemora memory mark-uncertain <id> --project demo --reason "needs confirmation"
+mnemora memory delete <id> --project demo --reason "cleanup"
+
+mnemora proposals list --project demo --status PENDING
+mnemora proposals show <id>
+mnemora proposals apply <id>
+mnemora proposals reject <id> --reason "not enough evidence"
+
+mnemora code register /abs/path/to/project --project demo --language python
+mnemora code index --project demo
+mnemora code sync --project demo
+mnemora code status --project demo
+```
+
+Every command prints compact human-readable text by default and the backend JSON
+response with `--json`; terminal escape sequences from server data are stripped
+from output and control characters other than line breaks and tabs are
+neutralized. `--project` falls back to `MNEMORA_PROJECT_ID`; when both are unset
+the command exits with an error asking for `--project` instead of deriving an id
+from the working directory.
+
+The CLI reads credentials the same way as the backend: the API credential comes
+from `MNEMORA_API_TOKEN` or `<data dir>/api-token`, and the human credential from
+`MNEMORA_HUMAN_TOKEN` or `<data dir>/human-token`. Neither credential is ever
+printed. `X-Mnemora-Human` is sent only for human-only actions: proposal apply and
+reject, memory promote, deprecate, mark-uncertain and delete (approval followed by
+deletion). `mnemora memory delete` requires typing the memory id to confirm unless
+`--yes` is passed. The `code` commands use only the API credential.
+
+Exit codes are `0` on success, `1` for usage or HTTP errors (the server's detail is
+printed without credentials), and `2` when the backend cannot be reached (the
+message points to `mnemora doctor`).
 
 ### From a clone (contributors)
 
@@ -181,11 +240,11 @@ pnpm build
 
 `apps/web` `dev` and `start` run `next dev -H 127.0.0.1` and
 `next start -H 127.0.0.1`, so the console is loopback-only by default. The
-console has no user authentication of its own and uses the backend token on
+console has no user authentication of its own and uses the backend credentials on
 behalf of every visitor: do not expose it directly. To serve it beyond
 loopback, put an authenticating HTTPS reverse proxy in front (SSO, mTLS or HTTP
-Basic auth), keep `MNEMORA_API_TOKEN` server-side (exported from the `0600`
-token file or a secret manager), and see
+Basic auth), keep `MNEMORA_API_TOKEN` and `MNEMORA_HUMAN_TOKEN` (or the `0600`
+`api-token` and `human-token` files) server-side, and see
 [`docs/security-review.md`](docs/security-review.md) for the backend
 `MNEMORA_ALLOWED_HOSTS` and token requirements.
 
@@ -221,9 +280,23 @@ trimming, while case or character differences return `401`. When the token is
 unset, local single-user development works unchanged on loopback and startup logs
 one warning that says `MNEMORA_API_TOKEN is not set`; `mnemora serve` refuses a
 non-loopback `--host` without a token before binding or creating the database.
-Tenant scope is server-authoritative: a
-caller-supplied tenant can never select another tenant. Multi-user authentication is
-deferred to the Core and must never come from query parameters.
+
+Actions that decide about memories are reserved to a person through a second
+local credential that the Pi adapter does not hold. `MNEMORA_HUMAN_TOKEN` (or the
+`0600` `<data dir>/human-token` file generated by `mnemora setup pi`) is loaded by
+settings like the API token, fails closed when set but blank, rejects whitespace,
+control characters and values shorter than 16 characters, and is compared in
+constant time. When configured, `X-Mnemora-Human` is required on proposal apply
+and reject, memory promote, mark-uncertain, deprecate, delete-approval and delete;
+a missing header or wrong value returns `403`
+`{"detail": "human action requires the human credential"}` and changes nothing,
+and the API bearer token alone never suffices on those routes. Installations
+without a human credential keep accepting the API bearer token alone and `GET
+/ready` reports `human_credential: "not configured"`. The web console reads
+`human-token` server-side; the Pi adapter never reads or sends it. Tenant scope is
+server-authoritative: a caller-supplied tenant can never select another tenant.
+Multi-user authentication is deferred to the Core and must never come from query
+parameters.
 
 - `POST /v1/memory/ingest` — body is an observation with full lineage context plus
   `idempotency_key`. Returns `201` with `{"memory_id", "state", "duplicate": false}`

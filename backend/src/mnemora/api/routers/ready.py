@@ -33,6 +33,7 @@ class ReadyResponse(BaseModel):
 
     status: Literal["ready"] = "ready"
     migrations: int
+    human_credential: str | None = None
 
 
 class NotReadyResponse(BaseModel):
@@ -148,4 +149,9 @@ def read_ready(request: Request) -> ReadyResponse | JSONResponse:
         applied_count = _verify_migrations(state.applied_count, state.latest_version)
     except Exception as exc:
         return _not_ready(request, reason="migrations", error_class=type(exc).__name__)
-    return ReadyResponse(status="ready", migrations=applied_count)
+    human_credential = "not configured" if settings.human_token is None else None
+    return ReadyResponse(
+        status="ready",
+        migrations=applied_count,
+        human_credential=human_credential,
+    )

@@ -99,8 +99,10 @@ still registering the disabled command/tool responses.
   `src/secret-rules.generated.ts` by `tools/secret-catalog/generate.py`; the
   same catalog generates the backend Python rules). Matching runs on the raw
   text and on its NFKC-normalized form.
-- `src/contracts.ts`: typed request/response contracts and small runtime
-  response validators.
+- `src/contracts.ts`: typed request/response contracts and strict runtime
+  response validators, including reviewable proposals, proposal decisions and
+  topic history (`kind`, `state`, validity bounds, `superseded_by`,
+  `applies_to`, `suggested_kind`).
 - `src/client.ts`: `MnemoraClient` over injected `fetch`/clock/timer with bearer
   auth, request timeout, response size cap and `Result` error mapping. Before
   every request, including `/ready`, the client sends an unauthenticated
@@ -114,8 +116,11 @@ still registering the disabled command/tool responses.
   returns error kind `aborted` (never retried and never counted as a breaker
   failure). Read endpoints cover memory search/get/ingest, code
   explore/search/callers/callees/impact, context build, advisor
-  evaluate/verdicts/decision, capture sessions/snapshot and readiness. Code
-  project registration (`PUT .../code`) is never exposed.
+  evaluate/verdicts/decision, memory history, proposal list/get/apply/reject,
+  capture sessions/snapshot and readiness. Code project registration
+  (`PUT .../code`) is never exposed. Proposal apply/reject use the configured
+  API bearer token only; the adapter never reads the human credential file and
+  never sends `X-Mnemora-Human`.
 - `src/breaker.ts`, `src/backoff.ts`, `src/queue.ts`: circuit breaker,
   deterministic bounded backoff and bounded drop-oldest FIFO queue. The breaker
   owns the half-open probe: one probe at a time, released or auto-expired after
@@ -184,21 +189,26 @@ still registering the disabled command/tool responses.
   loopback `MNEMORA_URL`, enabled adapter and `MNEMORA_AUTOSTART` not `0`.
 - `src/format.ts`: output truncation (`truncateText`, 16 KiB UTF-8 on a
   character boundary plus the `[truncated: N bytes omitted; narrow the request]`
-  pointer line), `clipText`, concise failure text, verdict and snapshot
-  formatters.
-- `src/pending.ts`: `PendingTracker`, the single owner of the pending Advisor
-  verdict count (`advisorListVerdicts('PROPOSED', 100)`), its 10 s throttle
-  window, `refresh({ force: true })` for post-mutation refreshes, a 2 s failure
-  backoff that does not extend the stale window, in-flight coalescing with one
-  follow-up refresh, a bounded verdict summary cache (ids, impact,
-  intervention, 200-char recommendation), freshness checks and
-  `footerStatusText`.
+  pointer line), `clipText`, `sanitizeTerminalText` (strips terminal escape
+  sequences and neutralizes control characters from server-derived text while
+  normalizing CRLF to LF, neutralizing bare CR, and preserving emitted line
+  breaks and tabs), concise failure text, verdict and snapshot formatters.
+  `truncateText` and `clipText` sanitize their input, so every command
+  notification and clipped server field is safe to display.
+- `src/pending.ts`: `PendingTracker`, the single owner of the footer review
+  counts: the pending Advisor verdict count (`advisorListVerdicts('PROPOSED',
+100)`) and the pending proposal count (`listProposals('PENDING')`). It keeps
+  the 10 s throttle window, `refresh({ force: true })` for post-mutation
+  refreshes, a 2 s failure backoff that does not extend the stale window,
+  in-flight coalescing with one follow-up refresh, a bounded verdict summary
+  cache (ids, impact, intervention, 200-char recommendation), freshness checks
+  and `footerStatusText`.
 - `src/tools.ts` + `src/tools/`: `registerTools(host, deps)` registering the four
   grouped tools, plain JSON Schema parameter objects, input validation and
   action handlers (`memory`, `code`, `advisor`, `context`). Every action goes
   through the existing `MnemoraClient` `Result` API and never throws.
-- `src/commands.ts`: `registerCommands(host, deps)` registering the four human
-  commands.
+- `src/commands.ts`: `registerCommands(host, deps)` registering the eight human
+  commands (status, pending, decide, snapshot, review, apply, reject, history).
 
 ## Lifecycle capture
 
@@ -275,21 +285,25 @@ harness: "pi", actor: "developer" }`; `seq` increases from 0 per session id
 
 Footer status and notifications:
 
-- `ctx.ui.setStatus("mnemora", "mnemora: ok | pending N | degraded | off")`; the
-  same value is never set twice in a row. `pending N` replaces `ok` when the
-  pending PROPOSED verdict count is greater than zero; `N` is the count from
-  `advisorListVerdicts('PROPOSED', 100)` and becomes `99+` when the list is
-  capped. `degraded` and `off` never show a pending count.
+- `ctx.ui.setStatus("mnemora", "mnemora: ok | pending N | review M | pending N · review M | degraded | off")`;
+  the same value is never set twice in a row. `pending N` appears when the
+  pending PROPOSED verdict count is greater than zero (`N` from
+  `advisorListVerdicts('PROPOSED', 100)`, `99+` when capped); `review M` appears
+  when PENDING proposals await review (`M` from `listProposals('PENDING')`,
+  `99+` from 100 up). When both counts are non-zero they are shown together as
+  `pending N · review M`; `degraded` and `off` never show counts.
 - Status is derived, never guessed once: after every enqueue and every flush
   outcome the adapter reads the cheap, network-free sink health snapshot
   (`CaptureSink.snapshot()`; `Flusher.snapshot().status`), combined with the
   last readiness probe result (`degraded` when either reports unhealthy).
-- The pending count is refreshed non-blockingly at `session_start`, after a
-  successful `mnemora_advisor evaluate` and after `/mnemora:decide`, and never
-  blocks a hook, tool or command handler. `session_start` uses the throttled
-  path (no more than once per 10 s); evaluate and decide use
-  `refresh({ force: true })`, which bypasses the throttle and schedules exactly
-  one follow-up refresh when a load is already in flight. Refresh failures keep
+- Both review counts are refreshed non-blockingly at `session_start`, after a
+  successful `mnemora_advisor evaluate`, and after `/mnemora:decide`,
+  `/mnemora:apply` and `/mnemora:reject`; they never block a hook, tool or
+  command handler. `session_start` uses the throttled path (no more than once
+  per 10 s); evaluate and the decision commands use `refresh({ force: true })`,
+  which bypasses the throttle and schedules exactly one follow-up refresh when a
+  load is already in flight. Each count updates independently when its endpoint
+  succeeds, and a failed endpoint keeps the last known count for that group. Refresh failures keep
   the last known count and are swallowed; a failed attempt does not move the
   last-success timestamp (so it never extends the stale window) and only backs
   off non-forced calls for 2 s.
@@ -476,20 +490,29 @@ Duplicates do not notify.
 output goes through `ctx.ui.notify` and is bounded by the same 16 KiB
 `truncateText` helper.
 
-| Command                      | Behavior                                                                                                                                                                                                                                                                                       |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/mnemora:status`            | Mode, backend reachability via `client.ready()`, queue counters (`queued`, `inflight`, `dropped`), last error kind, current session id, adapter source string and `describeConfig` summary (`token: set                                                                                        | unset`; the token value is never printed, and URLs never carry credentials). In disabled mode no readiness call is made.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `/mnemora:pending`           | Lists up to 10 `PROPOSED` verdicts (`advisorListVerdicts('PROPOSED', 10)`): id, impact, intervention level, created time and recommendation clipped to 200 characters. Prints `no pending verdicts` when empty.                                                                                |
-| `/mnemora:decide <id> accept | reject [reason...]`                                                                                                                                                                                                                                                                            | Validates the verdict id, outcome and reason (<= 1,000 chars) before anything else. Requires `ctx.hasUI` and a positive `ctx.ui.confirm` whose message shows the verdict id, outcome and a fresh recommendation summary. When the cached verdict summary is older than 10 s or missing, the single verdict list is fetched through the forced pending path before confirming; if it cannot be fetched the command notifies `verdict summary unavailable for <id>; decision cancelled` and does not proceed. Without UI or on denial nothing is sent. Records the decision once (`advisorDecide`), reports `already decided` on `409`, and triggers a non-blocking forced pending refresh afterwards; once that refresh has dropped the decided verdict from the cached `PROPOSED` list, a later attempt reports `verdict summary unavailable for <id>; decision cancelled` without confirm or request. Neither outcome changes decision state. |
-| `/mnemora:snapshot`          | Fetches the session snapshot for the current session id (`getSnapshot`) and prints a compact summary: event counts, tool counts, tool failures, up to 10 modified files with the total, compactions and pending verdicts. Missing session id fails with `no session id` and zero client calls. |
+| Command                            | Behavior                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/mnemora:status`                  | Mode, backend reachability via `client.ready()`, queue counters (`queued`, `inflight`, `dropped`), last error kind, current session id, adapter source string and `describeConfig` summary (`token: set                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | unset`; the token value is never printed, and URLs never carry credentials). In disabled mode no readiness call is made.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `/mnemora:pending`                 | Lists up to 10 `PROPOSED` verdicts (`advisorListVerdicts('PROPOSED', 10)`): id, impact, intervention level, created time and recommendation clipped to 200 characters. Prints `no pending verdicts` when empty.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `/mnemora:decide <id> accept       | reject [reason...]`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Validates the verdict id, outcome and reason (<= 1,000 chars) before anything else. Requires `ctx.hasUI` and a positive `ctx.ui.confirm` whose message shows the verdict id, outcome and a fresh recommendation summary. When the cached verdict summary is older than 10 s or missing, the single verdict list is fetched through the forced pending path before confirming; if it cannot be fetched the command notifies `verdict summary unavailable for <id>; decision cancelled` and does not proceed. Without UI or on denial nothing is sent. Records the decision once (`advisorDecide`), reports `already decided` on `409`, and triggers a non-blocking forced pending refresh afterwards; once that refresh has dropped the decided verdict from the cached `PROPOSED` list, a later attempt reports `verdict summary unavailable for <id>; decision cancelled` without confirm or request. Neither outcome changes decision state. |
+| `/mnemora:snapshot`                | Fetches the session snapshot for the current session id (`getSnapshot`) and prints a compact summary: event counts, tool counts, tool failures, up to 10 modified files with the total, compactions and pending verdicts. Missing session id fails with `no session id` and zero client calls.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `/mnemora:review`                  | Lists PENDING proposals (`listProposals('PENDING')`) with id, origin, created time, a sanitized 200-character summary, operation names and each operation's target/content/reason (content clipped to 160 characters). Prints `no pending proposals` when empty.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `/mnemora:apply <id>`              | Validates one proposal id, requires enabled sending, `ctx.hasUI` and a positive `ctx.ui.confirm`. Before confirming it fetches the proposal (`getProposal`) and shows its id, status, origin, sanitized summary, operation names and a sanitized per-operation breakdown of every contract field (memory/version id, content, kind, topic_key, applies_to, since, reason, evidence_refs and merge sources, each clipped and escape-sanitized), listing at most 20 operations and appending `+N more operations` instead of silently dropping the rest; non-PENDING proposals are reported as `not pending` and never confirmed. After confirmation it calls `applyProposal` once with actor `human` and a fresh per-invocation idempotency key, reports `proposal <id>: <status> (<n> changed)`, reports `409` as `conflict (stale or already decided)`, and triggers a non-blocking forced review refresh. Without UI, on denial or on validation failure nothing is sent. |
+| `/mnemora:reject <id> [reason...]` | Validates the proposal id and optional reason (<= 1,000 chars), requires enabled sending, `ctx.hasUI` and a positive `ctx.ui.confirm` showing the same sanitized proposal summary plus the clipped reason. After confirmation it calls `rejectProposal` once with actor `human` and a fresh idempotency key, reports `proposal <id>: REJECTED`, reports `409` as `not rejected: conflict`, and triggers a non-blocking forced review refresh. Rejecting never changes memory state.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `/mnemora:history <topic>`         | Validates a non-empty topic (<= 200 chars, no control characters and not secret-looking), fetches `memoryHistory(topic)` and prints the ordered validity chain: id, kind, state, validity period (`start`/`current` when unbounded), sanitized 200-character content, and `superseded_by`, `applies_to` and `suggested_kind` when present. Prints `no history for topic "<topic>"` when empty.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 ### Decision authority is human-only
 
-The Advisor decision endpoint is never exposed as an agent tool: the
-`mnemora_advisor` tool only has `evaluate` and `verdicts`. Accepting or
-rejecting a verdict requires the human command `/mnemora:decide`, interactive
-`ctx.hasUI` and a positive `ctx.ui.confirm`; the adapter cannot approve its own
-verdicts, and no ODD confirmation or workflow is changed (S2, S9, D5).
+Advisor decisions and memory proposal decisions are never exposed as agent
+tools: the `mnemora_advisor` tool only has `evaluate` and `verdicts`, and no
+tool action or schema accepts applying or rejecting a proposal. Accepting or
+rejecting a verdict requires the human command `/mnemora:decide`; applying or
+rejecting a proposal requires the human commands `/mnemora:apply` and
+`/mnemora:reject`. Every one of them requires interactive `ctx.hasUI` and a
+positive `ctx.ui.confirm`; the agent cannot approve its own verdicts or
+proposals, and no ODD confirmation or workflow is changed (S2, S9, D5). The Pi
+adapter never reads the human credential file or sends `X-Mnemora-Human`; the
+explicit interactive confirmation is the Pi human gate.
 
 ### UX messages
 
@@ -497,6 +520,8 @@ verdicts, and no ODD confirmation or workflow is changed (S2, S9, D5).
 | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Footer healthy, no pending verdicts     | `mnemora: ok`                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | Footer healthy, pending verdicts        | `mnemora: pending N` (`N` = `99+` when capped)                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Footer healthy, pending proposals       | `mnemora: review M` (`M` = `99+` from 100 up)                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Footer healthy, both counts             | `mnemora: pending N · review M`                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Footer degraded / disabled              | `mnemora: degraded` / `mnemora: off` (unchanged)                                                                                                                                                                                                                                                                                                                                                                                                            |
 | Extension wiring disabled at startup    | `mnemora: off (<reason>)` (one notification, first `session_start`)                                                                                                                                                                                                                                                                                                                                                                                         |
 | Pending verdicts found at session start | `N pending verdict(s): /mnemora:pending` (once per session start)                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -546,6 +571,10 @@ Human commands:
 /mnemora:pending
 /mnemora:decide 4f1c2f9a-6c1e-4f3b-9d2a-0f7f8f1a2b3c accept reviewed with the team
 /mnemora:snapshot
+/mnemora:review
+/mnemora:apply 2a7c9e1b-5d4f-4a3b-8c6d-1f2e3a4b5c6d
+/mnemora:reject 2a7c9e1b-5d4f-4a3b-8c6d-1f2e3a4b5c6d not enough evidence
+/mnemora:history database
 ```
 
 A code tool on an unregistered project reports:
@@ -573,9 +602,14 @@ mnemora_code explore failed: not_found — register the project root in the back
   again in the backend. Memory content and Advisor questions travel only
   through their explicit tool endpoints, never through the capture journal.
 - **Human-only decisions (S2, D5).** No tool accepts or rejects an Advisor
-  verdict. `/mnemora:decide` requires an interactive UI (`ctx.hasUI`) and a
-  positive `ctx.ui.confirm` showing the verdict id, outcome and fresh
-  recommendation; without UI or on denial nothing is sent.
+  verdict and no tool action or schema exposes proposal apply/reject.
+  `/mnemora:decide` requires an interactive UI (`ctx.hasUI`) and a positive
+  `ctx.ui.confirm` showing the verdict id, outcome and fresh recommendation.
+  `/mnemora:apply` and `/mnemora:reject` require the same interactive UI and a
+  positive confirmation showing the sanitized proposal summary and every effect-bearing operation field;
+  without UI or on denial nothing is sent. The Pi adapter never reads the
+  human credential file or sends `X-Mnemora-Human`; its interactive
+  confirmation is the human gate.
 - **No direct memory writes or database credentials (S3).** The adapter holds
   no database credentials and never opens the SQLite database or modifies
   memory/code/advisor tables. It sends lifecycle events and authorized API
@@ -597,7 +631,9 @@ mnemora_code explore failed: not_found — register the project root in the back
   prints `set`/`unset` only), and is sent only as the `Authorization: Bearer`
   header. Invalid tokens (blank, too short, whitespace/control characters)
   disable sending with a typed reason and are not echoed. The server tenant is
-  authoritative; the adapter never sends a tenant override.
+  authoritative; the adapter never sends a tenant override. Server-derived text
+  shown in notifications and confirmations is sanitized: terminal escape
+  sequences are stripped and remaining control characters are neutralized.
 - **Backend identity check (A11).** Before any bearer token, request body or
   capture event is sent, `MnemoraClient` calls `GET /health` without
   credentials and accepts the response only if it is `200` with the Mnemora
@@ -682,10 +718,17 @@ mnemora_code explore failed: not_found — register the project root in the back
   missing, empty, too long or secret-looking; actions that need a session
   (`mnemora_context snapshot`, `mnemora_memory submit_observation`) refuse
   instead of inventing an id.
-- Tool errors keep detail-free text (`failed: <kind>`); server error bodies,
-  URLs and tokens are never shown. Invalid tool input returns `invalid` with a
-  validation message; secret-looking inputs are refused locally before any
-  network call.
+- Tool and command errors keep detail-free text (`failed: <kind>`); server
+  error bodies, URLs and tokens are never shown. Invalid input returns
+  `invalid` for tools or a `usage: /mnemora:...` notice for commands with zero
+  network calls; secret-looking inputs are refused locally before any network
+  call. Server-derived text in command output, confirmations and tool results
+  has terminal escape sequences stripped before display.
+- `403 forbidden` from `/mnemora:apply` or `/mnemora:reject`: the backend has a
+  human credential configured and the Pi adapter intentionally neither reads it
+  nor sends `X-Mnemora-Human`; the Pi human gate is the interactive
+  confirmation, while credential-gated automation belongs to the CLI/web
+  console.
 - Extension not loaded in Pi: verify the local path resolves from the settings
   file or install from the repository root, and grant project trust for a
   project-local `.pi/settings.json`. Local packages are not installed or
@@ -733,6 +776,11 @@ verify the following in a real Pi session:
    `already decided` while the verdict is still cached, or
    `verdict summary unavailable for <id>; decision cancelled` once the
    post-decision forced refresh has dropped it, with no second confirm or send.
+   Create a pending proposal, confirm the footer shows `review N` and
+   `/mnemora:review` lists it, then run `/mnemora:apply <id>` or
+   `/mnemora:reject <id> <reason>` and confirm the dialog shows the sanitized
+   summary and operations; after confirming, the footer count drops and
+   `/mnemora:history <topic>` shows the ordered validity chain.
 7. Stop the backend mid-session and confirm the footer becomes
    `mnemora: degraded` with one `Mnemora backend unavailable (backend log: <path>)`
    notification and no Pi error; restart it on the same database and confirm

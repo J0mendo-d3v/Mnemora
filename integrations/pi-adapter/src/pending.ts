@@ -1,5 +1,10 @@
 import type { Result } from './client';
-import type { VerdictListResponse, VerdictStatus } from './contracts';
+import type {
+  ProposalListResponse,
+  ProposalStatus,
+  VerdictListResponse,
+  VerdictStatus,
+} from './contracts';
 import { clipText, PENDING_RECOMMENDATION_CHARS } from './format';
 import type { Clock } from './time';
 
@@ -29,6 +34,7 @@ export interface PendingClient {
     status: VerdictStatus | null,
     limit?: number,
   ): Promise<Result<VerdictListResponse>>;
+  listProposals(status: ProposalStatus | null): Promise<Result<ProposalListResponse>>;
 }
 
 export interface PendingRefreshOptions {
@@ -39,10 +45,12 @@ export interface PendingRefreshOptions {
 // count has one owner and one throttle window.
 export interface PendingHandle {
   current(): PendingSummary | null;
+  reviewSummary(): PendingSummary | null;
   verdict(id: string): PendingVerdictSummary | undefined;
   hasFreshSummary(): boolean;
   refresh(options?: PendingRefreshOptions): Promise<PendingSummary | null>;
   subscribe(listener: PendingListener): () => void;
+  subscribeChange(listener: () => void): () => void;
 }
 
 export interface PendingTrackerOptions {
@@ -55,11 +63,18 @@ export interface PendingTrackerOptions {
 
 export type FooterState = 'ok' | 'degraded' | 'off';
 
-export function footerStatusText(state: FooterState, pending: PendingSummary | null): string {
-  if (state === 'ok' && pending !== null && pending.count > 0) {
-    return `${PENDING_STATUS_KEY}: pending ${pending.display}`;
-  }
-  return `${PENDING_STATUS_KEY}: ${state}`;
+export function footerStatusText(
+  state: FooterState,
+  pending: PendingSummary | null,
+  review: PendingSummary | null = null,
+): string {
+  if (state !== 'ok') return `${PENDING_STATUS_KEY}: ${state}`;
+  const parts: string[] = [];
+  if (pending !== null && pending.count > 0) parts.push(`pending ${pending.display}`);
+  if (review !== null && review.count > 0) parts.push(`review ${review.display}`);
+  return parts.length === 0
+    ? `${PENDING_STATUS_KEY}: ok`
+    : `${PENDING_STATUS_KEY}: ${parts.join(' · ')}`;
 }
 
 export class PendingTracker implements PendingHandle {
@@ -69,6 +84,7 @@ export class PendingTracker implements PendingHandle {
   private readonly failureBackoffMs: number;
   private readonly limit: number;
   private summary: PendingSummary | null = null;
+  private review: PendingSummary | null = null;
   private verdicts = new Map<string, PendingVerdictSummary>();
   // Last successful load only: failures never move the stale window forward.
   private lastAttemptAt: number | null = null;
@@ -76,6 +92,7 @@ export class PendingTracker implements PendingHandle {
   private inflight: Promise<PendingSummary | null> | null = null;
   private followUp: Promise<PendingSummary | null> | null = null;
   private readonly listeners = new Set<PendingListener>();
+  private readonly changeListeners = new Set<() => void>();
 
   constructor(options: PendingTrackerOptions) {
     this.client = options.client;
@@ -87,6 +104,10 @@ export class PendingTracker implements PendingHandle {
 
   current(): PendingSummary | null {
     return this.summary;
+  }
+
+  reviewSummary(): PendingSummary | null {
+    return this.review;
   }
 
   verdict(id: string): PendingVerdictSummary | undefined {
@@ -102,6 +123,13 @@ export class PendingTracker implements PendingHandle {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
+    };
+  }
+
+  subscribeChange(listener: () => void): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
     };
   }
 
@@ -151,17 +179,14 @@ export class PendingTracker implements PendingHandle {
     return promise;
   }
 
-  private async load(): Promise<{
-    readonly ok: boolean;
-    readonly summary: PendingSummary | null;
-  }> {
+  private async loadVerdicts(): Promise<{ readonly ok: boolean; readonly changed: boolean }> {
     let result: Result<VerdictListResponse>;
     try {
       result = await this.client.advisorListVerdicts('PROPOSED', this.limit);
     } catch {
-      return { ok: false, summary: this.summary };
+      return { ok: false, changed: false };
     }
-    if (!result.ok) return { ok: false, summary: this.summary };
+    if (!result.ok) return { ok: false, changed: false };
 
     const response = result.value;
     const cache = new Map<string, PendingVerdictSummary>();
@@ -183,16 +208,59 @@ export class PendingTracker implements PendingHandle {
     };
     const previous = this.summary;
     this.summary = next;
-    if (previous === null || previous.count !== next.count || previous.display !== next.display) {
-      this.notify(next);
-    }
-    return { ok: true, summary: next };
+    return {
+      ok: true,
+      changed:
+        previous === null || previous.count !== next.count || previous.display !== next.display,
+    };
   }
 
-  private notify(summary: PendingSummary): void {
+  private async loadProposals(): Promise<{ readonly ok: boolean; readonly changed: boolean }> {
+    let result: Result<ProposalListResponse>;
+    try {
+      result = await this.client.listProposals('PENDING');
+    } catch {
+      return { ok: false, changed: false };
+    }
+    if (!result.ok) return { ok: false, changed: false };
+    const count = result.value.proposals.length;
+    const next: PendingSummary = {
+      count,
+      display: count >= this.limit ? '99+' : String(count),
+    };
+    const previous = this.review;
+    this.review = next;
+    return {
+      ok: true,
+      changed:
+        previous === null || previous.count !== next.count || previous.display !== next.display,
+    };
+  }
+
+  private async load(): Promise<{
+    readonly ok: boolean;
+    readonly summary: PendingSummary | null;
+  }> {
+    const [verdicts, proposals] = await Promise.all([this.loadVerdicts(), this.loadProposals()]);
+    if (verdicts.changed) this.notify(this.summary);
+    if (verdicts.changed || proposals.changed) this.notifyChange();
+    return { ok: verdicts.ok, summary: this.summary };
+  }
+
+  private notify(summary: PendingSummary | null): void {
     for (const listener of this.listeners) {
       try {
         listener(summary);
+      } catch {
+        // A listener must never break a refresh.
+      }
+    }
+  }
+
+  private notifyChange(): void {
+    for (const listener of this.changeListeners) {
+      try {
+        listener();
       } catch {
         // A listener must never break a refresh.
       }

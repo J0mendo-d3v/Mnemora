@@ -164,9 +164,9 @@ def test_memory_lifecycle_migration_proves_on_populated_v13_database(tmp_path: P
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 16
-        assert state.latest_version == 16
-        assert state.latest_name == "memory_applies_to"
+        assert state.applied_count == 17
+        assert state.latest_version == 17
+        assert state.latest_name == "memory_proposals"
         integrity = [tuple(row) for row in connection.execute("PRAGMA integrity_check").fetchall()]
         assert integrity == [("ok",)]
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -231,9 +231,9 @@ def test_memory_superseded_index_migration_adds_partial_index(tmp_path: Path) ->
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 16
-        assert state.latest_version == 16
-        assert state.latest_name == "memory_applies_to"
+        assert state.applied_count == 17
+        assert state.latest_version == 17
+        assert state.latest_name == "memory_proposals"
         integrity = [tuple(row) for row in connection.execute("PRAGMA integrity_check").fetchall()]
         assert integrity == [("ok",)]
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []

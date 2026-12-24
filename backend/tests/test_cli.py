@@ -711,6 +711,20 @@ def test_doctor_unusable_data_dir_fails(tmp_path: Path, blocked_path: str) -> No
     assert fail_lines[0].startswith("FAIL data-dir:")
 
 
+def test_help_lists_memory_proposals_and_code_commands() -> None:
+    out, err = _streams()
+
+    code = cli.main(["--help"], stdout=out, stderr=err)
+
+    text = out.getvalue()
+    assert code == 0
+    assert err.getvalue() == ""
+    assert "memory" in text
+    assert "proposals" in text
+    assert "code" in text
+    assert "--url" in text
+
+
 def test_packaged_sql_migrations_are_package_data() -> None:
     from importlib.resources import files
 
@@ -931,3 +945,27 @@ def test_probe_health_port_times_out_as_other() -> None:
 )
 def test_is_mnemora_health_body_validates_shape(body: bytes, expected: bool) -> None:
     assert cli._is_mnemora_health_body(body) is expected
+
+
+def test_url_option_rejected_for_other_commands() -> None:
+    for command in (
+        ["version"],
+        ["serve"],
+        ["doctor"],
+        ["setup", "pi", "--dry-run"],
+    ):
+        out, err = _streams()
+        code = cli.main(
+            ["--url", "http://127.0.0.1:8000", *command],
+            stdout=out,
+            stderr=err,
+            serve_entry=lambda _argv: 0,
+            which=_no_which,
+            run_command=_no_run,
+            probe_port=lambda _host, _port: ("free", "unused"),
+        )
+        assert code == 2
+        assert out.getvalue() == ""
+        assert (
+            "--url is only supported by the memory, proposals and code commands" in err.getvalue()
+        )

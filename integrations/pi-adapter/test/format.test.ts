@@ -5,6 +5,7 @@ import {
   errorKindFromReason,
   formatSnapshotSummary,
   formatVerdictLine,
+  sanitizeTerminalText,
   TRUNCATION_LIMIT_BYTES,
   truncateText,
   utf8ByteLength,
@@ -62,6 +63,29 @@ describe('clipText', () => {
     expect(clipped.length).toBe(200);
     expect(clipped.endsWith('…')).toBe(true);
     expect(clipText(long, 200).startsWith('x'.repeat(199))).toBe(true);
+  });
+
+  it('strips terminal escape sequences and neutralizes control characters', () => {
+    const raw = '\u001b[31mred\u001b[0m\u001b]0;title\u0007\u0001ok';
+    expect(clipText(raw, 100)).not.toContain('\u001b');
+    expect(clipText(raw, 100)).not.toContain('\x07');
+    expect(clipText(raw, 100)).toContain('red');
+    expect(clipText(raw, 100)).toContain('ok');
+    expect(truncateText(`\u001b[32mfine\u001b[0m\nnext`)).toBe('fine\nnext');
+  });
+});
+
+describe('sanitizeTerminalText', () => {
+  it('normalizes CRLF to LF and neutralizes bare CR and other controls', () => {
+    expect(sanitizeTerminalText('first\r\nsecond')).toBe('first\nsecond');
+    expect(sanitizeTerminalText('a\u001b[31mb\u001b[0m\r\nc')).toBe('ab\nc');
+    expect(sanitizeTerminalText('safe\rEVIL')).toBe('safe?EVIL');
+    expect(sanitizeTerminalText('safe\rEVIL')).not.toContain('\r');
+    expect(sanitizeTerminalText('a\x0bb\x0cc\x08d\x0ae\tf\x7fg')).toBe('a?b?c?d\ne\tf?g');
+    expect(truncateText('win\r\nline')).toBe('win\nline');
+    expect(truncateText('safe\rEVIL')).toBe('safe?EVIL');
+    expect(clipText('win\r\nline', 100)).toBe('win line');
+    expect(clipText('safe\rEVIL', 100)).toBe('safe?EVIL');
   });
 });
 

@@ -77,6 +77,38 @@ Curator is the only writer of memory content and state (spec 7.3). In code:
   forbids other bounded contexts from importing the memory write ports and
   repositories directly.
 
+## Human credential for memory decisions
+
+Deciding about memories is reserved to a person through a second local credential
+that the Pi adapter does not hold. `mnemora setup pi` creates
+`<data dir>/human-token` next to `api-token` with permission `0600` in the `0700`
+data directory, never prints it and keeps an existing file unchanged. Settings
+load it the same way as the API token: `MNEMORA_HUMAN_TOKEN` overrides the file,
+a set but blank value is a configuration error with the same rule and wording as
+`MNEMORA_API_TOKEN`, whitespace or control characters and tokens shorter than 16
+characters are rejected, and comparison uses constant-time `hmac.compare_digest`.
+
+When a human credential is configured, requests to these routes must carry the
+credential in the `X-Mnemora-Human` header in addition to the normal bearer
+token:
+
+- `POST /v1/memory/proposals/{id}/apply` and `POST /v1/memory/proposals/{id}/reject`
+- `POST /v1/memory/{memory_id}/promote`
+- `POST /v1/memory/{memory_id}/mark-uncertain`
+- `POST /v1/memory/{memory_id}/deprecate`
+- `POST /v1/memory/{memory_id}/approvals`
+- `DELETE /v1/memory/{memory_id}`
+
+All other routes keep the normal API authorization. A missing header or a wrong
+value returns `403` with `{"detail": "human action requires the human credential"}`
+and changes nothing; the API bearer token alone never suffices on those routes
+once a human credential is configured. Installations without a human credential
+keep the previous behavior (the API bearer token suffices) and `GET /ready`
+reports `human_credential: "not configured"` so the gap is visible. The web
+console server client reads the same `human-token` file (or
+`MNEMORA_HUMAN_TOKEN`) and sends `X-Mnemora-Human`; the Pi adapter neither reads
+that file nor sends that header.
+
 ## Controlled maintenance API
 
 Non-destructive Curator maintenance operations are exposed under `/v1/memory`:
@@ -91,7 +123,9 @@ Rules:
 
 - Bearer authentication and server-authoritative tenant matching are identical
   to `POST /v1/memory/ingest`; `project_id` is a required query parameter, and
-  the optional `tenant_id` query must match the server tenant.
+  the optional `tenant_id` query must match the server tenant. When a human
+  credential is configured, these routes also require `X-Mnemora-Human` as
+  described under Human credential.
 - Request body: `actor` (1-128 chars), `reason` (1-1000 chars), required
   `idempotency_key` (non-blank, trimmed), and optional `evidence_ref` (1-256
   chars). Surrounding whitespace is trimmed before length validation and
@@ -131,8 +165,9 @@ Destructive deletion is a two-step Curator flow and is exposed under `/v1/memory
 Approval rules:
 
 - Request body: `actor` (1-128 chars) and `reason` (1-1000 chars), with the same
-  trimming, blank rejection, unknown-field rejection, bearer auth and
-  server-authoritative tenant rule as maintenance. `project_id` is required.
+  trimming, blank rejection, unknown-field rejection, bearer auth,
+  human-credential requirement and server-authoritative tenant rule as
+  maintenance. `project_id` is required.
 - Returns `201` with `{"approval_id", "audit_event_id", "memory_id",
 "tenant_id", "project_id", "operation": "DELETE", "actor", "reason",
 "approved_at"}`.
@@ -163,9 +198,9 @@ Delete rules:
   `to_state: "DELETED"`, approval reason and purge counts per store. Neither
   row contains the purged content.
 - The `memory.delete` audit row and the `MEMORY_DELETED` lineage event record
-  the approval's `actor` as the actor. The MVP uses one shared bearer token with
-  no per-user identity or roles, so the approver is also the recorded executor;
-  there is no separate executor identifier today.
+  the approval's `actor` as the actor. The shared credentials identify the API
+  client and the human action gate, not individual users, so the approver is
+  also the recorded executor; there is no separate executor identifier today.
 - A later ingest of the same content creates a new memory id, version 1 and
   fresh lineage; the old `DELETED` tombstone stays terminal.
 
@@ -290,3 +325,123 @@ user text into a safe FTS5 query over `memory_fts`:
   requested filter scope ordered by creation time and memory id so context is
   not empty; `GET /v1/memory/search` still returns an empty result list when no
   term matches.
+
+## CLI commands (S5)
+
+The `mnemora` CLI exposes the memory lifecycle, proposal review and code project
+management over HTTP using only the standard library. The backend URL defaults to
+`http://127.0.0.1:8000` and can be set with `--url` or `MNEMORA_URL`; `--url` is
+accepted only by `memory`, `proposals` and `code`. Non-loopback URLs are refused
+unless `MNEMORA_ALLOW_REMOTE=1` is set with an HTTPS URL and an API token. The CLI
+ignores proxy environment variables and refuses redirects, so credentials never
+leave the validated backend URL.
+
+| Command                                                                                     | HTTP request                                                                             |
+| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `mnemora memory list [--project P] [--state S] [--limit N]`                                 | `GET /v1/console/memories?project_id=&state=&limit=`                                     |
+| `mnemora memory show ID --project P`                                                        | `GET /v1/memory/{id}?project_id=`                                                        |
+| `mnemora memory search QUERY --project P [--as-of DATE] [--state S]`                        | `GET /v1/memory/search?q=&project_id=&as_of=&states=`                                    |
+| `mnemora memory history TOPIC --project P`                                                  | `GET /v1/memory/history?topic_key=&project_id=`                                          |
+| `mnemora memory promote\|deprecate\|mark-uncertain ID --project P --reason TEXT`            | `POST /v1/memory/{id}/{action}?project_id=`                                              |
+| `mnemora memory delete ID --project P --reason TEXT [--yes]`                                | `POST /v1/memory/{id}/approvals?project_id=` then `DELETE /v1/memory/{id}?project_id=`   |
+| `mnemora proposals list [--project P] [--status S]`                                         | `GET /v1/memory/proposals?project_id=&status=`                                           |
+| `mnemora proposals show ID`                                                                 | `GET /v1/memory/proposals/{id}`                                                          |
+| `mnemora proposals apply ID`                                                                | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/apply?project_id=`  |
+| `mnemora proposals reject ID [--reason TEXT]`                                               | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/reject?project_id=` |
+| `mnemora code register ROOT --project P [--language LANG ...] [--extra-ignore PATTERN ...]` | `PUT /v1/projects/{project}/code`                                                        |
+| `mnemora code index --project P`                                                            | `POST /v1/projects/{project}/code/index`                                                 |
+| `mnemora code sync --project P`                                                             | `POST /v1/projects/{project}/code/sync`                                                  |
+| `mnemora code status --project P`                                                           | `GET /v1/projects/{project}/code/status`                                                 |
+
+`memory list` reuses the existing read-only, project-scoped, paginated
+`GET /v1/console/memories` route. `proposals apply` and `reject` first read the
+proposal to obtain its `project_id` before calling the decision route. The `code`
+commands reuse the existing `/v1/projects/{project_id}/code` routes: `register`
+sends the authorized root plus optional `languages` and `extra_ignores` when those
+flags are given, `index` and `sync` start the synchronous runs, and `status` shows
+freshness and the last run. Code commands send only the API credential, never the
+human credential.
+
+`--project` falls back to `MNEMORA_PROJECT_ID`; when both are unset the command
+exits with an error asking for `--project` and does not derive an id from the
+working directory. Output is compact human text by default; `--json` prints the
+backend JSON response. Terminal escape sequences from server data are stripped
+from all CLI output and control characters other than line breaks and tabs are
+neutralized. Exit codes are `0` on success, `1` for usage or HTTP errors (the
+server's `detail` is shown without credentials) and `2` for connection failures
+with a message pointing to `mnemora doctor`.
+
+Credentials follow the backend settings: the API credential comes from
+`MNEMORA_API_TOKEN` or `<data dir>/api-token` and is sent as
+`Authorization: Bearer`; the human credential comes from `MNEMORA_HUMAN_TOKEN` or
+`<data dir>/human-token` and is sent as `X-Mnemora-Human` only for the reserved
+human actions (`apply`, `reject`, `promote`, `deprecate`, `mark-uncertain` and
+`delete`, including its approval step). Credential values are never printed.
+`mnemora memory delete` asks for the memory id to be typed unless `--yes` is
+passed, then records the approval and performs the delete in sequence.
+
+## Reviewable proposals (S5)
+
+`memory_proposals` stores grouped memory changes awaiting a decision. A proposal
+keeps `origin` (`agent`, `reflect`, `rationale` or `human`), `status`
+(`PENDING`, `APPLIED`, `REJECTED`, `STALE`), a short `summary`, a JSON array of
+`operations` (1 to 20) and the `base_versions` map `memory_id -> version_id`
+that it read when drafted. It also keeps the internal `base_states` snapshot
+used to detect state or validity changes before applying. Offsets and metadata
+only are audited; operation text is never copied to audit rows.
+
+Operations: `create` (a new `CANDIDATE` memory), `supersede` (close a current
+memory at `since` and create its `ACTIVE` replacement with a `valid_from`,
+`superseded_by` link and audit), `reinforce` (add an evidence reference and a
+lineage event without changing state), `merge` (copy source evidence to the
+target and deprecate the sources), `deprecate` (move a memory to `DEPRECATED`)
+and `promote` (move a `CANDIDATE`/`UNCERTAIN` memory to `ACTIVE`). Every
+free-text field (`summary`, `content`, `topic_key`, `reason`, references and
+actor fields) passes the shared secret filter and rejects credential-like text
+with `422` before storage; nothing is written on rejection.
+
+Routes:
+
+| Route                                   | Effect                                                                               |
+| --------------------------------------- | ------------------------------------------------------------------------------------ |
+| `POST /v1/memory/proposals`             | Draft a proposal (`201`)                                                             |
+| `GET /v1/memory/proposals`              | List proposals with optional `project_id` and `status` filters                       |
+| `GET /v1/memory/proposals/{id}`         | Read one proposal                                                                    |
+| `POST /v1/memory/proposals/{id}/apply`  | Apply every operation in one transaction (human credential required when configured) |
+| `POST /v1/memory/proposals/{id}/reject` | Reject with an optional reason (human credential required when configured)           |
+
+All routes use the same bearer-token authentication and server-side tenant
+authority as the other memory routes. Applying and rejecting additionally require
+`X-Mnemora-Human` when a human credential is configured; without it or with a
+wrong value they return `403` `{"detail": "human action requires the human
+credential"}` and change nothing. Drafting verifies that every referenced memory
+exists in the tenant/project scope and that the supplied version is the current
+one; missing references return `404` and no proposal is stored.
+
+Applying re-reads every referenced memory first. If its current version,
+state, validity closing (`valid_to`) or `superseded_by` link differs from the
+drafted snapshot, nothing is applied: the proposal becomes `STALE`, an audit
+row with action `memory.proposal_stale` is written, and the response returns
+`409` naming the memory whose base changed. When two proposals touch the same
+memory, the first apply wins and the second turns `STALE`. Otherwise all
+operations run inside one Curator transaction: a failing operation rolls back
+every memory change, decision row and audit row, and the proposal stays
+`PENDING`. New versions created by apply are indexed for embeddings on a
+best-effort basis like ingest.
+
+Apply and reject are idempotent per `(tenant_id, project_id, idempotency_key)`.
+Replaying the same key returns the original `200` response and writes nothing
+new. A decided proposal cannot be decided again with another outcome or a new
+key (`409`). Reject never changes memory state and records `decided_by`,
+`decided_at`, the optional reason and an audit row with action
+`memory.proposal_rejected`.
+
+Audit actions for the proposal itself are `memory.proposal_created`,
+`memory.proposal_applied`, `memory.proposal_rejected` and
+`memory.proposal_stale`; each row uses `subject_type = 'memory_proposal'` and a
+payload with the proposal id, operation names and (for reject) the reason.
+
+Physical delete of a memory also invalidates every proposal that references it:
+the proposal becomes `REJECTED`, its operations and base maps are cleared, its
+summary is replaced with a fixed neutral marker, and its decision rows are
+removed so no dangling memory id or leftover memory text remains stored.

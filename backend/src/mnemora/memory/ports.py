@@ -19,6 +19,8 @@ from mnemora.memory.entities import (
 )
 from mnemora.memory.enums import MemoryState, MemoryType
 from mnemora.memory.ingest import IngestRequest, IngestResult
+from mnemora.proposals.enums import ProposalStatus
+from mnemora.proposals.models import MemoryProposal, ProposalDecisionRecord
 
 
 class MemoryItemRepository(Protocol):
@@ -152,6 +154,36 @@ class MemorySupersedeRepository(Protocol):
     def delete_for_memory(self, memory_id: str) -> int: ...
 
 
+class MemoryProposalRepository(Protocol):
+    """Persistence port for reviewable memory proposals (S5)."""
+
+    def add(self, proposal: MemoryProposal) -> None: ...
+
+    def get(self, proposal_id: str) -> MemoryProposal | None: ...
+
+    def update(self, proposal: MemoryProposal) -> None: ...
+
+    def list_for_scope(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str | None,
+        status: ProposalStatus | None,
+    ) -> list[MemoryProposal]: ...
+
+
+class MemoryProposalDecisionRepository(Protocol):
+    """Persistence port for idempotent proposal decisions (S5)."""
+
+    def get_by_key(
+        self, *, tenant_id: str, project_id: str, idempotency_key: str
+    ) -> ProposalDecisionRecord | None: ...
+
+    def add(self, record: ProposalDecisionRecord) -> None: ...
+
+    def delete_for_proposal(self, proposal_id: str) -> int: ...
+
+
 @dataclass(frozen=True)
 class MemoryRepositories:
     """All memory repositories bound to one open transaction."""
@@ -164,6 +196,8 @@ class MemoryRepositories:
     idempotency: IdempotencyRepository
     operation_idempotency: MemoryOperationIdempotencyRepository
     supersede: MemorySupersedeRepository
+    proposals: MemoryProposalRepository
+    proposal_decisions: MemoryProposalDecisionRepository
     approvals: MemoryApprovalRepository
     search_index: MemoryIndexRepository
     embeddings: MemoryEmbeddingCleanupRepository

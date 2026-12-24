@@ -1,11 +1,20 @@
 """Curator service: the only writer of memory content and state (spec 7.3, D5)."""
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from uuid import uuid4
 
 import structlog
 
 from mnemora.audit.models import AuditEvent
+from mnemora.curator.proposals import (
+    build_ingest_request,
+    memory_snapshot,
+    operation_names,
+    proposal_references_memory,
+    result_from_json,
+    result_to_json,
+)
 from mnemora.memory.authorization import issue_memory_write_capability
 from mnemora.memory.entities import (
     MemoryApproval,
@@ -32,6 +41,27 @@ from mnemora.memory.kinds import suggest_memory_kind
 from mnemora.memory.ports import MemoryRepositories, MemoryUnitOfWork, MemoryVersionIndexer
 from mnemora.memory.transitions import EVENT_TYPES, ensure_transition
 from mnemora.memory.validity import as_utc, canonical_utc_text
+from mnemora.proposals.enums import ProposalOrigin, ProposalStatus
+from mnemora.proposals.errors import (
+    ProposalConflictError,
+    ProposalNotFoundError,
+    ProposalStaleError,
+    ProposalValidationError,
+)
+from mnemora.proposals.models import (
+    MAX_PROPOSAL_OPERATIONS,
+    CreateOperation,
+    DeprecateOperation,
+    MemoryProposal,
+    MergeOperation,
+    PromoteOperation,
+    ProposalDecisionRecord,
+    ProposalDecisionResult,
+    ProposalOperation,
+    ReinforceOperation,
+    SupersedeOperation,
+    referenced_memory_versions,
+)
 
 CREATED_EVENT = "MEMORY_CREATED"
 SOURCE_ADDED_EVENT = "MEMORY_SOURCE_ADDED"
@@ -51,6 +81,11 @@ DELETE_OPERATION = "delete"
 DELETE_APPROVAL_OPERATION = "DELETE"
 APPROVAL_AUDIT_ACTION = "memory.delete_approved"
 DELETE_AUDIT_ACTION = "memory.delete"
+PROPOSAL_CREATED_AUDIT_ACTION = "memory.proposal_created"
+PROPOSAL_APPLIED_AUDIT_ACTION = "memory.proposal_applied"
+PROPOSAL_REJECTED_AUDIT_ACTION = "memory.proposal_rejected"
+PROPOSAL_STALE_AUDIT_ACTION = "memory.proposal_stale"
+PROPOSAL_INVALIDATED_SUMMARY = "referenced memory deleted; proposal invalidated"
 
 logger = structlog.get_logger("mnemora.curator.service")
 
@@ -366,6 +401,12 @@ class CuratorService:
             evidence_count = repos.evidence.delete_for_memory(item.id)
             source_count = repos.sources.delete_for_memory(item.id)
             version_count = repos.versions.delete_for_memory(item.id)
+            self._invalidate_proposals_referencing(
+                repos,
+                item,
+                decided_at=updated_at,
+                actor=approval.actor,
+            )
             repos.events.append(
                 MemoryEvent(
                     tenant_id=item.tenant_id,
@@ -577,98 +618,121 @@ class CuratorService:
                     replayed=True,
                 )
             else:
-                if new.tenant_id != item.tenant_id or new.project_id != item.project_id:
-                    raise MemoryValidationError(
-                        "supersede replacement must stay in the same tenant and project"
-                    )
-                if item.state is not MemoryState.ACTIVE or item.valid_to is not None:
-                    raise InvalidMemoryTransitionError(
-                        f"cannot supersede memory in state {item.state.value}"
-                    )
-                if item.valid_from is not None and since_utc <= as_utc(item.valid_from):
-                    raise MemoryValidationError("since must be after previous valid_from")
-
-                closed = item.model_copy(update={"valid_to": since_utc, "updated_at": since_utc})
-                repos.items.update(closed)
-                resolved_topic = new.topic_key if new.topic_key is not None else item.topic_key
-                created, new_version = self._create_candidate(
+                result, new_version = self._apply_supersede(
                     repos,
-                    new,
-                    state=MemoryState.ACTIVE,
-                    valid_from=since_utc,
-                    topic_key=resolved_topic,
-                    extra_payload={
-                        "supersedes": item.id,
-                        "reason": reason,
-                        "since": canonical_utc_text(since_utc),
-                    },
-                )
-                linked = closed.model_copy(update={"superseded_by": created.memory_id})
-                repos.items.update(linked)
-                repos.events.append(
-                    MemoryEvent(
-                        tenant_id=item.tenant_id,
-                        project_id=item.project_id,
-                        memory_id=item.id,
-                        event_type=SUPERSEDED_EVENT,
-                        actor=actor,
-                        confidence=item.confidence,
-                        payload={
-                            "valid_to": canonical_utc_text(since_utc),
-                            "superseded_by": created.memory_id,
-                            "reason": reason,
-                        },
-                        created_at=since_utc,
-                    )
-                )
-                repos.audit.append(
-                    AuditEvent.parse(
-                        {
-                            "tenant_id": item.tenant_id,
-                            "project_id": item.project_id,
-                            "actor": actor,
-                            "action": SUPERSEDE_AUDIT_ACTION,
-                            "subject_type": "memory",
-                            "subject_id": item.id,
-                            "payload": {
-                                "previous_id": item.id,
-                                "new_memory_id": created.memory_id,
-                                "since": canonical_utc_text(since_utc),
-                                "reason": reason,
-                                "kind": new.kind.value,
-                                "topic_key": resolved_topic,
-                            },
-                            "created_at": since_utc,
-                        }
-                    )
-                )
-                repos.supersede.add(
-                    MemorySupersedeRecord(
-                        tenant_id=item.tenant_id,
-                        project_id=item.project_id,
-                        idempotency_key=idempotency_key,
-                        previous_id=item.id,
-                        new_memory_id=created.memory_id,
-                        new_version_id=created.version_id,
-                        new_content_hash=new.content_hash,
-                        since=since_utc,
-                        reason=reason,
-                        actor=actor,
-                        state=created.state,
-                        created_at=since_utc,
-                    )
-                )
-                result = SupersedeResult(
-                    previous_id=item.id,
-                    new_memory_id=created.memory_id,
-                    new_version_id=created.version_id,
-                    since=since_utc,
-                    state=created.state,
+                    item=item,
+                    new=new,
+                    since_utc=since_utc,
+                    reason=reason,
+                    actor=actor,
+                    idempotency_key=idempotency_key,
                 )
         if new_version is not None:
             self._index_version_best_effort(new_version)
         assert result is not None
         return result
+
+    def _apply_supersede(
+        self,
+        repos: MemoryRepositories,
+        *,
+        item: MemoryItem,
+        new: IngestRequest,
+        since_utc: datetime,
+        reason: str,
+        actor: str,
+        idempotency_key: str | None,
+    ) -> tuple[SupersedeResult, MemoryVersion]:
+        if new.tenant_id != item.tenant_id or new.project_id != item.project_id:
+            raise MemoryValidationError(
+                "supersede replacement must stay in the same tenant and project"
+            )
+        if item.state is not MemoryState.ACTIVE or item.valid_to is not None:
+            raise InvalidMemoryTransitionError(
+                f"cannot supersede memory in state {item.state.value}"
+            )
+        if item.valid_from is not None and since_utc <= as_utc(item.valid_from):
+            raise MemoryValidationError("since must be after previous valid_from")
+
+        closed = item.model_copy(update={"valid_to": since_utc, "updated_at": since_utc})
+        repos.items.update(closed)
+        resolved_topic = new.topic_key if new.topic_key is not None else item.topic_key
+        created, new_version = self._create_candidate(
+            repos,
+            new,
+            state=MemoryState.ACTIVE,
+            valid_from=since_utc,
+            topic_key=resolved_topic,
+            extra_payload={
+                "supersedes": item.id,
+                "reason": reason,
+                "since": canonical_utc_text(since_utc),
+            },
+        )
+        linked = closed.model_copy(update={"superseded_by": created.memory_id})
+        repos.items.update(linked)
+        repos.events.append(
+            MemoryEvent(
+                tenant_id=item.tenant_id,
+                project_id=item.project_id,
+                memory_id=item.id,
+                event_type=SUPERSEDED_EVENT,
+                actor=actor,
+                confidence=item.confidence,
+                payload={
+                    "valid_to": canonical_utc_text(since_utc),
+                    "superseded_by": created.memory_id,
+                    "reason": reason,
+                },
+                created_at=since_utc,
+            )
+        )
+        repos.audit.append(
+            AuditEvent.parse(
+                {
+                    "tenant_id": item.tenant_id,
+                    "project_id": item.project_id,
+                    "actor": actor,
+                    "action": SUPERSEDE_AUDIT_ACTION,
+                    "subject_type": "memory",
+                    "subject_id": item.id,
+                    "payload": {
+                        "previous_id": item.id,
+                        "new_memory_id": created.memory_id,
+                        "since": canonical_utc_text(since_utc),
+                        "reason": reason,
+                        "kind": new.kind.value,
+                        "topic_key": resolved_topic,
+                    },
+                    "created_at": since_utc,
+                }
+            )
+        )
+        if idempotency_key is not None:
+            repos.supersede.add(
+                MemorySupersedeRecord(
+                    tenant_id=item.tenant_id,
+                    project_id=item.project_id,
+                    idempotency_key=idempotency_key,
+                    previous_id=item.id,
+                    new_memory_id=created.memory_id,
+                    new_version_id=created.version_id,
+                    new_content_hash=new.content_hash,
+                    since=since_utc,
+                    reason=reason,
+                    actor=actor,
+                    state=created.state,
+                    created_at=since_utc,
+                )
+            )
+        result = SupersedeResult(
+            previous_id=item.id,
+            new_memory_id=created.memory_id,
+            new_version_id=created.version_id,
+            since=since_utc,
+            state=created.state,
+        )
+        return result, new_version
 
     def _record_duplicate(
         self,
@@ -853,63 +917,670 @@ class CuratorService:
             )
             if replay is not None:
                 return replay
-            ensure_transition(item.state, target)
-            updated_at = datetime.now(UTC)
-            updated = item.model_copy(update={"state": target, "updated_at": updated_at})
-            repos.items.update(updated)
-            repos.search_index.update_state(item.id, target)
-            event_payload: dict[str, object] = {
-                "from_state": item.state.value,
-                "to_state": target.value,
-            }
-            if reason is not None:
-                event_payload["reason"] = reason
-            if evidence_ref is not None:
-                event_payload["evidence_ref"] = evidence_ref
-            repos.events.append(
-                MemoryEvent(
-                    tenant_id=item.tenant_id,
-                    project_id=item.project_id,
-                    memory_id=item.id,
-                    event_type=EVENT_TYPES[target],
-                    actor=actor,
-                    session_id=session_id,
-                    harness=harness,
-                    confidence=item.confidence,
-                    evidence_refs=(evidence_ref,) if evidence_ref is not None else (),
-                    payload=event_payload,
-                    created_at=updated_at,
+            return self._apply_transition(
+                repos,
+                item=item,
+                target=target,
+                operation=operation,
+                actor=actor,
+                session_id=session_id,
+                harness=harness,
+                reason=reason,
+                evidence_ref=evidence_ref,
+                idempotency_key=idempotency_key,
+                created_at=datetime.now(UTC),
+            )
+
+    def _apply_transition(
+        self,
+        repos: MemoryRepositories,
+        *,
+        item: MemoryItem,
+        target: MemoryState,
+        operation: str,
+        actor: str,
+        session_id: str | None,
+        harness: str | None,
+        reason: str | None,
+        evidence_ref: str | None,
+        idempotency_key: str | None,
+        created_at: datetime,
+    ) -> MemoryItem:
+        ensure_transition(item.state, target)
+        updated_at = created_at
+        updated = item.model_copy(update={"state": target, "updated_at": updated_at})
+        repos.items.update(updated)
+        repos.search_index.update_state(item.id, target)
+        event_payload: dict[str, object] = {
+            "from_state": item.state.value,
+            "to_state": target.value,
+        }
+        if reason is not None:
+            event_payload["reason"] = reason
+        if evidence_ref is not None:
+            event_payload["evidence_ref"] = evidence_ref
+        repos.events.append(
+            MemoryEvent(
+                tenant_id=item.tenant_id,
+                project_id=item.project_id,
+                memory_id=item.id,
+                event_type=EVENT_TYPES[target],
+                actor=actor,
+                session_id=session_id,
+                harness=harness,
+                confidence=item.confidence,
+                evidence_refs=(evidence_ref,) if evidence_ref is not None else (),
+                payload=event_payload,
+                created_at=updated_at,
+            )
+        )
+        audit_action = MAINTENANCE_AUDIT_ACTIONS.get(target)
+        if audit_action is not None and reason is not None:
+            repos.audit.append(
+                AuditEvent.parse(
+                    {
+                        "tenant_id": item.tenant_id,
+                        "project_id": item.project_id,
+                        "actor": actor,
+                        "action": audit_action,
+                        "subject_type": "memory",
+                        "subject_id": item.id,
+                        "payload": {
+                            "memory_id": item.id,
+                            "from_state": item.state.value,
+                            "to_state": target.value,
+                            "reason": reason,
+                            "evidence_ref": evidence_ref,
+                        },
+                        "created_at": updated_at,
+                    }
                 )
             )
-            audit_action = MAINTENANCE_AUDIT_ACTIONS.get(target)
-            if audit_action is not None and reason is not None:
+        self._record_operation(
+            repos,
+            item=updated,
+            operation=operation,
+            idempotency_key=idempotency_key,
+            state=target,
+            approval_id=None,
+            created_at=updated_at,
+        )
+        return updated
+
+    def create_proposal(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        origin: ProposalOrigin,
+        summary: str,
+        actor: str,
+        operations: Sequence[ProposalOperation],
+    ) -> MemoryProposal:
+        """Validate references, store the read versions and audit the draft."""
+        ops = tuple(operations)
+        if not 1 <= len(ops) <= MAX_PROPOSAL_OPERATIONS:
+            raise ProposalValidationError(
+                f"proposal must contain between 1 and {MAX_PROPOSAL_OPERATIONS} operations"
+            )
+        with self._unit_of_work.transaction(self._capability) as repos:
+            base_versions: dict[str, str] = {}
+            base_states: dict[str, str] = {}
+            for operation in ops:
+                for memory_id, version_id in referenced_memory_versions(operation):
+                    item = repos.items.get(memory_id)
+                    if item is None or item.tenant_id != tenant_id or item.project_id != project_id:
+                        raise ProposalNotFoundError(f"referenced memory {memory_id!r} not found")
+                    if item.current_version_id != version_id:
+                        raise ProposalConflictError(
+                            f"proposal base version for memory {memory_id!r} is stale"
+                        )
+                    known = base_versions.get(memory_id)
+                    if known is not None and known != version_id:
+                        raise ProposalConflictError(
+                            f"conflicting versions for memory {memory_id!r}"
+                        )
+                    base_versions[memory_id] = version_id
+                    base_states[memory_id] = memory_snapshot(item)
+            created_at = datetime.now(UTC)
+            proposal = MemoryProposal(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                origin=origin,
+                status=ProposalStatus.PENDING,
+                summary=summary,
+                operations=ops,
+                base_versions=base_versions,
+                base_states=base_states,
+                created_at=created_at,
+            )
+            repos.proposals.add(proposal)
+            repos.audit.append(
+                AuditEvent.parse(
+                    {
+                        "tenant_id": tenant_id,
+                        "project_id": project_id,
+                        "actor": actor,
+                        "action": PROPOSAL_CREATED_AUDIT_ACTION,
+                        "subject_type": "memory_proposal",
+                        "subject_id": proposal.id,
+                        "payload": {
+                            "proposal_id": proposal.id,
+                            "operations": operation_names(ops),
+                            "origin": origin.value,
+                        },
+                        "created_at": created_at,
+                    }
+                )
+            )
+            return proposal
+
+    def list_proposals(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str | None,
+        status: ProposalStatus | None,
+    ) -> list[MemoryProposal]:
+        """Return proposals in the requested tenant/project scope."""
+        with self._unit_of_work.transaction(self._capability) as repos:
+            return repos.proposals.list_for_scope(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                status=status,
+            )
+
+    def get_proposal(
+        self,
+        proposal_id: str,
+        *,
+        tenant_id: str,
+        project_id: str | None,
+    ) -> MemoryProposal:
+        """Return one proposal or raise when it is outside the scope."""
+        with self._unit_of_work.transaction(self._capability) as repos:
+            return self._require_proposal(repos, proposal_id, tenant_id, project_id)
+
+    def _require_proposal(
+        self,
+        repos: MemoryRepositories,
+        proposal_id: str,
+        tenant_id: str,
+        project_id: str | None,
+    ) -> MemoryProposal:
+        proposal = repos.proposals.get(proposal_id)
+        if (
+            proposal is None
+            or proposal.tenant_id != tenant_id
+            or (project_id is not None and proposal.project_id != project_id)
+        ):
+            raise ProposalNotFoundError("proposal not found")
+        return proposal
+
+    def apply_proposal(
+        self,
+        proposal_id: str,
+        *,
+        tenant_id: str,
+        project_id: str,
+        actor: str,
+        idempotency_key: str,
+    ) -> ProposalDecisionResult:
+        """Apply every operation in one transaction after re-reading base memories."""
+        new_versions: list[MemoryVersion] = []
+        stale_memory_id: str | None = None
+        result: ProposalDecisionResult | None = None
+        with self._unit_of_work.transaction(self._capability) as repos:
+            proposal = self._require_proposal(repos, proposal_id, tenant_id, project_id)
+            existing = repos.proposal_decisions.get_by_key(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                idempotency_key=idempotency_key,
+            )
+            if existing is not None:
+                if existing.proposal_id != proposal.id or existing.action != "apply":
+                    raise ProposalConflictError(
+                        "idempotency key already used for a different request"
+                    )
+                if existing.status is ProposalStatus.STALE:
+                    raise ProposalStaleError(existing.stale_memory_id or "unknown")
+                return result_from_json(existing.result_json)
+            if proposal.status is not ProposalStatus.PENDING:
+                if proposal.status is ProposalStatus.STALE:
+                    raise ProposalConflictError("proposal is stale")
+                raise ProposalConflictError(f"proposal already {proposal.status.value.lower()}")
+            stale_memory_id = self._find_stale_memory(repos, proposal)
+            if stale_memory_id is not None:
+                decided_at = datetime.now(UTC)
+                updated = proposal.model_copy(
+                    update={
+                        "status": ProposalStatus.STALE,
+                        "decided_at": decided_at,
+                        "decided_by": actor,
+                    }
+                )
+                repos.proposals.update(updated)
+                stale_result = ProposalDecisionResult(
+                    proposal=updated,
+                    stale_memory_id=stale_memory_id,
+                )
+                repos.proposal_decisions.add(
+                    ProposalDecisionRecord(
+                        tenant_id=tenant_id,
+                        project_id=project_id,
+                        proposal_id=proposal.id,
+                        action="apply",
+                        idempotency_key=idempotency_key,
+                        status=ProposalStatus.STALE,
+                        actor=actor,
+                        stale_memory_id=stale_memory_id,
+                        result_json=result_to_json(stale_result),
+                        created_at=decided_at,
+                    )
+                )
                 repos.audit.append(
                     AuditEvent.parse(
                         {
-                            "tenant_id": item.tenant_id,
-                            "project_id": item.project_id,
+                            "tenant_id": tenant_id,
+                            "project_id": project_id,
                             "actor": actor,
-                            "action": audit_action,
-                            "subject_type": "memory",
-                            "subject_id": item.id,
+                            "action": PROPOSAL_STALE_AUDIT_ACTION,
+                            "subject_type": "memory_proposal",
+                            "subject_id": proposal.id,
                             "payload": {
-                                "memory_id": item.id,
-                                "from_state": item.state.value,
-                                "to_state": target.value,
-                                "reason": reason,
-                                "evidence_ref": evidence_ref,
+                                "proposal_id": proposal.id,
+                                "operations": operation_names(proposal.operations),
+                                "stale_memory_id": stale_memory_id,
                             },
-                            "created_at": updated_at,
+                            "created_at": decided_at,
                         }
                     )
                 )
-            self._record_operation(
-                repos,
-                item=updated,
-                operation=operation,
+            else:
+                changed: list[str] = []
+                for index, operation in enumerate(proposal.operations):
+                    for memory_id in self._apply_proposal_operation(
+                        repos,
+                        proposal=proposal,
+                        operation=operation,
+                        index=index,
+                        actor=actor,
+                        new_versions=new_versions,
+                    ):
+                        if memory_id not in changed:
+                            changed.append(memory_id)
+                decided_at = datetime.now(UTC)
+                updated = proposal.model_copy(
+                    update={
+                        "status": ProposalStatus.APPLIED,
+                        "decided_at": decided_at,
+                        "decided_by": actor,
+                    }
+                )
+                repos.proposals.update(updated)
+                result = ProposalDecisionResult(
+                    proposal=updated,
+                    changed_memory_ids=tuple(changed),
+                )
+                repos.proposal_decisions.add(
+                    ProposalDecisionRecord(
+                        tenant_id=tenant_id,
+                        project_id=project_id,
+                        proposal_id=proposal.id,
+                        action="apply",
+                        idempotency_key=idempotency_key,
+                        status=ProposalStatus.APPLIED,
+                        actor=actor,
+                        result_json=result_to_json(result),
+                        created_at=decided_at,
+                    )
+                )
+                repos.audit.append(
+                    AuditEvent.parse(
+                        {
+                            "tenant_id": tenant_id,
+                            "project_id": project_id,
+                            "actor": actor,
+                            "action": PROPOSAL_APPLIED_AUDIT_ACTION,
+                            "subject_type": "memory_proposal",
+                            "subject_id": proposal.id,
+                            "payload": {
+                                "proposal_id": proposal.id,
+                                "operations": operation_names(proposal.operations),
+                                "changed_memory_ids": changed,
+                            },
+                            "created_at": decided_at,
+                        }
+                    )
+                )
+        if stale_memory_id is not None:
+            raise ProposalStaleError(stale_memory_id)
+        if result is not None:
+            for version in new_versions:
+                self._index_version_best_effort(version)
+            return result
+        raise ProposalConflictError("proposal decision produced no result")
+
+    def reject_proposal(
+        self,
+        proposal_id: str,
+        *,
+        tenant_id: str,
+        project_id: str,
+        actor: str,
+        idempotency_key: str,
+        reason: str | None = None,
+    ) -> ProposalDecisionResult:
+        """Reject a pending proposal without applying any operation."""
+        with self._unit_of_work.transaction(self._capability) as repos:
+            proposal = self._require_proposal(repos, proposal_id, tenant_id, project_id)
+            existing = repos.proposal_decisions.get_by_key(
+                tenant_id=tenant_id,
+                project_id=project_id,
                 idempotency_key=idempotency_key,
-                state=target,
-                approval_id=None,
-                created_at=updated_at,
             )
-            return updated
+            if existing is not None:
+                if existing.proposal_id != proposal.id or existing.action != "reject":
+                    raise ProposalConflictError(
+                        "idempotency key already used for a different request"
+                    )
+                if existing.status is ProposalStatus.STALE:
+                    raise ProposalStaleError(existing.stale_memory_id or "unknown")
+                return result_from_json(existing.result_json)
+            if proposal.status is not ProposalStatus.PENDING:
+                if proposal.status is ProposalStatus.STALE:
+                    raise ProposalConflictError("proposal is stale")
+                raise ProposalConflictError(f"proposal already {proposal.status.value.lower()}")
+            decided_at = datetime.now(UTC)
+            updated = proposal.model_copy(
+                update={
+                    "status": ProposalStatus.REJECTED,
+                    "decided_at": decided_at,
+                    "decided_by": actor,
+                }
+            )
+            repos.proposals.update(updated)
+            result = ProposalDecisionResult(proposal=updated)
+            repos.proposal_decisions.add(
+                ProposalDecisionRecord(
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    proposal_id=proposal.id,
+                    action="reject",
+                    idempotency_key=idempotency_key,
+                    status=ProposalStatus.REJECTED,
+                    actor=actor,
+                    reason=reason,
+                    result_json=result_to_json(result),
+                    created_at=decided_at,
+                )
+            )
+            payload: dict[str, object] = {
+                "proposal_id": proposal.id,
+                "operations": operation_names(proposal.operations),
+            }
+            if reason is not None:
+                payload["reason"] = reason
+            repos.audit.append(
+                AuditEvent.parse(
+                    {
+                        "tenant_id": tenant_id,
+                        "project_id": project_id,
+                        "actor": actor,
+                        "action": PROPOSAL_REJECTED_AUDIT_ACTION,
+                        "subject_type": "memory_proposal",
+                        "subject_id": proposal.id,
+                        "payload": payload,
+                        "created_at": decided_at,
+                    }
+                )
+            )
+            return result
+
+    def _find_stale_memory(self, repos: MemoryRepositories, proposal: MemoryProposal) -> str | None:
+        for memory_id, version_id in proposal.base_versions.items():
+            item = repos.items.get(memory_id)
+            if (
+                item is None
+                or item.tenant_id != proposal.tenant_id
+                or item.project_id != proposal.project_id
+                or item.current_version_id != version_id
+            ):
+                return memory_id
+            expected = proposal.base_states.get(memory_id)
+            if expected is not None and memory_snapshot(item) != expected:
+                return memory_id
+        for operation in proposal.operations:
+            for memory_id, version_id in referenced_memory_versions(operation):
+                if proposal.base_versions.get(memory_id) == version_id:
+                    continue
+                item = repos.items.get(memory_id)
+                if item is None or item.current_version_id != version_id:
+                    return memory_id
+        return None
+
+    def _proposal_item(
+        self,
+        repos: MemoryRepositories,
+        memory_id: str,
+        proposal: MemoryProposal,
+    ) -> MemoryItem:
+        item = repos.items.get(memory_id)
+        if (
+            item is None
+            or item.tenant_id != proposal.tenant_id
+            or item.project_id != proposal.project_id
+        ):
+            raise ProposalNotFoundError(f"referenced memory {memory_id!r} not found")
+        return item
+
+    def _apply_proposal_operation(
+        self,
+        repos: MemoryRepositories,
+        *,
+        proposal: MemoryProposal,
+        operation: ProposalOperation,
+        index: int,
+        actor: str,
+        new_versions: list[MemoryVersion],
+    ) -> list[str]:
+        if isinstance(operation, CreateOperation):
+            observed_at = (
+                operation.timestamp if operation.timestamp is not None else datetime.now(UTC)
+            )
+            request = build_ingest_request(
+                operation,
+                proposal=proposal,
+                index=index,
+                observed_at=observed_at,
+            )
+            created_result, version = self._create_candidate(repos, request)
+            new_versions.append(version)
+            return [created_result.memory_id]
+        if isinstance(operation, SupersedeOperation):
+            observed_at = (
+                operation.timestamp if operation.timestamp is not None else operation.since
+            )
+            request = build_ingest_request(
+                operation,
+                proposal=proposal,
+                index=index,
+                observed_at=observed_at,
+            )
+            item = self._proposal_item(repos, operation.memory_id, proposal)
+            supersede_result, version = self._apply_supersede(
+                repos,
+                item=item,
+                new=request,
+                since_utc=as_utc(operation.since),
+                reason=operation.reason,
+                actor=actor,
+                idempotency_key=None,
+            )
+            new_versions.append(version)
+            return [item.id, supersede_result.new_memory_id]
+        if isinstance(operation, (PromoteOperation, DeprecateOperation)):
+            item = self._proposal_item(repos, operation.memory_id, proposal)
+            target = (
+                MemoryState.ACTIVE
+                if isinstance(operation, PromoteOperation)
+                else MemoryState.DEPRECATED
+            )
+            updated = self._apply_transition(
+                repos,
+                item=item,
+                target=target,
+                operation=operation.op,
+                actor=actor,
+                session_id=None,
+                harness=None,
+                reason=operation.reason,
+                evidence_ref=None,
+                idempotency_key=None,
+                created_at=datetime.now(UTC),
+            )
+            return [updated.id]
+        if isinstance(operation, ReinforceOperation):
+            return [self._apply_reinforce(repos, proposal, operation, actor)]
+        if isinstance(operation, MergeOperation):
+            return self._apply_merge(repos, proposal, operation, actor)
+        raise ProposalValidationError(f"unsupported operation {operation!r}")
+
+    def _apply_reinforce(
+        self,
+        repos: MemoryRepositories,
+        proposal: MemoryProposal,
+        operation: ReinforceOperation,
+        actor: str,
+    ) -> str:
+        item = self._proposal_item(repos, operation.memory_id, proposal)
+        now = datetime.now(UTC)
+        refs: list[str] = []
+        if operation.evidence_ref is not None:
+            repos.evidence.add(
+                MemoryEvidence(
+                    tenant_id=item.tenant_id,
+                    project_id=item.project_id,
+                    memory_id=item.id,
+                    source_id=None,
+                    evidence_type=operation.evidence_type,
+                    reference=operation.evidence_ref,
+                    created_at=now,
+                )
+            )
+            refs.append(operation.evidence_ref)
+        payload: dict[str, object] = {"reason": operation.reason}
+        if operation.evidence_ref is not None:
+            payload["evidence_ref"] = operation.evidence_ref
+        repos.events.append(
+            MemoryEvent(
+                tenant_id=item.tenant_id,
+                project_id=item.project_id,
+                memory_id=item.id,
+                event_type="MEMORY_REINFORCED",
+                actor=actor,
+                confidence=item.confidence,
+                evidence_refs=tuple(refs),
+                payload=payload,
+                created_at=now,
+            )
+        )
+        return item.id
+
+    def _apply_merge(
+        self,
+        repos: MemoryRepositories,
+        proposal: MemoryProposal,
+        operation: MergeOperation,
+        actor: str,
+    ) -> list[str]:
+        target = self._proposal_item(repos, operation.memory_id, proposal)
+        now = datetime.now(UTC)
+        known_refs = {row.reference for row in repos.evidence.list_for_memory(target.id)}
+        changed = [target.id]
+        source_items: list[MemoryItem] = []
+        for source in operation.sources:
+            source_item = self._proposal_item(repos, source.memory_id, proposal)
+            source_items.append(source_item)
+            for evidence in repos.evidence.list_for_memory(source_item.id):
+                if evidence.reference in known_refs:
+                    continue
+                repos.evidence.add(
+                    MemoryEvidence(
+                        tenant_id=target.tenant_id,
+                        project_id=target.project_id,
+                        memory_id=target.id,
+                        source_id=None,
+                        evidence_type=evidence.evidence_type,
+                        reference=evidence.reference,
+                        created_at=now,
+                    )
+                )
+                known_refs.add(evidence.reference)
+        repos.events.append(
+            MemoryEvent(
+                tenant_id=target.tenant_id,
+                project_id=target.project_id,
+                memory_id=target.id,
+                event_type="MEMORY_REINFORCED",
+                actor=actor,
+                confidence=target.confidence,
+                payload={
+                    "reason": operation.reason,
+                    "merged_sources": [item.id for item in source_items],
+                },
+                created_at=now,
+            )
+        )
+        for source_item in source_items:
+            updated = self._apply_transition(
+                repos,
+                item=source_item,
+                target=MemoryState.DEPRECATED,
+                operation="deprecate",
+                actor=actor,
+                session_id=None,
+                harness=None,
+                reason=operation.reason,
+                evidence_ref=None,
+                idempotency_key=None,
+                created_at=now,
+            )
+            changed.append(updated.id)
+        return changed
+
+    def _invalidate_proposals_referencing(
+        self,
+        repos: MemoryRepositories,
+        item: MemoryItem,
+        *,
+        decided_at: datetime,
+        actor: str,
+    ) -> int:
+        proposals = repos.proposals.list_for_scope(
+            tenant_id=item.tenant_id,
+            project_id=item.project_id,
+            status=None,
+        )
+        invalidated = 0
+        for proposal in proposals:
+            if not proposal_references_memory(proposal, item.id):
+                continue
+            updated = MemoryProposal(
+                id=proposal.id,
+                tenant_id=proposal.tenant_id,
+                project_id=proposal.project_id,
+                origin=proposal.origin,
+                status=ProposalStatus.REJECTED,
+                summary=PROPOSAL_INVALIDATED_SUMMARY,
+                operations=(),
+                base_versions={},
+                base_states={},
+                created_at=proposal.created_at,
+                decided_at=decided_at,
+                decided_by=actor,
+            )
+            repos.proposals.update(updated)
+            repos.proposal_decisions.delete_for_proposal(proposal.id)
+            invalidated += 1
+        return invalidated

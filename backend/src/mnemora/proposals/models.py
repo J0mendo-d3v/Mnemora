@@ -1,0 +1,316 @@
+"""Typed proposal operations, proposal entities and decision results (S5, S12).
+
+Every free-text field in an operation, the proposal summary and a reject reason
+passes the shared secret filter so credential-like text is rejected before it
+can be stored.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from typing import Annotated, Literal, cast
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
+
+from mnemora.ingestion.sanitization import contains_secret_like
+from mnemora.memory.enums import Confidence, MemoryKind, MemoryType
+from mnemora.memory.kinds import normalize_applies_to_terms
+from mnemora.proposals.enums import ProposalOrigin, ProposalStatus
+
+MAX_PROPOSAL_OPERATIONS = 20
+MAX_SUMMARY_CHARS = 1000
+MAX_ACTOR_CHARS = 128
+MAX_REASON_CHARS = 1000
+MAX_TOPIC_KEY_CHARS = 200
+MAX_EVIDENCE_REF_CHARS = 256
+
+
+def _no_secret(value: str | None) -> str | None:
+    if value is not None and contains_secret_like(value):
+        raise ValueError("must not contain credential-like content")
+    return value
+
+
+def ensure_proposal_text_safe(value: str | None, *, field: str) -> None:
+    """Raise when free text contains credential-like content."""
+    if value is not None and contains_secret_like(value):
+        raise ValueError(f"{field} must not contain credential-like content")
+
+
+class _FrozenOperation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+
+
+class CreateFields(_FrozenOperation):
+    """Ingest fields carried by a create or supersede replacement."""
+
+    memory_type: MemoryType = MemoryType.PROJECT_MEMORY
+    content: str = Field(min_length=1)
+    kind: MemoryKind = MemoryKind.FACT
+    topic_key: str | None = Field(default=None, min_length=1, max_length=MAX_TOPIC_KEY_CHARS)
+    applies_to: tuple[str, ...] | None = None
+    confidence: Confidence = Confidence.MEDIUM
+    actor: str = Field(default="proposal", min_length=1, max_length=MAX_ACTOR_CHARS)
+    session_id: str = Field(default="proposal", min_length=1)
+    harness: str = Field(default="proposal", min_length=1)
+    event_type: str = Field(default="observation", min_length=1)
+    source_type: str = Field(default="session", min_length=1)
+    artifact_ref: str | None = Field(default=None, min_length=1, max_length=MAX_EVIDENCE_REF_CHARS)
+    evidence_type: str = Field(default="artifact", min_length=1)
+    evidence_refs: tuple[str, ...] = ()
+    timestamp: datetime | None = None
+
+    @field_validator(
+        "content",
+        "topic_key",
+        "actor",
+        "session_id",
+        "harness",
+        "event_type",
+        "source_type",
+        "artifact_ref",
+        "evidence_type",
+    )
+    @classmethod
+    def _free_text_no_secret(cls, value: str | None) -> str | None:
+        return _no_secret(value)
+
+    @field_validator("evidence_refs")
+    @classmethod
+    def _evidence_refs_no_secret(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for ref in value:
+            _no_secret(ref)
+        return value
+
+    @field_validator("applies_to")
+    @classmethod
+    def _normalize_applies_to(cls, value: tuple[str, ...] | None) -> tuple[str, ...] | None:
+        return normalize_applies_to_terms(value)
+
+
+class CreateOperation(CreateFields):
+    """Create a new memory candidate."""
+
+    op: Literal["create"]
+
+
+class _ReferencedOperation(_FrozenOperation):
+    memory_id: str = Field(min_length=1)
+    version_id: str = Field(min_length=1)
+    reason: str = Field(min_length=1, max_length=MAX_REASON_CHARS)
+
+    @field_validator("memory_id", "version_id", "reason")
+    @classmethod
+    def _text_no_secret(cls, value: str) -> str:
+        return _no_secret(value) or ""
+
+
+class SupersedeOperation(CreateFields):
+    """Replace one current memory with a new valid fact."""
+
+    op: Literal["supersede"]
+    memory_id: str = Field(min_length=1)
+    version_id: str = Field(min_length=1)
+    since: datetime
+    reason: str = Field(min_length=1, max_length=MAX_REASON_CHARS)
+
+    @field_validator("memory_id", "version_id", "reason")
+    @classmethod
+    def _text_no_secret(cls, value: str) -> str:
+        return _no_secret(value) or ""
+
+
+class PromoteOperation(_ReferencedOperation):
+    """Promote one CANDIDATE memory to ACTIVE."""
+
+    op: Literal["promote"]
+
+
+class DeprecateOperation(_ReferencedOperation):
+    """Deprecate one memory."""
+
+    op: Literal["deprecate"]
+
+
+class ReinforceOperation(_ReferencedOperation):
+    """Add evidence and a lineage event to one memory without changing state."""
+
+    op: Literal["reinforce"]
+    evidence_ref: str | None = Field(default=None, min_length=1, max_length=MAX_EVIDENCE_REF_CHARS)
+    evidence_type: str = Field(default="artifact", min_length=1)
+
+    @field_validator("evidence_ref", "evidence_type")
+    @classmethod
+    def _optional_text_no_secret(cls, value: str | None) -> str | None:
+        return _no_secret(value)
+
+
+class MergeSource(BaseModel):
+    """One source memory merged into a target memory."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+
+    memory_id: str = Field(min_length=1)
+    version_id: str = Field(min_length=1)
+
+    @field_validator("memory_id", "version_id")
+    @classmethod
+    def _text_no_secret(cls, value: str) -> str:
+        return _no_secret(value) or ""
+
+
+class MergeOperation(_ReferencedOperation):
+    """Reinforce a target memory and retire the source memories merged into it."""
+
+    op: Literal["merge"]
+    sources: tuple[MergeSource, ...] = Field(min_length=1)
+
+    @field_validator("sources")
+    @classmethod
+    def _sources_no_secret(cls, value: tuple[MergeSource, ...]) -> tuple[MergeSource, ...]:
+        return value
+
+
+type ProposalOperation = Annotated[
+    CreateOperation
+    | SupersedeOperation
+    | PromoteOperation
+    | DeprecateOperation
+    | ReinforceOperation
+    | MergeOperation,
+    Field(discriminator="op"),
+]
+
+_OPERATION_ADAPTER: TypeAdapter[ProposalOperation] = TypeAdapter(ProposalOperation)
+
+
+def referenced_memory_versions(operation: ProposalOperation) -> tuple[tuple[str, str], ...]:
+    """Return `(memory_id, version_id)` pairs referenced by one operation."""
+    if isinstance(operation, CreateOperation):
+        return ()
+    if isinstance(operation, MergeOperation):
+        return (
+            (operation.memory_id, operation.version_id),
+            *((source.memory_id, source.version_id) for source in operation.sources),
+        )
+    return ((operation.memory_id, operation.version_id),)
+
+
+class MemoryProposal(BaseModel):
+    """A grouped, versioned set of memory changes awaiting review."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str = Field(default_factory=lambda: str(uuid4()), min_length=1)
+    tenant_id: str = Field(default="default", min_length=1)
+    project_id: str = Field(min_length=1)
+    origin: ProposalOrigin = ProposalOrigin.AGENT
+    status: ProposalStatus = ProposalStatus.PENDING
+    summary: str = Field(min_length=1, max_length=MAX_SUMMARY_CHARS)
+    operations: tuple[ProposalOperation, ...] = Field(max_length=MAX_PROPOSAL_OPERATIONS)
+    base_versions: dict[str, str] = Field(default_factory=dict)
+    base_states: dict[str, str] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    decided_at: datetime | None = None
+    decided_by: str | None = None
+
+    @field_validator("summary")
+    @classmethod
+    def _summary_no_secret(cls, value: str) -> str:
+        return _no_secret(value) or ""
+
+    @field_validator("decided_by")
+    @classmethod
+    def _decided_by_no_secret(cls, value: str | None) -> str | None:
+        return _no_secret(value)
+
+
+class ProposalDecisionRecord(BaseModel):
+    """Stored apply/reject result replayed for a repeated idempotency key."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str = Field(default_factory=lambda: str(uuid4()), min_length=1)
+    tenant_id: str = Field(default="default", min_length=1)
+    project_id: str = Field(min_length=1)
+    proposal_id: str = Field(min_length=1)
+    action: Literal["apply", "reject"]
+    idempotency_key: str = Field(min_length=1)
+    status: ProposalStatus
+    actor: str = Field(min_length=1)
+    reason: str | None = None
+    stale_memory_id: str | None = None
+    result_json: str = Field(min_length=2)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class ProposalDecisionResult(BaseModel):
+    """Outcome of applying or rejecting one proposal."""
+
+    model_config = ConfigDict(frozen=True)
+
+    proposal: MemoryProposal
+    changed_memory_ids: tuple[str, ...] = ()
+    stale_memory_id: str | None = None
+    replayed: bool = False
+
+
+def operations_to_json(operations: Sequence[ProposalOperation]) -> str:
+    """Serialize proposal operations deterministically for storage."""
+    return json.dumps(
+        [operation.model_dump(mode="json") for operation in operations],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+
+def operations_from_json(value: object) -> tuple[ProposalOperation, ...]:
+    """Parse stored proposal operations back into typed models."""
+    raw = json.loads(str(value))
+    if not isinstance(raw, list):
+        raise ValueError("stored operations must be a JSON array")
+    return tuple(_OPERATION_ADAPTER.validate_python(item) for item in raw)
+
+
+def base_versions_to_json(base_versions: dict[str, str]) -> str:
+    """Serialize stored base versions deterministically."""
+    return json.dumps(base_versions, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def base_versions_from_json(value: object) -> dict[str, str]:
+    """Parse stored base versions as a string-to-string mapping."""
+    raw = json.loads(str(value))
+    if not isinstance(raw, dict):
+        raise ValueError("stored base_versions must be a JSON object")
+    parsed: dict[str, str] = {}
+    for key, item in cast(dict[object, object], raw).items():
+        if not isinstance(key, str) or not isinstance(item, str):
+            raise ValueError("stored base_versions must map strings to strings")
+        parsed[key] = item
+    return parsed
+
+
+__all__ = [
+    "MAX_PROPOSAL_OPERATIONS",
+    "CreateFields",
+    "CreateOperation",
+    "DeprecateOperation",
+    "MemoryProposal",
+    "MergeOperation",
+    "MergeSource",
+    "PromoteOperation",
+    "ProposalDecisionRecord",
+    "ProposalDecisionResult",
+    "ProposalOperation",
+    "ReinforceOperation",
+    "SupersedeOperation",
+    "base_versions_from_json",
+    "base_versions_to_json",
+    "ensure_proposal_text_safe",
+    "operations_from_json",
+    "operations_to_json",
+    "referenced_memory_versions",
+]

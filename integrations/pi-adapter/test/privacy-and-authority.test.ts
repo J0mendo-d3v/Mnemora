@@ -241,6 +241,32 @@ describe('decision authority boundary', () => {
     }
   });
 
+  it('never exposes proposal apply or reject as agent tool actions or schemas', async () => {
+    const toolNames = ['mnemora_memory', 'mnemora_code', 'mnemora_advisor', 'mnemora_context'];
+    const forbidden = ['apply', 'reject', 'apply_proposal', 'reject_proposal', 'approve'];
+    for (const action of forbidden) {
+      const { host, client, ctx } = setupTools();
+      for (const name of toolNames) {
+        const result = await runTool(
+          host,
+          name,
+          { action, id: 'prop-1', proposal_id: 'prop-1' },
+          ctx,
+        );
+        expect(result.isError).toBe(true);
+        expect(resultText(result)).toContain('invalid input');
+        const tool = host.tools.find((entry) => entry.name === name);
+        expect(tool).toBeDefined();
+        const properties = tool?.parameters.properties as
+          { readonly action?: { readonly enum?: readonly unknown[] } } | undefined;
+        expect(properties?.action?.enum).not.toContain(action);
+      }
+      expect(client.callsOf('applyProposal')).toEqual([]);
+      expect(client.callsOf('rejectProposal')).toEqual([]);
+      expect(client.calls).toEqual([]);
+    }
+  });
+
   it('makes zero client calls without UI or when confirmation is denied', async () => {
     const noUi = setupCommands({ context: { hasUI: false } });
     await runCommand(noUi.host, 'mnemora:decide', 'ver-1 accept reason', noUi.ctx);

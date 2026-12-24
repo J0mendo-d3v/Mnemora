@@ -4,6 +4,27 @@ import type { CaptureSnapshot, Verdict } from './contracts';
 export const TRUNCATION_LIMIT_BYTES = 16 * 1024;
 export const PENDING_RECOMMENDATION_CHARS = 200;
 
+// Terminal escape sequences and control characters from server text must never
+// reach the UI; CRLF is normalized to LF, bare CR and other controls are
+// neutralized, and line breaks and tabs stay intact.
+const ANSI_ESCAPE = new RegExp(
+  '\\x1b(?:' +
+    '\\][^\\x07\\x1b]*(?:\\x07|\\x1b\\\\)' +
+    '|\\[[0-?]*[ -/]*[@-~]' +
+    '|[PX^_][^\\x1b]*(?:\\x1b\\\\)' +
+    '|[ -/]*[@-~]' +
+    ')',
+  'g',
+);
+const TERMINAL_CONTROL_CHARACTERS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
+
+export function sanitizeTerminalText(text: string): string {
+  return text
+    .replace(/\r\n/g, '\n')
+    .replace(ANSI_ESCAPE, '')
+    .replace(TERMINAL_CONTROL_CHARACTERS, '?');
+}
+
 function codePointBytes(codePoint: number): number {
   if (codePoint <= 0x7f) return 1;
   if (codePoint <= 0x7ff) return 2;
@@ -25,19 +46,20 @@ export function utf8ByteLength(text: string): number {
 // Bounded tool output: keep at most maxBytes of UTF-8 on a character boundary and
 // append the pointer line so the model knows to narrow the request.
 export function truncateText(text: string, maxBytes: number = TRUNCATION_LIMIT_BYTES): string {
-  const total = utf8ByteLength(text);
-  if (total <= maxBytes) return text;
+  const clean = sanitizeTerminalText(text);
+  const total = utf8ByteLength(clean);
+  if (total <= maxBytes) return clean;
   let bytes = 0;
   let index = 0;
-  while (index < text.length) {
-    const codePoint = text.codePointAt(index);
+  while (index < clean.length) {
+    const codePoint = clean.codePointAt(index);
     if (codePoint === undefined) break;
     const size = codePointBytes(codePoint);
     if (bytes + size > maxBytes) break;
     bytes += size;
     index += codePoint > 0xffff ? 2 : 1;
   }
-  const kept = text.slice(0, index);
+  const kept = clean.slice(0, index);
   const omitted = total - bytes;
   return `${kept}\n[truncated: ${omitted} bytes omitted; narrow the request]`;
 }
@@ -47,7 +69,7 @@ function collapseWhitespace(text: string): string {
 }
 
 export function clipText(text: string, maxChars: number): string {
-  const collapsed = collapseWhitespace(text);
+  const collapsed = collapseWhitespace(sanitizeTerminalText(text));
   if (collapsed.length <= maxChars) return collapsed;
   if (maxChars <= 1) return collapsed.slice(0, Math.max(0, maxChars));
   return `${collapsed.slice(0, maxChars - 1)}…`;
