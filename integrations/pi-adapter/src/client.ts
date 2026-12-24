@@ -20,6 +20,8 @@ import {
   parseProposalListResponse,
   parseProposalResponse,
   parseReadyResponse,
+  parseTier2ConfigResponse,
+  parseTier2DigestResponse,
   parseVerdictListResponse,
   type AdvisorEvaluateRequest,
   type AdvisorEvaluateResponse,
@@ -47,6 +49,8 @@ import {
   type ProposalListResponse,
   type ProposalStatus,
   type ReadyResponse,
+  type Tier2Config,
+  type Tier2Digest,
   type VerdictListResponse,
   type VerdictStatus,
 } from './contracts';
@@ -332,6 +336,64 @@ export class MnemoraClient {
     );
   }
 
+  undoProposal(
+    id: string,
+    actor: string,
+    idempotencyKey: string,
+    reason: string,
+    options?: RequestOptions,
+  ): Promise<Result<ProposalDecisionResponse>> {
+    return this.request(
+      'POST',
+      `/v1/memory/proposals/${encodeURIComponent(id)}/undo`,
+      { project_id: this.projectId },
+      { actor, idempotency_key: idempotencyKey, reason },
+      parseProposalDecisionResponse,
+      options,
+    );
+  }
+
+  getTier2Digest(
+    limit?: number,
+    options?: RequestOptions,
+  ): Promise<Result<Tier2Digest>> {
+    return this.request(
+      'GET',
+      '/v1/memory/proposals/digest',
+      { project_id: this.projectId, limit },
+      undefined,
+      parseTier2DigestResponse,
+      options,
+    );
+  }
+
+  getTier2Config(options?: RequestOptions): Promise<Result<Tier2Config>> {
+    return this.request(
+      'GET',
+      '/v1/memory/proposals/config',
+      { project_id: this.projectId },
+      undefined,
+      parseTier2ConfigResponse,
+      options,
+    );
+  }
+
+  setTier2Config(
+    enabled: boolean,
+    vetoWindowSeconds: number,
+    actor: string,
+    options?: RequestOptions,
+  ): Promise<Result<Tier2Config>> {
+    return this.request(
+      'PUT',
+      '/v1/memory/proposals/config',
+      { project_id: this.projectId },
+      { enabled, veto_window_seconds: vetoWindowSeconds, actor },
+      parseTier2ConfigResponse,
+      options,
+    );
+  }
+
   codeExplore(
     args: CodeExploreRequest,
     options?: RequestOptions,
@@ -549,7 +611,7 @@ export class MnemoraClient {
   }
 
   private async request<T>(
-    method: 'GET' | 'POST' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     path: string,
     query: Readonly<Record<string, string | number | undefined>>,
     body: unknown,
@@ -638,7 +700,7 @@ export class MnemoraClient {
   }
 
   private async requestInner<T>(
-    method: 'GET' | 'POST' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     path: string,
     query: Readonly<Record<string, string | number | undefined>>,
     body: unknown,

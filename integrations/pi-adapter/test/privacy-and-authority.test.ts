@@ -243,7 +243,17 @@ describe('decision authority boundary', () => {
 
   it('never exposes proposal apply or reject as agent tool actions or schemas', async () => {
     const toolNames = ['mnemora_memory', 'mnemora_code', 'mnemora_advisor', 'mnemora_context'];
-    const forbidden = ['apply', 'reject', 'apply_proposal', 'reject_proposal', 'approve'];
+    const forbidden = [
+      'apply',
+      'reject',
+      'apply_proposal',
+      'reject_proposal',
+      'approve',
+      'digest',
+      'undo',
+      'tier2',
+      'undo_proposal',
+    ];
     for (const action of forbidden) {
       const { host, client, ctx } = setupTools();
       for (const name of toolNames) {
@@ -258,6 +268,8 @@ describe('decision authority boundary', () => {
       }
       expect(client.callsOf('applyProposal')).toEqual([]);
       expect(client.callsOf('rejectProposal')).toEqual([]);
+      expect(client.callsOf('undoProposal')).toEqual([]);
+      expect(client.callsOf('setTier2Config')).toEqual([]);
       expect(client.calls).toEqual([]);
     }
   });

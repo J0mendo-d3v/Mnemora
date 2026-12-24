@@ -9,6 +9,7 @@ const proposal = {
   project_id: 'proj',
   origin: 'agent',
   status: 'PENDING',
+  tier: 3,
   summary: 'update database fact',
   operations: [
     {
@@ -234,5 +235,156 @@ describe('client delete by origin and operation excerpts', () => {
     const result = await client.deleteMemoryOrigin('sess-1', 'human', 'idem-1', 'cleanup');
     expect(result.ok).toBe(false);
     expect(!result.ok && result.error.kind).toBe('protocol');
+  });
+});
+
+
+describe('client Tier 2 digest, undo and config endpoints', () => {
+  const digest = {
+    tenant_id: 'default',
+    project_id: 'proj',
+    generated_at: sampleTimestamp,
+    limit: 20,
+    entries: [
+      {
+        proposal_id: 'prop-auto',
+        summary: 'reinforce cache fact',
+        operations: [
+          {
+            op: 'reinforce',
+            memory_id: 'mem-1',
+            version_id: 'v1',
+            reason: 'more evidence',
+            excerpt: 'quoted',
+          },
+        ],
+        evidence_trust: ['USER', 'AGENT'],
+        applied_at: '2026-01-01T00:00:00Z',
+        window_end: '2026-01-02T00:00:00Z',
+        undo_available: true,
+      },
+    ],
+  };
+  const config = {
+    tenant_id: 'default',
+    project_id: 'proj',
+    enabled: true,
+    veto_window_seconds: 3600,
+    updated_at: null,
+    updated_by: null,
+  };
+
+  it('reads the digest with bounded limit and parses evidence trust', async () => {
+    const harness = createFetch(withHealth(() => jsonResponse(digest)));
+    const client = makeClient(harness.fetchImpl, { token: 'api-token-0123456789abcdef' });
+
+    expect(await client.getTier2Digest(5)).toEqual({ ok: true, value: digest });
+    expect(await client.getTier2Digest()).toEqual({ ok: true, value: digest });
+
+    const requests = endpointRequests(harness);
+    expect(requests[0]?.method).toBe('GET');
+    expect(requests[0]?.url.pathname).toBe('/v1/memory/proposals/digest');
+    expect(requests[0]?.url.searchParams.get('project_id')).toBe('proj');
+    expect(requests[0]?.url.searchParams.get('limit')).toBe('5');
+    expect(requests[1]?.url.searchParams.has('limit')).toBe(false);
+    for (const request of harness.requests) {
+      expect(Object.keys(request.headers).map((key) => key.toLowerCase())).not.toContain(
+        'x-mnemora-human',
+      );
+    }
+  });
+
+  it('undoes a proposal with reason and without the human header', async () => {
+    const reverted = {
+      ...decision,
+      proposal: { ...proposal, status: 'REVERTED', decided_by: 'system:tier2' },
+    };
+    const harness = createFetch(withHealth(() => jsonResponse(reverted)));
+    const client = makeClient(harness.fetchImpl, { token: 'api-token-0123456789abcdef' });
+
+    expect(await client.undoProposal('prop-1', 'human', 'idem-undo', 'restore')).toEqual({
+      ok: true,
+      value: reverted,
+    });
+
+    const request = endpointRequests(harness)[0];
+    expect(request?.method).toBe('POST');
+    expect(request?.url.pathname).toBe('/v1/memory/proposals/prop-1/undo');
+    expect(request?.url.searchParams.get('project_id')).toBe('proj');
+    expect(JSON.parse(request?.body ?? '{}')).toEqual({
+      actor: 'human',
+      idempotency_key: 'idem-undo',
+      reason: 'restore',
+    });
+    expect(Object.keys(request?.headers ?? {}).map((key) => key.toLowerCase())).not.toContain(
+      'x-mnemora-human',
+    );
+  });
+
+  it('reads and updates the Tier 2 config over GET and PUT', async () => {
+    const harness = createFetch(withHealth((request) => {
+      if (request.method === 'PUT') return jsonResponse({ ...config, enabled: false });
+      return jsonResponse(config);
+    }));
+    const client = makeClient(harness.fetchImpl, { token: 'api-token-0123456789abcdef' });
+
+    expect(await client.getTier2Config()).toEqual({ ok: true, value: config });
+    expect(await client.setTier2Config(false, 120, 'human')).toEqual({
+      ok: true,
+      value: { ...config, enabled: false },
+    });
+
+    const requests = endpointRequests(harness);
+    const getRequest = requests.find((request) => request.method === 'GET');
+    const putRequest = requests.find((request) => request.method === 'PUT');
+    expect(getRequest?.url.pathname).toBe('/v1/memory/proposals/config');
+    expect(getRequest?.url.searchParams.get('project_id')).toBe('proj');
+    expect(putRequest?.url.pathname).toBe('/v1/memory/proposals/config');
+    expect(putRequest?.url.searchParams.get('project_id')).toBe('proj');
+    expect(JSON.parse(putRequest?.body ?? '{}')).toEqual({
+      enabled: false,
+      veto_window_seconds: 120,
+      actor: 'human',
+    });
+    for (const request of harness.requests) {
+      expect(Object.keys(request.headers).map((key) => key.toLowerCase())).not.toContain(
+        'x-mnemora-human',
+      );
+    }
+  });
+
+  it('accepts automation statuses and rejects malformed tier, digest and config payloads', async () => {
+    const statuses = ['AUTO_APPLIED', 'VETOED', 'REVERTED'];
+    for (const status of statuses) {
+      const harness = createFetch(
+        withHealth(() => jsonResponse({ ...proposal, status, tier: 2 })),
+      );
+      const client = makeClient(harness.fetchImpl);
+      const fetched = await client.getProposal('prop-1');
+      expect(fetched.ok).toBe(true);
+    }
+
+    const missingTier = createFetch(
+      withHealth(() => jsonResponse({ ...proposal, tier: undefined })),
+    );
+    const missingTierResult = await makeClient(missingTier.fetchImpl).getProposal('prop-1');
+    expect(missingTierResult.ok).toBe(false);
+    expect(!missingTierResult.ok && missingTierResult.error.kind).toBe('protocol');
+
+    const badDigest = createFetch(
+      withHealth(() =>
+        jsonResponse({ ...digest, entries: [{ ...digest.entries[0], evidence_trust: ['BOGUS'] }] }),
+      ),
+    );
+    const badDigestResult = await makeClient(badDigest.fetchImpl).getTier2Digest();
+    expect(badDigestResult.ok).toBe(false);
+    expect(!badDigestResult.ok && badDigestResult.error.kind).toBe('protocol');
+
+    const badConfig = createFetch(
+      withHealth(() => jsonResponse({ ...config, enabled: 'yes' })),
+    );
+    const badConfigResult = await makeClient(badConfig.fetchImpl).getTier2Config();
+    expect(badConfigResult.ok).toBe(false);
+    expect(!badConfigResult.ok && badConfigResult.error.kind).toBe('protocol');
   });
 });
