@@ -101,9 +101,9 @@ def test_memory_trust_migration_upgrades_populated_v18_with_untrusted_legacy_row
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 20
-        assert state.latest_version == 20
-        assert state.latest_name == "tier2_project_config"
+        assert state.applied_count == 21
+        assert state.latest_version == 21
+        assert state.latest_name == "memory_anchors"
         assert [tuple(row) for row in connection.execute("PRAGMA integrity_check")] == [("ok",)]
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         checksum_row = connection.execute(
@@ -309,7 +309,7 @@ def test_memory_trust_migration_upgrades_populated_v18_with_untrusted_legacy_row
         connection.execute("DELETE FROM memory_proposal_inverses WHERE id = 'inverse-1'")
 
         again = apply_migrations(connection)
-        assert again.applied_count == 20
-        assert again.latest_version == 20
+        assert again.applied_count == 21
+        assert again.latest_version == 21
     finally:
         connection.close()

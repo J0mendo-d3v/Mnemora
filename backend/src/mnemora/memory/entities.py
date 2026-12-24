@@ -121,6 +121,20 @@ class MemoryEvidence(_FrozenEntity):
     created_at: datetime = Field(default_factory=_utc_now)
 
 
+class MemoryAnchor(BaseModel):
+    """A memory linked to a repository-relative file and symbol (S9, S12)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    memory_id: str = Field(min_length=1)
+    tenant_id: str = Field(default="default", min_length=1)
+    project_id: str = Field(min_length=1)
+    relative_path: str = Field(min_length=1)
+    qualified_name: str = ""
+    file_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    created_at: datetime = Field(default_factory=_utc_now)
+
+
 class MemoryEvent(_FrozenEntity):
     """Append-only lineage event for a memory item (spec 7.5, 24.5)."""
 

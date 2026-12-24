@@ -10,6 +10,7 @@ from mnemora.audit.ports import AuditEventRepository
 from mnemora.config.tiering import Tier2ProjectConfig
 from mnemora.memory.authorization import MemoryWriteCapability
 from mnemora.memory.entities import (
+    MemoryAnchor,
     MemoryApproval,
     MemoryEvent,
     MemoryEvidence,
@@ -215,6 +216,18 @@ class MemoryOriginDeleteRepository(Protocol):
     def add(self, record: MemoryOriginDeleteRecord) -> None: ...
 
 
+class MemoryAnchorRepository(Protocol):
+    """Persistence port for code-linked memory anchors (S9, S12)."""
+
+    def upsert(self, anchor: MemoryAnchor) -> None: ...
+
+    def list_for_memory(self, memory_id: str) -> list[MemoryAnchor]: ...
+
+    def list_for_scope(self, *, tenant_id: str, project_id: str) -> list[MemoryAnchor]: ...
+
+    def delete_for_memory(self, memory_id: str) -> int: ...
+
+
 class MemoryVerdictCleanupRepository(Protocol):
     """Curator-owned cleanup of advisor verdicts that quote deleted memory text."""
 
@@ -270,6 +283,7 @@ class MemoryRepositories:
     proposal_decisions: MemoryProposalDecisionRepository
     proposal_inverses: MemoryProposalInverseRepository
     tier2_config: MemoryTier2ConfigRepository
+    anchors: MemoryAnchorRepository
     approvals: MemoryApprovalRepository
     search_index: MemoryIndexRepository
     embeddings: MemoryEmbeddingCleanupRepository
