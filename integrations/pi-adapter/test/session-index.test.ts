@@ -315,6 +315,37 @@ describe('session index injection (S8)', () => {
     expect(content.match(/<\/mnemora_session_index>/g)).toHaveLength(1);
   });
 
+  it('redacts credentials split by a terminal escape or a control character (R1-001)', async () => {
+    const token = 'token-value-0123456789abcdef';
+    const secret = 'sk-abcdefghijklmnopqrstuvwx';
+    const text = [
+      'Mnemora · proyecto proj · 3 vigentes, 0 por revisar',
+      `[c1] constraint  ansi ${token.slice(0, 10)}\u001b[0m${token.slice(10)} end`,
+      `[c2] constraint  ctrl ${token.slice(0, 10)}\u0000${token.slice(10)} end`,
+      `[d2] decision    key ${secret.slice(0, 12)}\u001b[31m${secret.slice(12)} end`,
+      'Detalle: mnemora_memory get <id>',
+    ].join('\n');
+    const { host, ctx, time } = setup({
+      sessionIndex: () => jsonResponse({ ...sampleIndex, text }),
+      env: { MNEMORA_API_TOKEN: token },
+    });
+    await startSession(host, ctx, time);
+    const content = String(
+      resultMessage(
+        await host.emitResults('before_agent_start', { messageType: 'user', prompt: 'hola' }, ctx),
+      )?.content ?? '',
+    );
+
+    expect(content).toContain('Mnemora · proyecto proj · 3 vigentes, 0 por revisar');
+    expect(content).toContain('Detalle: mnemora_memory get <id>');
+    expect(content).toContain('[REDACTED]');
+    expect(content).not.toContain(token);
+    expect(content).not.toContain(secret);
+    expect(content).not.toContain('\u001b');
+    expect(content).not.toContain('\u0000');
+    expect(content.length).toBeLessThanOrEqual(1500);
+  });
+
   it('does not call the endpoint or register an agent tool while the adapter is off', async () => {
     const { host, ctx, time, indexRequests } = setup({
       sessionIndex: () => jsonResponse(sampleIndex),

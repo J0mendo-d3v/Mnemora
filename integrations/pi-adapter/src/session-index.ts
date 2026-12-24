@@ -41,12 +41,13 @@ export interface SessionIndexController {
 }
 
 function sanitizeIndexText(raw: string, token: string | null): string {
-  let text = raw;
+  // Terminal escapes and control characters are neutralized before redaction so a
+  // credential split by an escape or control sequence cannot be reconstructed.
+  let text = sanitizeTerminalText(raw);
   if (token !== null && token !== '') {
     text = text.split(token).join(REDACTION_MARKER);
   }
   text = redactText(text).text;
-  text = sanitizeTerminalText(text);
   text = text.split(SESSION_INDEX_BLOCK_END).join('[session index block end]');
   return text.trim();
 }
