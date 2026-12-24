@@ -4,7 +4,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import ValidationError
 
 from mnemora.api.auth import (
@@ -34,6 +34,7 @@ from mnemora.api.schemas import (
     MemoryOriginDeleteRequest,
     MemoryOriginDeleteResponse,
     MemorySearchResponse,
+    MemorySessionIndexResponse,
     MemorySupersedeRequest,
     MemorySupersedeResponse,
 )
@@ -451,6 +452,36 @@ def memory_history(
             project_id=project_id,
             topic_key=topic_key,
         )
+    )
+
+
+@router.get(
+    "/session-index",
+    response_model=MemorySessionIndexResponse,
+    responses={
+        **AUTH_ERROR_RESPONSES,
+        404: {"model": ErrorResponse, "description": "Session index disabled"},
+        422: {"model": ErrorResponse, "description": "Invalid session index scope"},
+        503: _storage_unavailable_response(),
+    },
+)
+def get_session_index(
+    request: Request,
+    services: MemoryServicesDep,
+    tenant_id: EffectiveTenant,
+    project_id: Annotated[str, Query(min_length=1)],
+) -> MemorySessionIndexResponse:
+    """Return the bounded, approved-only session index for one project."""
+    if not request.app.state.settings.session_index:
+        raise HTTPException(status_code=404, detail="session index disabled")
+    index = services.retrieval.session_index(tenant_id=tenant_id, project_id=project_id)
+    return MemorySessionIndexResponse(
+        tenant_id=index.tenant_id,
+        project_id=index.project_id,
+        text=index.text,
+        current_count=index.current_count,
+        candidate_count=index.candidate_count,
+        items=list(index.items),
     )
 
 

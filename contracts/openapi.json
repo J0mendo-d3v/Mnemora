@@ -5201,6 +5201,52 @@
         "title": "MemorySearchResult",
         "type": "object"
       },
+      "MemorySessionIndexResponse": {
+        "description": "Response contract for `GET /v1/memory/session-index` (S8).",
+        "properties": {
+          "candidate_count": {
+            "minimum": 0.0,
+            "title": "Candidate Count",
+            "type": "integer"
+          },
+          "current_count": {
+            "minimum": 0.0,
+            "title": "Current Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SessionIndexItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "project_id": {
+            "minLength": 1,
+            "title": "Project Id",
+            "type": "string"
+          },
+          "tenant_id": {
+            "minLength": 1,
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "project_id",
+          "text",
+          "current_count",
+          "candidate_count",
+          "items"
+        ],
+        "title": "MemorySessionIndexResponse",
+        "type": "object"
+      },
       "MemoryState": {
         "description": "Memory lifecycle states; DELETED is terminal.",
         "enum": [
@@ -6462,6 +6508,52 @@
           }
         },
         "title": "RrfParams",
+        "type": "object"
+      },
+      "SessionIndexItem": {
+        "description": "One rendered item in the session index.",
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MemoryKind"
+          },
+          "memory_id": {
+            "minLength": 1,
+            "title": "Memory Id",
+            "type": "string"
+          },
+          "ref": {
+            "minLength": 1,
+            "title": "Ref",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/MemoryScope",
+            "default": "project"
+          },
+          "valid_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid From"
+          }
+        },
+        "required": [
+          "ref",
+          "memory_id",
+          "kind",
+          "content"
+        ],
+        "title": "SessionIndexItem",
         "type": "object"
       },
       "SourceTrust": {
@@ -11465,6 +11557,132 @@
           }
         ],
         "summary": "Search Memories",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/v1/memory/session-index": {
+      "get": {
+        "description": "Return the bounded, approved-only session index for one project.",
+        "operationId": "get_session_index_v1_memory_session_index_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemorySessionIndexResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Session index disabled"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid session index scope"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Memory storage is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Session Index",
         "tags": [
           "memory"
         ]

@@ -789,3 +789,55 @@ shared secret filter before storage. The detector is bounded per run: at most 10
 current memories, 20 proposals, and 5 semantic neighbors per memory, ordered
 deterministically. A rejected detection request (`422`) or foreign tenant
 (`403`) writes nothing.
+
+## Session index (S8)
+
+`GET /v1/memory/session-index?project_id=<id>` returns a small, read-only text
+index intended for injection at session start as project data, never as
+instructions. The feature is off by default behind `MNEMORA_SESSION_INDEX=1`;
+when disabled the route returns `404` `{"detail": "session index disabled"}`.
+It uses the same bearer authentication, server-authoritative tenant and
+optional matching `tenant_id` query as the other memory routes, and rejected or
+foreign requests write nothing. The route is idempotent: repeated reads of the
+same state return the same text and counts.
+
+The index lists only approved (`ACTIVE`) memories that are currently valid at
+the server clock (`valid_to IS NULL` and `valid_from` absent or not in the
+future) for the requested tenant and project. Tenant-global active memories
+(`project_id = "*"`) are visible from every project and are marked `[global]`.
+Candidates (`CANDIDATE`) never appear in the item list; they appear only in the
+header count as pending review. `UNCERTAIN`, `DEPRECATED`, `DELETED`, closed
+(superseded) and future memories are excluded. Candidate and other non-`ACTIVE`
+states fail closed: a Tier 2 auto-applied `reinforce` is state-preserving and
+never turns a candidate into an approved indexed item or changes an approved
+item's eligibility; anything not exactly `ACTIVE` and currently valid is left
+out. Because the index is computed from the current rows on every read, there
+is no session-index table, migration or cache to clean: physical delete and
+delete by origin remove the content immediately, and no deleted text or excerpt
+can survive in the index.
+
+Rendering uses a 1,500-character initial limit. Whole items are removed rather
+than cutting item text: items are ordered constraints, decisions, gotchas, then
+the rest, and the first item that would exceed the limit (including the footer)
+ends the list. Free text is secret-redacted with the shared rule catalog,
+flattened to a single line, and each item with a `valid_from` value shows its
+UTC month. The response also exposes `current_count`, `candidate_count` and the
+included `items` (each with its short `ref`, `memory_id`, kind, content,
+`valid_from` and scope). Example text:
+
+```text
+Mnemora · proyecto tienda · 5 vigentes, 2 por revisar
+[c1] constraint  No usar MongoDB
+[d4] decision    PostgreSQL por pgvector (desde 2026-11)
+Detalle: mnemora_memory get <id>
+```
+
+The short reference shown in brackets (for example `c1` or `d4`) resolves to
+the included memory through `GET /v1/memory/{memory_id}` or
+`mnemora_memory get <id>` in the same tenant and project, alongside normal
+memory-id lookup. The
+footer is emitted only when at least one item is included; the header is always
+returned with the current and pending counts. Each included item carries the
+project or global scope, and the text is presented as project data: the header
+names the project and the caller injects the block as data, never as an
+instruction.

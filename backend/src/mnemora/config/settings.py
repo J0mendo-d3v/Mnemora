@@ -88,6 +88,7 @@ class Settings(BaseSettings):
     evaluation_dir: Path | None = None
     sqlite_busy_timeout_ms: int = 5000
     embedding_indexing_enabled: bool = False
+    session_index: bool = False
     code_allowed_roots: Annotated[list[Path], NoDecode] = Field(default_factory=list)
     code_max_files_per_project: int = Field(default=DEFAULT_CODE_MAX_FILES_PER_PROJECT, ge=1)
     code_max_walk_entries: int = Field(default=DEFAULT_CODE_MAX_WALK_ENTRIES, ge=1)

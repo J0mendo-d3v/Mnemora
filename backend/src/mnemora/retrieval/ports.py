@@ -7,6 +7,7 @@ from mnemora.retrieval.models import (
     MemorySearchResult,
     RetrievedMemory,
     SearchQuery,
+    SessionIndexSource,
 )
 
 
@@ -20,3 +21,5 @@ class MemoryRetrievalPort(Protocol):
     def history_by_topic_key(
         self, *, tenant_id: str, project_id: str, topic_key: str
     ) -> list[MemoryHistoryEntry]: ...
+
+    def session_index(self, *, tenant_id: str, project_id: str) -> SessionIndexSource: ...

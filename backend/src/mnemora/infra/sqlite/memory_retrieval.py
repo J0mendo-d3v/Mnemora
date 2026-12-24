@@ -18,6 +18,8 @@ from mnemora.retrieval.models import (
     MemorySearchResult,
     RetrievedMemory,
     SearchQuery,
+    SessionIndexRow,
+    SessionIndexSource,
 )
 from mnemora.retrieval.query import build_memory_query, coverage_ranking
 
@@ -102,6 +104,78 @@ class SqliteMemoryRetrievalRepository(Repository):
         if version is None:
             return None
         return RetrievedMemory(item=item, version=version)
+
+    def session_index(self, *, tenant_id: str, project_id: str) -> SessionIndexSource:
+        now_text = canonical_utc_text(self._clock.now())
+        with translate_storage_errors():
+            current_row = self.connection.execute(
+                """
+                SELECT COUNT(*) FROM memory_items
+                WHERE tenant_id = ?
+                  AND (project_id = ? OR project_id = '*')
+                  AND state = 'ACTIVE'
+                  AND valid_to IS NULL
+                  AND (valid_from IS NULL OR valid_from <= ?)
+                  AND current_version_id IS NOT NULL
+                """,
+                (tenant_id, project_id, now_text),
+            ).fetchone()
+            candidate_row = self.connection.execute(
+                """
+                SELECT COUNT(*) FROM memory_items
+                WHERE tenant_id = ? AND project_id = ? AND state = 'CANDIDATE'
+                  AND valid_to IS NULL
+                  AND (valid_from IS NULL OR valid_from <= ?)
+                  AND current_version_id IS NOT NULL
+                """,
+                (tenant_id, project_id, now_text),
+            ).fetchone()
+            rows = self.connection.execute(
+                """
+                SELECT m.id AS memory_id,
+                       m.kind AS kind,
+                       m.valid_from AS valid_from,
+                       m.project_id AS project_id,
+                       v.content AS content
+                FROM memory_items AS m
+                JOIN memory_versions AS v ON v.id = m.current_version_id
+                WHERE m.tenant_id = ?
+                  AND (m.project_id = ? OR m.project_id = '*')
+                  AND m.state = 'ACTIVE'
+                  AND m.valid_to IS NULL
+                  AND (m.valid_from IS NULL OR m.valid_from <= ?)
+                  AND m.current_version_id IS NOT NULL
+                ORDER BY CASE m.kind
+                             WHEN 'constraint' THEN 0
+                             WHEN 'decision' THEN 1
+                             WHEN 'gotcha' THEN 2
+                             ELSE 3
+                         END,
+                         m.created_at, m.rowid
+                LIMIT 250
+                """,
+                (tenant_id, project_id, now_text),
+            ).fetchall()
+        return SessionIndexSource(
+            current_count=0 if current_row is None else int(current_row[0]),
+            candidate_count=0 if candidate_row is None else int(candidate_row[0]),
+            rows=tuple(
+                SessionIndexRow(
+                    memory_id=str(row["memory_id"]),
+                    kind=MemoryKind(str(row["kind"])),
+                    content=str(row["content"]),
+                    valid_from=(
+                        None
+                        if row["valid_from"] is None
+                        else parse_utc_text(str(row["valid_from"]))
+                    ),
+                    scope=(
+                        MemoryScope.GLOBAL if str(row["project_id"]) == "*" else MemoryScope.PROJECT
+                    ),
+                )
+                for row in rows
+            ),
+        )
 
     def history_by_topic_key(
         self, *, tenant_id: str, project_id: str, topic_key: str
