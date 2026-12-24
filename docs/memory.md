@@ -744,3 +744,44 @@ removed so no dangling memory id or leftover memory text remains stored.
 Proposals that quote the deleted text without referencing the memory are
 redacted in place, and stored Advisor verdicts quoting it are redacted as
 described under Delete by origin.
+
+## Near duplicates and conflicts (S7)
+
+`CuratorService.detect_relations(tenant_id=..., project_id=...)` and
+`POST /v1/memory/proposals/detect` (`{"project_id": "<id>"}`) run deterministic
+relation detection over the current memories of one tenant and project. The route
+creates proposals only, with origin `reflect`, status `PENDING` and Tier 3
+classification (human-only); it never changes memory state, adds evidence, merges
+or applies anything and does not require the human credential. A detection run is
+idempotent: pairs already recorded in a non-`STALE` proposal of the same scope are
+skipped, so repeating the run creates no duplicate proposals and a rejected
+relation is not asked again until a memory changes.
+
+Detection compares normalized text without accents or punctuation using trigram
+Jaccard similarity. Texts shorter than 12 normalized characters, fewer than 4
+distinct trigrams, or less than half distinct trigram windows (repetitive text)
+are discarded. Similarity at or above `0.55` (initial threshold) creates a
+"possible relation (same, replaces, or different)" proposal. Changes only in
+numbers, names or negations such as `2` vs `10`, `PostgreSQL` vs `MySQL` or an
+added `no`/`not` suggest `replaces` first; otherwise the suggestion is `same`.
+Two current memories sharing the same non-null `topic_key` always ask regardless
+of similarity. When embedding indexing is active, semantic neighbors from the
+active embedding profile above the same similarity threshold are added as
+candidates; without active embeddings only the deterministic trigram and topic
+rules run.
+
+Each proposal contains one existing operation that expresses the suggested
+answer: `merge` (newer memory as target, older memory as source) for `same`, or
+`supersede` for `replaces`. A `replaces` proposal references the existing
+replacement memory and version in `replacement_memory_id` and
+`replacement_version_id` so both base versions are stored and applying the
+confirmed proposal closes the older memory (`valid_to`, `superseded_by` link,
+lineage event and audit) without creating a duplicate row. Rejecting the proposal
+means `different` and leaves memories unchanged. Applying either operation still
+goes through the human-only apply route; the summary and operation reason carry
+the question, suggested answer, similarity, triggers and short snippets of both
+memories (and the operation content for `supersede`), all redacted with the
+shared secret filter before storage. The detector is bounded per run: at most 100
+current memories, 20 proposals, and 5 semantic neighbors per memory, ordered
+deterministically. A rejected detection request (`422`) or foreign tenant
+(`403`) writes nothing.

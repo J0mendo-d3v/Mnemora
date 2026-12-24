@@ -6361,6 +6361,62 @@
         "title": "ReinforceOperation",
         "type": "object"
       },
+      "RelationDetectionRequest": {
+        "additionalProperties": false,
+        "description": "Request body for one deterministic S7 relation detection run.",
+        "properties": {
+          "project_id": {
+            "minLength": 1,
+            "title": "Project Id",
+            "type": "string"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "RelationDetectionRequest",
+        "type": "object"
+      },
+      "RelationDetectionResponse": {
+        "description": "Relation proposals created by one detection run.",
+        "properties": {
+          "project_id": {
+            "minLength": 1,
+            "title": "Project Id",
+            "type": "string"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/ProposalResponse"
+            },
+            "title": "Proposals",
+            "type": "array"
+          },
+          "tenant_id": {
+            "minLength": 1,
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "project_id",
+          "proposals"
+        ],
+        "title": "RelationDetectionResponse",
+        "type": "object"
+      },
       "ResolutionConfidence": {
         "description": "Confidence of a reference resolution (S7).\n\n`RESOLVED_EXACT` binds through a direct definition in the same module/scope or a\nsingle explicit import/export binding (including aliases and relative paths).\n`RESOLVED_STATIC` resolves deterministically through at least one indirection:\na barrel/re-export chain, a package re-export, or an inherited member lookup.",
         "enum": [
@@ -6449,7 +6505,7 @@
       },
       "SupersedeOperation-Input": {
         "additionalProperties": false,
-        "description": "Replace one current memory with a new valid fact.",
+        "description": "Replace one current memory with a new valid fact or an existing replacement.",
         "properties": {
           "actor": {
             "default": "proposal",
@@ -6557,6 +6613,30 @@
             "title": "Reason",
             "type": "string"
           },
+          "replacement_memory_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replacement Memory Id"
+          },
+          "replacement_version_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replacement Version Id"
+          },
           "session_id": {
             "default": "proposal",
             "minLength": 1,
@@ -6618,7 +6698,7 @@
       },
       "SupersedeOperation-Output": {
         "additionalProperties": false,
-        "description": "Replace one current memory with a new valid fact.",
+        "description": "Replace one current memory with a new valid fact or an existing replacement.",
         "properties": {
           "actor": {
             "default": "proposal",
@@ -6725,6 +6805,30 @@
             "minLength": 1,
             "title": "Reason",
             "type": "string"
+          },
+          "replacement_memory_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replacement Memory Id"
+          },
+          "replacement_version_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replacement Version Id"
           },
           "session_id": {
             "default": "proposal",
@@ -10266,6 +10370,142 @@
           }
         ],
         "summary": "Put Tier2 Config",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/v1/memory/proposals/detect": {
+      "post": {
+        "description": "Detect near-duplicate, same-topic and conflict relation proposals (S7).",
+        "operationId": "detect_relations_v1_memory_proposals_detect_post",
+        "parameters": [
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RelationDetectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelationDetectionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Proposal or referenced memory not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Stale proposal, decided proposal or invalid transition"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid proposal input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Memory storage is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Detect Relations",
         "tags": [
           "memory"
         ]

@@ -434,7 +434,7 @@
     },
     "SupersedeOperation": {
       "additionalProperties": false,
-      "description": "Replace one current memory with a new valid fact.",
+      "description": "Replace one current memory with a new valid fact or an existing replacement.",
       "properties": {
         "actor": {
           "default": "proposal",
@@ -544,6 +544,32 @@
           "minLength": 1,
           "title": "Reason",
           "type": "string"
+        },
+        "replacement_memory_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Replacement Memory Id"
+        },
+        "replacement_version_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Replacement Version Id"
         },
         "session_id": {
           "default": "proposal",
