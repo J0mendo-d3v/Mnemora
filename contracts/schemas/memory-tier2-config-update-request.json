@@ -1,0 +1,29 @@
+{
+  "additionalProperties": false,
+  "description": "Request body for updating one project's Tier 2 auto-apply config.",
+  "properties": {
+    "actor": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Actor",
+      "type": "string"
+    },
+    "enabled": {
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "veto_window_seconds": {
+      "maximum": 2592000,
+      "minimum": 60,
+      "title": "Veto Window Seconds",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "enabled",
+    "veto_window_seconds",
+    "actor"
+  ],
+  "title": "Tier2ConfigUpdateRequest",
+  "type": "object"
+}

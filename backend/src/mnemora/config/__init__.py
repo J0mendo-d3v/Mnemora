@@ -7,6 +7,7 @@ from mnemora.config.tiering import (
     MAX_TIER2_DIGEST_LIMIT,
     TIER2_DIGEST_RECENT_PAST,
     Tier2AutoApplyConfig,
+    Tier2ProjectConfig,
 )
 
 __all__ = [
@@ -17,5 +18,6 @@ __all__ = [
     "ProjectProfile",
     "Settings",
     "Tier2AutoApplyConfig",
+    "Tier2ProjectConfig",
     "get_settings",
 ]

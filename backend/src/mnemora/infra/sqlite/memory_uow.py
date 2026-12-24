@@ -25,6 +25,7 @@ from mnemora.infra.sqlite.memory_repository import (
     SqliteMemorySourceRepository,
     SqliteMemoryVersionRepository,
 )
+from mnemora.infra.sqlite.memory_tier2_config import SqliteMemoryTier2ConfigRepository
 from mnemora.infra.sqlite.memory_verdicts import SqliteMemoryVerdictCleanupRepository
 from mnemora.memory.authorization import (
     MemoryWriteCapability,
@@ -320,6 +321,9 @@ class SqliteMemoryUnitOfWork:
                     self._connection, capability=capability
                 ),
                 proposal_inverses=SqliteMemoryProposalInverseRepository(
+                    self._connection, capability=capability
+                ),
+                tier2_config=SqliteMemoryTier2ConfigRepository(
                     self._connection, capability=capability
                 ),
                 approvals=SqliteMemoryApprovalRepository(self._connection, capability=capability),

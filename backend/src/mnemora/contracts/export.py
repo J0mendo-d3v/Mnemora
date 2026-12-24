@@ -61,6 +61,8 @@ from mnemora.api.proposal_schemas import (
     ProposalRejectRequest,
     ProposalResponse,
     ProposalUndoRequest,
+    Tier2ConfigResponse,
+    Tier2ConfigUpdateRequest,
 )
 from mnemora.api.routers.ready import NotReadyResponse, ReadyResponse
 from mnemora.api.schemas import (
@@ -141,6 +143,8 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "memory-proposal-reject-request.json": ProposalRejectRequest,
     "memory-proposal-response.json": ProposalResponse,
     "memory-proposal-undo-request.json": ProposalUndoRequest,
+    "memory-tier2-config-update-request.json": Tier2ConfigUpdateRequest,
+    "memory-tier2-config-response.json": Tier2ConfigResponse,
     "memory-tier2-digest-entry.json": Tier2DigestEntry,
     "memory-tier2-digest-response.json": Tier2Digest,
     "memory-search-response.json": MemorySearchResponse,

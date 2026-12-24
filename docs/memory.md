@@ -513,14 +513,17 @@ it. A classifier exception falls back to Tier 3 and logs a warning event
 (`proposal.tier_classification_failed`) carrying only the error type, never
 memory content or excerpts.
 
-Automatic apply sits behind `Tier2AutoApplyConfig`, a per-project switch keyed
-by `(tenant_id, project_id)` that is empty (disabled) by default. Each project
-also has a veto-window length (`veto_window`, documented default 24 hours, with
-optional per-project `veto_windows` overrides, validated between 1 minute and 30
-days). The switch is wired into the process that constructs `CuratorService`
-(`build_memory_curator` leaves it disabled); persisting a per-project switch
-through the HTTP API is not included in this surface because it requires a
-schema migration. Before applying, the service re-runs the classifier on the current
+Automatic apply sits behind a per-project configuration persisted in
+`memory_tier2_project_config` (migration 0020), keyed by `(tenant_id,
+project_id)` and tenant/project scoped. Each row stores the `enabled` switch
+(0 or 1), the veto-window length in seconds (CHECK between 60 and 2592000, i.e.
+1 minute to 30 days), `updated_at` and `updated_by`. A missing row means
+auto-apply is disabled with the documented default veto window of 24 hours.
+`CuratorService` reads the persisted config for the proposal's tenant and
+project on every auto-apply, digest and undo decision, falling back to disabled
+with the default window; an injected `Tier2AutoApplyConfig` remains available as
+an explicit override for tests. The process-wide `Tier2AutoApplyConfig` object is
+no longer the only switch. Before applying, the service re-runs the classifier on the current
 evidence; if the proposal no longer classifies as Tier 2 it stays `PENDING` and
 nothing is applied. When a project is enabled and a newly created proposal
 classifies as Tier 2, the service applies it in one Curator transaction through
@@ -535,6 +538,22 @@ decision returns the stored result and writes nothing new. Tier 3 behavior is
 unchanged and stays human-only through the credential-gated apply and reject
 routes; the auto-apply path is an internal service call with server-authoritative
 tenant and project scope, not an HTTP route or agent tool.
+
+### Tier 2 project configuration (S16)
+
+`GET /v1/memory/proposals/config?project_id=<id>` returns the tenant/project
+config with the server tenant and normal bearer authentication; when no row
+exists it returns the effective default (`enabled: false`, the default
+`veto_window_seconds` of 86400 and null `updated_at`/`updated_by`).
+`PUT /v1/memory/proposals/config?project_id=<id>` accepts `enabled`,
+`veto_window_seconds` and a human `actor`, validates the window bounds with
+`422` on out-of-range or invalid input, and requires `X-Mnemora-Human` when a
+human credential is configured exactly like apply and reject; an agent token
+alone cannot enable auto-apply and returns `403` without changing anything. A
+change upserts the row and appends a `memory.tier2_config_updated` audit event
+attributed to the human actor with the new and previous values. Repeating a PUT
+with identical values is idempotent: it returns the stored config and writes no
+new audit event or timestamp.
 
 Evidence created by a proposal operation inherits server-assigned trust; it is
 never taken from the proposal payload. A `reinforce` operation sets the new
@@ -632,22 +651,26 @@ Routes:
 | `POST /v1/memory/proposals`             | Draft a proposal (`201`)                                                             |
 | `GET /v1/memory/proposals`              | List proposals with optional `project_id` and `status` filters                       |
 | `GET /v1/memory/proposals/digest`       | Read the bounded Tier 2 auto-apply digest for one `project_id`                       |
+| `GET /v1/memory/proposals/config`       | Read one project's Tier 2 auto-apply config (defaults to disabled)                    |
+| `PUT /v1/memory/proposals/config`       | Set the project switch and veto window (human credential required when configured)    |
 | `GET /v1/memory/proposals/{id}`         | Read one proposal                                                                    |
 | `POST /v1/memory/proposals/{id}/apply`  | Apply every operation in one transaction (human credential required when configured) |
 | `POST /v1/memory/proposals/{id}/reject` | Reject with an optional reason (human credential required when configured)           |
 | `POST /v1/memory/proposals/{id}/undo`   | Undo an `AUTO_APPLIED` proposal inside its veto window (human credential required when configured) |
 
 All routes use the same bearer-token authentication and server-side tenant
-authority as the other memory routes. Applying, rejecting and undoing
-additionally require `X-Mnemora-Human` when a human credential is configured;
+authority as the other memory routes. Applying, rejecting, undoing and updating
+the Tier 2 config additionally require `X-Mnemora-Human` when a human credential is configured;
 without it or with a wrong value they return `403` `{"detail": "human action
 requires the human credential"}` and change nothing. When no human token is
 configured those routes accept the API token alone, matching the existing apply
 and reject behavior. The undo body carries a human `actor`, a required `reason`
 and an `idempotency_key`; the reason and actor are recorded on the decision row
 and the `memory.proposal_reverted` audit event, and the undo maps an unknown
-proposal to `404`, an expired window, wrong status or stale target to `409` and
-a missing/wrong credential to `403`. Drafting verifies that every referenced
+proposal or memory to `404`, an expired window, wrong status, stale target,
+invalid transition, constraint failure, idempotency conflict or invalid
+inverse snapshot to `409`, a memory validation error to `422` and a
+missing/wrong credential to `403`, never a `500`. Drafting verifies that every referenced
 memory exists in the tenant/project scope and that the supplied version is the
 current one; missing references return `404` and no proposal is stored.
 

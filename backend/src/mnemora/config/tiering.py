@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import MappingProxyType
 
 DEFAULT_VETO_WINDOW = timedelta(hours=24)
@@ -82,3 +82,30 @@ class Tier2AutoApplyConfig:
     def veto_window_for(self, tenant_id: str, project_id: str) -> timedelta:
         """Return the veto window length for one tenant/project pair."""
         return self.veto_windows.get((tenant_id, project_id), self.veto_window)
+
+
+@dataclass(frozen=True)
+class Tier2ProjectConfig:
+    """Persisted per-project switch and veto window for Tier 2 auto-apply."""
+
+    tenant_id: str
+    project_id: str
+    enabled: bool = False
+    veto_window: timedelta = DEFAULT_VETO_WINDOW
+    updated_at: datetime | None = None
+    updated_by: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.tenant_id, str) or not self.tenant_id.strip():
+            raise ValueError("tenant_id is required")
+        if not isinstance(self.project_id, str) or not self.project_id.strip():
+            raise ValueError("project_id is required")
+        if not isinstance(self.enabled, bool):
+            raise TypeError("enabled must be a boolean")
+        window = _validated_window(self.veto_window, field_name="veto_window")
+        if window.total_seconds() != int(window.total_seconds()):
+            raise ValueError("veto_window must be a whole number of seconds")
+        if self.updated_by is not None and (
+            not isinstance(self.updated_by, str) or not self.updated_by.strip()
+        ):
+            raise ValueError("updated_by must be a non-empty string when present")

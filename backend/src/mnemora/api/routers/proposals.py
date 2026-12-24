@@ -1,5 +1,6 @@
 """HTTP adapters for reviewable memory proposals (S5)."""
 
+from datetime import timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
@@ -23,6 +24,8 @@ from mnemora.api.proposal_schemas import (
     ProposalRejectRequest,
     ProposalResponse,
     ProposalUndoRequest,
+    Tier2ConfigResponse,
+    Tier2ConfigUpdateRequest,
 )
 from mnemora.api.schemas import ErrorResponse
 from mnemora.config.tiering import DEFAULT_TIER2_DIGEST_LIMIT, MAX_TIER2_DIGEST_LIMIT
@@ -155,6 +158,53 @@ def get_tier2_digest(
 
 
 @router.get(
+    "/config",
+    response_model=Tier2ConfigResponse,
+    responses=PROPOSAL_ERROR_RESPONSES,
+)
+def get_tier2_config(
+    tenant_id: EffectiveTenant,
+    services: MemoryServicesDep,
+    project_id: Annotated[str, Query(min_length=1)],
+) -> Tier2ConfigResponse:
+    """Return the project's Tier 2 auto-apply config, defaulting to disabled."""
+    try:
+        config = services.curator.get_tier2_config(
+            tenant_id=tenant_id,
+            project_id=project_id,
+        )
+    except ProposalValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return Tier2ConfigResponse.from_config(config)
+
+
+@router.put(
+    "/config",
+    response_model=Tier2ConfigResponse,
+    responses=PROPOSAL_ERROR_RESPONSES,
+    dependencies=[Depends(require_human_credential)],
+)
+def put_tier2_config(
+    payload: Tier2ConfigUpdateRequest,
+    tenant_id: EffectiveTenant,
+    project_id: Annotated[str, Query(min_length=1)],
+    services: MemoryServicesDep,
+) -> Tier2ConfigResponse:
+    """Persist the project's Tier 2 auto-apply switch and veto window."""
+    try:
+        config = services.curator.set_tier2_config(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            enabled=payload.enabled,
+            veto_window=timedelta(seconds=payload.veto_window_seconds),
+            actor=payload.actor,
+        )
+    except ProposalValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return Tier2ConfigResponse.from_config(config)
+
+
+@router.get(
     "/{proposal_id}",
     response_model=ProposalResponse,
     responses=PROPOSAL_ERROR_RESPONSES,
@@ -273,8 +323,18 @@ def undo_tier2_proposal(
         )
     except ProposalNotFoundError as exc:
         raise HTTPException(status_code=404, detail="proposal not found") from exc
+    except MemoryNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ProposalStaleError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (ProposalConflictError, ProposalValidationError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except MemoryValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (
+        InvalidMemoryTransitionError,
+        MemoryConstraintError,
+        MemoryIdempotencyConflictError,
+    ) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return ProposalDecisionResponse.from_result(result)

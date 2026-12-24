@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Callable, Iterable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import structlog
@@ -10,9 +10,11 @@ import structlog
 from mnemora.audit.models import AuditEvent
 from mnemora.config.tiering import (
     DEFAULT_TIER2_DIGEST_LIMIT,
+    DEFAULT_VETO_WINDOW,
     MAX_TIER2_DIGEST_LIMIT,
     TIER2_DIGEST_RECENT_PAST,
     Tier2AutoApplyConfig,
+    Tier2ProjectConfig,
 )
 from mnemora.curator.proposals import (
     build_ingest_request,
@@ -118,6 +120,7 @@ PROPOSAL_AUTO_APPLIED_AUDIT_ACTION = "memory.proposal_auto_applied"
 PROPOSAL_REVERTED_AUDIT_ACTION = "memory.proposal_reverted"
 PROPOSAL_REJECTED_AUDIT_ACTION = "memory.proposal_rejected"
 PROPOSAL_STALE_AUDIT_ACTION = "memory.proposal_stale"
+TIER2_CONFIG_AUDIT_ACTION = "memory.tier2_config_updated"
 TIER2_SYSTEM_ACTOR = "system:tier2"
 TIER2_IDEMPOTENCY_PREFIX = "tier2-auto-apply"
 TIER2_UNDO_PREFIX = "tier2-undo"
@@ -214,7 +217,7 @@ class CuratorService:
     ) -> None:
         self._unit_of_work = unit_of_work
         self._embedding_index = embedding_index
-        self._tier2_config = tier2_config if tier2_config is not None else Tier2AutoApplyConfig()
+        self._tier2_override = tier2_config
         self._clock = clock if clock is not None else lambda: datetime.now(UTC)
         self._capability = issue_memory_write_capability()
 
@@ -1529,13 +1532,121 @@ class CuratorService:
                     }
                 )
             )
-        if proposal.tier is ProposalTier.TIER_2 and self._tier2_config.enabled_for(
-            tenant_id, project_id
-        ):
+        if proposal.tier is ProposalTier.TIER_2 and self._tier2_enabled_for(tenant_id, project_id):
             auto_applied = self._try_auto_apply_tier2(proposal)
             if auto_applied is not None:
                 return auto_applied
         return proposal
+
+    def _resolve_tier2_config(
+        self,
+        repos: MemoryRepositories,
+        *,
+        tenant_id: str,
+        project_id: str,
+    ) -> Tier2ProjectConfig:
+        if self._tier2_override is not None:
+            return Tier2ProjectConfig(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                enabled=self._tier2_override.enabled_for(tenant_id, project_id),
+                veto_window=self._tier2_override.veto_window_for(tenant_id, project_id),
+            )
+        stored = repos.tier2_config.get(tenant_id=tenant_id, project_id=project_id)
+        if stored is not None:
+            return stored
+        return Tier2ProjectConfig(tenant_id=tenant_id, project_id=project_id)
+
+    def _tier2_enabled_for(self, tenant_id: str, project_id: str) -> bool:
+        if self._tier2_override is not None:
+            return self._tier2_override.enabled_for(tenant_id, project_id)
+        with self._unit_of_work.transaction(self._capability) as repos:
+            stored = repos.tier2_config.get(tenant_id=tenant_id, project_id=project_id)
+        return stored.enabled if stored is not None else False
+
+    def get_tier2_config(self, *, tenant_id: str, project_id: str) -> Tier2ProjectConfig:
+        """Return the persisted per-project config, defaulting to disabled."""
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ProposalValidationError("tenant_id is required")
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise ProposalValidationError("project_id is required")
+        with self._unit_of_work.transaction(self._capability) as repos:
+            stored = repos.tier2_config.get(tenant_id=tenant_id, project_id=project_id)
+        if stored is not None:
+            return stored
+        return Tier2ProjectConfig(tenant_id=tenant_id, project_id=project_id)
+
+    def set_tier2_config(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        enabled: bool,
+        veto_window: timedelta,
+        actor: str,
+    ) -> Tier2ProjectConfig:
+        """Persist one project's Tier 2 config and audit every real change."""
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ProposalValidationError("tenant_id is required")
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise ProposalValidationError("project_id is required")
+        normalized_actor = actor.strip() if isinstance(actor, str) else ""
+        if not normalized_actor:
+            raise ProposalValidationError("actor is required")
+        try:
+            requested = Tier2ProjectConfig(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                enabled=enabled,
+                veto_window=veto_window,
+            )
+        except (TypeError, ValueError) as exc:
+            raise ProposalValidationError(str(exc)) from exc
+        now = self._now()
+        with self._unit_of_work.transaction(self._capability) as repos:
+            existing = repos.tier2_config.get(tenant_id=tenant_id, project_id=project_id)
+            current_enabled = existing.enabled if existing is not None else False
+            current_window = existing.veto_window if existing is not None else DEFAULT_VETO_WINDOW
+            if existing is not None and (
+                current_enabled == requested.enabled and current_window == requested.veto_window
+            ):
+                return existing
+            if (
+                existing is None
+                and not requested.enabled
+                and requested.veto_window == DEFAULT_VETO_WINDOW
+            ):
+                return requested
+            saved = Tier2ProjectConfig(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                enabled=requested.enabled,
+                veto_window=requested.veto_window,
+                updated_at=now,
+                updated_by=normalized_actor,
+            )
+            repos.tier2_config.upsert(saved)
+            repos.audit.append(
+                AuditEvent.parse(
+                    {
+                        "tenant_id": tenant_id,
+                        "project_id": project_id,
+                        "actor": normalized_actor,
+                        "action": TIER2_CONFIG_AUDIT_ACTION,
+                        "subject_type": "memory_tier2_config",
+                        "subject_id": f"{tenant_id}:{project_id}",
+                        "payload": {
+                            "project_id": project_id,
+                            "enabled": saved.enabled,
+                            "veto_window_seconds": int(saved.veto_window.total_seconds()),
+                            "previous_enabled": current_enabled,
+                            "previous_veto_window_seconds": int(current_window.total_seconds()),
+                        },
+                        "created_at": now,
+                    }
+                )
+            )
+            return saved
 
     def _classify_proposal_tier(
         self,
@@ -1613,11 +1724,13 @@ class CuratorService:
         re-checked here. Any failure rolls the whole transaction back and leaves
         the proposal PENDING for a human.
         """
-        if not self._tier2_config.enabled_for(tenant_id, project_id):
-            raise ProposalConflictError("tier 2 auto-apply is disabled for this project")
         new_versions: list[MemoryVersion] = []
         result: ProposalDecisionResult | None = None
         with self._unit_of_work.transaction(self._capability) as repos:
+            if not self._resolve_tier2_config(
+                repos, tenant_id=tenant_id, project_id=project_id
+            ).enabled:
+                raise ProposalConflictError("tier 2 auto-apply is disabled for this project")
             proposal = self._require_proposal(repos, proposal_id, tenant_id, project_id)
             if proposal.tier is not ProposalTier.TIER_2:
                 raise ProposalConflictError("proposal is not eligible for tier 2 auto-apply")
@@ -1818,7 +1931,9 @@ class CuratorService:
             if proposal.decided_at is None:
                 raise ProposalConflictError("proposal has no auto-apply time")
             applied_at = as_utc(proposal.decided_at)
-            window = self._tier2_config.veto_window_for(tenant_id, project_id)
+            window = self._resolve_tier2_config(
+                repos, tenant_id=tenant_id, project_id=project_id
+            ).veto_window
             if now >= applied_at + window:
                 raise ProposalConflictError("veto window for tier 2 undo has expired")
             stale_memory_id = self._find_stale_memory(repos, proposal)
@@ -2058,10 +2173,12 @@ class CuratorService:
         ):
             raise ProposalValidationError(f"limit must be between 1 and {MAX_TIER2_DIGEST_LIMIT}")
         now = self._now()
-        window = self._tier2_config.veto_window_for(tenant_id, project_id)
-        not_before = now - window - TIER2_DIGEST_RECENT_PAST
         entries: list[Tier2DigestEntry] = []
         with self._unit_of_work.transaction(self._capability) as repos:
+            window = self._resolve_tier2_config(
+                repos, tenant_id=tenant_id, project_id=project_id
+            ).veto_window
+            not_before = now - window - TIER2_DIGEST_RECENT_PAST
             proposals = repos.proposals.list_auto_applied_for_scope(
                 tenant_id=tenant_id,
                 project_id=project_id,

@@ -1,0 +1,56 @@
+{
+  "description": "Public representation of one project's Tier 2 auto-apply config.",
+  "properties": {
+    "enabled": {
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "tenant_id": {
+      "minLength": 1,
+      "title": "Tenant Id",
+      "type": "string"
+    },
+    "updated_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Updated At"
+    },
+    "updated_by": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Updated By"
+    },
+    "veto_window_seconds": {
+      "title": "Veto Window Seconds",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "tenant_id",
+    "project_id",
+    "enabled",
+    "veto_window_seconds"
+  ],
+  "title": "Tier2ConfigResponse",
+  "type": "object"
+}

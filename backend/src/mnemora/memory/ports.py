@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Protocol
 
 from mnemora.audit.ports import AuditEventRepository
+from mnemora.config.tiering import Tier2ProjectConfig
 from mnemora.memory.authorization import MemoryWriteCapability
 from mnemora.memory.entities import (
     MemoryApproval,
@@ -192,6 +193,14 @@ class MemoryProposalRepository(Protocol):
     ) -> list[MemoryProposal]: ...
 
 
+class MemoryTier2ConfigRepository(Protocol):
+    """Persistence port for per-project Tier 2 auto-apply configuration (S16)."""
+
+    def get(self, *, tenant_id: str, project_id: str) -> Tier2ProjectConfig | None: ...
+
+    def upsert(self, config: Tier2ProjectConfig) -> None: ...
+
+
 class MemoryOriginDeleteRepository(Protocol):
     """Persistence port for delete-by-origin idempotency results."""
 
@@ -256,6 +265,7 @@ class MemoryRepositories:
     proposals: MemoryProposalRepository
     proposal_decisions: MemoryProposalDecisionRepository
     proposal_inverses: MemoryProposalInverseRepository
+    tier2_config: MemoryTier2ConfigRepository
     approvals: MemoryApprovalRepository
     search_index: MemoryIndexRepository
     embeddings: MemoryEmbeddingCleanupRepository
