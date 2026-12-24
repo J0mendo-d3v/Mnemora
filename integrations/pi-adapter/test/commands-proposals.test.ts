@@ -49,12 +49,17 @@ function sampleDecision(status: string, changed: string[] = ['mem-old', 'mem-new
 describe('/mnemora:review', () => {
   it('shows sanitized evidence excerpts in pending proposals', async () => {
     const excerpt = `quote win\r\nline safe\rEVIL ${ESCAPE} sk-abcdefghijklmnopqrstuvwx`;
-    const pemExcerpt =
-      '-----BEGIN PRIVATE KEY-----\nMIIBfake\n-----END PRIVATE KEY-----';
+    const pemExcerpt = '-----BEGIN PRIVATE KEY-----\nMIIBfake\n-----END PRIVATE KEY-----';
     const proposal = sampleProposal({
       operations: [
         { op: 'create', content: 'fact from evidence', kind: 'fact', excerpt },
-        { op: 'reinforce', memory_id: 'mem-1', version_id: 'v1', reason: 'more', excerpt: 'second excerpt' },
+        {
+          op: 'reinforce',
+          memory_id: 'mem-1',
+          version_id: 'v1',
+          reason: 'more',
+          excerpt: 'second excerpt',
+        },
         { op: 'create', content: 'fact from pem evidence', kind: 'fact', excerpt: pemExcerpt },
       ],
     });
@@ -627,7 +632,6 @@ describe('/mnemora:history', () => {
   });
 });
 
-
 describe('/mnemora:delete-origin', () => {
   const originResponse = {
     session_id: 'sess-1',
@@ -646,7 +650,13 @@ describe('/mnemora:delete-origin', () => {
 
   it('validates arguments, UI and enabled state before any client call', async () => {
     const invalid = setupCommands();
-    for (const args of ['', '   ', 'sess-1', '../bad reason', 'sk-abcdefghijklmnopqrstuvwx reason']) {
+    for (const args of [
+      '',
+      '   ',
+      'sess-1',
+      '../bad reason',
+      'sk-abcdefghijklmnopqrstuvwx reason',
+    ]) {
       await runCommand(invalid.host, 'mnemora:delete-origin', args, invalid.ctx);
     }
     expect(invalid.client.calls).toEqual([]);
@@ -685,12 +695,7 @@ describe('/mnemora:delete-origin', () => {
       },
     });
 
-    await runCommand(
-      host,
-      'mnemora:delete-origin',
-      `sess-1 cleanup ${ESCAPE}`,
-      ctx,
-    );
+    await runCommand(host, 'mnemora:delete-origin', `sess-1 cleanup ${ESCAPE}`, ctx);
 
     expect(ctx.ui.confirms).toHaveLength(1);
     const confirm = ctx.ui.confirms[0];
@@ -784,7 +789,6 @@ describe('/mnemora:delete-origin', () => {
     expect(notifiedText(throwing.ctx)).toContain('failed: unexpected');
   });
 });
-
 
 function sampleDigest() {
   return {
@@ -902,14 +906,18 @@ describe('/mnemora:undo', () => {
 
   it('validates id, reason, UI and enabled state before any call', async () => {
     const invalid = setupCommands();
-    for (const args of ['', '   ', 'prop-auto', '../bad reason', 'sk-abcdefghijklmnopqrstuvwx reason']) {
+    for (const args of [
+      '',
+      '   ',
+      'prop-auto',
+      '../bad reason',
+      'sk-abcdefghijklmnopqrstuvwx reason',
+    ]) {
       await runCommand(invalid.host, 'mnemora:undo', args, invalid.ctx);
     }
     expect(invalid.client.calls).toEqual([]);
     expect(invalid.ctx.ui.confirms).toEqual([]);
-    expect(notifiedText(invalid.ctx)).toContain(
-      'usage: /mnemora:undo <proposal-id> <reason...>',
-    );
+    expect(notifiedText(invalid.ctx)).toContain('usage: /mnemora:undo <proposal-id> <reason...>');
 
     const longReason = setupCommands();
     await runCommand(
@@ -936,12 +944,7 @@ describe('/mnemora:undo', () => {
 
   it('refuses reasons over the displayed limit or with credential-like text', async () => {
     const overLimit = setupCommands();
-    await runCommand(
-      overLimit.host,
-      'mnemora:undo',
-      `prop-auto ${'r'.repeat(201)}`,
-      overLimit.ctx,
-    );
+    await runCommand(overLimit.host, 'mnemora:undo', `prop-auto ${'r'.repeat(201)}`, overLimit.ctx);
     expect(overLimit.ctx.ui.confirms).toEqual([]);
     expect(overLimit.client.calls).toEqual([]);
     expect(notifiedText(overLimit.ctx)).toContain('reason must be at most 200 characters');
@@ -1157,9 +1160,7 @@ describe('/mnemora:tier2', () => {
           : 'Confirm disable Tier 2 auto-apply',
       );
       expect(ctx.ui.confirms[0]?.message).toContain('Veto window: 3600 seconds');
-      expect(client.callsOf('setTier2Config')).toEqual([
-        [action === 'enable', 3600, 'human'],
-      ]);
+      expect(client.callsOf('setTier2Config')).toEqual([[action === 'enable', 3600, 'human']]);
       expect(pending.forceRefreshCalls).toBe(1);
       expect(notifiedText(ctx)).toContain(
         `tier 2 auto-apply for proj: ${action === 'enable' ? 'enabled' : 'disabled'} ` +
