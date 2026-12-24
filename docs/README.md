@@ -14,6 +14,15 @@
 - [`memory.md`](memory.md) — memory states, reappearance after `DELETED`, the
   Curator-only write capability, maintenance routes with idempotency keys,
   consent-gated delete and audit.
+- [`memory-lifecycle.md`](memory-lifecycle.md) — task-oriented guide to the memory
+  lifecycle: kinds, validity and `as_of`, supersede, global preferences, search
+  ranking, proposals and human-only decisions, risk-tiered approval with the
+  Tier 2 digest and undo, evidence excerpts, delete by origin, near-duplicate
+  proposals, anchors, the opt-in session index, outcome feedback, the `reflect`
+  command, the command table, the memory and proposal API reference,
+  configuration variables, privacy notes and troubleshooting.
+- [`curator-model.md`](curator-model.md) — optional curator model: port, profile,
+  bounded request, safeguards, HTTP transport and the Pi model selection flow.
 - [`retention.md`](retention.md) — deletion and backup retention policy: what a
   destructive delete purges, what metadata and audit remain, and backup/WAL
   retention windows.
