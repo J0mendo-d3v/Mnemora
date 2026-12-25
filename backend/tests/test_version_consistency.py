@@ -21,7 +21,7 @@ def test_mvp_version_is_consistent_across_manifests_contracts_and_cli() -> None:
     pyproject_text = (REPO_ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8")
     pyproject = tomllib.loads(pyproject_text)
     version = pyproject["project"]["version"]
-    assert version == "0.1.0"
+    assert version == "0.2.0"
     assert mnemora.__version__ == version
 
     for relative in (
