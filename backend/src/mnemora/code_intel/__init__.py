@@ -23,6 +23,7 @@ from mnemora.code_intel.freshness import (
     FreshnessStatus,
     HintFileDiscovery,
 )
+from mnemora.code_intel.guide import CodeGuideService, GuideQuery
 from mnemora.code_intel.ids import length_prefixed_sha256, symbol_id
 from mnemora.code_intel.index_ports import (
     Clock,
@@ -106,6 +107,7 @@ __all__ = [
     "CodeFreshnessInfo",
     "CodeGraphNode",
     "CodeGraphResponse",
+    "CodeGuideService",
     "CodeImpactResponse",
     "CodeIndexerService",
     "CodeQueryReadPort",
@@ -130,6 +132,7 @@ __all__ = [
     "FreshnessReport",
     "FreshnessService",
     "FreshnessStatus",
+    "GuideQuery",
     "HintFileDiscovery",
     "IndexRootDiscoveryError",
     "IndexRunBusyError",

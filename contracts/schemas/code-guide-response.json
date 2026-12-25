@@ -1,0 +1,513 @@
+{
+  "$defs": {
+    "CodeCoChangeModel": {
+      "description": "Optional weak co-change evidence derived from local git history (S2).",
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/CodeCoChangedFileModel"
+          },
+          "title": "Files",
+          "type": "array"
+        },
+        "inspected_commits": {
+          "title": "Inspected Commits",
+          "type": "integer"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reason"
+        },
+        "skipped_bulk_commits": {
+          "title": "Skipped Bulk Commits",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "files",
+        "reason",
+        "inspected_commits",
+        "skipped_bulk_commits",
+        "label"
+      ],
+      "title": "CodeCoChangeModel",
+      "type": "object"
+    },
+    "CodeCoChangedFileModel": {
+      "description": "One sibling file co-changed with the anchor in several commits.",
+      "properties": {
+        "commits": {
+          "title": "Commits",
+          "type": "integer"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "commits"
+      ],
+      "title": "CodeCoChangedFileModel",
+      "type": "object"
+    },
+    "CodeFreshnessModel": {
+      "description": "Freshness block attached to every code query response (D8).",
+      "properties": {
+        "age_ms": {
+          "default": 0,
+          "title": "Age Ms",
+          "type": "integer"
+        },
+        "cached": {
+          "default": false,
+          "title": "Cached",
+          "type": "boolean"
+        },
+        "created": {
+          "title": "Created",
+          "type": "integer"
+        },
+        "deleted": {
+          "title": "Deleted",
+          "type": "integer"
+        },
+        "is_current": {
+          "title": "Is Current",
+          "type": "boolean"
+        },
+        "last_run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodeRunSummaryModel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "modified": {
+          "title": "Modified",
+          "type": "integer"
+        },
+        "parse_errors": {
+          "title": "Parse Errors",
+          "type": "integer"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "sample_paths": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sample Paths",
+          "type": "array"
+        },
+        "skipped": {
+          "title": "Skipped",
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/FreshnessStatus"
+        },
+        "unchanged": {
+          "title": "Unchanged",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "is_current",
+        "created",
+        "modified",
+        "deleted",
+        "unchanged",
+        "skipped",
+        "parse_errors",
+        "sample_paths",
+        "reasons",
+        "last_run"
+      ],
+      "title": "CodeFreshnessModel",
+      "type": "object"
+    },
+    "CodeGuideCallerModel": {
+      "description": "A definitive caller of a guided symbol.",
+      "properties": {
+        "end_line": {
+          "title": "End Line",
+          "type": "integer"
+        },
+        "file_path": {
+          "title": "File Path",
+          "type": "string"
+        },
+        "qualified_name": {
+          "title": "Qualified Name",
+          "type": "string"
+        },
+        "start_line": {
+          "title": "Start Line",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "qualified_name",
+        "file_path",
+        "start_line",
+        "end_line"
+      ],
+      "title": "CodeGuideCallerModel",
+      "type": "object"
+    },
+    "CodeGuideItemModel": {
+      "description": "One recommended module or symbol with read coordinates and evidence.",
+      "properties": {
+        "callers": {
+          "items": {
+            "$ref": "#/$defs/CodeGuideCallerModel"
+          },
+          "title": "Callers",
+          "type": "array"
+        },
+        "co_changed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodeCoChangeModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "end_line": {
+          "title": "End Line",
+          "type": "integer"
+        },
+        "file_path": {
+          "title": "File Path",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/SymbolKind"
+        },
+        "qualified_name": {
+          "title": "Qualified Name",
+          "type": "string"
+        },
+        "read_hint": {
+          "title": "Read Hint",
+          "type": "string"
+        },
+        "start_line": {
+          "title": "Start Line",
+          "type": "integer"
+        },
+        "tests": {
+          "items": {
+            "$ref": "#/$defs/CodeRelatedTestModel"
+          },
+          "title": "Tests",
+          "type": "array"
+        }
+      },
+      "required": [
+        "qualified_name",
+        "kind",
+        "file_path",
+        "start_line",
+        "end_line",
+        "read_hint",
+        "callers",
+        "tests"
+      ],
+      "title": "CodeGuideItemModel",
+      "type": "object"
+    },
+    "CodeRelatedTestModel": {
+      "description": "One test block statically or heuristically related to a symbol (S3).",
+      "properties": {
+        "end_line": {
+          "title": "End Line",
+          "type": "integer"
+        },
+        "evidence": {
+          "$ref": "#/$defs/RelatedTestEvidence"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "start_line": {
+          "title": "Start Line",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "start_line",
+        "end_line",
+        "evidence"
+      ],
+      "title": "CodeRelatedTestModel",
+      "type": "object"
+    },
+    "CodeRunCountsModel": {
+      "description": "All counters of one index or sync run.",
+      "properties": {
+        "created": {
+          "default": 0,
+          "title": "Created",
+          "type": "integer"
+        },
+        "deleted": {
+          "default": 0,
+          "title": "Deleted",
+          "type": "integer"
+        },
+        "discovered": {
+          "default": 0,
+          "title": "Discovered",
+          "type": "integer"
+        },
+        "duplicates_dropped": {
+          "default": 0,
+          "title": "Duplicates Dropped",
+          "type": "integer"
+        },
+        "edges": {
+          "default": 0,
+          "title": "Edges",
+          "type": "integer"
+        },
+        "errors": {
+          "default": 0,
+          "title": "Errors",
+          "type": "integer"
+        },
+        "modified": {
+          "default": 0,
+          "title": "Modified",
+          "type": "integer"
+        },
+        "moved": {
+          "default": 0,
+          "title": "Moved",
+          "type": "integer"
+        },
+        "skipped": {
+          "default": 0,
+          "title": "Skipped",
+          "type": "integer"
+        },
+        "symbols": {
+          "default": 0,
+          "title": "Symbols",
+          "type": "integer"
+        },
+        "unchanged": {
+          "default": 0,
+          "title": "Unchanged",
+          "type": "integer"
+        },
+        "unresolved": {
+          "default": 0,
+          "title": "Unresolved",
+          "type": "integer"
+        },
+        "unsupported_constructs": {
+          "default": 0,
+          "title": "Unsupported Constructs",
+          "type": "integer"
+        }
+      },
+      "title": "CodeRunCountsModel",
+      "type": "object"
+    },
+    "CodeRunSummaryModel": {
+      "description": "Persisted run summary exposed in freshness/status responses.",
+      "properties": {
+        "counts": {
+          "$ref": "#/$defs/CodeRunCountsModel"
+        },
+        "duration_ms": {
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error_summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Error Summary"
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Finished At"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "started_at": {
+          "title": "Started At",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "kind",
+        "status",
+        "started_at",
+        "finished_at",
+        "duration_ms",
+        "error_summary",
+        "counts"
+      ],
+      "title": "CodeRunSummaryModel",
+      "type": "object"
+    },
+    "FreshnessStatus": {
+      "description": "Freshness state reported at query start (D8).",
+      "enum": [
+        "SYNCED",
+        "PENDING",
+        "DEGRADED"
+      ],
+      "title": "FreshnessStatus",
+      "type": "string"
+    },
+    "RelatedTestEvidence": {
+      "description": "How a test block is related to the queried symbol (S3).",
+      "enum": [
+        "verified",
+        "path-only"
+      ],
+      "title": "RelatedTestEvidence",
+      "type": "string"
+    },
+    "SymbolKind": {
+      "description": "Symbol kinds persisted in `code_symbols` (S5, D3).\n\n`project` and `file` are structural node kinds owned by the query layer;\nextractors emit `module` as the root symbol of every source file.",
+      "enum": [
+        "project",
+        "file",
+        "module",
+        "class",
+        "interface",
+        "function",
+        "method",
+        "property",
+        "variable",
+        "constant",
+        "type_alias",
+        "enum"
+      ],
+      "title": "SymbolKind",
+      "type": "string"
+    }
+  },
+  "description": "Compact budgeted `code.guide` response (S4).",
+  "properties": {
+    "freshness": {
+      "$ref": "#/$defs/CodeFreshnessModel"
+    },
+    "partial": {
+      "title": "Partial",
+      "type": "boolean"
+    },
+    "partial_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Partial Reason"
+    },
+    "primary": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CodeGuideItemModel"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "secondary": {
+      "items": {
+        "$ref": "#/$defs/CodeGuideItemModel"
+      },
+      "title": "Secondary",
+      "type": "array"
+    },
+    "shown": {
+      "title": "Shown",
+      "type": "integer"
+    },
+    "text": {
+      "title": "Text",
+      "type": "string"
+    },
+    "total": {
+      "title": "Total",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "primary",
+    "secondary",
+    "shown",
+    "total",
+    "partial",
+    "partial_reason",
+    "freshness",
+    "text"
+  ],
+  "title": "CodeGuideResponseModel",
+  "type": "object"
+}

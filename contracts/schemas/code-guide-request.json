@@ -1,0 +1,23 @@
+{
+  "description": "Request body for `POST .../code/guide` (S4).",
+  "properties": {
+    "intent": {
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Intent",
+      "type": "string"
+    },
+    "max_bytes": {
+      "default": 1200,
+      "maximum": 4000,
+      "minimum": 1,
+      "title": "Max Bytes",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "intent"
+  ],
+  "title": "CodeGuideRequest",
+  "type": "object"
+}
