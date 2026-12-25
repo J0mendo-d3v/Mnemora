@@ -43,6 +43,10 @@ append-only event trail. On top of that foundation the lifecycle adds:
 - **Code-linked memories (anchors)** — a memory can be anchored to a relative path,
   a symbol and the file hash; context with files in focus ranks anchored memories
   first and marks them when the code changed.
+- **Reuse rules** — a reuse rule ("reuse this loader for X") is a `convention`
+  anchored to an entry file and symbol, created only as a proposal and reviewed by a
+  person; it is marked stale when the anchored code changes and the index can report
+  when its anchored symbol disappeared.
 - **Session index** — an opt-in, bounded, approved-only index of currently valid
   memories injected at session start as project data.
 - **Outcome feedback and reflection** — `useful`, `dead_end` and `corrected`
@@ -509,6 +513,62 @@ edited, synced or reindexed. Register and index code with
 [`code-intelligence.md`](code-intelligence.md) and
 [`context-engine.md`](context-engine.md).
 
+## Reuse rules
+
+A reuse rule says which helper or loader to reuse for one domain. It is a memory of
+kind `convention` anchored (through `memory_anchors`) to an entry file and an
+optional symbol, and it is created **only** through the proposals path: the route
+`POST /v1/memory/proposals/reuse-rules` and the CLI `mnemora proposals reuse-rule`
+draft a `create` proposal and never write a memory or apply anything. Applying is
+human-only and follows the normal proposal rules.
+
+Request body (`extra="forbid"`, every field passes the secret filter):
+
+- `project_id`: target project.
+- `domain_label`: 1 to 64 characters naming what the rule applies to (for example
+  `avatars`).
+- `entry_path`: 1 to 512 characters, a clean repository-relative path that must be
+  indexed in the project.
+- `symbol`: optional 1 to 512 characters, a qualified symbol name that must exist in
+  the indexed entry file when supplied.
+- `guidance`: 1 to 500 characters of guidance text.
+- `actor`: 1 to 128 characters.
+- `tenant_id`: optional; a value that differs from the server tenant returns `403`.
+
+The proposal is always `PENDING` and Tier 3, and it is never auto-applied by Tier 2
+even when the project enables Tier 2. Its `origin` is derived from the server
+channel, never from the client: a request carrying a valid `X-Mnemora-Human` header
+is `human`, otherwise it is `agent`; a wrong human header returns `403`. Its single
+operation is a `create` whose `content` is
+`Reuse <symbol> in <entry_path> for <domain_label>: <guidance>` (or
+`Reuse <entry_path> for <domain_label>: <guidance>` when no symbol is given), with
+`kind = convention`, `artifact_ref` and `evidence_refs` set to the entry path,
+`source_type = evidence_type = reuse_rule` and the anchor path, symbol and indexed
+file hash copied from `code_files`. The summary is
+`Reuse rule for <domain_label>: <symbol> in <entry_path>` (or without the symbol).
+
+A missing indexed file or symbol returns `422` (`entry file is not indexed in this
+project`, `symbol not found in the indexed entry file`), an unknown project returns
+`404` (`project not found`), and a rejected request stores nothing.
+
+Applying the proposal creates the `CANDIDATE` memory and its anchor in one
+transaction; the person then promotes it. Once it is `ACTIVE`, the reuse rule is
+surfaced in the code guide (`POST .../code/guide`) on the matching file or symbol as
+a `reuse-rule: <text>` line, and in context builds through the existing anchor
+mechanism:
+
+- when the anchored file hash differs from the indexed hash, the memory is marked
+  `revisar: el código cambió` exactly like every other anchor, and the memory stays
+  `ACTIVE`;
+- when the anchored symbol no longer exists in the index, the memory is flagged
+  `symbol_missing` (never deactivated): the context item text gains `(symbol_missing)`
+  and the guide rule carries `symbol_missing = true` and renders `(symbol_missing)`.
+  A file-wide rule (no symbol) is never marked `symbol_missing`.
+
+The guide response item carries `reuse_rules` (omitted when empty) with `memory_id`,
+`text`, `relative_path`, `qualified_name`, `stale` and `symbol_missing`, at most five
+per item, in anchor order.
+
 ## Session index
 
 The session index is a small, read-only text index intended to be injected at session
@@ -670,6 +730,7 @@ usage or HTTP errors and `2` when the backend cannot be reached.
 | `mnemora proposals undo ID --reason TEXT [--yes]`                                           | `GET /v1/memory/proposals/{id}` then `POST /v1/memory/proposals/{id}/undo?project_id=`   | yes              |
 | `mnemora proposals tier2-config show [--project P]`                                         | `GET /v1/memory/proposals/config?project_id=`                                            | no               |
 | `mnemora proposals tier2-config set --enabled\|--disabled [--window-seconds N] [--yes]`     | `PUT /v1/memory/proposals/config?project_id=`                                            | yes              |
+| `mnemora proposals reuse-rule ENTRY --project P --domain D --guidance TEXT [--symbol S]`    | `POST /v1/memory/proposals/reuse-rules`                                                  | no               |
 | `mnemora reflect --project P`                                                               | `POST /v1/memory/proposals/reflect`                                                      | no               |
 | `mnemora code register ROOT --project P [--language LANG ...] [--extra-ignore PATTERN ...]` | `PUT /v1/projects/{project}/code`                                                        | no               |
 | `mnemora code index --project P`                                                            | `POST /v1/projects/{project}/code/index`                                                 | no               |
@@ -752,6 +813,7 @@ token plus `X-Mnemora-Human` whenever a human credential is configured.
 | `PUT`    | `/v1/memory/proposals/config`               | API + human            | Set the project switch and veto window (`enabled`, `veto_window_seconds`, `actor`)                                                 |
 | `POST`   | `/v1/memory/proposals/detect`               | API                    | Run deterministic near-duplicate and conflict detection; drafts proposals only                                                     |
 | `POST`   | `/v1/memory/proposals/reflect`              | API                    | Draft confidence, conflict and unused-memory review proposals; drafts only                                                         |
+| `POST`   | `/v1/memory/proposals/reuse-rules`          | API (+ optional human) | Draft a Tier 3 reuse-rule convention proposal anchored to indexed code (`201`); applying stays human-only                          |
 | `POST`   | `/v1/memory/proposals/model-requests`       | API                    | Return the bounded review request a harness model may draft from; writes nothing                                                   |
 | `POST`   | `/v1/memory/proposals/model-drafts`         | API                    | Store a harness model response as pending Tier 3 proposals (`201`)                                                                 |
 | `GET`    | `/v1/memory/proposals/{proposal_id}`        | API                    | Read one proposal (optional `project_id` scope)                                                                                    |
@@ -786,6 +848,12 @@ Notes on specific routes:
 - `POST /v1/memory/proposals/detect` and `.../reflect` body: `project_id` and
   optional `tenant_id`; both return `tenant_id`, `project_id` and the drafted
   `proposals`.
+- `POST /v1/memory/proposals/reuse-rules` body: `project_id`, `domain_label`,
+  `entry_path`, `guidance`, `actor` and optional `symbol` and `tenant_id`; it returns
+  the created proposal (`201`). A valid `X-Mnemora-Human` header makes the origin
+  `human`, a wrong one returns `403`, and the proposal is always Tier 3 `PENDING`.
+  `422` reports an invalid field, an unindexed entry file or a missing symbol; `404`
+  reports an unknown project.
 - `POST /v1/memory/proposals/model-requests` body: `project_id`, `memory_id`, `profile`
   (`provider_id`, `model_id`, optional `reasoning_effort`) and optional
   `candidate_ids` (up to 5). `409` carries `secret_blocked`, `no_candidates` or
@@ -898,6 +966,8 @@ variables are listed in [`pi-adapter.md`](pi-adapter.md).
 | `/mnemora:curate` reports the curator model off                | No curator model chosen or configured; pick one with `/mnemora:models` or set `MNEMORA_CURATOR_MODEL_ENDPOINT` and `MNEMORA_CURATOR_MODEL`                                                                                                        |
 | `/mnemora:curate` blocked                                      | First-use confirmation missing, secret-like text in the outbound request, or the model answer failed the fixed schema; see [`curator-model.md`](curator-model.md)                                                                                 |
 | Context shows `revisar: el código cambió` on a memory          | The anchored file changed after the memory was anchored; the memory stays valid. Review it and update the memory if needed                                                                                                                        |
+| A reuse rule shows `symbol_missing`                            | The anchored symbol no longer exists in the index; the rule stays active. Point a new rule at the current symbol or reject the stale one                                                                                                          |
+| `422 entry file is not indexed in this project`                | Index the project (`mnemora code index`) and retry; the entry path must match the indexed relative path                                                                                                                                           |
 
 For installation, adapter, token-file and port problems, see the troubleshooting
 sections of [`pi-adapter.md`](pi-adapter.md) and the root

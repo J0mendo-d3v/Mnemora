@@ -63,6 +63,45 @@
       "title": "CodeCoChangedFileModel",
       "type": "object"
     },
+    "CodeDuplicateHelperModel": {
+      "description": "One weak duplicate-helper hint: same name and shape in another file (S5).",
+      "properties": {
+        "end_line": {
+          "title": "End Line",
+          "type": "integer"
+        },
+        "file_path": {
+          "title": "File Path",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "qualified_name": {
+          "title": "Qualified Name",
+          "type": "string"
+        },
+        "start_line": {
+          "title": "Start Line",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "label",
+        "name",
+        "qualified_name",
+        "file_path",
+        "start_line",
+        "end_line"
+      ],
+      "title": "CodeDuplicateHelperModel",
+      "type": "object"
+    },
     "CodeFreshnessModel": {
       "description": "Freshness block attached to every code query response (D8).",
       "properties": {
@@ -198,6 +237,13 @@
           ],
           "default": null
         },
+        "duplicate_helpers": {
+          "items": {
+            "$ref": "#/$defs/CodeDuplicateHelperModel"
+          },
+          "title": "Duplicate Helpers",
+          "type": "array"
+        },
         "end_line": {
           "title": "End Line",
           "type": "integer"
@@ -216,6 +262,13 @@
         "read_hint": {
           "title": "Read Hint",
           "type": "string"
+        },
+        "reuse_rules": {
+          "items": {
+            "$ref": "#/$defs/CodeReuseRuleModel"
+          },
+          "title": "Reuse Rules",
+          "type": "array"
         },
         "start_line": {
           "title": "Start Line",
@@ -273,6 +326,45 @@
         "evidence"
       ],
       "title": "CodeRelatedTestModel",
+      "type": "object"
+    },
+    "CodeReuseRuleModel": {
+      "description": "One active reuse rule anchored to a guided file or symbol (S5).",
+      "properties": {
+        "memory_id": {
+          "title": "Memory Id",
+          "type": "string"
+        },
+        "qualified_name": {
+          "title": "Qualified Name",
+          "type": "string"
+        },
+        "relative_path": {
+          "title": "Relative Path",
+          "type": "string"
+        },
+        "stale": {
+          "title": "Stale",
+          "type": "boolean"
+        },
+        "symbol_missing": {
+          "title": "Symbol Missing",
+          "type": "boolean"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "memory_id",
+        "text",
+        "relative_path",
+        "qualified_name",
+        "stale",
+        "symbol_missing"
+      ],
+      "title": "CodeReuseRuleModel",
       "type": "object"
     },
     "CodeRunCountsModel": {

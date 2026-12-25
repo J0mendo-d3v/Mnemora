@@ -256,6 +256,28 @@ class CodeRelatedTestModel(CodeModel):
     evidence: RelatedTestEvidence
 
 
+class CodeDuplicateHelperModel(CodeModel):
+    """One weak duplicate-helper hint: same name and shape in another file (S5)."""
+
+    label: str
+    name: str
+    qualified_name: str
+    file_path: str
+    start_line: int
+    end_line: int
+
+
+class CodeReuseRuleModel(CodeModel):
+    """One active reuse rule anchored to a guided file or symbol (S5)."""
+
+    memory_id: str
+    text: str
+    relative_path: str
+    qualified_name: str
+    stale: bool
+    symbol_missing: bool
+
+
 class CodeGraphResponseModel(CodeModel):
     """Response contract for callers, callees, dependencies and neighborhood."""
 
@@ -304,6 +326,9 @@ class CodeImpactResponseModel(CodeModel):
     freshness: CodeFreshnessModel
     co_changed: CodeCoChangeModel
     related_tests: list[CodeRelatedTestModel] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+    duplicate_helpers: list[CodeDuplicateHelperModel] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
 
@@ -547,6 +572,12 @@ class CodeGuideItemModel(CodeModel):
     tests: list[CodeRelatedTestModel]
     co_changed: CodeCoChangeModel | None = Field(
         default=None, exclude_if=lambda value: value is None
+    )
+    duplicate_helpers: list[CodeDuplicateHelperModel] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+    reuse_rules: list[CodeReuseRuleModel] = Field(
+        default_factory=list, exclude_if=lambda value: not value
     )
 
 

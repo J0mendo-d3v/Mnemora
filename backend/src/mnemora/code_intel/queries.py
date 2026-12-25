@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from mnemora.code_intel.cochange import CoChangeEvidence, CoChangeService
+from mnemora.code_intel.duplicate_helpers import duplicate_helpers_for
 from mnemora.code_intel.freshness import FreshnessService
 from mnemora.code_intel.kinds import (
     IMPLEMENTED_EDGE_KINDS,
@@ -905,4 +906,5 @@ class CodeQueryService:
             freshness=self._freshness_info(project),
             co_changed=self._co_change(project, raw.file_path),
             related_tests=related_tests_for(self._read_port, project, raw),
+            duplicate_helpers=duplicate_helpers_for(self._read_port, project, raw),
         )

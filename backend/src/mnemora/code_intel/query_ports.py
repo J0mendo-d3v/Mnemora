@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from mnemora.code_intel.cochange import CoChangeEvidence
+from mnemora.code_intel.duplicate_helpers import DuplicateHelper
 from mnemora.code_intel.freshness import FreshnessReport, FreshnessStatus
 from mnemora.code_intel.index_ports import RunCounts, StoredRun
 from mnemora.code_intel.kinds import (
@@ -19,6 +20,7 @@ from mnemora.code_intel.kinds import (
     UnresolvedReason,
 )
 from mnemora.code_intel.related_tests import CodeRelatedTest
+from mnemora.code_intel.reuse_rules import CodeReuseRule
 
 DEFAULT_MAX_DEPTH = 2
 HARD_MAX_DEPTH = 4
@@ -332,6 +334,7 @@ class CodeImpactResponse:
     freshness: CodeFreshnessInfo
     co_changed: CoChangeEvidence = field(default_factory=CoChangeEvidence)
     related_tests: tuple[CodeRelatedTest, ...] = ()
+    duplicate_helpers: tuple[DuplicateHelper, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -479,6 +482,8 @@ class CodeGuideItem:
     callers: tuple[CodeGuideCaller, ...] = ()
     tests: tuple[CodeRelatedTest, ...] = ()
     co_changed: CoChangeEvidence | None = None
+    duplicate_helpers: tuple[DuplicateHelper, ...] = ()
+    reuse_rules: tuple[CodeReuseRule, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

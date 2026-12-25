@@ -5,6 +5,12 @@ The domain imports no tree-sitter, SQLite or web framework modules (S2, D1).
 """
 
 from mnemora.code_intel.discovery import ProjectTooLargeError
+from mnemora.code_intel.duplicate_helpers import (
+    DUPLICATE_HINT_LABEL,
+    DuplicateHelper,
+    duplicate_helpers_for,
+    signature_shape,
+)
 from mnemora.code_intel.explore import CodeExploreService, ExploreQuery
 from mnemora.code_intel.extraction import (
     ExtractedComment,
@@ -92,11 +98,20 @@ from mnemora.code_intel.resolution import (
     ResolvedEdge,
     UnresolvedReference,
 )
+from mnemora.code_intel.reuse_rules import (
+    REUSE_RULE_STALE_MARKER,
+    REUSE_RULE_SYMBOL_MISSING_MARKER,
+    CodeReuseRule,
+    ReuseRuleReadPort,
+)
 
 __all__ = [
     "DEFINITIVE_CONFIDENCES",
+    "DUPLICATE_HINT_LABEL",
     "EXTENSION_LANGUAGES",
     "IMPLEMENTED_EDGE_KINDS",
+    "REUSE_RULE_STALE_MARKER",
+    "REUSE_RULE_SYMBOL_MISSING_MARKER",
     "STALE",
     "STALE_MARKER",
     "Clock",
@@ -114,6 +129,7 @@ __all__ = [
     "CodeQueryService",
     "CodeQueryValidationError",
     "CodeRepositories",
+    "CodeReuseRule",
     "CodeSearchHit",
     "CodeSearchResponse",
     "CodeSnippet",
@@ -121,6 +137,7 @@ __all__ = [
     "CodeSymbolView",
     "CodeUnitOfWork",
     "CodeUnresolvedView",
+    "DuplicateHelper",
     "EdgeKind",
     "ExploreQuery",
     "ExtractedComment",
@@ -158,6 +175,7 @@ __all__ = [
     "ResolutionStrategy",
     "ResolvedEdge",
     "ResolverRegistry",
+    "ReuseRuleReadPort",
     "RunCounts",
     "SourceSpan",
     "StoredFile",
@@ -167,9 +185,11 @@ __all__ = [
     "UnresolvedReason",
     "UnresolvedReference",
     "collect_rationale_comments",
+    "duplicate_helpers_for",
     "freshness_info",
     "language_for_path",
     "length_prefixed_sha256",
+    "signature_shape",
     "symbol_id",
     "validate_relative_path",
 ]

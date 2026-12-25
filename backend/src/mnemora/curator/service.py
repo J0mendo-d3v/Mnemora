@@ -55,6 +55,15 @@ from mnemora.curator.relations import (
     relation_candidate,
     relation_summary,
 )
+from mnemora.curator.reuse import (
+    REUSE_RULE_EVIDENCE_TYPE,
+    REUSE_RULE_SOURCE_TYPE,
+    ReuseAnchorIndex,
+    reuse_rule_content,
+    reuse_rule_origin,
+    reuse_rule_summary,
+    validate_reuse_rule_input,
+)
 from mnemora.ingestion.sanitization import contains_secret_like
 from mnemora.ingestion.trust import source_trust_for_channel
 from mnemora.memory.authorization import issue_memory_write_capability
@@ -73,7 +82,13 @@ from mnemora.memory.entities import (
     MemoryVersion,
     ensure_memory_scope,
 )
-from mnemora.memory.enums import FeedbackOutcome, IngestionChannel, MemoryState, SourceTrust
+from mnemora.memory.enums import (
+    FeedbackOutcome,
+    IngestionChannel,
+    MemoryKind,
+    MemoryState,
+    SourceTrust,
+)
 from mnemora.memory.errors import (
     InvalidMemoryTransitionError,
     MemoryConsentRequiredError,
@@ -1792,6 +1807,66 @@ class CuratorService:
             created_at=updated_at,
         )
         return updated
+
+    def create_reuse_rule(
+        self,
+        *,
+        tenant_id: str,
+        project_id: str,
+        domain_label: str,
+        entry_path: str,
+        symbol: str | None,
+        guidance: str,
+        actor: str,
+        channel: IngestionChannel,
+        anchor_index: ReuseAnchorIndex,
+    ) -> MemoryProposal:
+        """Draft one Tier 3 reuse-rule convention proposal anchored to indexed code (S5)."""
+        fields = validate_reuse_rule_input(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            domain_label=domain_label,
+            entry_path=entry_path,
+            symbol=symbol,
+            guidance=guidance,
+            actor=actor,
+        )
+        facts = anchor_index.resolve(
+            tenant_id=fields.tenant_id,
+            project_id=fields.project_id,
+            entry_path=fields.entry_path,
+            qualified_name=fields.symbol,
+        )
+        if not facts.project_found:
+            raise ProposalNotFoundError("project not found")
+        if facts.file_sha256 is None:
+            raise ProposalValidationError("entry file is not indexed in this project")
+        if fields.symbol and facts.symbol_found is not True:
+            raise ProposalValidationError("symbol not found in the indexed entry file")
+        operation = CreateOperation(
+            op="create",
+            content=reuse_rule_content(
+                fields.entry_path, fields.symbol, fields.domain_label, fields.guidance
+            ),
+            kind=MemoryKind.CONVENTION,
+            actor=fields.actor,
+            source_type=REUSE_RULE_SOURCE_TYPE,
+            artifact_ref=fields.entry_path,
+            evidence_type=REUSE_RULE_EVIDENCE_TYPE,
+            evidence_refs=(fields.entry_path,),
+            anchor_path=fields.entry_path,
+            anchor_qualified_name=fields.symbol,
+            anchor_file_sha256=facts.file_sha256,
+        )
+        return self.create_proposal(
+            tenant_id=fields.tenant_id,
+            project_id=fields.project_id,
+            origin=reuse_rule_origin(channel),
+            summary=reuse_rule_summary(fields.domain_label, fields.entry_path, fields.symbol),
+            actor=fields.actor,
+            operations=(operation,),
+            allow_auto_apply=False,
+        )
 
     def create_proposal(
         self,

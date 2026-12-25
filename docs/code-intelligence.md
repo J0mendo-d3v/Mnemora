@@ -534,6 +534,40 @@ added one at a time, followed by their optional blocks. Anything that does not f
 is dropped whole — nothing is cut mid-item — and when even the header exceeds the
 budget the text is empty. Rejected input and unauthorized requests write nothing.
 
+## Reuse rules and duplicate-helper hints (S5)
+
+The code guide (`POST .../code/guide`) and code impact (`GET .../code/impact`) carry
+read-only hints derived from indexed reuse rules and from the symbol index itself;
+neither changes any existing field of either response.
+
+**Reuse rules.** A reuse rule is a `convention` memory anchored to an entry file
+and an optional symbol, created only through the proposals path (see
+[`memory-lifecycle.md`](memory-lifecycle.md#reuse-rules)). The guide attaches the
+active rules anchored to a result to its `reuse_rules` list (omitted when empty):
+`memory_id`, `text`, `relative_path`, `qualified_name`, `stale` and `symbol_missing`,
+at most five per item, in anchor order. A module item receives every rule of its
+file; any other symbol receives the rules anchored to that symbol or to the file
+without a symbol. The rendered text adds one `reuse-rule: <text>` line per rule,
+with ` (revisar: el código cambió)` when the anchor hash no longer matches the
+indexed file hash and ` (symbol_missing)` when the anchored symbol disappeared from
+`code_symbols`; a rule without markers carries no parenthesized suffix. The stale
+marker is the one the context engine already uses for every anchor, so the guide
+and context never disagree.
+
+**Duplicate-helper hints.** For an indexed callable (function or method), the
+guide and impact report a weak hint when another indexed symbol with the same
+`name`, kind, language and signature shape exists in a different file.
+`signature_shape` is deterministic: it normalizes whitespace, keeps parameter order
+and arity, parameter types, `*`/`**`/`...` spread markers, optional and default
+markers and the return annotation, and drops parameter names. Signatures with no
+callable shape (a class, a variable without a call) never produce a hint. Hints are
+bounded to three, ordered by file path, start line and qualified name, and each is
+`label = weak`, `name`, `qualified_name`, `file_path`, `start_line` and `end_line`.
+When no duplicate exists the `duplicate_helpers` field is omitted from the impact
+response and from the guide item, so an answer without hints is byte-identical to
+the one before the field existed. The guide renders them as one
+`duplicate (weak): <qualified_name> <path>:<start>-<end>` line per item.
+
 ## CLI commands (S5)
 
 The `mnemora code` command group manages registered projects and their index over

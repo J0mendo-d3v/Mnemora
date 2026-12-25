@@ -8,6 +8,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from mnemora.config.tiering import MAX_VETO_WINDOW, MIN_VETO_WINDOW, Tier2ProjectConfig
 from mnemora.curator.model import CuratorModelProfile, CuratorModelResponse
+from mnemora.curator.reuse import (
+    MAX_REUSE_DOMAIN_CHARS,
+    MAX_REUSE_ENTRY_PATH_CHARS,
+    MAX_REUSE_GUIDANCE_CHARS,
+    MAX_REUSE_SYMBOL_CHARS,
+)
 from mnemora.ingestion.sanitization import contains_secret_like
 from mnemora.proposals.enums import (
     ProposalAutomationStatus,
@@ -209,6 +215,32 @@ class ProposalListResponse(BaseModel):
     """Response contract for `GET /v1/memory/proposals`."""
 
     proposals: list[ProposalResponse]
+
+
+class ReuseRuleCreateRequest(BaseModel):
+    """Request body for `POST /v1/memory/proposals/reuse-rules` (S5)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    tenant_id: str | None = None
+    project_id: str = Field(min_length=1)
+    domain_label: str = Field(min_length=1, max_length=MAX_REUSE_DOMAIN_CHARS)
+    entry_path: str = Field(min_length=1, max_length=MAX_REUSE_ENTRY_PATH_CHARS)
+    symbol: str | None = Field(default=None, min_length=1, max_length=MAX_REUSE_SYMBOL_CHARS)
+    guidance: str = Field(min_length=1, max_length=MAX_REUSE_GUIDANCE_CHARS)
+    actor: str = Field(min_length=1, max_length=MAX_ACTOR_CHARS)
+
+    @field_validator(
+        "project_id",
+        "domain_label",
+        "entry_path",
+        "symbol",
+        "guidance",
+        "actor",
+    )
+    @classmethod
+    def _no_secret_text(cls, value: str | None) -> str | None:
+        return _no_secret(value)
 
 
 class ProposalDecisionResponse(BaseModel):

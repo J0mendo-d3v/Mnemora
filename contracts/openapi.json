@@ -1025,6 +1025,45 @@
         "title": "CodeCoChangedFileModel",
         "type": "object"
       },
+      "CodeDuplicateHelperModel": {
+        "description": "One weak duplicate-helper hint: same name and shape in another file (S5).",
+        "properties": {
+          "end_line": {
+            "title": "End Line",
+            "type": "integer"
+          },
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "qualified_name": {
+            "title": "Qualified Name",
+            "type": "string"
+          },
+          "start_line": {
+            "title": "Start Line",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label",
+          "name",
+          "qualified_name",
+          "file_path",
+          "start_line",
+          "end_line"
+        ],
+        "title": "CodeDuplicateHelperModel",
+        "type": "object"
+      },
       "CodeEdgeModel": {
         "description": "A definitive edge with evidence and provenance.",
         "properties": {
@@ -1847,6 +1886,13 @@
               }
             ]
           },
+          "duplicate_helpers": {
+            "items": {
+              "$ref": "#/components/schemas/CodeDuplicateHelperModel"
+            },
+            "title": "Duplicate Helpers",
+            "type": "array"
+          },
           "end_line": {
             "title": "End Line",
             "type": "integer"
@@ -1865,6 +1911,13 @@
           "read_hint": {
             "title": "Read Hint",
             "type": "string"
+          },
+          "reuse_rules": {
+            "items": {
+              "$ref": "#/components/schemas/CodeReuseRuleModel"
+            },
+            "title": "Reuse Rules",
+            "type": "array"
           },
           "start_line": {
             "title": "Start Line",
@@ -1999,6 +2052,13 @@
               "$ref": "#/components/schemas/CodeGraphNodeModel"
             },
             "title": "Direct",
+            "type": "array"
+          },
+          "duplicate_helpers": {
+            "items": {
+              "$ref": "#/components/schemas/CodeDuplicateHelperModel"
+            },
+            "title": "Duplicate Helpers",
             "type": "array"
           },
           "freshness": {
@@ -2480,6 +2540,45 @@
           "focus"
         ],
         "title": "CodeRelevantSymbolModel",
+        "type": "object"
+      },
+      "CodeReuseRuleModel": {
+        "description": "One active reuse rule anchored to a guided file or symbol (S5).",
+        "properties": {
+          "memory_id": {
+            "title": "Memory Id",
+            "type": "string"
+          },
+          "qualified_name": {
+            "title": "Qualified Name",
+            "type": "string"
+          },
+          "relative_path": {
+            "title": "Relative Path",
+            "type": "string"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "symbol_missing": {
+            "title": "Symbol Missing",
+            "type": "boolean"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "memory_id",
+          "text",
+          "relative_path",
+          "qualified_name",
+          "stale",
+          "symbol_missing"
+        ],
+        "title": "CodeReuseRuleModel",
         "type": "object"
       },
       "CodeRunCountsModel": {
@@ -7388,6 +7487,74 @@
         "title": "ResolutionStrategy",
         "type": "string"
       },
+      "ReuseRuleCreateRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /v1/memory/proposals/reuse-rules` (S5).",
+        "properties": {
+          "actor": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Actor",
+            "type": "string"
+          },
+          "domain_label": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Domain Label",
+            "type": "string"
+          },
+          "entry_path": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Entry Path",
+            "type": "string"
+          },
+          "guidance": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Guidance",
+            "type": "string"
+          },
+          "project_id": {
+            "minLength": 1,
+            "title": "Project Id",
+            "type": "string"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          }
+        },
+        "required": [
+          "project_id",
+          "domain_label",
+          "entry_path",
+          "guidance",
+          "actor"
+        ],
+        "title": "ReuseRuleCreateRequest",
+        "type": "object"
+      },
       "RrfParams": {
         "additionalProperties": false,
         "description": "Configurable Reciprocal Rank Fusion parameters (D3; no universal weights).",
@@ -12115,6 +12282,142 @@
           }
         ],
         "summary": "Reflect Memory",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/v1/memory/proposals/reuse-rules": {
+      "post": {
+        "description": "Draft a Tier 3 reuse-rule convention proposal anchored to indexed code (S5).\n\nApplying the proposal stays human-only; the route never writes a memory.",
+        "operationId": "create_reuse_rule_proposal_v1_memory_proposals_reuse_rules_post",
+        "parameters": [
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReuseRuleCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Proposal or referenced memory not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Stale proposal, decided proposal or invalid transition"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid proposal input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Memory storage is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Reuse Rule Proposal",
         "tags": [
           "memory"
         ]

@@ -158,6 +158,14 @@ class ProfileReader(Protocol):
     def get(self, tenant_id: str, project_id: str) -> ProjectProfile | None: ...
 
 
+class ReuseRuleSymbolReader(Protocol):
+    """Finds anchored reuse rules whose symbol is missing from the index (S5)."""
+
+    def symbol_missing_memory_ids(
+        self, *, tenant_id: str, project_id: str, memory_ids: Sequence[str]
+    ) -> frozenset[str]: ...
+
+
 __all__ = [
     "AcceptedDecisionReader",
     "CodeSymbolCandidate",
@@ -170,5 +178,6 @@ __all__ = [
     "MemoryProvenance",
     "MemoryProvenanceReader",
     "ProfileReader",
+    "ReuseRuleSymbolReader",
     "SemanticMemoryChannel",
 ]
