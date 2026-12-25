@@ -1507,6 +1507,106 @@ class _ExtractionBuilder:
             stack.append((child, source_key, locals_set, class_key))
 
 
+def _is_identifier_byte(value: int) -> bool:
+    return (65 <= value <= 90) or (97 <= value <= 122) or (48 <= value <= 57) or value in (95, 36)
+
+
+def _mask_ambiguous_import_types(source: bytes) -> bytes:
+    """Replace the `import` keyword of `typeof import('literal')` type queries.
+
+    `tree-sitter-typescript` 0.23.2 misparses an expression-position type argument
+    holding an import type query (`f<typeof import('x')>()`) as a relational
+    expression plus an `ERROR (formal_parameters)` node. Replacing only the six
+    bytes of the `import` keyword with an identifier of the same length keeps every
+    byte offset valid, so the retried tree can still be read against the original
+    source. String literals, template strings and comments are skipped: their text
+    is never rewritten.
+    """
+    out = bytearray(source)
+    index = 0
+    length = len(source)
+    while index < length:
+        byte = source[index]
+        if byte == 47 and index + 1 < length and source[index + 1] == 47:
+            newline = source.find(b"\n", index + 2)
+            index = length if newline == -1 else newline + 1
+            continue
+        if byte == 47 and index + 1 < length and source[index + 1] == 42:
+            end = source.find(b"*/", index + 2)
+            index = length if end == -1 else end + 2
+            continue
+        if byte in (39, 34):
+            quote = byte
+            index += 1
+            while index < length:
+                if source[index] == 92:
+                    index += 2
+                    continue
+                if source[index] == quote:
+                    index += 1
+                    break
+                index += 1
+            continue
+        if byte == 96:
+            index += 1
+            while index < length:
+                if source[index] == 92:
+                    index += 2
+                    continue
+                if source[index] == 96:
+                    index += 1
+                    break
+                index += 1
+            continue
+        if (
+            source.startswith(b"typeof", index)
+            and (index == 0 or not _is_identifier_byte(source[index - 1]))
+            and (index + 6 >= length or not _is_identifier_byte(source[index + 6]))
+        ):
+            import_start = index + 6
+            while import_start < length and source[import_start] in b" \t\r\n":
+                import_start += 1
+            if source.startswith(b"import", import_start) and (
+                import_start + 6 >= length or not _is_identifier_byte(source[import_start + 6])
+            ):
+                open_paren = import_start + 6
+                while open_paren < length and source[open_paren] in b" \t\r\n":
+                    open_paren += 1
+                if open_paren < length and source[open_paren] == 40:
+                    literal_start = open_paren + 1
+                    while literal_start < length and source[literal_start] in b" \t\r\n":
+                        literal_start += 1
+                    if literal_start < length and source[literal_start] in (39, 34):
+                        quote = source[literal_start]
+                        cursor = literal_start + 1
+                        closed = False
+                        while cursor < length:
+                            if source[cursor] == 92:
+                                cursor += 2
+                                continue
+                            if source[cursor] in (10, 13):
+                                break
+                            if source[cursor] == quote:
+                                closed = True
+                                cursor += 1
+                                break
+                            cursor += 1
+                        if closed:
+                            close_paren = cursor
+                            while close_paren < length and source[close_paren] in b" \t\r\n":
+                                close_paren += 1
+                            if close_paren < length and source[close_paren] == 41:
+                                previous = index - 1
+                                while previous >= 0 and source[previous] in b" \t\r\n":
+                                    previous -= 1
+                                if previous >= 0 and source[previous] == 60:
+                                    out[import_start : import_start + 6] = b"aaaaaa"
+                                    index = close_paren + 1
+                                    continue
+        index += 1
+    return bytes(out)
+
+
 class TypeScriptExtractor:
     """`LanguageExtractor` adapter for TypeScript, TSX, JavaScript and JSX."""
 
@@ -1519,6 +1619,12 @@ class TypeScriptExtractor:
         builder = _ExtractionBuilder(source, relative_path)
         try:
             tree = parse(language, source)
+            if tree.root_node.has_error:
+                masked = _mask_ambiguous_import_types(source)
+                if masked != source:
+                    retried = parse(language, masked)
+                    if not retried.root_node.has_error:
+                        tree = retried
         except Exception as exc:
             span = SourceSpan(1, 1, 1, 2)
             return ExtractionResult(

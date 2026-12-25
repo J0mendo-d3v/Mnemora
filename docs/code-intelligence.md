@@ -780,20 +780,29 @@ curl -X POST "http://127.0.0.1:8000/v1/projects/demo/code/guide" \
   nodes are not produced in V1 (D3).
 - Code embeddings are postponed (S15, ADR-015); search is FTS5/BM25 plus graph
   relations only.
-- Pinned grammar limitation: `tree-sitter-typescript` 0.23.2 misparses a valid
-  generic call whose type argument contains `import(...)`, for example
+- Pinned grammar limitation handled by retry: `tree-sitter-typescript` 0.23.2
+  misparses a valid generic call whose type argument contains a `typeof import()`
+  type query with a string literal, for example
   `importOriginal<typeof import('@/server/backend')>()` (and the
   `foo<import('x')>()` form without `await`). At expression position the
   grammar reads `<` as a relational operator (`binary_expression`) and then
   emits an `ERROR (formal_parameters)` node instead of a `call_expression` with
   `type_arguments`. Both the TypeScript and TSX grammars are affected and the
-  same construct parses cleanly in a type annotation or `type` alias. This is
-  a pinned grammar limitation, not an extractor logic defect: the extractor
-  records the file as a partial parse error (`PARTIAL`, freshness `DEGRADED`,
-  `parse_errors`) while still salvaging top-level symbols. In this repository
-  it affects the six `apps/web/src/**/*.test.tsx` files that use the pattern.
-  Upgrading the grammar pin would be required to remove these partials; the
-  release evidence records them honestly.
+  same construct parses cleanly in a type annotation or `type` alias. The
+  extractor retries once, and only when the first parse has errors, replacing
+  the six bytes of the `import` keyword inside that ambiguous type query with a
+  same-length identifier before parsing again. String literals, template
+  strings and comments are skipped, so their text is never rewritten; names,
+  signatures, spans, the stored hash and the stored size are always read from
+  the original source bytes. If the retried tree still has errors the original
+  error result is kept unchanged, so genuinely broken files (including a broken
+  TSX such as `export const A = () => <div>;`) still report `PARTIAL` or
+  `PARSE_ERROR` exactly as before. This handles the six
+  `apps/web/src/**/*.test.tsx` files and
+  `integrations/pi-adapter/test/human-credential.test.ts` in this repository
+  without a grammar upgrade; the construct still only parses when it appears
+  in the ambiguous `<` expression position, and other pinned-grammar
+  misparses remain unhandled.
 - Sync retries only precisely affected unresolved references; external-dependency
   references still require a full `index` or a newly added project module
   matching the specifier, and dynamic/unsupported references require a full
