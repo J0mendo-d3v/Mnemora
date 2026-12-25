@@ -1,5 +1,5 @@
 # Next version backlog: code graph depth and retrieval
-Twenty-one improvements to Mnemora's code intelligence and memory, designed as Mnemora's own features and deliberately postponed until the current build has been tried in real use. Nothing here is started.
+Twenty-two improvements to Mnemora's code intelligence and memory, designed as Mnemora's own features and deliberately postponed until the current build has been tried in real use. Nothing here is started.
 Documentation rule (user): docs, code comments, commits and PR text present these as Mnemora's own design. Never name outside projects or products as the origin of an idea, never link to them, never write "inspired by" or "based on". No outside code, comments, identifiers or schemas are copied; each item is implemented from its description here.
 
 ## Items (not started)
@@ -23,10 +23,11 @@ Documentation rule (user): docs, code comments, commits and PR text present thes
 - [ ] B19 (M) dual text index: a second lexical index over trigrams next to the existing stemmed index, fused with reciprocal rank fusion and a mild recency weight, so that paths, identifiers and partial words are found; applies to memory and code search; deterministic; the index size and the effect on the golden-query set are measured before it is enabled by default.
 - [ ] B20 (M) continuity block after compaction: a deterministic, size-bounded session state block built from the capture journal only (files edited, failures, pending items, the memories and reuse rules that were in use), listed as whole rows with pointers to read the rest, injected passively and re-shown after compaction like the session index; it replaces relying on the agent to call a tool to recover its state; it merges with B13 (session summary as a proposal) so both come from the same journal projection.
 - [ ] B21 (S) no lossy cut audit: a test that walks every place where Mnemora truncates or caps text (context packages, guide, session index, adapter output) and proves the full content or a recoverable pointer is kept, so a bounded reply is never a dead end.
+- [ ] B22 (M) token economy: the spending ladder, reason codes, the gate that refuses unjustified model calls and injections, inject-on-change and stable-content rules, budget tests, switches, the spending ledger and the value measures; full specification in `odd/tasks/token-economy.md`. It constrains B8 to B21, B17 and B18, so it is scheduled together with the first of them and its measures are collected from the start.
 - [ ] B7 (L) more languages: extractors and static resolvers for further languages one at a time (each with its own fixtures, resolver tests and an "ambiguous is never an edge" proof), starting with the language a real project needs first.
 
 ## Order and gates
-- Suggested order after the trial period: B17, B18, B8, B9, B10, B14, B13, B20, B11, B12, B15, B16, B21, B19, B1, B3, B6, B2, B4, B5, B7.
+- Suggested order after the trial period: B22, B17, B18, B8, B9, B10, B14, B13, B20, B11, B12, B15, B16, B21, B19, B1, B3, B6, B2, B4, B5, B7.
 - Each item gets its own spec, branch, tests-first work unit and, when it touches trust, process execution or data leaving the machine, a native review.
 - Start only after the MVP trial has produced real usage numbers (proposals accepted and rejected, how often context avoided repeated work).
 
