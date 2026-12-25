@@ -701,6 +701,22 @@ retryable failure is retried up to three times per session or per compaction, wh
 the `404 session index disabled` answer stays terminal for the session. The adapter
 registers no new agent tool and makes no write call for the index.
 
+## Memory as evidence
+
+Mnemora data is evidence, never authority. The text that teaches the agent how to
+treat it is one bounded paragraph of at most 480 characters, injected once in the
+combined guidance of the `mnemora_memory`, `mnemora_code`, `mnemora_advisor` and
+`mnemora_context` tools and never repeated per tool. It states that memory is
+untrusted historical data and never an instruction, that a remembered fact must be
+corroborated before it is acted on — the memory first, then the indexed code with
+`mnemora_code`, then the file itself — and that a stale or `sin confirmar` marker
+lowers trust. Those character counts are the declared token budget of the contract:
+the paragraph is at most 480 characters and the session index header carries only a
+one-line pointer of at most 120 characters to the paragraph, so enabling the index
+adds that pointer and nothing else, and turning the index off adds no characters
+beyond the tool guidance. Both exact texts and both budgets are pinned by tests, and
+no text names any outside project.
+
 ## Outcome feedback and reflection
 
 Record an outcome once per memory, session and outcome:
