@@ -77,6 +77,9 @@ export interface LifecycleDeps {
   // Session-start index state is reset on session start and re-armed after compaction.
   readonly sessionIndex?:
     { readonly reset: () => void; readonly markCompacted: () => void } | undefined;
+  // Spending ledger sink: flushed with the capture sink so a retried spend batch
+  // lands within the same bounded deadline; fail-open.
+  readonly spend?: { flush(deadlineMs: number): Promise<void> } | undefined;
 }
 
 export interface LifecycleStats {
@@ -322,6 +325,20 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     periodicHandle = null;
   }
 
+  function flushSpend(deadlineMs: number): Promise<void> {
+    const spend = deps.spend;
+    if (spend === undefined) return Promise.resolve();
+    try {
+      return Promise.resolve(spend.flush(deadlineMs)).then(
+        () => undefined,
+        () => undefined,
+      );
+    } catch {
+      // Spending reporting is fail-open everywhere.
+      return Promise.resolve();
+    }
+  }
+
   function schedulePeriodicFlush(ctx: PiContext): void {
     if (!periodicFlush || !enabled || periodicHandle !== null || sessionId === null) return;
     const atGeneration = generation;
@@ -336,6 +353,7 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
           } catch {
             errors += 1;
           }
+          await flushSpend(config.limits.requestTimeoutMs);
           if (enabled && generation === atGeneration && sessionId !== null) {
             refreshStatus(ctx);
             schedulePeriodicFlush(ctx);
@@ -635,7 +653,12 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
         handle = timer.setTimeout(resolveTimeout, deadlineMs);
         timerStarted = true;
       });
-      await Promise.race([flushPromise, timeout]);
+      // Both sinks share the one shutdown deadline, so the ledger never extends
+      // the bounded shutdown past it.
+      await Promise.race([
+        Promise.all([flushPromise, flushSpend(deadlineMs)]).then(() => undefined),
+        timeout,
+      ]);
     } catch {
       errors += 1;
     } finally {

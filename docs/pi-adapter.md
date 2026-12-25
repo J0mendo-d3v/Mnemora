@@ -76,8 +76,9 @@ still registering the disabled command/tool responses.
   wraps the whole wiring in a try/catch so no adapter error reaches Pi.
 - `src/wiring.ts`: `installExtension(host, options)` builds config
   (`loadConfig`), `MnemoraClient`, `CircuitBreaker`, `Flusher` (with its bounded
-  queue), `PendingTracker`, lifecycle capture (periodic interval flush on the
-  injected timer, cleared at shutdown), `registerTools` and `registerCommands`.
+  queue), `PendingTracker`, `SpendReporter`, lifecycle capture (periodic
+  interval flush on the injected timer, cleared at shutdown), `registerTools`
+  and `registerCommands`.
   `options` exists for tests (env/cwd/clock/timer/fetch/idSource/sink) and
   defaults to `process.env`, `process.cwd()` and the system clock/timer.
 - `src/config.ts`: environment-only configuration, bounds, URL policy, token
@@ -118,7 +119,8 @@ still registering the disabled command/tool responses.
   explore/search/callers/callees/impact, context build, advisor
   evaluate/verdicts/decision, memory history, proposal list/get/apply/reject,
   the Tier 2 digest, undo and configuration, delete by origin, capture
-  sessions/snapshot and readiness. Code project registration
+  sessions/snapshot, spending ledger entry batches (`POST /v1/spend`) and
+  readiness. Code project registration
   (`PUT .../code`) is never exposed. Proposal apply/reject, undo, Tier 2
   configuration and delete by origin use the configured API bearer token only;
   the adapter never reads the human credential file and never sends
@@ -230,6 +232,51 @@ still registering the disabled command/tool responses.
   to empty; nothing is saved, confirmed or sent until the file is fixed or removed.
 - `src/loss-ledger.ts`: `LossLedger`, the bounded capture loss ledger (see
   "Capture loss ledger" below).
+- `src/spend.ts`: `SpendReporter`, the spending ledger reporter (see "Spend
+  reporting" below).
+
+## Spend reporting
+
+The adapter reports what it spends through `POST /v1/spend` so the ledger of
+`docs/token-economy.md` counts the tokens Mnemora causes. Only metadata leaves
+the adapter: source, feature, a reason code from the closed registry, the
+character count, the session id, an optional real token count and a timestamp.
+**No injected text, prompt, memory content or model answer is ever sent.**
+
+Reported events (registry version 1):
+
+| Event                                     | Source          | Feature         | Reason code              |
+| ----------------------------------------- | --------------- | --------------- | ------------------------ |
+| Session index injected at session start  | `injection`     | `session_index` | `session_start_index`    |
+| Session index re-shown after compaction  | `injection`     | `session_index` | `post_compaction_reshow` |
+| Curator model draft call of `/mnemora:curate` | `curator_model` | `curator`       | `curator_draft`          |
+
+The curator report records the size of the system prompt, the serialized
+request payload and the answer text (characters, never content), plus
+`actual_tokens` from the harness usage when the model call reports it; without
+reported usage the entry stays an estimate at `CHARS_PER_TOKEN = 4`, rounded up.
+
+Guarantees:
+
+- **Fail-open.** Reporting is wrapped so a ledger failure, timeout, network error
+  or `5xx` never blocks `before_agent_start`, `/mnemora:curate`, the periodic
+  flush or shutdown, never surfaces an error to the agent and never changes the
+  injected message. Reporting adds **zero injected tokens**.
+- **Closed registry.** A code outside the version-1 list, a feature outside
+  `[A-Za-z0-9._:-]{1,64}`, an invalid session id or an adapter that is off are
+  refused locally and send nothing; the backend would refuse the same request
+  with `422` and count a refusal.
+- **Bounded and idempotent.** Entries batch up to 50 per request (inside the
+  64 KiB batch budget), sit in a bounded drop-oldest queue and reuse their entry
+  ids across retries so a resend is counted as a duplicate. Repeated `unavailable`
+  responses open the circuit breaker (threshold 3, 10 s cool-down); a
+  non-retryable status drops that batch. Pending entries flush with the periodic
+  flush and within `MNEMORA_SHUTDOWN_DEADLINE_MS` at shutdown.
+
+Declared budgets (pinned by tests):
+
+- One spend batch: at most 50 entries and at most 64 KiB serialized.
+- Injected tokens: 0 (reporting only writes to the ledger).
 
 ## Capture loss ledger
 
@@ -295,7 +342,7 @@ Hooks used (observer-only; the only return value is the opt-in hidden session-in
 
 | Pi hook                  | Adapter behavior                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `before_agent_start`     | Returns no value unless the backend has `MNEMORA_SESSION_INDEX=1` and the adapter may send; then returns one hidden `custom_message` (`customType: mnemora-session-index`, `display: false`) carrying the session index as project data, never instructions. The text is sanitized (terminal escapes/control characters), secret-redacted (including the configured token), and bounded to 1,500 characters; injected at most once per session and re-shown after compaction. Fail-open: timeout, network, 5xx and malformed responses return no message and no error to the agent and retry on the next hook call, bounded to at most 3 attempts per session or per compaction within the `MNEMORA_REQUEST_TIMEOUT_MS` budget; `404 session index disabled` is terminal for the session. |
+| `before_agent_start`     | Returns no value unless the backend has `MNEMORA_SESSION_INDEX=1` and the adapter may send; then returns one hidden `custom_message` (`customType: mnemora-session-index`, `display: false`) carrying the session index as project data, never instructions. The text is sanitized (terminal escapes/control characters), secret-redacted (including the configured token), and bounded to 1,500 characters; injected at most once per session and re-shown after compaction. Each delivered message is reported to the spending ledger as an `injection` (reason `session_start_index`, or `post_compaction_reshow` for the re-show) with its character count and no text. Fail-open: timeout, network, 5xx and malformed responses return no message and no error to the agent and retry on the next hook call, bounded to at most 3 attempts per session or per compaction within the `MNEMORA_REQUEST_TIMEOUT_MS` budget; `404 session index disabled` is terminal for the session. |
 | `session_start`          | Emits `SESSION_STARTED`, sets footer `mnemora: ok` when no status exists yet, starts the periodic flush timer, launches a non-blocking `client.ready()` probe (result flips status to `ok`/`degraded`) and a non-blocking backend autostart start                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `tool_execution_start`   | Records start time and the sanitized project-relative path arg (`read`, `write`, `edit`) in a bounded 10k table keyed by `toolCallId`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `tool_execution_end`     | Single writer for tool events: `TOOL_EXECUTED` (`isError !== true`) or `TOOL_FAILED` (`isError === true`), plus `FILE_CHANGED` after a successful `write`/`edit` (observation only)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -611,6 +658,11 @@ reports provider failures distinctly from an invalid answer:
 - **Atomic configuration writes.** `models.json` and `model-consent.json` are
   written to a unique temp file in the same directory, flushed and renamed over
   the target, mode `0600`.
+- **Spending report.** Every curator model call is reported to the spending
+  ledger as `curator_model`/`curator` with reason `curator_draft`: the size of
+  the system prompt, the request payload and the answer text in characters (never
+  the text itself) and `actual_tokens` from the harness usage when the model call
+  reports it. Reporting is fail-open and never changes the command outcome.
 - **Corrupt configuration.** A file that exists but cannot be parsed, has an
   unknown role or carries a key-like or malformed row is reported
   (`models config corrupt: fix or remove models.json` /

@@ -284,6 +284,19 @@ const schemaFields: Record<string, string[]> = {
     'reason',
     'created_at',
   ],
+  SpendEntriesRequest: ['project_id', 'entries'],
+  SpendEntriesResponse: ['accepted', 'duplicates'],
+  SpendEntryRequest: [
+    'entry_id',
+    'session_id',
+    'source',
+    'feature',
+    'reason_code',
+    'characters',
+    'created_at',
+    'actual_tokens',
+    'used',
+  ],
 };
 
 interface OperationCheck {
@@ -416,6 +429,13 @@ const checks: OperationCheck[] = [
     params: ['verdict_id', 'project_id'],
     request: { schema: 'DecisionRequest' },
     response: { status: '200', schema: 'DecisionResponse' },
+  },
+  {
+    path: '/v1/spend',
+    method: 'post',
+    params: [],
+    request: { schema: 'SpendEntriesRequest' },
+    response: { status: '200', schema: 'SpendEntriesResponse' },
   },
 ];
 
