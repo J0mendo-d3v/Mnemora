@@ -8,6 +8,7 @@ import { installExtension } from '../src/wiring';
 import { createFetch, jsonResponse } from './fake-http';
 import { FakeTime } from './fake-time';
 import { FakeContext, FakeHost } from './support/fake-host';
+import { installHermeticHome, type HermeticHome } from './support/hermetic-home';
 import { sampleCaptureResponse, sampleReady } from './samples';
 
 const TOKEN = 'identity-token-0123456789abcdef';
@@ -27,12 +28,16 @@ interface FakeServer {
 }
 
 let tempDir = '';
+let home: HermeticHome | null = null;
 
 beforeEach(() => {
+  home = installHermeticHome();
   tempDir = mkdtempSync(join(tmpdir(), 'mnemora-identity-test-'));
 });
 
 afterEach(() => {
+  home?.restore();
+  home = null;
   if (tempDir !== '') rmSync(tempDir, { recursive: true, force: true });
 });
 

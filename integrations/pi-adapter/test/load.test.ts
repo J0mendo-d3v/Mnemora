@@ -1,12 +1,24 @@
 import { performance } from 'node:perf_hooks';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CaptureEvent } from '../src/contracts';
 import type { CaptureSink } from '../src/lifecycle';
 import { installExtension } from '../src/wiring';
 import { createFetch, jsonResponse, mnemoraHealth } from './fake-http';
 import { FakeTime } from './fake-time';
 import { FakeContext, FakeHost } from './support/fake-host';
+import { installHermeticHome, type HermeticHome } from './support/hermetic-home';
 import { sampleCaptureResponse, sampleReady } from './samples';
+
+let home: HermeticHome | null = null;
+
+beforeEach(() => {
+  home = installHermeticHome();
+});
+
+afterEach(() => {
+  home?.restore();
+  home = null;
+});
 
 function emptyVerdicts() {
   return {
