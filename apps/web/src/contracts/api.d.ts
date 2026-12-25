@@ -1169,6 +1169,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/spend': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Submit Spend Entries
+     * @description Append one idempotent batch of spend entries and report counts.
+     */
+    post: operations['submit_spend_entries_v1_spend_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/spend/summary': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Spend Summary
+     * @description Return the bounded spending summary for one project and window.
+     */
+    get: operations['get_spend_summary_v1_spend_summary_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4292,6 +4332,155 @@ export interface components {
       start_column: number;
       /** Start Line */
       start_line: number;
+    };
+    /**
+     * SpendAggregateModel
+     * @description Estimated and real token totals for one aggregate bucket.
+     */
+    SpendAggregateModel: {
+      /** Actual Tokens */
+      actual_tokens: number;
+      /** Estimated Tokens */
+      estimated_tokens: number;
+    };
+    /**
+     * SpendEntriesRequest
+     * @description Request body for `POST /v1/spend`.
+     */
+    SpendEntriesRequest: {
+      /** Entries */
+      entries: components['schemas']['SpendEntryRequest'][];
+      /** Project Id */
+      project_id: string;
+    };
+    /**
+     * SpendEntriesResponse
+     * @description Response body for `POST /v1/spend`.
+     */
+    SpendEntriesResponse: {
+      /** Accepted */
+      accepted: number;
+      /** Duplicates */
+      duplicates: number;
+    };
+    /**
+     * SpendEntryRequest
+     * @description One spend entry payload accepted inside a spend batch.
+     */
+    SpendEntryRequest: {
+      /** Actual Tokens */
+      actual_tokens?: number | null;
+      /** Characters */
+      characters: number;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Entry Id */
+      entry_id: string;
+      /** Feature */
+      feature: string;
+      /** Project Id */
+      project_id?: string | null;
+      /** Reason Code */
+      reason_code: string;
+      /** Session Id */
+      session_id: string;
+      source: components['schemas']['SpendSource'];
+      /** Tenant Id */
+      tenant_id?: string | null;
+      /** Used */
+      used?: boolean | null;
+    };
+    /**
+     * SpendEstimateInfo
+     * @description Explicit label and ratio of the token estimation used in a summary.
+     */
+    SpendEstimateInfo: {
+      /** Chars Per Token */
+      chars_per_token: number;
+      /** Label */
+      label: string;
+      /** Method */
+      method: string;
+    };
+    /**
+     * SpendRefusalsModel
+     * @description Bounded count of refused requests carrying an unknown reason code.
+     */
+    SpendRefusalsModel: {
+      /** By Code */
+      by_code: {
+        [key: string]: number;
+      };
+      /** Codes Total */
+      codes_total: number;
+      /** Count */
+      count: number;
+      /** Truncated */
+      truncated: boolean;
+    };
+    /**
+     * SpendSource
+     * @description Origin of a token spend caused by Mnemora (S2, S11).
+     * @enum {string}
+     */
+    SpendSource: 'injection' | 'tool_result' | 'curator_model' | 'consultant';
+    /**
+     * SpendSummaryResponse
+     * @description Bounded summary of one project's spending over a time window.
+     */
+    SpendSummaryResponse: {
+      /** By Day */
+      by_day: {
+        [key: string]: components['schemas']['SpendAggregateModel'];
+      };
+      /** By Reason Code */
+      by_reason_code: {
+        [key: string]: components['schemas']['SpendAggregateModel'];
+      };
+      /** By Source */
+      by_source: {
+        [key: string]: components['schemas']['SpendAggregateModel'];
+      };
+      /** Days Total */
+      days_total: number;
+      /** Days Truncated */
+      days_truncated: boolean;
+      estimate: components['schemas']['SpendEstimateInfo'];
+      /** Estimated Only */
+      estimated_only: boolean;
+      /** Project Id */
+      project_id: string;
+      refusals: components['schemas']['SpendRefusalsModel'];
+      /** Registry Version */
+      registry_version: number;
+      /**
+       * Since
+       * Format: date-time
+       */
+      since: string;
+      totals: components['schemas']['SpendTotalsModel'];
+      /**
+       * Until
+       * Format: date-time
+       */
+      until: string;
+    };
+    /**
+     * SpendTotalsModel
+     * @description Aggregate totals over one summary window.
+     */
+    SpendTotalsModel: {
+      /** Actual Tokens */
+      actual_tokens: number;
+      /** Entries */
+      entries: number;
+      /** Estimated Tokens */
+      estimated_tokens: number;
+      /** Used Entries */
+      used_entries: number;
     };
     /**
      * SupersedeOperation
@@ -9820,6 +10009,158 @@ export interface operations {
         };
       };
       /** @description Invalid profile or unavailable phase guard */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  submit_spend_entries_v1_spend_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SpendEntriesRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SpendEntriesResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid spend input or domain rule */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_spend_summary_v1_spend_summary_get: {
+    parameters: {
+      query: {
+        project_id: string;
+        since?: string | null;
+        until?: string | null;
+        days?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SpendSummaryResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid spend input or domain rule */
       422: {
         headers: {
           [name: string]: unknown;

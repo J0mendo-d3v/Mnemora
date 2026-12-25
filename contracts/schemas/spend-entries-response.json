@@ -1,0 +1,19 @@
+{
+  "description": "Response body for `POST /v1/spend`.",
+  "properties": {
+    "accepted": {
+      "title": "Accepted",
+      "type": "integer"
+    },
+    "duplicates": {
+      "title": "Duplicates",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "accepted",
+    "duplicates"
+  ],
+  "title": "SpendEntriesResponse",
+  "type": "object"
+}

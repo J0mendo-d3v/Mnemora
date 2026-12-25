@@ -34,6 +34,7 @@ from mnemora.api.routers import (
     profile,
     proposals,
     ready,
+    spend,
 )
 from mnemora.capture.models import MAX_BATCH_BYTES
 from mnemora.config.settings import Settings, get_settings
@@ -43,9 +44,13 @@ from mnemora.infra.embeddings.vector_store_health import VectorStoreAvailability
 from mnemora.infra.sqlite.migrations import initialize_database
 from mnemora.logging import configure_logging
 from mnemora.memory.errors import MemoryStorageUnavailableError
+from mnemora.spend.models import MAX_BATCH_BYTES as MAX_SPEND_BATCH_BYTES
 
 logger = structlog.get_logger("mnemora.api.app")
-BODY_LIMITS: dict[str, int] = {"/v1/capture/events": MAX_BATCH_BYTES}
+BODY_LIMITS: dict[str, int] = {
+    "/v1/capture/events": MAX_BATCH_BYTES,
+    "/v1/spend": MAX_SPEND_BATCH_BYTES,
+}
 
 
 @asynccontextmanager
@@ -133,5 +138,6 @@ def create_app(
     app.include_router(profile.router)
     app.include_router(context.router)
     app.include_router(capture.router)
+    app.include_router(spend.router)
     app.include_router(console.router)
     return app
