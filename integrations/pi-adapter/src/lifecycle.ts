@@ -23,6 +23,7 @@ import {
   type IdSource,
   type SequenceCounter,
 } from './ids';
+import type { LossLedgerHandle, LossRecorder } from './loss-ledger';
 import { footerStatusText, type PendingHandle, type PendingSummary } from './pending';
 import { looksLikeSecret, sanitizePath } from './redact';
 import { systemTimer, type Clock, type Timer } from './time';
@@ -45,6 +46,9 @@ export type StatusState = 'ok' | 'degraded' | 'off';
 export interface CaptureSink {
   enqueue(event: CaptureEvent): boolean;
   flush(deadlineMs: number): Promise<unknown>;
+  // Shutdown path: flushes and counts events that could not be delivered. When
+  // absent the sink only flushes.
+  close?(deadlineMs: number): Promise<unknown>;
   // Cheap, network-free health snapshot used to derive the footer status.
   snapshot?(): { readonly status: StatusState };
 }
@@ -64,6 +68,8 @@ export interface LifecycleDeps {
   readonly pending?: PendingHandle | undefined;
   // Backend autostart; absent keeps capture-only installs quiet.
   readonly autostart?: BackendAutostart | undefined;
+  // Capture loss ledger: counts every dropped or skipped event by reason.
+  readonly loss?: LossLedgerHandle | undefined;
   // Wiring enables the periodic flush and a single disabled notice; the
   // defaults keep direct lifecycle installs quiet.
   readonly periodicFlush?: boolean | undefined;
@@ -149,10 +155,20 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
   let errors = 0;
   let dropped = 0;
   let duplicates = 0;
+  const loss: LossRecorder = deps.loss ?? { record: () => undefined };
+
+  function noteLoss(reason: Parameters<LossRecorder['record']>[0], count = 1): void {
+    try {
+      loss.record(reason, count);
+    } catch {
+      // A ledger failure must never block or fail a hook.
+    }
+  }
   let status: StatusState | null = null;
   let lastStatusText: string | null = null;
   let lastCtx: PiContext | null = null;
   let probeDegraded = false;
+  let sawSession = false;
   let sessionId: string | null = null;
   let sequence: SequenceCounter | null = null;
   let compactionReported = false;
@@ -383,10 +399,12 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     const event = build(stamp);
     if (event === null) {
       dropped += 1;
+      noteLoss('redaction_refusal');
       return false;
     }
     if (!sink.enqueue(event)) {
       dropped += 1;
+      noteLoss('queue_full');
       refreshStatus(ctx);
       return false;
     }
@@ -480,7 +498,9 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
 
   function handleSessionStart(_payload: unknown, ctx: PiContext): void {
     resetSessionIndex();
+    sawSession = true;
     if (!enabled) {
+      noteLoss('mode_off');
       clearReprobe();
       clearPeriodicFlush();
       lastCtx = null;
@@ -530,7 +550,10 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
   }
 
   function handleToolEnd(payload: unknown, ctx: PiContext): void {
-    if (!enabled) return;
+    if (!enabled) {
+      noteLoss('mode_off');
+      return;
+    }
     const record_ = asRecord(payload);
     if (record_ === null) {
       dropped += 1;
@@ -586,7 +609,10 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
 
   function handleCompaction(_payload: unknown, ctx: PiContext): void {
     markSessionIndexCompacted();
-    if (!enabled) return;
+    if (!enabled) {
+      noteLoss('mode_off');
+      return;
+    }
     if (compactionReported) return;
     compactionReported = true;
     record(ctx, buildSessionCompacted);
@@ -598,7 +624,7 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     let handle: unknown;
     try {
       const flushPromise = Promise.resolve()
-        .then(() => sink.flush(deadlineMs))
+        .then(() => (sink.close === undefined ? sink.flush(deadlineMs) : sink.close(deadlineMs)))
         .then(
           () => undefined,
           () => {
@@ -621,8 +647,12 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
   async function handleShutdown(_payload: unknown, ctx: PiContext): Promise<void> {
     resetSessionIndex();
     const hadSession = sessionId !== null;
+    const skipSessionEnd = !enabled && sawSession;
+    sawSession = false;
     if (enabled && hadSession) {
       record(ctx, buildSessionEnded);
+    } else if (skipSessionEnd) {
+      noteLoss('mode_off');
     }
     // The sequence counters stay in the bounded table: a later resume/fork of
     // the same session id continues its sequence instead of restarting at 0.
@@ -639,6 +669,11 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     }
     clearReprobe();
     clearPeriodicFlush();
+    try {
+      deps.loss?.persist();
+    } catch {
+      // A ledger write failure must never disturb shutdown.
+    }
     status = null;
     lastStatusText = null;
     probeDegraded = false;

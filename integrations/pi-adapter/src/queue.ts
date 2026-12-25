@@ -18,12 +18,17 @@ export class BoundedQueue<T> {
     return this.droppedCount;
   }
 
-  enqueue(item: T): void {
+  // Returns how many items this enqueue evicted (0 or 1) so the caller can
+  // account for loss without reading counters back.
+  enqueue(item: T): number {
+    let evicted = 0;
     if (this.items.length >= this.capacity) {
       this.items.shift();
       this.droppedCount += 1;
+      evicted = 1;
     }
     this.items.push(item);
+    return evicted;
   }
 
   take(max: number): T[] {

@@ -12,6 +12,7 @@ import { CONFIG_DEFAULTS, loadConfig, type AdapterConfig } from './config';
 import type { PiHost } from './host';
 import { systemIdSource, type IdSource } from './ids';
 import { installLifecycleCapture, type CaptureSink, type LifecycleCapture } from './lifecycle';
+import { LossLedger, type LossLedgerHandle } from './loss-ledger';
 import { PendingTracker } from './pending';
 import { Flusher } from './sender';
 import { installSessionIndex } from './session-index';
@@ -34,6 +35,8 @@ export interface ExtensionOptions {
   readonly fs?: AutostartFs | undefined;
   readonly commandFs?: CommandFs | undefined;
   readonly autostart?: BackendAutostart | undefined;
+  // Test seam for the capture loss ledger; production uses the local counts file.
+  readonly lossLedger?: LossLedgerHandle | undefined;
 }
 
 export interface ExtensionHandle {
@@ -78,7 +81,8 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
     ...(autostart === undefined ? {} : { onUnavailable: () => autostart.notifyUnavailable?.() }),
   });
   const breaker = new CircuitBreaker({ failureThreshold: 3, cooldownMs: 10_000, clock });
-  const flusher = new Flusher({ config, client, clock, timer, breaker });
+  const lossLedger = options.lossLedger ?? new LossLedger({ env, clock });
+  const flusher = new Flusher({ config, client, clock, timer, breaker, ledger: lossLedger });
   const pending = new PendingTracker({ client, clock });
   const sessionIndex = installSessionIndex(host, { config, client, timer });
   const lifecycle = installLifecycleCapture(host, {
@@ -90,6 +94,7 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
     idSource,
     pending,
     ...(autostart === undefined ? {} : { autostart }),
+    loss: lossLedger,
     periodicFlush: true,
     disabledNotice: true,
     sessionIndex,
@@ -100,6 +105,7 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
     client,
     pending,
     sink: flusher,
+    loss: lossLedger,
     source: lifecycle.source,
     env,
     clock,

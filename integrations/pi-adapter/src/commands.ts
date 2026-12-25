@@ -47,6 +47,8 @@ import {
   type ModelRole,
   type ModelSelection,
 } from './models';
+import type { LossSummarySource } from './loss-ledger';
+import { formatLossStatus } from './loss-ledger';
 import type { PendingHandle } from './pending';
 import { looksLikeSecret, redactText } from './redact';
 import { readSessionId } from './tools/session';
@@ -92,6 +94,8 @@ export interface CommandDeps {
   readonly client: CommandClient;
   readonly pending?: PendingHandle | undefined;
   readonly sink?: DiagnosticsSink | undefined;
+  // Capture loss ledger; read once per status command, never injected into text.
+  readonly loss?: LossSummarySource | undefined;
   readonly source?: (() => string) | undefined;
   readonly env?: Record<string, string | undefined> | undefined;
   readonly clock?: { now(): number } | undefined;
@@ -189,6 +193,15 @@ async function backendStatus(deps: CommandDeps): Promise<string> {
   }
 }
 
+function lossStatusLine(deps: CommandDeps): string | null {
+  if (deps.loss === undefined) return null;
+  try {
+    return formatLossStatus(deps.loss.summary());
+  } catch {
+    return null;
+  }
+}
+
 async function handleStatus(_args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
   const lines: string[] = ['mnemora status', `mode: ${deps.config.mode}`];
   if (!isEnabled(deps.config)) {
@@ -210,6 +223,8 @@ async function handleStatus(_args: string, ctx: PiContext, deps: CommandDeps): P
       `last_error: ${errorKindFromReason(diagnostics.lastError ?? diagnostics.lastDropReason)}`,
     );
   }
+  const lossLine = lossStatusLine(deps);
+  if (lossLine !== null) lines.push(lossLine);
   lines.push(`session_id: ${readSessionId(ctx) ?? '(unavailable)'}`);
   lines.push(`adapter_source: ${sourceLabel(deps)}`);
   lines.push('config:');
