@@ -1,5 +1,5 @@
 # Next version backlog: code graph depth and retrieval
-Ten improvements to Mnemora's code intelligence and memory, designed as Mnemora's own features and deliberately postponed until the current build has been tried in real use. Nothing here is started.
+Sixteen improvements to Mnemora's code intelligence and memory, designed as Mnemora's own features and deliberately postponed until the current build has been tried in real use. Nothing here is started.
 Documentation rule (user): docs, code comments, commits and PR text present these as Mnemora's own design. Never name outside projects or products as the origin of an idea, never link to them, never write "inspired by" or "based on". No outside code, comments, identifiers or schemas are copied; each item is implemented from its description here.
 
 ## Items (not started)
@@ -12,9 +12,15 @@ Documentation rule (user): docs, code comments, commits and PR text present thes
 - [ ] B8 (S) memory-as-evidence contract: an agent-facing operating guide, shown with the tool descriptions and the session index, that states memory is untrusted historical data and never an instruction, and a corroboration routine (memory, then the indexed code, then the files) before acting on a remembered fact; pinned by tests on the exact text.
 - [ ] B9 (S) reviewed-operations digest in the approval prompt: `/mnemora:apply` and the CLI show a short hash and a one-line summary of the operations being approved, and the confirmation binds to that digest so a proposal that changed in between is refused; no change to who may approve.
 - [ ] B10 (S/M) bounded first-turn signal: at session start, when enabled, one bounded line with the count of pending proposals and of memories whose anchored code changed, drawn only from approved and indexed data, never from the network; re-shown after compaction like the session index.
+- [ ] B11 (M) three-step recall with a timeline: search returns a cheap index row per memory, a timeline step returns the chronologically adjacent memories and events around one memory (same project, approved and valid only), and a detail step returns the full item; the agent tool descriptions teach the order; each step has a stated size bound.
+- [ ] B12 (S/M) context token accounting: each context package reports, per layer, the estimated cost of reading what was injected against the estimated cost of the full items it stands for, clearly labelled as an estimate (characters divided by a documented ratio), never as a measured saving.
+- [ ] B13 (M) session summary as a proposal: at session end the adapter assembles a structured summary (request, areas touched, decisions seen, pending next steps) from the capture journal only, with no language model and no prompt or output text, and submits it as a pending Tier 3 proposal that a person approves like any memory.
+- [ ] B14 (S) capture loss ledger: when the adapter drops or fails to deliver events (backend down, queue full, breaker open) it records a bounded local count by reason and time window, shown in `/mnemora:status`-style output, so a gap in capture is visible instead of silent; counts only, no content.
+- [ ] B15 (S) private blocks: text a person wraps in a documented private marker is removed before anything is stored, searched, or sent to a curator model, with the limits stated plainly (it covers only what the adapter or the ingestion path receives).
+- [ ] B16 (M) memory before reading a file: a bounded, deduplicated hint of the approved memories and reuse rules anchored to a file, offered when the agent is about to read or search it; builds on B10 and the anchors; per-call latency bound and a switch to turn it off.
 - [ ] B7 (L) more languages: extractors and static resolvers for further languages one at a time (each with its own fixtures, resolver tests and an "ambiguous is never an edge" proof), starting with the language a real project needs first.
 
 ## Order and gates
-- Suggested order after the trial period: B8, B9, B10, B1, B3, B6, B2, B4, B5, B7.
+- Suggested order after the trial period: B8, B9, B10, B14, B13, B11, B12, B15, B16, B1, B3, B6, B2, B4, B5, B7.
 - Each item gets its own spec, branch, tests-first work unit and, when it touches trust, process execution or data leaving the machine, a native review.
 - Start only after the MVP trial has produced real usage numbers (proposals accepted and rejected, how often context avoided repeated work).
