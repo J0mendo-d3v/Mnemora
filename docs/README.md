@@ -36,6 +36,16 @@
   index state, bounded memory list and latest evaluation report.
 - [`evaluation.md`](evaluation.md) — integral evaluation harness: isolation,
   quality, latency, consumption, failures and baseline checks.
+- [`code-golden-evaluation.md`](code-golden-evaluation.md) — committed code
+  golden-query set, deterministic scorer, counterfactual ablation runner and the
+  measured baseline for code search, explore and the compact guide.
+- [`curator-evaluation.md`](curator-evaluation.md) — committed curation
+  evaluation set, deterministic scorer, dangerous probes and the model
+  selection report for the optional curator model.
+- [`mvp-trial.md`](mvp-trial.md) — one-week trial checklist on a real project:
+  install, start, register and index, enable the session index, connect the Pi
+  adapter, create and approve a first memory and a reuse rule, run `reflect`,
+  what to measure and how to delete data again.
 - [`web-console.md`](web-console.md) — minimal read-only web console: run,
   pages, environment variables and security model.
 - [`capture.md`](capture.md) — capture journal event model, limits, redaction,

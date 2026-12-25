@@ -160,19 +160,27 @@ def _verified_tests(
 def _evidence_token(
     read_port: CodeQueryReadPort, project: RegisteredProject, symbol: QuerySymbol
 ) -> str | None:
-    """Build the bounded token from the indexed file hash; never file contents."""
+    """Build the bounded token from the indexed file hash; never file contents.
+
+    The token is optional, so an item that cannot be encoded (invalid line
+    coordinates, a hash that is not lowercase hex or a token over the size
+    bound) is returned without it instead of failing the whole guide.
+    """
     file_sha256 = read_port.get_file_sha256(
         symbol.file_path, tenant_id=project.tenant_id, project_id=project.project_id
     )
     if file_sha256 is None:
         return None
-    return encode_evidence_token(
-        project_id=project.project_id,
-        path=symbol.file_path,
-        start_line=symbol.start_line,
-        end_line=symbol.end_line,
-        sha256=file_sha256,
-    )
+    try:
+        return encode_evidence_token(
+            project_id=project.project_id,
+            path=symbol.file_path,
+            start_line=symbol.start_line,
+            end_line=symbol.end_line,
+            sha256=file_sha256,
+        )
+    except (UnicodeEncodeError, ValueError, TypeError):
+        return None
 
 
 def _guide_item(
@@ -251,7 +259,7 @@ def _head_line(item: CodeGuideItem, index: int) -> str:
 
 
 def _head_lines(item: CodeGuideItem, index: int) -> list[str]:
-    """Render the reserved item unit: head coordinates plus its evidence token."""
+    """Render the reserved item unit: head coordinates plus the optional token line."""
     lines = [_head_line(item, index)]
     if item.evidence_token is not None:
         lines.append(f"evidence: {item.evidence_token}")
@@ -292,26 +300,27 @@ def _restore_optional_blocks(
     committed: Sequence[CodeGuideItem],
     original: CodeGuideItem,
 ) -> CodeGuideItem:
-    """Add back optional blocks whole while the rendering still fits."""
-    restored = replace(
-        original,
-        callers=(),
-        tests=(),
-        co_changed=None,
-        duplicate_helpers=(),
-        reuse_rules=(),
-    )
+    """Add back optional detail whole while the rendering still fits."""
+    restored = _head_only(original)
     candidates = (
-        replace(restored, callers=original.callers),
-        replace(restored, callers=original.callers, tests=original.tests),
+        replace(restored, evidence_token=original.evidence_token),
+        replace(restored, evidence_token=original.evidence_token, callers=original.callers),
         replace(
             restored,
+            evidence_token=original.evidence_token,
+            callers=original.callers,
+            tests=original.tests,
+        ),
+        replace(
+            restored,
+            evidence_token=original.evidence_token,
             callers=original.callers,
             tests=original.tests,
             co_changed=original.co_changed,
         ),
         replace(
             restored,
+            evidence_token=original.evidence_token,
             callers=original.callers,
             tests=original.tests,
             co_changed=original.co_changed,
@@ -319,6 +328,7 @@ def _restore_optional_blocks(
         ),
         replace(
             restored,
+            evidence_token=original.evidence_token,
             callers=original.callers,
             tests=original.tests,
             co_changed=original.co_changed,
@@ -332,6 +342,24 @@ def _restore_optional_blocks(
     return restored
 
 
+def _head_only(item: CodeGuideItem) -> CodeGuideItem:
+    """Reserved unit of one item: head coordinates, no token and no optional blocks."""
+    return replace(
+        item,
+        evidence_token=None,
+        callers=(),
+        tests=(),
+        co_changed=None,
+        duplicate_helpers=(),
+        reuse_rules=(),
+    )
+
+
+def _dropped_detail(original: CodeGuideItem, kept: CodeGuideItem) -> bool:
+    """True when a verified block was cut; omitting the optional token is not a cut."""
+    return replace(original, evidence_token=kept.evidence_token) != kept
+
+
 def _apply_budget(
     *,
     max_bytes: int,
@@ -339,7 +367,12 @@ def _apply_budget(
     items: Sequence[CodeGuideItem],
     total: int,
 ) -> tuple[CodeGuideItem | None, tuple[CodeGuideItem, ...], str | None, bool]:
-    """Reserve the primary result first, then drop optional detail and whole items."""
+    """Reserve the primary result first, then drop optional detail and whole items.
+
+    The evidence token is optional: a budget that fits an item head but not its
+    token line keeps the item and omits only the token. The answer is partial only
+    when a ranked result or a verified detail block was actually cut.
+    """
     if len(_header_line(freshness).encode("utf-8")) > max_bytes:
         return None, (), (GUIDE_PARTIAL_BUDGET if total else None), total > 0
     if _fits(max_bytes, freshness, items):
@@ -350,31 +383,21 @@ def _apply_budget(
         return primary, secondary, None, False
 
     final_items: list[CodeGuideItem] = []
-    if items:
-        head_only = replace(
-            items[0],
-            callers=(),
-            tests=(),
-            co_changed=None,
-            duplicate_helpers=(),
-            reuse_rules=(),
-        )
-        if _fits(max_bytes, freshness, [head_only]):
-            final_items.append(_restore_optional_blocks(max_bytes, freshness, (), items[0]))
-        for item in items[1:]:
-            candidate_head = replace(
-                item,
-                callers=(),
-                tests=(),
-                co_changed=None,
-                duplicate_helpers=(),
-                reuse_rules=(),
-            )
-            if not _fits(max_bytes, freshness, [*final_items, candidate_head]):
-                break
-            final_items.append(_restore_optional_blocks(max_bytes, freshness, final_items, item))
+    dropped = False
+    for item in items:
+        if not _fits(max_bytes, freshness, [*final_items, _head_only(item)]):
+            dropped = True
+            break
+        restored = _restore_optional_blocks(max_bytes, freshness, final_items, item)
+        if _dropped_detail(item, restored):
+            dropped = True
+        final_items.append(restored)
+    if len(final_items) < len(items) or total > len(items):
+        dropped = True
     primary = final_items[0] if final_items else None
     secondary = tuple(final_items[1:])
+    if not dropped:
+        return primary, secondary, None, False
     return primary, secondary, GUIDE_PARTIAL_BUDGET, True
 
 

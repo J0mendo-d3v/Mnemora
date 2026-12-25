@@ -11,7 +11,10 @@ and audit rules; [`curator-model.md`](curator-model.md) for the optional proposa
 drafting model; [`pi-adapter.md`](pi-adapter.md) for the adapter configuration and
 threat model; [`retention.md`](retention.md) for what deletion purges and what it
 keeps; [`context-engine.md`](context-engine.md) and [`advisor.md`](advisor.md) for
-the retrieval and decision surfaces that consume these memories.
+the retrieval and decision surfaces that consume these memories;
+[`code-intelligence.md`](code-intelligence.md) for the code index, graph queries
+and the compact guide; [`code-golden-evaluation.md`](code-golden-evaluation.md)
+for the committed golden-query benchmark that measures code retrieval changes.
 
 ## What it is
 
@@ -569,6 +572,81 @@ The guide response item carries `reuse_rules` (omitted when empty) with `memory_
 `text`, `relative_path`, `qualified_name`, `stale` and `symbol_missing`, at most five
 per item, in anchor order.
 
+## Code guide, test evidence and evidence tokens
+
+The parts of code intelligence that read memory sit next to the anchors above.
+Full architecture, ranking rules, safety properties and known limitations are in
+[`code-intelligence.md`](code-intelligence.md); this section summarizes what an
+operator sees and where it connects to the lifecycle.
+
+**Compact code guide.** `POST /v1/projects/{project_id}/code/guide` answers a short
+intent (`intent`, 1 to 512 characters) with a compact text answer bounded to a byte
+budget (`max_bytes`, default `1200`, hard max `4000`; values outside `1..4000` return
+`422`). It returns at most three items (`primary` and up to two `secondary`), each
+with `qualified_name`, `kind`, `file_path`, `start_line`, `end_line`, a ready
+`read_hint` (`<path>:<start>-<end>`) and an optional `evidence_token`. The response
+reports `shown` and `total`, plus `partial` and `partial_reason`: `null` when
+complete, `item_limit` when the three-item cap cut matches, and `budget_exhausted`
+when the byte budget dropped items or optional detail. The header and the primary
+result with its read coordinates and evidence token are reserved first; anything
+that does not fit is dropped whole, and `text` always fits `max_bytes`. The
+structured `search`, `impact` and `explore` endpoints keep their shape.
+
+**Reuse rules and duplicate hints in the guide.** An `ACTIVE` reuse rule appears on
+the matching module or symbol as a `reuse-rule: <text>` line and in the item's
+`reuse_rules` list; a rule whose anchored file changed carries
+`(revisar: el código cambió)` and one whose anchored symbol disappeared carries
+`(symbol_missing)`, never changing the memory state. For an indexed callable the
+guide and impact also report at most three weak duplicate-helper hints when another
+indexed symbol with the same name, kind, language and signature shape exists in
+another file (`duplicate_helpers`, omitted when empty).
+
+**Co-change evidence.** `GET .../code/impact` carries an optional `co_changed` block:
+sibling files that changed together with the queried symbol's file in at least two
+of the last 30 commits, skipping commits that touch more than 64 paths. It is
+labelled `weak`, never enters ranking, traversal or freshness, and is off when git
+is unavailable or the history is shallow; `reason` explains an empty result
+(`no_co_change`, `git_unavailable`, `not_a_repository`, `shallow_history`,
+`no_history`, `git_failed`, `path_outside_root`). The guide renders it as a
+`co-changed (weak):` line for non-module items.
+
+**Verified symbol-to-test mapping.** `GET .../code/impact` also carries
+`related_tests`: the test blocks that statically call the symbol, each with `name`,
+`path`, `start_line`, `end_line` and `evidence` — `verified` when a definitive
+`CALLS` edge proves the call, `path-only` when only a name or path heuristic
+matches. Ambiguous, dynamic and unresolved references never produce `verified` and
+unresolved references are never listed. The list is bounded to five entries,
+ordered `verified` first, and omitted when no test block matches. The guide keeps
+only the `verified` entries (at most three).
+
+**Portable evidence token.** A guide item's optional `evidence_token` is a bounded
+string (at most 8192 characters, format `mnev1.<payload>.<checksum>`) carrying the
+project id, a repository-relative path, the line range and the indexed file hash —
+never file contents — so a parent agent can hand a location to a child agent that
+revalidates it before reading. Revalidation is the read-only endpoint
+`POST /v1/projects/{project_id}/code/evidence/validate` with body
+`{"token": "<token>"}`: it answers `200` with `valid`, `reason`, the token's
+coordinates and `current_sha256`, and rejects a token that is `malformed`, belongs
+to an `unknown_project`, points `path_outside_root`, is `stale_hash` (the file
+changed or vanished; `current_sha256` carries the hash now) or is
+`range_out_of_bounds`. A rejected token is reported and never silently used.
+
+**Measuring a change.** Ranking changes to code search, explore and the guide are
+measured with the committed golden-query set:
+
+```bash
+cd backend
+timeout 300 .venv/bin/python -m mnemora.evaluation code-golden --out /tmp/mnemora-code-golden
+```
+
+It scores `search`, `explore` and `guide` with `recall@1`/`3`/`5` and `hit@1`/`3`
+and reports each counterfactual variant (`full`, `without_cochange`,
+`without_verified_tests`, `name_order_only`, `tight_budget`) as a delta against the
+baseline, writing `code-golden-report.json` and `code-golden-report.md` under
+`--out` (exit `1` when the golden set cannot be verified). The set, scorer,
+safety rules and measured baseline are in
+[`code-golden-evaluation.md`](code-golden-evaluation.md).
+
 ## Session index
 
 The session index is a small, read-only text index intended to be injected at session
@@ -866,6 +944,21 @@ Notes on specific routes:
   updated proposal, `changed_memory_ids` and `stale_memory_id`.
 - `DELETE /v1/memory/origin/{session_id}` requires `project_id` query scope and a
   body with `actor`, `reason` and `idempotency_key`.
+
+Code routes referenced by the reuse-rule and anchor sections (details, bounds and
+error codes in [`code-intelligence.md`](code-intelligence.md)):
+
+| Method | Path                                               | Auth | Purpose                                                                                             |
+| ------ | -------------------------------------------------- | ---- | --------------------------------------------------------------------------------------------------- |
+| `GET`  | `/v1/projects/{project_id}/code/impact`            | API  | Bounded impact plus `co_changed`, `related_tests` and `duplicate_helpers`                           |
+| `POST` | `/v1/projects/{project_id}/code/guide`             | API  | Compact budgeted guide (`intent`, `max_bytes`), with reuse rules, verified tests and evidence token |
+| `POST` | `/v1/projects/{project_id}/code/evidence/validate` | API  | Revalidate one portable evidence token; never returns file contents                                 |
+
+`POST /v1/projects/{project_id}/code/guide` applies the same project and tenant
+authorization as the other code routes (`404` unknown project, `403` foreign
+`tenant_id`); `intent` is 1 to 512 characters and blank input returns `422`. None
+of these routes writes a memory, changes a memory state or stores a guide file in
+the worktree.
 
 ## Configuration variables
 

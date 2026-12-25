@@ -13,6 +13,11 @@ from pathlib import Path
 
 from mnemora.curator.model import CuratorModel
 from mnemora.curator.model_fake import FakeCuratorModel
+from mnemora.evaluation.code_golden import GoldenSetError, evaluate_code_golden
+from mnemora.evaluation.code_golden_report import (
+    build_code_golden_report,
+    write_code_golden_report,
+)
 from mnemora.evaluation.curation import DeterministicRulesCuratorModel
 from mnemora.evaluation.curation_report import (
     ScoredEntry,
@@ -120,6 +125,19 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="optional estimated price in USD per request, used for the cost field",
     )
+    code_golden = subparsers.add_parser(
+        "code-golden",
+        help=(
+            "score the committed code golden set for code search, explore and the compact "
+            "guide, plus counterfactual ranking ablations (Markdown + JSON); no network call"
+        ),
+    )
+    code_golden.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="output directory for the golden-query report (default <data dir>/evaluation)",
+    )
     return parser
 
 
@@ -198,12 +216,46 @@ def _run_curation(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_code_golden(args: argparse.Namespace) -> int:
+    try:
+        scored = evaluate_code_golden()
+    except GoldenSetError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    document = build_code_golden_report(scored, generated_at=datetime.now(UTC).isoformat())
+    out_dir = resolve_output_dir(None) if args.out is None else Path(args.out)
+    json_path, markdown_path = write_code_golden_report(document, out_dir)
+    print(
+        json.dumps(
+            {
+                "baseline": document["baseline"],
+                "golden_set": document["golden_set"],
+                "variants": [
+                    {
+                        "label": variant["label"],
+                        "changed_queries": variant["changed_queries"],
+                        "deltas": variant["deltas"],
+                    }
+                    for variant in document["variants"]
+                ],
+                "json": str(json_path),
+                "markdown": str(markdown_path),
+            },
+            indent=2,
+            sort_keys=True,
+        )
+    )
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return the process exit code."""
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "curation":
         return _run_curation(args)
+    if args.command == "code-golden":
+        return _run_code_golden(args)
     if args.command != "run":
         parser.error(f"unsupported command: {args.command}")
     if args.force_baseline and not args.update_baseline:

@@ -514,8 +514,9 @@ The response returns at most three recommended modules or symbols:
 - `secondary` — up to two further results in the same shape;
 - `shown`/`total` — results rendered versus ranked matches;
 - `partial` and `partial_reason` — `null`, `item_limit` when the three-item cap cut
-  matches, or `budget_exhausted` when the byte budget dropped results or optional
-  detail;
+  matches, or `budget_exhausted` when the byte budget dropped a result, a verified
+  block or a reuse rule; omitting the optional evidence token alone is not a cut
+  and reports no partial reason;
 - `freshness` — the same freshness block every code query response carries;
 - `text` — the rendered compact text that fits `max_bytes` exactly.
 
@@ -528,14 +529,15 @@ only when sibling files qualify. Fields that match the code query redaction are
 replaced by `[REDACTED]`, so secret-like text never reaches the answer.
 
 The rendered text is one header line (`freshness: <STATUS>`) followed by whole
-lines per item. The budget is applied deterministically: the header and the
-primary result with its read coordinates and evidence token are reserved before
-any optional detail, then optional blocks of the primary are restored whole, then
-secondary items are added one at a time, followed by their optional blocks.
-An item's reserved unit is its head line plus its `evidence: <token>` line, so a
-budget cut never emits a head without its token. Anything that does not fit is
-dropped whole — nothing is cut mid-item — and when even the header exceeds the
-budget the text is empty. Rejected input and unauthorized requests write nothing.
+lines per item. The budget is applied deterministically: the header and each
+item's head line with its read coordinates are reserved before any optional
+detail, then the item's `evidence: <token>` line and its other optional blocks
+are restored whole, and secondary items are added one at a time in the same way.
+An item's reserved unit is its head line alone; the `evidence: <token>` line is
+optional detail, so a budget that fits a head but not its token keeps the item
+and omits only the token instead of dropping the result. Anything that does not
+fit is dropped whole — nothing is cut mid-item — and when even the header exceeds
+the budget the text is empty. Rejected input and unauthorized requests write nothing.
 
 ## Portable evidence tokens (S6)
 
@@ -543,9 +545,12 @@ A code guide item carries an optional `evidence_token`: a bounded string a paren
 agent can hand to a child agent to reference one location without sending any file
 contents. The token is additive (an optional `evidence_token` field on each guide
 item and one rendered `evidence: <token>` line right after the item head); an item
-whose file has no indexed hash omits it, and no structured endpoint changes shape.
-The token is a plain integrity-checked string, not a capability: it grants no
-access by itself, carries no secret and contains only the fields below.
+whose file has no indexed hash, whose indexed coordinates cannot form a token (for
+example a non-positive or inverted line range) or whose indexed hash is not 64
+lowercase hex characters omits it, never failing the guide, and no structured
+endpoint changes shape. The token is a plain integrity-checked string, not a
+capability: it grants no access by itself, carries no secret and contains only the
+fields below.
 
 Token format: `mnev1.<payload>.<checksum>`, at most 8192 characters. `<payload>`
 is unpadded URL-safe base64 of the sorted, compact UTF-8 JSON object
@@ -580,21 +585,27 @@ foreign `tenant_id` `403`, optional bearer token) and answers `200` with:
 
 Typed rejection reasons, checked in this order:
 
-| Reason                | Meaning                                                                                                                                                                                            |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `malformed`           | Not a well-formed `mnev1` token: wrong part count or version, bad base64 or JSON, a field set that is not exactly the five payload fields, a tampered payload, a bad checksum or an oversize token |
-| `unknown_project`     | A validly checksummed token whose `project_id` is not the path project                                                                                                                             |
-| `path_outside_root`   | The token's path is not a clean repository-relative path (absolute, `..`, `.` or `//` segments) or resolves outside the authorized root (a symlink escape is caught before any read)               |
-| `stale_hash`          | The file vanished or changed since it was indexed; `current_sha256` carries the file's hash now                                                                                                    |
-| `range_out_of_bounds` | The range is not positive, is inverted, or `end_line` exceeds the file's current line count                                                                                                        |
+| Reason                | Meaning                                                                                                                                                                                                                                                                                          |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `malformed`           | Not a well-formed `mnev1` token: wrong part count or version, bad base64 or JSON, a field set that is not exactly the five payload fields, a tampered payload, a checksum that is not 16 lowercase hex characters, a bad checksum or an oversize token; any hostile payload is reported here too |
+| `unknown_project`     | A validly checksummed token whose `project_id` is not the path project                                                                                                                                                                                                                           |
+| `path_outside_root`   | The token's path is not a clean repository-relative path (absolute, `..`, `.` or `//` segments) or resolves outside the authorized root (a symlink escape is caught before any read)                                                                                                             |
+| `stale_hash`          | The file vanished or changed since it was indexed; `current_sha256` carries the file's hash now                                                                                                                                                                                                  |
+| `range_out_of_bounds` | The range is not positive, is inverted, or `end_line` exceeds the file's current line count                                                                                                                                                                                                      |
 
 Validation is deterministic and read-only: the parse of a token performs no
-filesystem access, and once a token passes the shape and project check the
-service resolves the path under the authorized root, streams the file once for its
-SHA-256 and line count (never retained or returned), compares the hash with the
-recorded one, and then bounds the range. A stale, malformed or out-of-root token
-is rejected and reported, never silently accepted; no repository code is executed
-and rejected input changes no stored row.
+filesystem access, bounds the payload size and parse work before decoding, and
+answers `200` with `malformed` for any payload it cannot read safely — an integer
+with more digits than the interpreter converts, deeply nested input, an unpaired
+surrogate escape or bytes that are not valid UTF-8 — instead of failing the
+request. Once a token passes the shape and project check the service resolves the
+path under the authorized root, streams the file once for its SHA-256 and line
+count (never retained or returned), compares the hash with the recorded one, and
+then bounds the range. The line count follows the file as editors and `read` see
+it: a trailing newline ends the last line instead of starting a new one, a last
+line without a trailing newline still counts, and an empty file has zero lines. A
+stale, malformed or out-of-root token is rejected and reported, never silently
+accepted; no repository code is executed and rejected input changes no stored row.
 
 ## Reuse rules and duplicate-helper hints (S5)
 

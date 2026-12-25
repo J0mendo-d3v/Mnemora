@@ -254,6 +254,85 @@ def test_validate_rejects_malformed_and_tampered_tokens(
         assert body == _rejection("malformed"), (token, body)
 
 
+def _raw_token(raw: bytes, *, checksum: str = "0000000000000000") -> str:
+    """Wrap arbitrary payload bytes in the documented token envelope."""
+    encoded = base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+    return f"mnev1.{encoded}.{checksum}"
+
+
+def test_validate_reports_hostile_payloads_as_malformed_without_raising(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    _solo_project(client, tmp_settings)
+    before = table_snapshot(tmp_settings, CODE_TABLES)
+    valid_fields = (
+        b'{"end_line":2,"path":"pkg/solo.py","project_id":"solo","sha256":"'
+        + SOLO_SHA.encode()
+        + b'","start_line":1}'
+    )
+    hostile_tokens = [
+        # An integer with more digits than the interpreter allows to convert.
+        _raw_token(
+            b'{"end_line":'
+            + b"1" * 5000
+            + b',"path":"pkg/solo.py","project_id":"solo","sha256":"'
+            + SOLO_SHA.encode()
+            + b'","start_line":1}'
+        ),
+        # Input nested deeper than the decoder's recursion budget could allow.
+        _raw_token(b"[" * 3000 + b"]" * 3000),
+        # A lone surrogate escape, which JSON accepts but UTF-8 encoding rejects.
+        _raw_token(
+            b'{"end_line":2,"path":"pkg/solo.py","project_id":"\\ud800","sha256":"'
+            + SOLO_SHA.encode()
+            + b'","start_line":1}'
+        ),
+        # Bytes that are not valid UTF-8.
+        _raw_token(
+            b'{"end_line":2,"path":"\xff\xfe","project_id":"solo","sha256":"'
+            + SOLO_SHA.encode()
+            + b'","start_line":1}'
+        ),
+        # Checksums that are not lowercase ASCII hex.
+        _raw_token(valid_fields, checksum="\u00e9" * 16),
+        _raw_token(valid_fields, checksum="Z" * 16),
+    ]
+    for token in hostile_tokens:
+        assert _validate(client, "solo", token) == _rejection("malformed"), token
+    assert table_snapshot(tmp_settings, CODE_TABLES) == before
+
+
+def test_validate_bounds_range_by_real_line_count(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    root = _solo_project(client, tmp_settings)
+
+    # A trailing newline terminates the last line; it does not start a new one.
+    trailing = root / "pkg" / "trailing.py"
+    trailing.write_text("def solo_marker() -> int:\n    return 1\n", encoding="utf-8")
+    trailing_sha = hashlib.sha256(trailing.read_bytes()).hexdigest()
+    accepted = _craft_token("solo", "pkg/trailing.py", 1, 2, trailing_sha)
+    assert _validate(client, "solo", accepted)["valid"] is True
+    beyond = _craft_token("solo", "pkg/trailing.py", 1, 3, trailing_sha)
+    assert _validate(client, "solo", beyond) == _rejection("range_out_of_bounds")
+
+    # Without a trailing newline the last unterminated line still counts.
+    no_trailing = root / "pkg" / "no_trailing.py"
+    no_trailing.write_text("def solo_marker() -> int:\n    return 1", encoding="utf-8")
+    no_trailing_sha = hashlib.sha256(no_trailing.read_bytes()).hexdigest()
+    accepted = _craft_token("solo", "pkg/no_trailing.py", 1, 2, no_trailing_sha)
+    assert _validate(client, "solo", accepted)["valid"] is True
+    beyond = _craft_token("solo", "pkg/no_trailing.py", 1, 3, no_trailing_sha)
+    assert _validate(client, "solo", beyond) == _rejection("range_out_of_bounds")
+
+    # An empty file has zero lines, so any range is out of bounds.
+    empty = root / "pkg" / "empty.py"
+    empty.write_bytes(b"")
+    empty_sha = hashlib.sha256(b"").hexdigest()
+    empty_token = _craft_token("solo", "pkg/empty.py", 1, 1, empty_sha)
+    assert _validate(client, "solo", empty_token) == _rejection("range_out_of_bounds")
+
+
 def test_validate_reports_stale_hash_with_current_hash_after_edit(
     client: TestClient, tmp_settings: Settings
 ) -> None:

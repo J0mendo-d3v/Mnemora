@@ -14,13 +14,13 @@ Documentation rule (user): docs, code comments, commits and PR text present thes
 - S8 (not to build): loading a workspace compiler, executing repository code, a writable guide file in the worktree, telemetry that stores query text, wall-clock deadlines that break determinism, framework route extraction, manifest-based architecture labels (not now), call-cohesion ranking boost (not now), diff guard (not now).
 
 ## Tasks
-- [ ] T1 (S2) co-change signal; Risk: item 6 unless pinned by tests; route: gentle-ai-worker; stage 1
-- [ ] T2 (S3) verified symbol-to-test mapping; Risk: item 6; route: gentle-ai-worker; stage 1
-- [ ] T3 (S4) compact guide with budget and coordinates; Risk: item 3 (new response consumed by agents; additive); route: gentle-ai-worker; stage 2; after T1, T2
-- [ ] T4 (S5) reuse rules as anchored proposals; Risk: item 2 (writes memory, trust path); route: gentle-ai-worker; stage 3
-- [ ] T5 (S6) evidence token; Risk: item 2 (validated input crossing agents); route: gentle-ai-worker; stage 3
-- [ ] T6 (S7) golden-query benchmark with ablation; route: gentle-ai-worker; stage 4; after T1-T3
-- [ ] T7 docs in Mnemora's own terms; route: gentle-ai-worker; after each stage
+- [x] T1 (S2) co-change signal; done 2c95b82 + c985bb9, native review approved after one critical fix (lazy fetch); T1 (S2) co-change signal; Risk: item 6 unless pinned by tests; route: gentle-ai-worker; stage 1
+- [x] T2 (S3) verified symbol-to-test mapping; done d0d2dc3; T2 (S3) verified symbol-to-test mapping; Risk: item 6; route: gentle-ai-worker; stage 1
+- [x] T3 (S4) compact guide; done 273be6f; T3 (S4) compact guide with budget and coordinates; Risk: item 3 (new response consumed by agents; additive); route: gentle-ai-worker; stage 2; after T1, T2
+- [x] T4 (S5) reuse rules; done 83e45ba, native review approved; T4 (S5) reuse rules as anchored proposals; Risk: item 2 (writes memory, trust path); route: gentle-ai-worker; stage 3
+- [x] T5 (S6) evidence token; done d3046ff, native review approved, advisories closed in 10e3c8b; T5 (S6) evidence token; Risk: item 2 (validated input crossing agents); route: gentle-ai-worker; stage 3
+- [x] T6 (S7) golden-query benchmark; done d8d79d1; T6 (S7) golden-query benchmark with ablation; route: gentle-ai-worker; stage 4; after T1-T3
+- [x] T7 docs; done 576beee (+ docs/mvp-trial.md); T7 docs in Mnemora's own terms; route: gentle-ai-worker; after each stage
 
 ## Log
 - L1 (user, 2026-12-24): "realiza una revicion de este proyecto [outside project, name omitted per the documentation rule] ademas te paso su codigo fuente, tomemos las mejoras que podamos hacer a nuestro cerebro segun nos convenga, adicional, no tomemos el nombre del proyecto, hagamoslo como si fuera nuestros propios aportes"

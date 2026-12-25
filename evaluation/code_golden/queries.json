@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "description": "Committed golden queries over the pinned fixture tree under fixture/ with expected files and symbols, used by `python -m mnemora.evaluation code-golden`.",
+  "fixture": "fixture",
+  "manifest": "manifest.json",
+  "queries": [
+    {
+      "id": "place-order-flow",
+      "query": "place order",
+      "expected_files": ["app/orders.py", "tests/test_orders.py"],
+      "expected_symbols": [
+        "app.orders.place_order",
+        "app.orders.OrderService.place_order",
+        "tests.test_orders.test_place_order_builds_a_user"
+      ]
+    },
+    {
+      "id": "render-invoice",
+      "query": "render invoice",
+      "expected_files": ["app/invoices.py", "tests/test_invoices.py"],
+      "expected_symbols": [
+        "app.invoices.render_invoice",
+        "tests.test_invoices.test_render_invoice_names_the_user"
+      ]
+    },
+    {
+      "id": "build-user",
+      "query": "build user",
+      "expected_files": ["app/models.py"],
+      "expected_symbols": ["app.models.build_user"]
+    },
+    {
+      "id": "user-display-name",
+      "query": "display name",
+      "expected_files": ["app/models.py"],
+      "expected_symbols": ["app.models.User.display_name", "app.models.User"]
+    },
+    {
+      "id": "default-limit",
+      "query": "default limit",
+      "expected_files": ["app/models.py", "src/models.ts"],
+      "expected_symbols": ["app.models.DEFAULT_LIMIT", "src/models.DEFAULT_LIMIT"]
+    },
+    {
+      "id": "default-limit-const",
+      "query": "const",
+      "expected_files": ["src/models.ts"],
+      "expected_symbols": ["src/models.DEFAULT_LIMIT"]
+    },
+    {
+      "id": "entry-point",
+      "query": "entry point",
+      "expected_files": ["app/main.py"],
+      "expected_symbols": ["app.main"]
+    },
+    {
+      "id": "invoice-issue",
+      "query": "issue",
+      "expected_files": ["app/invoices.py"],
+      "expected_symbols": ["app.invoices.InvoiceService.issue"]
+    },
+    {
+      "id": "order-module",
+      "query": "orders",
+      "expected_files": ["app/orders.py"],
+      "expected_symbols": ["app.orders.OrderService", "app.orders.place_order"]
+    },
+    {
+      "id": "customer-model",
+      "query": "customer",
+      "expected_files": ["src/models.ts"],
+      "expected_symbols": ["src/models.Customer", "src/models.buildCustomer"]
+    },
+    {
+      "id": "billing-module",
+      "query": "billing",
+      "expected_files": ["src/billing.ts"],
+      "expected_symbols": ["src/billing.BillingService", "src/billing.chargeCustomer"]
+    },
+    {
+      "id": "charge-customer",
+      "query": "charge",
+      "expected_files": ["src/billing.ts"],
+      "expected_symbols": ["src/billing.BillingService.charge"]
+    },
+    {
+      "id": "format-report",
+      "query": "formatReport",
+      "expected_files": ["src/reports.ts"],
+      "expected_symbols": ["src/reports.formatReport"]
+    },
+    {
+      "id": "run-billing",
+      "query": "runBilling",
+      "expected_files": ["src/index.ts"],
+      "expected_symbols": ["src/index.runBilling"]
+    },
+    {
+      "id": "order-test",
+      "query": "order test",
+      "expected_files": ["tests/test_orders.py"],
+      "expected_symbols": ["tests.test_orders.test_place_order_builds_a_user"]
+    }
+  ]
+}

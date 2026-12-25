@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import os
 import subprocess
 from collections.abc import Iterator
@@ -13,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from code_api_support import (
     CODE_TABLES,
+    connection,
     register_and_index,
     table_snapshot,
 )
@@ -31,6 +34,7 @@ GIT_ENV = {
     "GIT_CONFIG_GLOBAL": os.devnull,
 }
 
+SOLO_SHA = "05f52027b013baf7a17e8161814e06ff025431e4bd1671fefa178bfe2f7def15"
 SOLO_TOKEN = (
     "mnev1.eyJlbmRfbGluZSI6MiwicGF0aCI6InBrZy9zb2xvLnB5IiwicHJvamVjdF9pZCI6"
     "InNvbG8iLCJzaGEyNTYiOiIwNWY1MjAyN2IwMTNiYWY3YTE3ZTgxNjE4MTRlMDZmZjAyNTQzMWU0"
@@ -213,10 +217,29 @@ def test_guide_primary_coordinates_exact_text_bytes_and_default_budget(
     assert len(exact["text"].encode("utf-8")) == exact_budget
     assert exact["partial"] is False
 
+    # A budget that fits the header and the item head but not the optional token
+    # line keeps the primary result and only drops the token.
+    head_only_text = "freshness: SYNCED\n1. pkg.solo.solo_marker [function] read pkg/solo.py:1-2"
+    head_only_budget = len(head_only_text.encode("utf-8"))
+    for budget in (head_only_budget, exact_budget - 1):
+        degraded = _guide(client, "solo", {"intent": "solo_marker", "max_bytes": budget})
+        assert degraded["text"] == head_only_text
+        assert len(degraded["text"].encode("utf-8")) == head_only_budget
+        assert degraded["primary"]["qualified_name"] == "pkg.solo.solo_marker"
+        assert degraded["primary"]["read_hint"] == "pkg/solo.py:1-2"
+        assert degraded["primary"]["start_line"] == 1
+        assert degraded["primary"]["end_line"] == 2
+        assert degraded["primary"]["evidence_token"] is None
+        assert degraded["secondary"] == []
+        assert degraded["shown"] == 1
+        assert degraded["total"] == 1
+        assert degraded["partial"] is False
+        assert degraded["partial_reason"] is None
+
     one_short = _guide(
         client,
         "solo",
-        {"intent": "solo_marker", "max_bytes": exact_budget - 1},
+        {"intent": "solo_marker", "max_bytes": head_only_budget - 1},
     )
     assert one_short["text"] == "freshness: SYNCED"
     assert len(one_short["text"].encode("utf-8")) == len("freshness: SYNCED")
@@ -252,8 +275,9 @@ def test_guide_reserves_primary_drops_whole_blocks_and_reports_partial(
     assert "tests:" in full["text"]
     assert "co-changed (weak): pkg/worker.py (2)" in full["text"]
 
-    # Item heads carry their evidence token, so a budget cut can only fall on
-    # whole-line boundaries where an item head and its token both fit.
+    # The evidence token is optional: a budget cut can fall between an item head
+    # and its token line, which keeps the head and omits only the token. Only a
+    # dropped result or a dropped verified block reports `budget_exhausted`.
     for count in range(1, len(full_lines) + 1):
         prefix = "\n".join(full_lines[:count])
         budget = len(prefix.encode("utf-8"))
@@ -262,18 +286,21 @@ def test_guide_reserves_primary_drops_whole_blocks_and_reports_partial(
             "rich",
             {"intent": "quokka_handler", "max_bytes": budget},
         )
-        if count in {2, 7}:
-            previous = "\n".join(full_lines[: count - 1])
-            assert body["text"] == previous, (count, body["text"])
-            assert body["partial"] is True
-            assert body["partial_reason"] == "budget_exhausted"
-            continue
         assert body["text"] == prefix, (count, body["text"])
         assert len(body["text"].encode("utf-8")) == budget
-        assert len(body["text"].encode("utf-8")) <= budget
         if count == 1:
             assert body["primary"] is None
             assert body["shown"] == 0
+            assert body["partial"] is True
+            assert body["partial_reason"] == "budget_exhausted"
+        elif count == 2:
+            # The head is kept without its token, but the primary's verified
+            # detail blocks were still cut, so the answer reports partial.
+            assert body["primary"]["evidence_token"] is None
+            assert body["primary"]["callers"] == []
+            assert body["primary"]["tests"] == []
+            assert body["secondary"] == []
+            assert body["shown"] == 1
             assert body["partial"] is True
             assert body["partial_reason"] == "budget_exhausted"
         elif count == 3:
@@ -293,6 +320,13 @@ def test_guide_reserves_primary_drops_whole_blocks_and_reports_partial(
             assert "co_changed" not in body["primary"]
             assert body["partial"] is True
             assert body["partial_reason"] == "budget_exhausted"
+        elif count == len(full_lines) - 1:
+            # Only the second item's optional token is omitted; every ranked
+            # result and every verified block is present, so nothing was cut.
+            assert body["shown"] == 2
+            assert body["secondary"][0]["evidence_token"] is None
+            assert body["partial"] is False
+            assert body["partial_reason"] is None
         elif count == len(full_lines):
             assert body["shown"] == 2
             assert body["partial"] is False
@@ -373,6 +407,98 @@ def test_guide_caps_results_at_three_and_reports_item_limit(
     heads = [line for line in lines[1:] if not line.startswith("evidence: ")]
     assert [line.split(" ")[0] for line in heads] == ["1.", "2.", "3."]
     assert len(lines) - 1 - len(heads) == 3
+
+
+def test_guide_omits_token_for_item_with_invalid_coordinates_or_hash(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    root = tmp_settings.database_path.parent / "guide-bad-anchor"
+    _write_solo(root)
+    register_and_index(client, project_id="bad-anchor", root=root, languages=["python"])
+
+    def _mutate(
+        *,
+        source: str,
+        target: str,
+        start_line: int = 1,
+        end_line: int = 2,
+        sha256: str = SOLO_SHA,
+    ) -> None:
+        """Rewrite the indexed anchor rows to one hostile shape (and back)."""
+        with connection(tmp_settings) as conn:
+            conn.execute("PRAGMA foreign_keys = OFF")
+            conn.execute("PRAGMA ignore_check_constraints = ON")
+            conn.execute("BEGIN IMMEDIATE")
+            for table in (
+                "code_projects",
+                "code_files",
+                "code_symbols",
+                "code_edges",
+                "code_unresolved_refs",
+                "code_symbol_fts",
+            ):
+                conn.execute(
+                    f"UPDATE {table} SET project_id = ? WHERE project_id = ?",
+                    (target, source),
+                )
+            conn.execute(
+                "UPDATE code_symbols SET start_line = ?, end_line = ? "
+                "WHERE project_id = ? AND qualified_name = 'pkg.solo.solo_marker'",
+                (start_line, end_line, target),
+            )
+            conn.execute(
+                "UPDATE code_files SET sha256 = ? WHERE project_id = ?",
+                (sha256, target),
+            )
+            conn.execute("COMMIT")
+            conn.execute("PRAGMA foreign_keys = ON")
+
+    for start_line, end_line, sha256, project_id in (
+        (0, 2, SOLO_SHA, "bad-anchor"),
+        (1, 2, "not-a-hash", "bad-anchor"),
+        (1, 2, "A" * 64, "bad-anchor"),
+        (1, 2, SOLO_SHA, "p" * 6200),
+    ):
+        _mutate(
+            source="bad-anchor",
+            target=project_id,
+            start_line=start_line,
+            end_line=end_line,
+            sha256=sha256,
+        )
+        body = _guide(client, project_id, {"intent": "solo_marker", "max_bytes": 4000})
+        assert body["partial"] is False, (start_line, end_line, sha256, project_id)
+        assert body["partial_reason"] is None
+        assert body["primary"]["qualified_name"] == "pkg.solo.solo_marker"
+        assert body["primary"]["evidence_token"] is None
+        assert "evidence:" not in body["text"]
+        expected_head = (
+            "freshness: SYNCED\n"
+            "1. pkg.solo.solo_marker [function] read "
+            f"{body['primary']['read_hint']}"
+        )
+        assert body["text"] == expected_head
+        _mutate(
+            source=project_id,
+            target="bad-anchor",
+            start_line=1,
+            end_line=2,
+            sha256=SOLO_SHA,
+        )
+
+    # The same item anchors a token again once the coordinates and hash are valid.
+    healthy = _guide(client, "bad-anchor", {"intent": "solo_marker", "max_bytes": 4000})
+    token = healthy["primary"]["evidence_token"]
+    assert token is not None
+    _, encoded, _ = token.split(".")
+    assert json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))) == {
+        "project_id": "bad-anchor",
+        "path": "pkg/solo.py",
+        "start_line": 1,
+        "end_line": 2,
+        "sha256": SOLO_SHA,
+    }
+    assert healthy["text"].split("\n")[2] == f"evidence: {token}"
 
 
 def test_guide_no_results_is_complete_not_partial(
