@@ -31,6 +31,12 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Recovery after an outage cannot happen before the capture breaker cooldown
+// (10s, fixed in wiring) elapses plus up to one periodic flush interval (2s),
+// so a wait shorter than that can never pass. Keep a generous bounded deadline
+// that still fits inside the 60s test timeout.
+const OUTAGE_DEADLINE_MS = 30_000;
+
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = createServer();
@@ -170,14 +176,31 @@ describe.skipIf(!pythonAvailable && !requireBackend)(
       label: string,
       probe: () => T | null | undefined | false | Promise<T | null | undefined | false>,
       timeoutMs = 10_000,
+      describeState?: () => string,
     ): Promise<T> {
       const deadline = Date.now() + timeoutMs;
       for (;;) {
         const value = await probe();
         if (value !== null && value !== undefined && value !== false) return value;
-        if (Date.now() >= deadline) throw new Error(`timed out waiting for ${label}`);
+        if (Date.now() >= deadline) {
+          const state = describeState?.();
+          throw new Error(
+            `timed out waiting for ${label} after ${timeoutMs}ms` +
+              (state === undefined ? '' : ` (last observed: ${state})`),
+          );
+        }
         await delay(25);
       }
+    }
+
+    function footerState(ctx: FakeContext): string {
+      const statuses = ctx.ui.statusTexts();
+      const notifications = ctx.ui.notifications.map((entry) => entry.message);
+      return (
+        `footer=${JSON.stringify(statuses.at(-1) ?? null)} ` +
+        `statuses=${JSON.stringify(statuses)} ` +
+        `notifications=${JSON.stringify(notifications)}`
+      );
     }
 
     function adapterEnv(overrides: Record<string, string> = {}): Record<string, string> {
@@ -565,7 +588,8 @@ describe.skipIf(!pythonAvailable && !requireBackend)(
       await waitFor(
         'degraded footer',
         () => ctx.ui.statusTexts().includes('mnemora: degraded'),
-        8000,
+        OUTAGE_DEADLINE_MS,
+        () => footerState(ctx),
       );
       expect(host.handlerErrors).toEqual([]);
       expect(
@@ -581,7 +605,8 @@ describe.skipIf(!pythonAvailable && !requireBackend)(
           const statuses = ctx.ui.statusTexts();
           return statuses.at(-1) === 'mnemora: ok';
         },
-        8000,
+        OUTAGE_DEADLINE_MS,
+        () => footerState(ctx),
       );
       expect(
         ctx.ui.notifications.some(
@@ -598,7 +623,7 @@ describe.skipIf(!pythonAvailable && !requireBackend)(
             snap.event_counts['TOOL_EXECUTED'] === 1 && snap.event_counts['SESSION_STARTED'] === 1
           );
         },
-        8000,
+        OUTAGE_DEADLINE_MS,
       );
       await host.emit('session_shutdown', { reason: 'quit' }, ctx);
       const finalSnapshot = await snapshot(sessionId);
