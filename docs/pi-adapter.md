@@ -131,7 +131,9 @@ still registering the disabled command/tool responses.
 - `src/sender.ts`: `Flusher` batching, retries, non-retryable batch drop,
   status/counters and shutdown `flush(deadlineMs)` with a hard deadline. Every
   send attempt releases the breaker probe on all exit paths (success, failure,
-  deadline abort, thrown error).
+  deadline abort, thrown error). It also owns the shutdown `close(deadlineMs)`
+  entry point used by the lifecycle: after the bounded flush, events still
+  queued or in flight are counted as lost in the capture loss ledger.
 - `src/host.ts`: structural `PiHost`/`PiContext` mirror of the documented Pi
   Extension API subset (D1): `on`, `registerTool`, `registerCommand`, `ctx.ui`
   (`notify`, `setStatus`, `confirm`, optional `select`), `ctx.cwd`, `ctx.hasUI`, `ctx.mode`,
@@ -226,6 +228,66 @@ still registering the disabled command/tool responses.
   unknown role or carries a key-like or malformed row is reported as corrupt
   (`models config corrupt` / `consent config corrupt`) instead of being silently reset
   to empty; nothing is saved, confirmed or sent until the file is fixed or removed.
+- `src/loss-ledger.ts`: `LossLedger`, the bounded capture loss ledger (see
+  "Capture loss ledger" below).
+
+## Capture loss ledger
+
+A gap in capture must be visible instead of silent, so every capture event the
+adapter drops or skips is counted by reason. The ledger is operator-visible
+only: it stores counts, it is shown by `/mnemora:status`, and it **costs zero
+injected tokens** — no text it holds ever enters a prompt, a tool result, a
+session index message or any other injected content.
+
+The reasons are a closed set:
+
+| Reason                | When it counts                                                                                   |
+| --------------------- | ------------------------------------------------------------------------------------------------ |
+| `queue_full`          | The bounded queue was full and evicted an event (one count per evicted event)                    |
+| `circuit_open`        | Events still queued or in flight when the session ended with the breaker open                    |
+| `backend_unreachable` | Events still queued or in flight when the session ended and the backend was still unreachable    |
+| `send_failure`        | A batch the backend refused with a non-retryable status was dropped                              |
+| `redaction_refusal`   | An event was refused locally because it failed validation (for example a secret-like identifier) |
+| `mode_off`            | Capture was skipped because the adapter mode is `off` or sending is disabled by configuration    |
+
+Each reason keeps counts per hour bucket for the last 24 hours and nothing
+older: memory stays fixed (six reasons × 24 buckets) no matter how long the
+adapter runs. The counters are persisted as counts only to
+`<data dir>/loss-ledger.json`, where `<data dir>` is the parent of
+`MNEMORA_DATABASE_PATH` or `~/.local/share/mnemora` by default — the same
+directory as the local token file. The file is written with the adapter's
+atomic write pattern (a unique temp file in the same directory, flushed and
+renamed over the target, mode `0600`) and only when at least one event was
+lost, so a clean install writes nothing. A file that exists but cannot be
+parsed, has an unknown version, an unknown reason or a malformed count is
+reported as corrupt (`capture_loss: ledger corrupt (fix or remove
+loss-ledger.json)`) instead of being silently reset, and nothing is written
+over it until it is fixed or removed.
+
+What the file never contains: no event content, no tool name, no path, no
+session id, no adapter source, no error message and no other text — only the
+reason names, hour-bucket keys and integer counts.
+
+`/mnemora:status` adds one bounded line (at most 120 characters) when something
+was lost or the file is corrupt, and prints nothing at all when nothing was
+lost and the file is sound:
+
+```text
+capture_loss: 21 lost in 24h (queue_full 6, send_failure 5, circuit_open 4, +3 more)
+capture_loss: ledger corrupt (fix or remove loss-ledger.json)
+capture_loss: 1 lost in 24h (redaction_refusal 1); ledger corrupt (fix or remove loss-ledger.json)
+```
+
+The line shows the total lost in the last 24 hours and the top three reasons by
+count; remaining reasons are summarized as `+N more`. Recording a loss is
+in-memory and never blocks a hook or a command; a ledger failure (unreadable
+or unwritable path) is swallowed so it never throws into the host.
+
+Declared budgets (pinned by tests):
+
+- `/mnemora:status` capture-loss line: at most 120 characters.
+- Persisted ledger file: at most 4,096 bytes with every bucket full.
+- Injected tokens: 0 (the ledger is operator-visible only).
 
 ## Lifecycle capture
 
@@ -512,7 +574,7 @@ output goes through `ctx.ui.notify` and is bounded by the same 16 KiB
 
 | Command                                           | Behavior                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/mnemora:status`                                 | Mode, backend reachability via `client.ready()`, queue counters (`queued`, `inflight`, `dropped`), last error kind, current session id, adapter source string and `describeConfig` summary (`token: set                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | unset`; the token value is never printed, and URLs never carry credentials). In disabled mode no readiness call is made.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `/mnemora:status`                                 | Mode, backend reachability via `client.ready()`, queue counters (`queued`, `inflight`, `dropped`), last error kind, one bounded `capture_loss:` line when events were lost in the last 24 hours or the loss ledger is corrupt (omitted when nothing was lost), current session id, adapter source string and `describeConfig` summary (`token: set                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | unset`; the token value is never printed, and URLs never carry credentials). In disabled mode no readiness call is made.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `/mnemora:pending`                                | Lists up to 10 `PROPOSED` verdicts (`advisorListVerdicts('PROPOSED', 10)`): id, impact, intervention level, created time and recommendation clipped to 200 characters. Prints `no pending verdicts` when empty.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `/mnemora:decide <id> accept                      | reject [reason...]`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Validates the verdict id, outcome and reason (<= 1,000 chars) before anything else. Requires `ctx.hasUI` and a positive `ctx.ui.confirm` whose message shows the verdict id, outcome and a fresh recommendation summary. When the cached verdict summary is older than 10 s or missing, the single verdict list is fetched through the forced pending path before confirming; if it cannot be fetched the command notifies `verdict summary unavailable for <id>; decision cancelled` and does not proceed. Without UI or on denial nothing is sent. Records the decision once (`advisorDecide`), reports `already decided` on `409`, and triggers a non-blocking forced pending refresh afterwards; once that refresh has dropped the decided verdict from the cached `PROPOSED` list, a later attempt reports `verdict summary unavailable for <id>; decision cancelled` without confirm or request. Neither outcome changes decision state. |
 | `/mnemora:snapshot`                               | Fetches the session snapshot for the current session id (`getSnapshot`) and prints a compact summary: event counts, tool counts, tool failures, up to 10 modified files with the total, compactions and pending verdicts. Missing session id fails with `no session id` and zero client calls.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -877,9 +939,11 @@ needed, appended to, and truncated once before a spawn when larger than 1 MiB),
 and the model selection and one-time disclosure files
 `<XDG_CONFIG_HOME>/mnemora/models.json` and `<XDG_CONFIG_HOME>/mnemora/model-consent.json`
 (written by `/mnemora:models` and the first `/mnemora:curate`, mode 0600, never
-carrying provider keys). Both files are written atomically (a temp file in the same
-directory, flushed and renamed over the target) and a corrupt file is reported
-instead of silently reset to empty.
+carrying provider keys), and the capture loss ledger
+`<data dir>/loss-ledger.json` (counts only, mode 0600, written at session
+shutdown only when at least one event was lost). All three files are written
+atomically (a temp file in the same directory, flushed and renamed over the
+target) and a corrupt file is reported instead of silently reset to empty.
 
 | Variable                         | Default                 | Notes                                                                                                 |
 | -------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------- |

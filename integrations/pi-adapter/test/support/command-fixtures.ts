@@ -4,12 +4,14 @@ import { FakeClient } from './fake-client';
 import { FakeContext, FakeHost, type FakeContextOptions } from './fake-host';
 import { FakePending } from './fake-pending';
 import { loadConfig } from '../../src/config';
+import type { LossSummarySource } from '../../src/loss-ledger';
 import type { Clock, Timer } from '../../src/time';
 
 export interface CommandSetupOptions {
   readonly env?: Record<string, string | undefined>;
   readonly context?: FakeContextOptions;
   readonly diagnostics?: SinkDiagnostics | null;
+  readonly loss?: LossSummarySource;
   readonly source?: string;
   readonly configure?: (client: FakeClient) => void;
   readonly clock?: Clock;
@@ -29,6 +31,7 @@ export function setupCommands(options: CommandSetupOptions = {}) {
     pending,
     source: () => options.source ?? 'pi-adapter.0a1b2c3d',
     sink: diagnostics === null ? undefined : { snapshot: () => diagnostics ?? { status: 'ok' } },
+    ...(options.loss === undefined ? {} : { loss: options.loss }),
     env: { MNEMORA_PROJECT_ID: 'proj', ...(options.env ?? {}) },
     clock: options.clock ?? { now: () => 1_772_000_000_000 },
     timer: options.timer,

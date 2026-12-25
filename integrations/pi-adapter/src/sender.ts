@@ -3,6 +3,7 @@ import { CircuitBreaker, type BreakerState, type CircuitBreakerOptions } from '.
 import type { Result } from './client';
 import type { AdapterConfig } from './config';
 import type { CaptureEvent, CaptureEventsRequest, CaptureEventsResponse } from './contracts';
+import type { LossRecorder, LossReason } from './loss-ledger';
 import { BoundedQueue } from './queue';
 import { REDACTION_MARKER, redactText } from './redact';
 import { systemClock, systemTimer, type Clock, type Timer } from './time';
@@ -38,6 +39,7 @@ export interface FlusherOptions {
   readonly breaker?: CircuitBreaker;
   readonly breakerOptions?: Omit<CircuitBreakerOptions, 'clock'>;
   readonly backoff?: Partial<BackoffOptions>;
+  readonly ledger?: LossRecorder;
 }
 
 const DEFAULT_BREAKER = { failureThreshold: 3, cooldownMs: 10000 } as const;
@@ -49,9 +51,11 @@ export class Flusher {
   private readonly timer: Timer;
   private readonly breaker: CircuitBreaker;
   private readonly backoffOptions: BackoffOptions;
+  private readonly ledger: LossRecorder | undefined;
   private readonly queue: BoundedQueue<CaptureEvent>;
   private inflight: CaptureEvent[] | null = null;
   private activeFlush: Promise<FlusherSnapshot> | null = null;
+  private closed = false;
   private retryAttempt = 0;
   private batchesSent = 0;
   private eventsSent = 0;
@@ -82,6 +86,7 @@ export class Flusher {
       jitterFraction: options.backoff?.jitterFraction ?? DEFAULT_BACKOFF_OPTIONS.jitterFraction,
       random: options.backoff?.random ?? DEFAULT_BACKOFF_OPTIONS.random,
     };
+    this.ledger = options.ledger;
     this.queue = new BoundedQueue<CaptureEvent>(options.config.limits.queueSize);
   }
 
@@ -90,9 +95,24 @@ export class Flusher {
   }
 
   enqueue(event: CaptureEvent): boolean {
-    if (!this.config.canSend) return false;
-    this.queue.enqueue(event);
+    if (!this.config.canSend) {
+      this.noteLoss('mode_off');
+      return false;
+    }
+    const evicted = this.queue.enqueue(event);
+    if (evicted > 0) this.noteLoss('queue_full', evicted);
     return true;
+  }
+
+  // Shutdown entry point: flushes within the deadline, then counts every event
+  // still queued or in flight as lost so a capture gap stays visible.
+  async close(
+    deadlineMs: number = this.config.limits.shutdownDeadlineMs,
+  ): Promise<FlusherSnapshot> {
+    await this.flush(deadlineMs);
+    this.closed = true;
+    this.abandon();
+    return this.snapshot();
   }
 
   snapshot(): FlusherSnapshot {
@@ -141,6 +161,7 @@ export class Flusher {
   private async drain(deadlineAt: number): Promise<FlusherSnapshot> {
     try {
       for (;;) {
+        if (this.closed) break;
         if (this.clock.now() >= deadlineAt) break;
         if (this.inflight === null) {
           const batch = this.queue.take(this.config.limits.batchSize);
@@ -150,6 +171,7 @@ export class Flusher {
         if (!this.breaker.allowRequest()) break;
         const batch = this.inflight;
         const result = await this.attempt(batch, deadlineAt);
+        if (this.closed) break;
         if (result === null) break;
         if (result.ok) {
           this.batchesSent += 1;
@@ -180,6 +202,7 @@ export class Flusher {
         this.inflight = null;
         this.batchesDropped += 1;
         this.eventsDropped += batch.length;
+        this.noteLoss('send_failure', batch.length);
         this.lastDropReason = this.sanitizeReason(`${result.error.kind}: ${result.error.message}`);
         this.retryAttempt = 0;
         this.consecutiveFailures = 0;
@@ -188,6 +211,31 @@ export class Flusher {
       this.lastError = 'unexpected sender error';
     }
     return this.snapshot();
+  }
+
+  private abandon(): void {
+    const inflight = this.inflight?.length ?? 0;
+    this.inflight = null;
+    const queued = this.queue.take(this.config.limits.queueSize).length;
+    const lost = inflight + queued;
+    if (lost === 0) return;
+    const reason: LossReason =
+      this.breaker.getState() === 'closed' ? 'backend_unreachable' : 'circuit_open';
+    this.noteLoss(reason, lost);
+    if (inflight > 0) {
+      this.batchesDropped += 1;
+      this.eventsDropped += inflight;
+    }
+    this.lastDropReason = reason;
+  }
+
+  private noteLoss(reason: LossReason, count = 1): void {
+    if (this.ledger === undefined) return;
+    try {
+      this.ledger.record(reason, count);
+    } catch {
+      // A ledger failure must never block or fail capture.
+    }
   }
 
   private async attempt(
