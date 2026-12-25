@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
+from mnemora.code_intel.cochange import CoChangeEvidence
 from mnemora.code_intel.freshness import FreshnessReport, FreshnessStatus
 from mnemora.code_intel.index_ports import RunCounts, StoredRun
 from mnemora.code_intel.kinds import (
@@ -322,6 +323,7 @@ class CodeImpactResponse:
     returned_edges: int
     reached_depth: int
     freshness: CodeFreshnessInfo
+    co_changed: CoChangeEvidence = field(default_factory=CoChangeEvidence)
 
 
 @dataclass(frozen=True, slots=True)

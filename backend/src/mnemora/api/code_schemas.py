@@ -225,6 +225,23 @@ class CodeGraphBoundsModel(CodeModel):
     max_edges: int
 
 
+class CodeCoChangedFileModel(CodeModel):
+    """One sibling file co-changed with the anchor in several commits."""
+
+    path: str
+    commits: int
+
+
+class CodeCoChangeModel(CodeModel):
+    """Optional weak co-change evidence derived from local git history (S2)."""
+
+    files: list[CodeCoChangedFileModel]
+    reason: str | None
+    inspected_commits: int
+    skipped_bulk_commits: int
+    label: str
+
+
 class CodeGraphResponseModel(CodeModel):
     """Response contract for callers, callees, dependencies and neighborhood."""
 
@@ -271,6 +288,7 @@ class CodeImpactResponseModel(CodeModel):
     returned_edges: int
     reached_depth: int
     freshness: CodeFreshnessModel
+    co_changed: CodeCoChangeModel
 
 
 class CodeProjectRegistrationRequest(BaseModel):
