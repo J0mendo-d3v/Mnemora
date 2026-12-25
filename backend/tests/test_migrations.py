@@ -38,6 +38,7 @@ ALLOWED_TABLE_PREFIXES = (
     "audit_",
     "advisor_",
     "capture_",
+    "spend_",
 )
 
 

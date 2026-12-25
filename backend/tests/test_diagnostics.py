@@ -81,7 +81,7 @@ def test_app_startup_applies_migrations_to_settings_database(tmp_path: Path) -> 
         ]
     finally:
         connection.close()
-    assert versions == list(range(1, 23))
+    assert versions == list(range(1, 24))
 
 
 def _index_one_memory(connection: sqlite3.Connection) -> None:
