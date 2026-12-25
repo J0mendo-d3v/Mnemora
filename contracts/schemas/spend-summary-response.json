@@ -1,0 +1,188 @@
+{
+  "$defs": {
+    "SpendAggregateModel": {
+      "description": "Estimated and real token totals for one aggregate bucket.",
+      "properties": {
+        "actual_tokens": {
+          "title": "Actual Tokens",
+          "type": "integer"
+        },
+        "estimated_tokens": {
+          "title": "Estimated Tokens",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "estimated_tokens",
+        "actual_tokens"
+      ],
+      "title": "SpendAggregateModel",
+      "type": "object"
+    },
+    "SpendEstimateInfo": {
+      "description": "Explicit label and ratio of the token estimation used in a summary.",
+      "properties": {
+        "chars_per_token": {
+          "title": "Chars Per Token",
+          "type": "integer"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "method": {
+          "title": "Method",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "method",
+        "chars_per_token"
+      ],
+      "title": "SpendEstimateInfo",
+      "type": "object"
+    },
+    "SpendRefusalsModel": {
+      "description": "Bounded count of refused requests carrying an unknown reason code.",
+      "properties": {
+        "by_code": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "By Code",
+          "type": "object"
+        },
+        "codes_total": {
+          "title": "Codes Total",
+          "type": "integer"
+        },
+        "count": {
+          "title": "Count",
+          "type": "integer"
+        },
+        "truncated": {
+          "title": "Truncated",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "count",
+        "by_code",
+        "codes_total",
+        "truncated"
+      ],
+      "title": "SpendRefusalsModel",
+      "type": "object"
+    },
+    "SpendTotalsModel": {
+      "description": "Aggregate totals over one summary window.",
+      "properties": {
+        "actual_tokens": {
+          "title": "Actual Tokens",
+          "type": "integer"
+        },
+        "entries": {
+          "title": "Entries",
+          "type": "integer"
+        },
+        "estimated_tokens": {
+          "title": "Estimated Tokens",
+          "type": "integer"
+        },
+        "used_entries": {
+          "title": "Used Entries",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "entries",
+        "estimated_tokens",
+        "actual_tokens",
+        "used_entries"
+      ],
+      "title": "SpendTotalsModel",
+      "type": "object"
+    }
+  },
+  "description": "Bounded summary of one project's spending over a time window.",
+  "properties": {
+    "by_day": {
+      "additionalProperties": {
+        "$ref": "#/$defs/SpendAggregateModel"
+      },
+      "title": "By Day",
+      "type": "object"
+    },
+    "by_reason_code": {
+      "additionalProperties": {
+        "$ref": "#/$defs/SpendAggregateModel"
+      },
+      "title": "By Reason Code",
+      "type": "object"
+    },
+    "by_source": {
+      "additionalProperties": {
+        "$ref": "#/$defs/SpendAggregateModel"
+      },
+      "title": "By Source",
+      "type": "object"
+    },
+    "days_total": {
+      "title": "Days Total",
+      "type": "integer"
+    },
+    "days_truncated": {
+      "title": "Days Truncated",
+      "type": "boolean"
+    },
+    "estimate": {
+      "$ref": "#/$defs/SpendEstimateInfo"
+    },
+    "estimated_only": {
+      "title": "Estimated Only",
+      "type": "boolean"
+    },
+    "project_id": {
+      "title": "Project Id",
+      "type": "string"
+    },
+    "refusals": {
+      "$ref": "#/$defs/SpendRefusalsModel"
+    },
+    "registry_version": {
+      "title": "Registry Version",
+      "type": "integer"
+    },
+    "since": {
+      "format": "date-time",
+      "title": "Since",
+      "type": "string"
+    },
+    "totals": {
+      "$ref": "#/$defs/SpendTotalsModel"
+    },
+    "until": {
+      "format": "date-time",
+      "title": "Until",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project_id",
+    "since",
+    "until",
+    "registry_version",
+    "estimated_only",
+    "estimate",
+    "totals",
+    "by_source",
+    "by_day",
+    "by_reason_code",
+    "days_total",
+    "days_truncated",
+    "refusals"
+  ],
+  "title": "SpendSummaryResponse",
+  "type": "object"
+}

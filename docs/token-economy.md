@@ -1,0 +1,165 @@
+# Token economy: spending ledger and reason codes
+
+Mnemora spends tokens only when it can say why: every injection of text into an
+agent and every model call declares a reason code from a closed registry, the
+feature that requests it and how much it expects to cost. The spending ledger
+records what was spent so the person can read it, and later features (the
+Consultant daily cap, value measures, the digest) are built on that record.
+Nothing in this document depends on a network call: the backend records and
+reports locally and never calls out to report a spend.
+
+## What the ledger records
+
+Migration `0023_spend_ledger.sql` creates two tables, both scoped by
+`tenant_id` and `project_id`:
+
+- `spend_ledger`: one row per spend, keyed by `(tenant_id, project_id,
+entry_id)`. Columns: `session_id`, `source`, `feature`, `reason_code`,
+  `estimated_tokens`, `actual_tokens` (nullable), `used` (nullable boolean),
+  `created_at`. There is **no content text column**: the ledger stores sizes and
+  identifiers only.
+- `spend_refusals`: one row per refused request that carried an unknown reason
+  code, with the sanitized code identifier and a timestamp. The rejected
+  payload is never stored.
+
+`created_at` uses the same canonical fixed-width UTC ISO text as the capture
+journal (`YYYY-MM-DDTHH:MM:SS.ffffff+00:00`), enforced with `CHECK` constraints,
+and the table carries indexes on `(tenant_id, project_id, created_at)` and
+`(tenant_id, project_id, session_id)`. The ledger is operational telemetry, not
+audit evidence: it has **no append-only triggers**, so delete-by-origin and a
+future project purge can remove rows.
+
+`source` is a closed set: `injection` (text Mnemora puts into the agent),
+`tool_result` (what a Mnemora tool returns to the agent), `curator_model` and
+`consultant`.
+
+## Reason-code registry
+
+The registry of reason codes is closed and versioned in code
+(`mnemora.spend.registry`, version `1`). The initial codes are:
+
+| Code                     | Meaning                                       |
+| ------------------------ | --------------------------------------------- |
+| `session_start_index`    | the session index injected at session start   |
+| `post_compaction_reshow` | an injected block re-shown after a compaction |
+| `first_turn_signal`      | the bounded first-turn signal                 |
+| `tool_search`            | a Mnemora search tool result                  |
+| `tool_guide`             | a Mnemora code-guide tool result              |
+| `tool_context`           | a Mnemora context tool result                 |
+| `curator_draft`          | an optional curator model draft call          |
+| `explicit_user_request`  | an action a person asked for                  |
+
+A request that declares a code outside this list is refused: the HTTP route
+returns `422` and the refusal is counted in `spend_refusals`, leaving the
+ledger unchanged. The registry version is reported in every summary so a reader
+knows which closed list applied.
+
+## Estimation
+
+Until a harness reports real usage per call, token sizes are estimated from
+characters with one documented ratio: `CHARS_PER_TOKEN = 4`, rounded up so any
+non-empty text costs at least one token. Every response that carries estimated
+figures labels them with `estimate` (`label: "estimate"`, `method:
+"characters_divided_by_ratio"`, `chars_per_token: 4`). Estimated and real token
+totals are kept separate, and a summary reports `estimated_only: true` when no
+row in the window carries real usage. Estimated figures are never presented as a
+measured saving of tokens or of answer quality.
+
+## HTTP API
+
+Both routes use the same access model as the rest of `/v1`: when
+`MNEMORA_API_TOKEN` is configured they require `Authorization: Bearer <token>`,
+and `tenant_id` is server-authoritative (a different value returns `403`
+`{"detail": "tenant not allowed"}`). Errors are sanitized `422` entries, SQLite
+busy returns `503` with `Retry-After: 1`, and unexpected failures return the
+generic `500` body.
+
+### `POST /v1/spend`
+
+Appends one idempotent batch for a single tenant and project. The body has
+`project_id` and `entries` with 1 to 50 entries; each entry carries `entry_id`,
+`session_id`, `source`, `feature`, `reason_code`, `characters`, and optional
+`tenant_id`, `project_id`, `actual_tokens`, `used` and `created_at`. A batch is
+limited to 64 KiB serialized by the streaming body-limit middleware (`413`
+before routing when exceeded).
+
+The append is idempotent per client entry id `(tenant_id, project_id,
+entry_id)`: resending a retried adapter batch is a no-op counted in
+`duplicates` and leaves stored rows unchanged. An unknown `reason_code` refuses
+the whole batch with `422` (`entries.<n>.reason_code: unknown reason code`),
+records the refusal count and writes nothing to the ledger.
+
+```json
+{
+  "project_id": "proj-example",
+  "entries": [
+    {
+      "entry_id": "entry-1",
+      "session_id": "sess-example",
+      "source": "injection",
+      "feature": "session_index",
+      "reason_code": "session_start_index",
+      "characters": 400,
+      "created_at": "2026-02-03T12:00:00+00:00"
+    }
+  ]
+}
+```
+
+Response: `{"accepted": 1, "duplicates": 0}`.
+
+### `GET /v1/spend/summary`
+
+Returns bounded aggregates by source, by day and by reason code for one project
+and time window. Query parameters: `project_id` (required), `since` and `until`
+(timezone-aware UTC datetimes; at most 7 days apart) or `days` (1 to 7, default
+7, used when `since` or `until` is omitted). The response repeats the window
+bounds, the `registry_version`, the `estimate` label and ratio, `estimated_only`,
+separate `estimated_tokens` and `actual_tokens` totals, the bounded groups,
+`days_total`/`days_truncated`, and the refusal count plus bounded
+`refusals.by_code` with `codes_total` and `truncated`.
+
+The response stays under its declared budget: **at most 2048 bytes** of
+canonical compact JSON, which at the documented ratio is at most **512
+estimated tokens**. `MAX_SUMMARY_BYTES` and `MAX_SUMMARY_ESTIMATED_TOKENS` in
+`mnemora.spend.models` are pinned by a test that seeds the worst case (every
+source, day and code with large totals) and fails when the budget is exceeded.
+
+## CLI
+
+```bash
+mnemora spend --project demo --days 7
+mnemora spend --project demo --json
+```
+
+The command resolves `--project` from `MNEMORA_PROJECT_ID` when omitted, uses
+the same token and URL handling as the other HTTP commands (local token file or
+`MNEMORA_API_TOKEN`, loopback-first URL policy), sanitizes terminal output and
+prints the estimate label next to the totals. It needs no human credential.
+
+## Purge and retention
+
+The ledger carries no content text, but its rows are purged with their origin:
+
+- **Delete by origin** (`DELETE /v1/memory/origin/{session_id}?project_id=`)
+  deletes the ledger rows of `(tenant, project, session)` inside the same
+  Curator transaction that purges that session's memories. The count of removed
+  ledger rows is recorded only in the `memory.delete_by_origin` audit payload
+  (`removed_spend_rows`) and in the stored idempotency result JSON; the public
+  response schema and `OriginDeleteResult` are unchanged. A replay is idempotent
+  and does not re-delete, and a rejected call (missing consent, missing or wrong
+  credential) leaves the ledger untouched.
+- **Project purge helper** (`purge_for_project` in the repository and service)
+  deletes every ledger row of `(tenant, project)` with identical scoping and is
+  tested directly, but it is **not wired**: the repository has no project
+  deletion path yet, so nothing calls it.
+- **Capture journal**: `capture_*` tables stay append-only and have no purge;
+  that gap is tracked separately as B26. This ledger deliberately does not
+  mirror capture's append-only triggers.
+
+## Not built yet
+
+The gate that refuses unjustified model calls, value measures (injected tokens
+against use, cost per accepted decision) and the digest are later work; the
+registry and the ledger come first so those features can be calibrated with
+real data. Model calls are not refused by this work unit.

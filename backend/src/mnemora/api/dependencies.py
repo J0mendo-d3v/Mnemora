@@ -60,12 +60,14 @@ from mnemora.infra.sqlite.embedding_cache import SqliteEmbeddingCacheRepository
 from mnemora.infra.sqlite.embedding_vectors import SqliteEmbeddingVectorStore
 from mnemora.infra.sqlite.memory_curator import build_memory_curator
 from mnemora.infra.sqlite.memory_retrieval import SqliteMemoryRetrievalRepository
+from mnemora.infra.sqlite.spend_uow import SqliteSpendUnitOfWork
 from mnemora.ingestion.gateway import IngestionGateway
 from mnemora.memory.entities import MemoryVersion
 from mnemora.memory.enums import MemoryState
 from mnemora.retrieval.models import MAX_SEARCH_QUERY_LENGTH, SemanticSearchQuery
 from mnemora.retrieval.semantic import SemanticSearchService
 from mnemora.retrieval.service import RetrievalService
+from mnemora.spend.service import SpendService
 
 PROVIDER_UNAVAILABLE_REASON = "provider_unavailable"
 
@@ -599,6 +601,32 @@ def get_capture_services(request: Request) -> Iterator[CaptureServices]:
         unit_of_work = SqliteCaptureUnitOfWork(connection)
         yield CaptureServices(
             service=CaptureService(unit_of_work=unit_of_work),
+            unit_of_work=unit_of_work,
+        )
+    finally:
+        connection.close()
+
+
+@dataclass(frozen=True)
+class SpendServices:
+    """Spending ledger service and unit of work for one request connection."""
+
+    service: SpendService
+    unit_of_work: SqliteSpendUnitOfWork
+
+
+def get_spend_services(request: Request) -> Iterator[SpendServices]:
+    """Open one SQLite connection and wire spending ledger services for the request."""
+    settings = request.app.state.settings
+    connection = connect(
+        settings.database_path,
+        busy_timeout_ms=settings.sqlite_busy_timeout_ms,
+        check_same_thread=False,
+    )
+    try:
+        unit_of_work = SqliteSpendUnitOfWork(connection)
+        yield SpendServices(
+            service=SpendService(unit_of_work=unit_of_work),
             unit_of_work=unit_of_work,
         )
     finally:

@@ -96,6 +96,11 @@ from mnemora.api.schemas import (
     MemorySearchResponse,
     MemorySessionIndexResponse,
 )
+from mnemora.api.spend_schemas import (
+    SpendEntriesRequest,
+    SpendEntriesResponse,
+    SpendSummaryResponse,
+)
 from mnemora.config.pip import ProjectProfile
 from mnemora.config.settings import Settings
 from mnemora.core.diagnostics import (
@@ -124,6 +129,9 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "capture-events-response.json": CaptureEventsResponse,
     "capture-session-list-response.json": CaptureSessionListResponse,
     "capture-snapshot-response.json": CaptureSnapshotResponse,
+    "spend-entries-request.json": SpendEntriesRequest,
+    "spend-entries-response.json": SpendEntriesResponse,
+    "spend-summary-response.json": SpendSummaryResponse,
     "code-evidence-validate-request.json": CodeEvidenceValidateRequest,
     "code-evidence-validation.json": CodeEvidenceValidationModel,
     "code-explore-request.json": CodeExploreRequest,

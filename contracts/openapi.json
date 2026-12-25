@@ -7776,6 +7776,353 @@
         "title": "SpanModel",
         "type": "object"
       },
+      "SpendAggregateModel": {
+        "description": "Estimated and real token totals for one aggregate bucket.",
+        "properties": {
+          "actual_tokens": {
+            "title": "Actual Tokens",
+            "type": "integer"
+          },
+          "estimated_tokens": {
+            "title": "Estimated Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "estimated_tokens",
+          "actual_tokens"
+        ],
+        "title": "SpendAggregateModel",
+        "type": "object"
+      },
+      "SpendEntriesRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /v1/spend`.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/SpendEntryRequest"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Entries",
+            "type": "array"
+          },
+          "project_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+            "title": "Project Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "entries"
+        ],
+        "title": "SpendEntriesRequest",
+        "type": "object"
+      },
+      "SpendEntriesResponse": {
+        "description": "Response body for `POST /v1/spend`.",
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "integer"
+          },
+          "duplicates": {
+            "title": "Duplicates",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accepted",
+          "duplicates"
+        ],
+        "title": "SpendEntriesResponse",
+        "type": "object"
+      },
+      "SpendEntryRequest": {
+        "additionalProperties": false,
+        "description": "One spend entry payload accepted inside a spend batch.",
+        "properties": {
+          "actual_tokens": {
+            "anyOf": [
+              {
+                "maximum": 10000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Tokens"
+          },
+          "characters": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Characters",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "entry_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Entry Id",
+            "type": "string"
+          },
+          "feature": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+            "title": "Feature",
+            "type": "string"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "reason_code": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "session_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SpendSource"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          },
+          "used": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used"
+          }
+        },
+        "required": [
+          "entry_id",
+          "session_id",
+          "source",
+          "feature",
+          "reason_code",
+          "characters",
+          "created_at"
+        ],
+        "title": "SpendEntryRequest",
+        "type": "object"
+      },
+      "SpendEstimateInfo": {
+        "description": "Explicit label and ratio of the token estimation used in a summary.",
+        "properties": {
+          "chars_per_token": {
+            "title": "Chars Per Token",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "method",
+          "chars_per_token"
+        ],
+        "title": "SpendEstimateInfo",
+        "type": "object"
+      },
+      "SpendRefusalsModel": {
+        "description": "Bounded count of refused requests carrying an unknown reason code.",
+        "properties": {
+          "by_code": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Code",
+            "type": "object"
+          },
+          "codes_total": {
+            "title": "Codes Total",
+            "type": "integer"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "count",
+          "by_code",
+          "codes_total",
+          "truncated"
+        ],
+        "title": "SpendRefusalsModel",
+        "type": "object"
+      },
+      "SpendSource": {
+        "description": "Origin of a token spend caused by Mnemora (S2, S11).",
+        "enum": [
+          "injection",
+          "tool_result",
+          "curator_model",
+          "consultant"
+        ],
+        "title": "SpendSource",
+        "type": "string"
+      },
+      "SpendSummaryResponse": {
+        "description": "Bounded summary of one project's spending over a time window.",
+        "properties": {
+          "by_day": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SpendAggregateModel"
+            },
+            "title": "By Day",
+            "type": "object"
+          },
+          "by_reason_code": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SpendAggregateModel"
+            },
+            "title": "By Reason Code",
+            "type": "object"
+          },
+          "by_source": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SpendAggregateModel"
+            },
+            "title": "By Source",
+            "type": "object"
+          },
+          "days_total": {
+            "title": "Days Total",
+            "type": "integer"
+          },
+          "days_truncated": {
+            "title": "Days Truncated",
+            "type": "boolean"
+          },
+          "estimate": {
+            "$ref": "#/components/schemas/SpendEstimateInfo"
+          },
+          "estimated_only": {
+            "title": "Estimated Only",
+            "type": "boolean"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "refusals": {
+            "$ref": "#/components/schemas/SpendRefusalsModel"
+          },
+          "registry_version": {
+            "title": "Registry Version",
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/SpendTotalsModel"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "since",
+          "until",
+          "registry_version",
+          "estimated_only",
+          "estimate",
+          "totals",
+          "by_source",
+          "by_day",
+          "by_reason_code",
+          "days_total",
+          "days_truncated",
+          "refusals"
+        ],
+        "title": "SpendSummaryResponse",
+        "type": "object"
+      },
+      "SpendTotalsModel": {
+        "description": "Aggregate totals over one summary window.",
+        "properties": {
+          "actual_tokens": {
+            "title": "Actual Tokens",
+            "type": "integer"
+          },
+          "entries": {
+            "title": "Entries",
+            "type": "integer"
+          },
+          "estimated_tokens": {
+            "title": "Estimated Tokens",
+            "type": "integer"
+          },
+          "used_entries": {
+            "title": "Used Entries",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries",
+          "estimated_tokens",
+          "actual_tokens",
+          "used_entries"
+        ],
+        "title": "SpendTotalsModel",
+        "type": "object"
+      },
       "SupersedeOperation-Input": {
         "additionalProperties": false,
         "description": "Replace one current memory with a new valid fact or an existing replacement.",
@@ -18105,6 +18452,305 @@
         "summary": "Update Project Profile",
         "tags": [
           "profile"
+        ]
+      }
+    },
+    "/v1/spend": {
+      "post": {
+        "description": "Append one idempotent batch of spend entries and report counts.",
+        "operationId": "submit_spend_entries_v1_spend_post",
+        "parameters": [
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpendEntriesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpendEntriesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid spend input or domain rule"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Submit Spend Entries",
+        "tags": [
+          "spend"
+        ]
+      }
+    },
+    "/v1/spend/summary": {
+      "get": {
+        "description": "Return the bounded spending summary for one project and window.",
+        "operationId": "get_spend_summary_v1_spend_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 7,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpendSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid spend input or domain rule"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Spend Summary",
+        "tags": [
+          "spend"
         ]
       }
     }

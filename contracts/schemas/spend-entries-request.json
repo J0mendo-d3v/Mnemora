@@ -1,0 +1,148 @@
+{
+  "$defs": {
+    "SpendEntryRequest": {
+      "additionalProperties": false,
+      "description": "One spend entry payload accepted inside a spend batch.",
+      "properties": {
+        "actual_tokens": {
+          "anyOf": [
+            {
+              "maximum": 10000000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Actual Tokens"
+        },
+        "characters": {
+          "maximum": 10000000,
+          "minimum": 0,
+          "title": "Characters",
+          "type": "integer"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "entry_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Entry Id",
+          "type": "string"
+        },
+        "feature": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+          "title": "Feature",
+          "type": "string"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Id"
+        },
+        "reason_code": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Reason Code",
+          "type": "string"
+        },
+        "session_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+          "title": "Session Id",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/SpendSource"
+        },
+        "tenant_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tenant Id"
+        },
+        "used": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Used"
+        }
+      },
+      "required": [
+        "entry_id",
+        "session_id",
+        "source",
+        "feature",
+        "reason_code",
+        "characters",
+        "created_at"
+      ],
+      "title": "SpendEntryRequest",
+      "type": "object"
+    },
+    "SpendSource": {
+      "description": "Origin of a token spend caused by Mnemora (S2, S11).",
+      "enum": [
+        "injection",
+        "tool_result",
+        "curator_model",
+        "consultant"
+      ],
+      "title": "SpendSource",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Request body for `POST /v1/spend`.",
+  "properties": {
+    "entries": {
+      "items": {
+        "$ref": "#/$defs/SpendEntryRequest"
+      },
+      "maxItems": 50,
+      "minItems": 1,
+      "title": "Entries",
+      "type": "array"
+    },
+    "project_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "title": "Project Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project_id",
+    "entries"
+  ],
+  "title": "SpendEntriesRequest",
+  "type": "object"
+}
