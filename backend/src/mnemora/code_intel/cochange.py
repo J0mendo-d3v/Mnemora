@@ -14,9 +14,11 @@ Safety properties, all enforced here:
 - the path is validated and canonicalized under the authorized root before any
   process starts;
 - the environment is rebuilt from scratch (no inherited `GIT_*` variables, no
-  user or system git configuration, prompts and optional locks disabled), and
-  diffs/textconv/ext-diff are disabled so repository configuration cannot cause
-  code execution;
+  user or system git configuration, prompts and optional locks disabled, lazy
+  fetching disabled), and diffs/textconv/ext-diff, every transport protocol,
+  credential helpers and repository-scoped askpass/ssh commands are disabled so
+  repository configuration cannot cause code execution, a network fetch or a
+  credential/transport command;
 - any unavailable or unusable history yields no files plus a reason code.
 """
 
@@ -52,7 +54,11 @@ REASON_NO_CHANGE = "no_co_change"
 _COMMIT_SEPARATOR = b"\x1e"
 _FIELD_SEPARATOR = b"\x00"
 # `-c` overrides come after `-C <root>` and disable anything that could execute
-# repository-controlled programs during a read-only history walk.
+# repository-controlled programs, reach the network or invoke a credential or
+# transport command during a read-only history walk. `protocol.allow=never`
+# blocks every transport (so a promisor remote cannot fetch a missing object),
+# and the empty values clear credential helpers plus repository-scoped askpass
+# and ssh commands.
 _HARDENING_ARGS: tuple[str, ...] = (
     "-c",
     "core.fsmonitor=false",
@@ -60,6 +66,16 @@ _HARDENING_ARGS: tuple[str, ...] = (
     "core.hooksPath=/dev/null",
     "-c",
     "diff.external=",
+    "-c",
+    "protocol.allow=never",
+    "-c",
+    "credential.helper=",
+    "-c",
+    "core.askPass=",
+    "-c",
+    "core.sshCommand=",
+    "-c",
+    "transfer.credentialsInUrl=die",
 )
 
 
@@ -105,6 +121,7 @@ def _sanitized_env(canonical_root: str) -> dict[str, str]:
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_TERMINAL_PROMPT": "0",
             "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_NO_LAZY_FETCH": "1",
             "GIT_PAGER": "cat",
             "GIT_CEILING_DIRECTORIES": str(PurePosixPath(canonical_root).parent),
         }

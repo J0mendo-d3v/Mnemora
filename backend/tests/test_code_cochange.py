@@ -381,6 +381,15 @@ def test_git_runs_with_fixed_argv_sanitized_env_and_inside_the_root(tmp_path: Pa
         assert env["GIT_CEILING_DIRECTORIES"] == str(repo.parent)
         assert env["LC_ALL"] == "C"
         assert env["HOME"] == str(repo)
+        assert env["GIT_NO_LAZY_FETCH"] == "1"
+        for pin in (
+            "protocol.allow=never",
+            "credential.helper=",
+            "core.askPass=",
+            "core.sshCommand=",
+            "transfer.credentialsInUrl=die",
+        ):
+            assert pin in call["argv"]
         for forbidden in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_CONFIG", "GIT_SSH"):
             assert forbidden not in env
     log_calls = [call for call in calls if "log" in call["argv"]]
@@ -418,6 +427,41 @@ def test_repository_config_cannot_execute_code_during_the_log_walk(tmp_path: Pat
 
     assert evidence.reason is None
     assert not marker.exists()
+
+
+def test_promisor_remote_cannot_fetch_a_missing_object_during_the_log_walk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "c1", "sub/a.py", "b.py")
+    _commit(repo, "c2", "sub/a.py", "b.py")
+    tree = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD:sub"],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=GIT_ENV,
+    ).stdout.strip()
+    marker = tmp_path / "fetch-invoked"
+    helpers = tmp_path / "bin"
+    helpers.mkdir()
+    helper = helpers / "git-remote-evil"
+    helper.write_text(f"#!/bin/sh\necho invoked >> {marker}\nexit 1\n", encoding="utf-8")
+    helper.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{helpers}{os.pathsep}{os.environ['PATH']}")
+    _git(repo, "config", "core.repositoryformatversion", "1")
+    _git(repo, "config", "extensions.partialClone", "origin")
+    _git(repo, "config", "remote.origin.promisor", "true")
+    _git(repo, "config", "remote.origin.partialclonefilter", "blob:none")
+    _git(repo, "config", "remote.origin.url", "evil::x")
+    (repo / ".git" / "objects" / tree[:2] / tree[2:]).unlink()
+    project = _project(repo)
+
+    evidence = _service().evidence_for(project, "sub/a.py")
+
+    assert not marker.exists()
+    assert evidence.files == ()
+    assert evidence.reason == REASON_GIT_FAILED
 
 
 def test_a_hanging_git_process_is_bounded_by_the_timeout(tmp_path: Path) -> None:

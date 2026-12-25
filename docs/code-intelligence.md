@@ -437,11 +437,17 @@ Safety properties, enforced in `code_intel/cochange.py`:
   inside the authorized root, otherwise no process runs at all;
 - the environment is rebuilt from scratch: inherited `GIT_*` variables are
   dropped, system and global git configuration point at `GIT_CONFIG_NOSYSTEM`/
-  `/dev/null`, `HOME` is the root, prompts and optional locks are disabled and
-  `GIT_CEILING_DIRECTORIES` is the root's parent;
+  `/dev/null`, `HOME` is the root, prompts, optional locks and lazy fetching
+  (`GIT_NO_LAZY_FETCH=1`) are disabled and `GIT_CEILING_DIRECTORIES` is the
+  root's parent;
 - `--no-ext-diff`, `--no-textconv`, `--no-renames` and `core.fsmonitor=false`/
   `core.hooksPath=/dev/null` overrides are passed so repository configuration
   cannot execute code and no hooks run during the read-only walk;
+- every git command is unable to reach the network or invoke a credential or
+  transport command: `protocol.allow=never`, `credential.helper=`,
+  `core.askPass=`, `core.sshCommand=` and `transfer.credentialsInUrl=die` are
+  passed, so a promisor remote cannot fetch a missing object; a missing object
+  fails the walk and yields `git_failed`;
 - only changed file names are read; no file content is captured or stored.
 
 ## CLI commands (S5)
