@@ -1,5 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config';
+import { installHermeticHome, type HermeticHome } from './support/hermetic-home';
+
+let home: HermeticHome | null = null;
+
+beforeEach(() => {
+  home = installHermeticHome();
+});
+
+afterEach(() => {
+  home?.restore();
+  home = null;
+});
 
 const token = ['https', 'matrix', 'test', 'key'].join('-').padEnd(24, 'h');
 
