@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from mnemora import cli
+from mnemora.proposals.models import MAX_APPLY_SUMMARY_CHARS, SHORT_OPERATIONS_DIGEST_CHARS
 
 API_TOKEN = "fixture-api-token-1234"
 HUMAN_TOKEN = "fixture-human-token-1234"
@@ -149,11 +150,142 @@ def _proposal(proposal_id: str = "prop-1") -> dict[str, Any]:
         "tier": 3,
         "summary": "review memory changes",
         "operations": [{"op": "create", "content": "Deploy uses WAL mode"}],
+        "operations_digest": "a" * 64,
         "base_versions": {},
         "created_at": "2026-01-01T00:00:00+00:00",
         "decided_at": None,
         "decided_by": None,
     }
+
+
+def test_proposals_apply_shows_short_digest_and_one_line_summary_and_sends_the_digest(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    digest = "a" * 64
+    proposal = _proposal()
+    proposal["operations_digest"] = digest
+    decision = {
+        "proposal": {**proposal, "status": "APPLIED"},
+        "changed_memory_ids": ["mem-1"],
+        "stale_memory_id": None,
+    }
+    recorder.enqueue(200, proposal)
+    recorder.enqueue(200, decision)
+
+    code, out, err = _run(
+        ["proposals", "apply", "prop-1", "--url", url],
+        data_dir=data_dir,
+    )
+
+    assert code == 0, err
+    assert err == ""
+    assert "digest: aaaaaaaaaaaa" in out
+    assert "1 operation: create · review memory changes" in out
+    body = recorder.requests[1].json_body()
+    assert body["operations_digest"] == digest
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_apply_one_line_summary_lists_every_operation_name(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    proposal = _proposal()
+    proposal["operations"] = [
+        {"op": "supersede", "content": "use postgresql", "reason": "migration"},
+        {"op": "create", "content": "never use mongodb"},
+        {"op": "promote", "memory_id": "mem-9", "version_id": "v1", "reason": "ok"},
+    ]
+    proposal["operations_digest"] = "c" * 64
+    recorder.enqueue(200, proposal)
+    recorder.enqueue(
+        200,
+        {
+            "proposal": {**proposal, "status": "APPLIED"},
+            "changed_memory_ids": ["mem-9"],
+            "stale_memory_id": None,
+        },
+    )
+
+    code, out, err = _run(
+        ["proposals", "apply", "prop-1", "--url", url],
+        data_dir=data_dir,
+    )
+
+    assert code == 0, err
+    assert "digest: cccccccccccc" in out
+    assert "3 operations: supersede, create, promote · review memory changes" in out
+    assert out.count("review memory changes") == 1
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_apply_digest_conflict_exits_1_with_detail(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    proposal = _proposal()
+    proposal["operations_digest"] = "b" * 64
+    recorder.enqueue(200, proposal)
+    recorder.enqueue(409, {"detail": "proposal changed since the digest was shown"})
+
+    code, out, err = _run(
+        ["proposals", "apply", "prop-1", "--url", url],
+        data_dir=data_dir,
+    )
+
+    assert code == 1
+    assert out == ""
+    assert "proposal changed since the digest was shown" in err
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_apply_output_stays_within_the_declared_budget(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    """S8: the digest line and the one-line summary stay within the declared budget."""
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    proposal = _proposal()
+    proposal["operations_digest"] = "d" * 64
+    proposal["summary"] = "S" * 4000
+    recorder.enqueue(200, proposal)
+    recorder.enqueue(
+        200,
+        {
+            "proposal": {**proposal, "status": "APPLIED"},
+            "changed_memory_ids": [],
+            "stale_memory_id": None,
+        },
+    )
+
+    code, out, err = _run(
+        ["proposals", "apply", "prop-1", "--url", url],
+        data_dir=data_dir,
+    )
+
+    assert code == 0, err
+    lines = out.splitlines()
+    digest_line = next(line for line in lines if line.startswith("digest: "))
+    assert digest_line == f"digest: {'d' * SHORT_OPERATIONS_DIGEST_CHARS}"
+    assert len(digest_line) <= len("digest: ") + SHORT_OPERATIONS_DIGEST_CHARS
+    summary_line = next(line for line in lines if line.startswith("1 operation: "))
+    prefix = "1 operation: create · "
+    assert summary_line.startswith(prefix)
+    assert len(summary_line) - len(prefix) <= MAX_APPLY_SUMMARY_CHARS
+    assert len(lines) == 3
+    _assert_no_secrets(out + err)
 
 
 def test_proposals_list_filters_project_and_status_without_human_header(

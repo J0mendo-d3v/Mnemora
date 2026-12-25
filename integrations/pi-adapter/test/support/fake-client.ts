@@ -217,11 +217,14 @@ export class FakeClient {
     id: string,
     actor: string,
     idempotencyKey: string,
+    operationsDigest?: string,
     options?: RequestOptions,
   ): Promise<FakeResult<ProposalDecisionResponse>> {
-    return this.invoke('applyProposal', [id, actor, idempotencyKey], options) as Promise<
-      FakeResult<ProposalDecisionResponse>
-    >;
+    return this.invoke(
+      'applyProposal',
+      [id, actor, idempotencyKey, operationsDigest],
+      options,
+    ) as Promise<FakeResult<ProposalDecisionResponse>>;
   }
 
   rejectProposal(

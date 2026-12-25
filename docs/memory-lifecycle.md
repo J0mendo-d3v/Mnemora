@@ -289,6 +289,32 @@ cannot be decided again with another outcome or a new key (`409`). Reject never
 changes memory state and records `decided_by`, `decided_at`, the optional reason and
 a `memory.proposal_rejected` audit row.
 
+### Approval digest (S6)
+
+Every proposal carries `operations_digest`: the sha256 hex digest of its canonical
+operations JSON (`operations` serialized with sorted keys and no spaces). It is
+deterministic, so two proposals with the same operations in the same order always
+share the digest and any change to an operation changes it. The field is returned by
+`GET /v1/memory/proposals`, `GET /v1/memory/proposals/{id}` and every route that
+returns a proposal, including its `409` atomic-decision responses.
+
+Before approving, the Pi `/mnemora:apply` confirmation and `mnemora proposals apply`
+show the short digest (the first 12 characters) and a one-line summary of the
+operations. Both are display-only: the declared budget of the quick view is
+`SHORT_OPERATIONS_DIGEST_CHARS` = 12 characters for the digest prefix and
+`MAX_APPLY_SUMMARY_CHARS` = 120 characters for the clipped summary, and tests fail
+when either is exceeded. Neither ever enters the model context.
+
+The confirmation sends the digest back as the optional `operations_digest` field of
+`POST /v1/memory/proposals/{id}/apply`. When the field is present and the proposal's
+operations no longer hash to it — because the operations were scrubbed or replaced
+since the digest was shown, for example by a physical delete of a memory they quoted
+— the backend refuses the apply with `409` `{"detail": "proposal changed since the
+digest was shown"}` and changes nothing (no memory, no decision row, no audit row);
+the proposal stays `PENDING` and can be applied again with the new digest. The field
+is optional: a client that omits it keeps the previous behavior and who may approve
+does not change (the same `X-Mnemora-Human` rule applies).
+
 Audit actions for proposals are `memory.proposal_created`, `memory.proposal_applied`,
 `memory.proposal_rejected`, `memory.proposal_stale`, `memory.proposal_auto_applied`,
 `memory.proposal_reverted` and `memory.tier2_config_updated`. Audit rows store
@@ -696,8 +722,9 @@ normalizes line endings, strips terminal escapes and neutralizes control charact
 before bounding it. The hook is fail-open: when the route returns `404`, the backend
 is unreachable, the request exceeds `MNEMORA_REQUEST_TIMEOUT_MS`, or the response is
 malformed, no message is injected and the session continues without an error. The
-index is injected at most once per session and re-shown after a compaction; a
-retryable failure is retried up to three times per session or per compaction, while
+index is injected at most once per session and re-shown after a compaction only when
+the rendered text changed; a retryable failure is retried up to three times per
+session or per compaction, while
 the `404 session index disabled` answer stays terminal for the session. The adapter
 registers no new agent tool and makes no write call for the index.
 
@@ -832,9 +859,10 @@ usage or HTTP errors and `2` when the backend cannot be reached.
 | `mnemora code status --project P`                                                           | `GET /v1/projects/{project}/code/status`                                                 | no               |
 
 `proposals apply`, `reject` and `undo` first read the proposal to obtain its
-`project_id`. `memory delete` asks for the memory id to be typed unless `--yes` is
-passed; `delete-origin` asks for the session id; `proposals undo` and
-`proposals tier2-config set` ask for the proposal or project id. Credentials come
+`project_id` (`apply` also reads the short digest and one-line summary it prints
+before sending the digest back). `memory delete` asks for the memory id to be typed
+unless `--yes` is passed; `delete-origin` asks for the session id; `proposals undo`
+and `proposals tier2-config set` ask for the proposal or project id. Credentials come
 from `MNEMORA_API_TOKEN` or `<data dir>/api-token` and `MNEMORA_HUMAN_TOKEN` or
 `<data dir>/human-token`, and are never printed. `X-Mnemora-Human` is sent only for
 the rows marked "yes". Terminal escape sequences from server data are stripped from
@@ -848,7 +876,7 @@ registered as an agent tool.
 | Command                                                 | Purpose                                                                                       |
 | ------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | `/mnemora:review`                                       | List `PENDING` proposals with tier, status, summary, operations and evidence excerpts         |
-| `/mnemora:apply <id>`                                   | Confirm and apply a pending proposal (every operation field shown before confirming)          |
+| `/mnemora:apply <id>`                                   | Confirm and apply a pending proposal (short digest, one-line summary and every operation field shown before confirming) |
 | `/mnemora:reject <id> [reason...]`                      | Confirm and reject a pending proposal without changing memory state                           |
 | `/mnemora:history <topic>`                              | Print the ordered validity chain of one topic                                                 |
 | `/mnemora:delete-origin <session-id> <reason...>`       | Confirm and delete everything whose only origin is that session                               |

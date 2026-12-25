@@ -3209,8 +3209,14 @@ class CuratorService:
         project_id: str,
         actor: str,
         idempotency_key: str,
+        expected_operations_digest: str | None = None,
     ) -> ProposalDecisionResult:
-        """Apply every operation in one transaction after re-reading base memories."""
+        """Apply every operation in one transaction after re-reading base memories.
+
+        When the caller supplies the digest it showed for confirmation, the
+        proposal operations must still hash to it; otherwise nothing changes and
+        the apply is refused (S6).
+        """
         new_versions: list[MemoryVersion] = []
         stale_memory_id: str | None = None
         result: ProposalDecisionResult | None = None
@@ -3233,6 +3239,11 @@ class CuratorService:
                 if proposal.status is ProposalStatus.STALE:
                     raise ProposalConflictError("proposal is stale")
                 raise ProposalConflictError(f"proposal already {proposal.status.value.lower()}")
+            if (
+                expected_operations_digest is not None
+                and proposal.operations_digest != expected_operations_digest
+            ):
+                raise ProposalConflictError("proposal changed since the digest was shown")
             stale_memory_id = self._find_stale_memory(repos, proposal)
             if stale_memory_id is not None:
                 decided_at = datetime.now(UTC)

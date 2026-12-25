@@ -297,6 +297,9 @@ const schemaFields: Record<string, string[]> = {
     'actual_tokens',
     'used',
   ],
+  ProposalResponse: ['id', 'status', 'summary', 'operations', 'operations_digest'],
+  ProposalDecisionRequest: ['actor', 'idempotency_key', 'operations_digest'],
+  ProposalDecisionResponse: ['proposal', 'changed_memory_ids', 'stale_memory_id'],
 };
 
 interface OperationCheck {
@@ -429,6 +432,13 @@ const checks: OperationCheck[] = [
     params: ['verdict_id', 'project_id'],
     request: { schema: 'DecisionRequest' },
     response: { status: '200', schema: 'DecisionResponse' },
+  },
+  {
+    path: '/v1/memory/proposals/{proposal_id}/apply',
+    method: 'post',
+    params: ['proposal_id', 'project_id'],
+    request: { schema: 'ProposalDecisionRequest' },
+    response: { status: '200', schema: 'ProposalDecisionResponse' },
   },
   {
     path: '/v1/spend',

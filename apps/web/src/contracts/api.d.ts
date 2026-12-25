@@ -3976,6 +3976,8 @@ export interface components {
       actor: string;
       /** Idempotency Key */
       idempotency_key: string;
+      /** Operations Digest */
+      operations_digest?: string | null;
     };
     /**
      * ProposalDecisionResponse
@@ -4050,6 +4052,8 @@ export interface components {
       id: string;
       /** Operations */
       operations: components['schemas']['ProposalOperation-Output'][];
+      /** Operations Digest */
+      operations_digest: string;
       origin: components['schemas']['ProposalOrigin'];
       /** Project Id */
       project_id: string;

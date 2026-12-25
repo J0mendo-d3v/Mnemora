@@ -27,6 +27,7 @@ function sampleProposal(overrides: Record<string, unknown> = {}) {
       { op: 'create', content: 'never use mongodb', kind: 'constraint' },
     ],
     base_versions: { 'mem-old': 'v1' },
+    operations_digest: 'a'.repeat(64),
     created_at: sampleTimestamp,
     decided_at: null,
     decided_by: null,
@@ -240,6 +241,89 @@ describe('/mnemora:apply', () => {
     expect(pending.forceRefreshCalls).toBe(1);
     expect(notifiedText(ctx)).toContain('proposal prop-1: APPLIED');
     expect(notifiedText(ctx)).toContain('2 changed');
+  });
+
+  it('shows the short digest and a one-line summary and sends the shown digest', async () => {
+    const digest = '0123456789abcdef'.repeat(4);
+    const proposal = sampleProposal({ operations_digest: digest });
+    const { host, client, ctx } = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getProposal = async () => ({ ok: true, value: proposal });
+        fake.handlers.applyProposal = async () => ({ ok: true, value: sampleDecision('APPLIED') });
+      },
+    });
+
+    await runCommand(host, 'mnemora:apply', 'prop-1', ctx);
+
+    const message = ctx.ui.confirms[0]?.message ?? '';
+    expect(message).toContain('Digest: 0123456789ab');
+    expect(message).not.toContain(digest);
+    expect(message).toContain(
+      'One line: 2 operations: supersede, create · update database fact red',
+    );
+    expect(message).toContain('Action: APPLY');
+    expect(client.callsOf('applyProposal')[0]?.[3]).toBe(digest);
+  });
+
+  it('reports a missing digest and still sends the apply without it', async () => {
+    const proposal = sampleProposal();
+    delete (proposal as { operations_digest?: string }).operations_digest;
+    const { host, client, ctx } = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getProposal = async () => ({ ok: true, value: proposal });
+        fake.handlers.applyProposal = async () => ({ ok: true, value: sampleDecision('APPLIED') });
+      },
+    });
+
+    await runCommand(host, 'mnemora:apply', 'prop-1', ctx);
+
+    expect(ctx.ui.confirms[0]?.message).toContain('Digest: unavailable');
+    expect(client.callsOf('applyProposal')[0]?.[3]).toBeUndefined();
+  });
+
+  it('keeps the digest and one-line summary within the declared display budget', async () => {
+    // S8: the short digest is 12 characters and the one-line summary clips the
+    // proposal summary to 120 characters; neither enters the model context.
+    const digest = 'e'.repeat(64);
+    const proposal = sampleProposal({
+      operations_digest: digest,
+      summary: `bounded ${'S'.repeat(4000)}`,
+    });
+    const { host, ctx } = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getProposal = async () => ({ ok: true, value: proposal });
+        fake.handlers.applyProposal = async () => ({ ok: true, value: sampleDecision('APPLIED') });
+      },
+    });
+
+    await runCommand(host, 'mnemora:apply', 'prop-1', ctx);
+
+    const message = ctx.ui.confirms[0]?.message ?? '';
+    const digestLine = message.split('\n').find((line) => line.startsWith('Digest: '));
+    expect(digestLine).toBe(`Digest: ${'e'.repeat(12)}`);
+    const oneLine = message.split('\n').find((line) => line.startsWith('One line: '));
+    const prefix = 'One line: 2 operations: supersede, create · ';
+    expect(oneLine?.startsWith(prefix)).toBe(true);
+    expect((oneLine ?? '').length - prefix.length).toBeLessThanOrEqual(120);
+  });
+
+  it('keeps the reject confirmation free of the apply digest', async () => {
+    const { host, ctx } = setupCommands({
+      configure: (fake) => {
+        fake.handlers.getProposal = async () => ({ ok: true, value: sampleProposal() });
+        fake.handlers.rejectProposal = async () => ({
+          ok: true,
+          value: sampleDecision('REJECTED'),
+        });
+      },
+    });
+
+    await runCommand(host, 'mnemora:reject', 'prop-1', ctx);
+
+    const message = ctx.ui.confirms[0]?.message ?? '';
+    expect(message).toContain('Action: REJECT');
+    expect(message).not.toContain('Digest:');
+    expect(message).not.toContain('One line:');
   });
 
   it('shows sanitized evidence excerpts in the confirmation', async () => {

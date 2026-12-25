@@ -74,6 +74,9 @@ class ProposalDecisionRequest(BaseModel):
 
     actor: str = Field(min_length=1, max_length=MAX_ACTOR_CHARS)
     idempotency_key: str = Field(min_length=1)
+    operations_digest: str | None = Field(
+        default=None, min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$"
+    )
 
     @field_validator("actor", "idempotency_key")
     @classmethod
@@ -81,14 +84,18 @@ class ProposalDecisionRequest(BaseModel):
         return _no_secret(value)
 
 
-class ProposalRejectRequest(ProposalDecisionRequest):
+class ProposalRejectRequest(BaseModel):
     """Request body for rejecting one pending proposal with an optional reason."""
 
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    actor: str = Field(min_length=1, max_length=MAX_ACTOR_CHARS)
+    idempotency_key: str = Field(min_length=1)
     reason: str | None = Field(default=None, min_length=1, max_length=MAX_REASON_CHARS)
 
-    @field_validator("reason")
+    @field_validator("actor", "idempotency_key", "reason")
     @classmethod
-    def _reason_no_secret(cls, value: str | None) -> str | None:
+    def _no_secret_text(cls, value: str | None) -> str | None:
         return _no_secret(value)
 
 
@@ -159,6 +166,7 @@ class ProposalResponse(BaseModel):
     tier: ProposalTier
     summary: str = Field(min_length=1)
     operations: tuple[ProposalOperation, ...]
+    operations_digest: str = Field(min_length=64, max_length=64)
     base_versions: dict[str, str]
     created_at: datetime
     decided_at: datetime | None = None
@@ -179,6 +187,7 @@ class ProposalResponse(BaseModel):
             tier=proposal.tier,
             summary=proposal.summary,
             operations=proposal.operations,
+            operations_digest=proposal.operations_digest,
             base_versions=proposal.base_versions,
             created_at=proposal.created_at,
             decided_at=proposal.decided_at,
