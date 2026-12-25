@@ -43,7 +43,7 @@ Documentation rule (user): docs, code comments, commits and PR text present thes
 ## Decisions
 
 - D1 (resolved, L6): in `autonomous` mode a decision binds the developer model immediately; it becomes a permanent constraint only after a person confirms it.
-- D2 (open): default caps per tier and who may raise them. Proposed defaults are in the discussion of L7 below; the user has not yet chosen.
+- D2 (resolved, L8): default caps per consultation by tier: simple 0 to 1 specialists, 3 model calls, 2 minutes; technical 2 to 3 specialists, 10 calls, 8 minutes; architecture decision 3 to 5 specialists, 25 calls, 20 minutes; critical audit up to 8 specialists in phases, 60 calls, 45 minutes. A money cap per consultation and a daily money cap per project, both set by the user in the project configuration in the currency the harness reports; without a set value only the call and time limits apply. A critical audit always asks the person to confirm the cost forecast before it starts, also in `autonomous` mode. Only a person with the human credential can raise any cap; the Consultant never can. Reaching a cap ends the consultation as `partial`, never as approved.
 - D3 (resolved, L6): the first specialist lenses are architecture, security, tests and verification, documentation and standards, and code consistency.
 - D4 (resolved, L6): a local model may act as a specialist or as one of the two consultant models, provided it is at least as capable as one of the user's subscription models for that role (S18).
 
@@ -56,3 +56,4 @@ Documentation rule (user): docs, code comments, commits and PR text present thes
 - L5 (user, 2026-12-25): this belongs to a later version; the MVP is finished and tried first.
 - L6 (user, 2026-12-25): answers D1 yes, the decision binds the developer model immediately; D3 agreed; D4 yes provided the local model has the capability of one of the subscription models. New requirement: the model menu where the advisor and curator models are selected must let the user enter two models for the Advisor so it can decide which to use according to the task and the effort, with the effort always `high` for both.
 - L7 (orchestrator, 2026-12-25): D2 was explained again with context and concrete defaults to the user; waiting for the choice.
+- L8 (user, 2026-12-25): accepts the proposed per-tier caps and a per-consultation and daily-per-project money cap.
