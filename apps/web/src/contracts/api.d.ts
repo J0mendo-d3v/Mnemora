@@ -905,6 +905,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/projects/{project_id}/code/evidence/validate': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Validate Code Evidence
+     * @description Revalidate a portable evidence token against the current project files (S6).
+     */
+    post: operations['validate_code_evidence_v1_projects__project_id__code_evidence_validate_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/projects/{project_id}/code/explore': {
     parameters: {
       query?: never;
@@ -1683,6 +1703,34 @@ export interface components {
       target: string;
     };
     /**
+     * CodeEvidenceValidateRequest
+     * @description Request body for `POST .../code/evidence/validate` (S6).
+     */
+    CodeEvidenceValidateRequest: {
+      /** Token */
+      token: string;
+    };
+    /**
+     * CodeEvidenceValidationModel
+     * @description Result of revalidating one portable evidence token; never file contents.
+     */
+    CodeEvidenceValidationModel: {
+      /** Current Sha256 */
+      current_sha256: string | null;
+      /** End Line */
+      end_line: number | null;
+      /** Path */
+      path: string | null;
+      /** Project Id */
+      project_id: string | null;
+      /** Reason */
+      reason: string | null;
+      /** Start Line */
+      start_line: number | null;
+      /** Valid */
+      valid: boolean;
+    };
+    /**
      * CodeExploreContextLimitsModel
      * @description Budgets applied and truncation counters for `code.explore`.
      */
@@ -1963,6 +2011,8 @@ export interface components {
       duplicate_helpers?: components['schemas']['CodeDuplicateHelperModel'][];
       /** End Line */
       end_line: number;
+      /** Evidence Token */
+      evidence_token?: string | null;
       /** File Path */
       file_path: string;
       kind: components['schemas']['SymbolKind'];
@@ -8425,6 +8475,102 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CodeGraphResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Project or symbol not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Code index run already active */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input, bound or root */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  validate_code_evidence_v1_projects__project_id__code_evidence_validate_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CodeEvidenceValidateRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CodeEvidenceValidationModel'];
         };
       };
       /** @description Missing or invalid bearer token */

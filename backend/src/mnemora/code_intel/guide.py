@@ -23,6 +23,7 @@ from dataclasses import dataclass, replace
 
 from mnemora.code_intel.cochange import CoChangeEvidence, CoChangeService
 from mnemora.code_intel.duplicate_helpers import duplicate_helpers_for
+from mnemora.code_intel.evidence import encode_evidence_token
 from mnemora.code_intel.explore import ranked_search_hits
 from mnemora.code_intel.freshness import FreshnessService
 from mnemora.code_intel.kinds import SymbolKind
@@ -156,6 +157,24 @@ def _verified_tests(
     return tuple(tests[:_GUIDE_TESTS_LIMIT])
 
 
+def _evidence_token(
+    read_port: CodeQueryReadPort, project: RegisteredProject, symbol: QuerySymbol
+) -> str | None:
+    """Build the bounded token from the indexed file hash; never file contents."""
+    file_sha256 = read_port.get_file_sha256(
+        symbol.file_path, tenant_id=project.tenant_id, project_id=project.project_id
+    )
+    if file_sha256 is None:
+        return None
+    return encode_evidence_token(
+        project_id=project.project_id,
+        path=symbol.file_path,
+        start_line=symbol.start_line,
+        end_line=symbol.end_line,
+        sha256=file_sha256,
+    )
+
+
 def _guide_item(
     read_port: CodeQueryReadPort,
     project: RegisteredProject,
@@ -178,6 +197,7 @@ def _guide_item(
         start_line=view.start_line,
         end_line=view.end_line,
         read_hint=_read_hint(_safe_text(view.file_path), view.start_line, view.end_line),
+        evidence_token=_evidence_token(read_port, project, symbol),
         callers=() if is_module else _verified_callers(read_port, project, symbol),
         tests=() if is_module else _verified_tests(read_port, project, symbol),
         co_changed=evidence,
@@ -230,6 +250,14 @@ def _head_line(item: CodeGuideItem, index: int) -> str:
     return f"{index}. {item.qualified_name} [{item.kind.value}] read {item.read_hint}"
 
 
+def _head_lines(item: CodeGuideItem, index: int) -> list[str]:
+    """Render the reserved item unit: head coordinates plus its evidence token."""
+    lines = [_head_line(item, index)]
+    if item.evidence_token is not None:
+        lines.append(f"evidence: {item.evidence_token}")
+    return lines
+
+
 def _header_line(freshness: CodeFreshnessInfo) -> str:
     return f"freshness: {freshness.status.value}"
 
@@ -241,10 +269,10 @@ def _render_text(
 ) -> str:
     lines = [_header_line(freshness)]
     if primary is not None:
-        lines.append(_head_line(primary, 1))
+        lines.extend(_head_lines(primary, 1))
         lines.extend(_item_lines(primary))
     for offset, item in enumerate(secondary, start=2):
-        lines.append(_head_line(item, offset))
+        lines.extend(_head_lines(item, offset))
         lines.extend(_item_lines(item))
     return "\n".join(lines)
 
@@ -266,7 +294,12 @@ def _restore_optional_blocks(
 ) -> CodeGuideItem:
     """Add back optional blocks whole while the rendering still fits."""
     restored = replace(
-        original, callers=(), tests=(), co_changed=None, duplicate_helpers=(), reuse_rules=()
+        original,
+        callers=(),
+        tests=(),
+        co_changed=None,
+        duplicate_helpers=(),
+        reuse_rules=(),
     )
     candidates = (
         replace(restored, callers=original.callers),
@@ -319,13 +352,23 @@ def _apply_budget(
     final_items: list[CodeGuideItem] = []
     if items:
         head_only = replace(
-            items[0], callers=(), tests=(), co_changed=None, duplicate_helpers=(), reuse_rules=()
+            items[0],
+            callers=(),
+            tests=(),
+            co_changed=None,
+            duplicate_helpers=(),
+            reuse_rules=(),
         )
         if _fits(max_bytes, freshness, [head_only]):
             final_items.append(_restore_optional_blocks(max_bytes, freshness, (), items[0]))
         for item in items[1:]:
             candidate_head = replace(
-                item, callers=(), tests=(), co_changed=None, duplicate_helpers=(), reuse_rules=()
+                item,
+                callers=(),
+                tests=(),
+                co_changed=None,
+                duplicate_helpers=(),
+                reuse_rules=(),
             )
             if not _fits(max_bytes, freshness, [*final_items, candidate_head]):
                 break

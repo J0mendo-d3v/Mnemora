@@ -35,6 +35,8 @@ from mnemora.api.capture_schemas import (
     CaptureSnapshotResponse,
 )
 from mnemora.api.code_schemas import (
+    CodeEvidenceValidateRequest,
+    CodeEvidenceValidationModel,
     CodeExploreRequest,
     CodeExploreResponseModel,
     CodeGraphResponseModel,
@@ -122,6 +124,8 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "capture-events-response.json": CaptureEventsResponse,
     "capture-session-list-response.json": CaptureSessionListResponse,
     "capture-snapshot-response.json": CaptureSnapshotResponse,
+    "code-evidence-validate-request.json": CodeEvidenceValidateRequest,
+    "code-evidence-validation.json": CodeEvidenceValidationModel,
     "code-explore-request.json": CodeExploreRequest,
     "code-explore-response.json": CodeExploreResponseModel,
     "code-graph-response.json": CodeGraphResponseModel,

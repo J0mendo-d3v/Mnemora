@@ -248,6 +248,18 @@
           "title": "End Line",
           "type": "integer"
         },
+        "evidence_token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Evidence Token"
+        },
         "file_path": {
           "title": "File Path",
           "type": "string"

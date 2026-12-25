@@ -1,0 +1,16 @@
+{
+  "description": "Request body for `POST .../code/evidence/validate` (S6).",
+  "properties": {
+    "token": {
+      "maxLength": 8192,
+      "minLength": 1,
+      "title": "Token",
+      "type": "string"
+    }
+  },
+  "required": [
+    "token"
+  ],
+  "title": "CodeEvidenceValidateRequest",
+  "type": "object"
+}

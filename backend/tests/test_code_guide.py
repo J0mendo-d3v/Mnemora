@@ -31,6 +31,12 @@ GIT_ENV = {
     "GIT_CONFIG_GLOBAL": os.devnull,
 }
 
+SOLO_TOKEN = (
+    "mnev1.eyJlbmRfbGluZSI6MiwicGF0aCI6InBrZy9zb2xvLnB5IiwicHJvamVjdF9pZCI6"
+    "InNvbG8iLCJzaGEyNTYiOiIwNWY1MjAyN2IwMTNiYWY3YTE3ZTgxNjE4MTRlMDZmZjAyNTQzMWU0"
+    "YmQxNjcxZmVmYTE3OGJmZTJmN2RlZjE1Iiwic3RhcnRfbGluZSI6MX0.ac61da95f2b51122"
+)
+
 EXPLORE_KEYS = {
     "query",
     "summary",
@@ -165,7 +171,11 @@ def test_guide_primary_coordinates_exact_text_bytes_and_default_budget(
     maxed = _guide(client, "solo", {"intent": "solo_marker", "max_bytes": 4000})
     assert maxed == default
 
-    expected = "freshness: SYNCED\n1. pkg.solo.solo_marker [function] read pkg/solo.py:1-2"
+    expected = (
+        "freshness: SYNCED\n"
+        "1. pkg.solo.solo_marker [function] read pkg/solo.py:1-2\n"
+        f"evidence: {SOLO_TOKEN}"
+    )
     assert default["text"] == expected
     assert len(default["text"].encode("utf-8")) == len(expected.encode("utf-8"))
     assert default["primary"] == {
@@ -175,6 +185,7 @@ def test_guide_primary_coordinates_exact_text_bytes_and_default_budget(
         "start_line": 1,
         "end_line": 2,
         "read_hint": "pkg/solo.py:1-2",
+        "evidence_token": SOLO_TOKEN,
         "callers": [],
         "tests": [],
     }
@@ -233,12 +244,16 @@ def test_guide_reserves_primary_drops_whole_blocks_and_reports_partial(
     assert full["partial"] is False
     assert full["partial_reason"] is None
     full_lines = full["text"].split("\n")
-    assert len(full_lines) == 6
+    assert len(full_lines) == 8
     assert full_lines[0] == "freshness: SYNCED"
+    assert full_lines[2].startswith("evidence: mnev1.")
+    assert full_lines[7].startswith("evidence: mnev1.")
     assert "callers:" in full["text"]
     assert "tests:" in full["text"]
     assert "co-changed (weak): pkg/worker.py (2)" in full["text"]
 
+    # Item heads carry their evidence token, so a budget cut can only fall on
+    # whole-line boundaries where an item head and its token both fit.
     for count in range(1, len(full_lines) + 1):
         prefix = "\n".join(full_lines[:count])
         budget = len(prefix.encode("utf-8"))
@@ -247,6 +262,12 @@ def test_guide_reserves_primary_drops_whole_blocks_and_reports_partial(
             "rich",
             {"intent": "quokka_handler", "max_bytes": budget},
         )
+        if count in {2, 7}:
+            previous = "\n".join(full_lines[: count - 1])
+            assert body["text"] == previous, (count, body["text"])
+            assert body["partial"] is True
+            assert body["partial_reason"] == "budget_exhausted"
+            continue
         assert body["text"] == prefix, (count, body["text"])
         assert len(body["text"].encode("utf-8")) == budget
         assert len(body["text"].encode("utf-8")) <= budget
@@ -255,7 +276,7 @@ def test_guide_reserves_primary_drops_whole_blocks_and_reports_partial(
             assert body["shown"] == 0
             assert body["partial"] is True
             assert body["partial_reason"] == "budget_exhausted"
-        elif count == 2:
+        elif count == 3:
             assert body["primary"] is not None
             assert body["primary"]["file_path"] in {"pkg/orders.py", "tests/test_orders.py"}
             assert body["primary"]["start_line"] >= 1
@@ -264,6 +285,7 @@ def test_guide_reserves_primary_drops_whole_blocks_and_reports_partial(
                 f"{body['primary']['file_path']}:"
                 f"{body['primary']['start_line']}-{body['primary']['end_line']}"
             )
+            assert body["primary"]["evidence_token"].startswith("mnev1.")
             assert body["secondary"] == []
             assert body["shown"] == 1
             assert body["primary"]["callers"] == []
@@ -348,7 +370,9 @@ def test_guide_caps_results_at_three_and_reports_item_limit(
     assert body["partial_reason"] == "item_limit"
     lines = body["text"].split("\n")
     assert lines[0] == "freshness: SYNCED"
-    assert [line.split(" ")[0] for line in lines[1:]] == ["1.", "2.", "3."]
+    heads = [line for line in lines[1:] if not line.startswith("evidence: ")]
+    assert [line.split(" ")[0] for line in heads] == ["1.", "2.", "3."]
+    assert len(lines) - 1 - len(heads) == 3
 
 
 def test_guide_no_results_is_complete_not_partial(

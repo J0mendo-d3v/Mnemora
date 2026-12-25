@@ -479,6 +479,7 @@ class CodeGuideItem:
     start_line: int
     end_line: int
     read_hint: str
+    evidence_token: str | None = None
     callers: tuple[CodeGuideCaller, ...] = ()
     tests: tuple[CodeRelatedTest, ...] = ()
     co_changed: CoChangeEvidence | None = None
@@ -531,6 +532,10 @@ class CodeQueryReadPort(Protocol):
     def get_module_for_file(
         self, relative_path: str, *, tenant_id: str, project_id: str
     ) -> QuerySymbol | None: ...
+
+    def get_file_sha256(
+        self, relative_path: str, *, tenant_id: str, project_id: str
+    ) -> str | None: ...
 
     def list_symbols_by_path_prefix(
         self,

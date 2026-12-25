@@ -19,6 +19,8 @@ from mnemora.api.auth import (
 )
 from mnemora.api.code_schemas import (
     CodeErrorFileModel,
+    CodeEvidenceValidateRequest,
+    CodeEvidenceValidationModel,
     CodeExploreRequest,
     CodeExploreResponseModel,
     CodeFreshnessModel,
@@ -40,6 +42,7 @@ from mnemora.api.dependencies import CodeServices, get_code_services
 from mnemora.api.errors import request_log_context
 from mnemora.api.schemas import ErrorResponse
 from mnemora.code_intel.discovery import ProjectTooLargeError
+from mnemora.code_intel.evidence import EvidenceTokenService
 from mnemora.code_intel.explore import ExploreQuery
 from mnemora.code_intel.guide import GuideQuery
 from mnemora.code_intel.indexer import (
@@ -681,3 +684,20 @@ def guide_code(
     except CodeQueryValidationError as exc:
         raise _graph_error(exc) from exc
     return CodeGuideResponseModel.model_validate(result)
+
+
+@router.post(
+    "/evidence/validate",
+    response_model=CodeEvidenceValidationModel,
+    responses=ERROR_RESPONSES,
+)
+def validate_code_evidence(
+    project_id: Annotated[str, Path(min_length=1)],
+    payload: CodeEvidenceValidateRequest,
+    services: CodeServicesDep,
+    tenant_id: EffectiveTenant,
+) -> CodeEvidenceValidationModel:
+    """Revalidate a portable evidence token against the current project files (S6)."""
+    project = _load_project(services, project_id, tenant_id)
+    service = EvidenceTokenService(file_system=services.file_system)
+    return CodeEvidenceValidationModel.model_validate(service.validate(project, payload.token))
