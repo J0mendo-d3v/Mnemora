@@ -40,6 +40,7 @@ EVIDENCE_RANGE_OUT_OF_BOUNDS = "range_out_of_bounds"
 _TOKEN_FIELDS = frozenset({"project_id", "path", "start_line", "end_line", "sha256"})
 _BASE64URL_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+_CHECKSUM_PATTERN = re.compile(rf"^[0-9a-f]{{{EVIDENCE_TOKEN_CHECKSUM_CHARS}}}$")
 _STALE_READ_REASONS = frozenset({SkipReason.VANISHED, SkipReason.UNREADABLE})
 
 
@@ -127,18 +128,33 @@ def _decode_payload(encoded: str) -> dict[str, object] | None:
     except (binascii.Error, ValueError):
         return None
     try:
-        parsed = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    try:
+        parsed = json.loads(text)
+    except (ValueError, RecursionError):
         return None
     if not isinstance(parsed, dict) or set(parsed) != _TOKEN_FIELDS:
         return None
-    if _encode_payload(parsed) != raw:
+    try:
+        reencoded = _encode_payload(parsed)
+    except (UnicodeEncodeError, ValueError, RecursionError, TypeError):
+        return None
+    if reencoded != raw:
         return None
     return parsed
 
 
 def parse_evidence_token(token: str) -> EvidenceToken | None:
-    """Parse a token; return None for any malformed, tampered or oversize input."""
+    """Parse a token; return None for any malformed, tampered or oversize input.
+
+    The size cap is checked before any decode or parse, so decode and JSON work
+    stay bounded; every payload the decoder or the field checks cannot read
+    safely (invalid UTF-8, an unpaired surrogate escape, an integer over the
+    interpreter's digit limit, nesting over its recursion budget) returns None
+    instead of raising.
+    """
     if not isinstance(token, str) or not token or len(token) > MAX_EVIDENCE_TOKEN_CHARS:
         return None
     parts = token.split(".")
@@ -147,7 +163,7 @@ def parse_evidence_token(token: str) -> EvidenceToken | None:
     version, encoded, checksum = parts
     if version != EVIDENCE_TOKEN_VERSION:
         return None
-    if len(checksum) != EVIDENCE_TOKEN_CHECKSUM_CHARS:
+    if not _CHECKSUM_PATTERN.match(checksum):
         return None
     parsed = _decode_payload(encoded)
     if parsed is None:
@@ -240,15 +256,25 @@ class EvidenceTokenService:
         """Stream the file once for its SHA-256 and line count (never retained)."""
         digest = hashlib.sha256()
         newlines = 0
+        size = 0
+        last_byte = b""
         try:
             for chunk in read_source_chunks(
                 self._file_system, project.canonical_root, relative_path, resolved
             ):
+                if not chunk:
+                    continue
                 digest.update(chunk)
                 newlines += chunk.count(b"\n")
+                size += len(chunk)
+                last_byte = chunk[-1:]
         except OSError:
             return None, 0
-        return digest.hexdigest(), newlines + 1
+        if size == 0:
+            return digest.hexdigest(), 0
+        # A trailing newline terminates the last line; it starts no new one.
+        line_count = newlines if last_byte == b"\n" else newlines + 1
+        return digest.hexdigest(), line_count
 
 
 __all__ = [

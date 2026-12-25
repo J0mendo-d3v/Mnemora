@@ -128,29 +128,32 @@ files, manifest sha256
 | `search`  | `files`   |     0.8333 |     1.0000 |     1.0000 |  0.9333 |  1.0000 |
 | `explore` | `symbols` |     0.6889 |     0.9000 |     0.9333 |  0.8667 |  1.0000 |
 | `explore` | `files`   |     0.8333 |     1.0000 |     1.0000 |  0.9333 |  1.0000 |
-| `guide`   | `symbols` |     0.6889 |     0.8778 |     0.8778 |  0.8667 |  1.0000 |
-| `guide`   | `files`   |     0.8333 |     0.9667 |     0.9667 |  0.9333 |  1.0000 |
+| `guide`   | `symbols` |     0.6889 |     0.9000 |     0.9000 |  0.8667 |  1.0000 |
+| `guide`   | `files`   |     0.8333 |     1.0000 |     1.0000 |  0.9333 |  1.0000 |
 
-The compact guide is slightly below search and explore on `recall@3`/`recall@5`
-because it renders at most three items and reserves bytes for the primary result
-and its read coordinates, so it can drop a further match. That gap is measured,
-not tuned: the guide adds no ranking of its own.
+The compact guide matches search and explore on `recall@3`/`recall@5` here. It
+renders at most three items, and the evidence token is optional detail: when the
+byte budget fits an item head but not its `evidence: <token>` line, the item is
+kept and only the token is omitted. Before that rule the token line was part of
+the reserved unit, so a budget cut could drop a whole further result; dropping
+only the token is what closed the gap. The guide still adds no ranking of its
+own.
 
 Measured ablation deltas against that baseline (only non-zero entries shown):
 
-| Variant                  | Surface.unit      | Deltas                                                  | Changed queries                  |
-| ------------------------ | ----------------- | ------------------------------------------------------- | -------------------------------- |
-| `without_cochange`       | `guide.symbols`   | `recall@3` +0.0222, `recall@5` +0.0222                  | `place-order-flow`               |
-| `without_cochange`       | `guide.files`     | `recall@3` +0.0333, `recall@5` +0.0333                  | `place-order-flow`               |
-| `without_verified_tests` | `guide.symbols`   | `recall@3` +0.0222, `recall@5` +0.0222                  | `place-order-flow`               |
-| `without_verified_tests` | `guide.files`     | `recall@3` +0.0333, `recall@5` +0.0333                  | `place-order-flow`               |
-| `name_order_only`        | `search.symbols`  | `recall@5` +0.0667                                      | `order-module`, `billing-module` |
-| `name_order_only`        | `search.files`    | `recall@1` +0.0667, `hit@1` +0.0667                     | `order-module`, `billing-module` |
-| `name_order_only`        | `explore.symbols` | `recall@5` +0.0667                                      | `order-module`, `billing-module` |
-| `name_order_only`        | `explore.files`   | `recall@1` +0.0667, `hit@1` +0.0667                     | `order-module`, `billing-module` |
-| `name_order_only`        | `guide.files`     | `recall@1` +0.0667, `hit@1` +0.0667                     | `order-module`, `billing-module` |
-| `tight_budget`           | `guide.symbols`   | `recall@3` -0.1889, `recall@5` -0.1889, `hit@3` -0.1333 | 6 queries                        |
-| `tight_budget`           | `guide.files`     | `recall@3` -0.1334, `recall@5` -0.1334, `hit@3` -0.0667 | 6 queries                        |
+| Variant           | Surface.unit      | Deltas                                 | Changed queries                      |
+| ----------------- | ----------------- | -------------------------------------- | ------------------------------------ |
+| `name_order_only` | `search.symbols`  | `recall@5` +0.0667                     | `order-module`, `billing-module`     |
+| `name_order_only` | `search.files`    | `recall@1` +0.0667, `hit@1` +0.0667    | `order-module`, `billing-module`     |
+| `name_order_only` | `explore.symbols` | `recall@5` +0.0667                     | `order-module`, `billing-module`     |
+| `name_order_only` | `explore.files`   | `recall@1` +0.0667, `hit@1` +0.0667    | `order-module`, `billing-module`     |
+| `name_order_only` | `guide.files`     | `recall@1` +0.0667, `hit@1` +0.0667    | `order-module`, `billing-module`     |
+| `tight_budget`    | `guide.symbols`   | `recall@3` -0.0778, `recall@5` -0.0778 | `place-order-flow`, `render-invoice` |
+| `tight_budget`    | `guide.files`     | `recall@3` -0.0667, `recall@5` -0.0667 | `place-order-flow`, `render-invoice` |
+
+`without_cochange` and `without_verified_tests` have no non-zero delta and no
+changed query on this fixture: the guide's baseline rows are already the same
+with either signal switched off.
 
 Readings:
 
@@ -160,12 +163,23 @@ Readings:
   `explore` and `guide` symbols) and ranks `app/orders.py` ahead of its test file
   (`recall@1` and `hit@1` +0.0667 on the file unit). The variant reports that
   signal instead of asserting the current order is optimal.
-- Co-change and verified tests currently cost a little guide recall on
-  `place-order-flow`: their extra evidence lines fill the 1200-byte budget before
-  the third item fits, so switching either off shows a small positive delta on
-  this fixture. The variant measures that cost instead of hiding it.
+- `without_cochange` and `without_verified_tests` measure no change on this
+  fixture at the default 1200-byte budget. That is a limit of this fixture, not
+  proof that the co-change hint or the verified-test mapping is useless: the
+  fixture does build a pinned history where file pairs change together twice, and
+  the guide items do carry co-change and verified-test lines, but at 1200 bytes
+  those lines still fit alongside all three ranked items, so switching either off
+  leaves the ranked list identical. Their budget cost only shows under the tight
+  600-byte variant: at that budget the co-change and verified-test lines fill the
+  space that further results need, so the `recall@3`/`recall@5` drops in the table
+  above are what those lines cost once the budget is tight. A fixture that values
+  the two signals at the default budget would need more items or tighter default
+  budgets; the variants stay in the report so the measurement exists the moment
+  such a fixture is added.
 - The tight budget shows the expected shape of a budget regression: the primary
-  result survives (`recall@1` unchanged) while secondary results are dropped.
+  result survives (`recall@1` and `hit@1` unchanged, so `hit@3` is unchanged too)
+  while further results are dropped, which is what the `recall@3`/`recall@5` drops
+  measure on `place-order-flow` and `render-invoice`.
 
 ## Interpretation and limits
 

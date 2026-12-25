@@ -70,15 +70,15 @@ BASELINE_METRICS: dict[str, dict[str, dict[str, float]]] = {
     "guide": {
         "symbols": {
             "recall@1": 0.6889,
-            "recall@3": 0.8778,
-            "recall@5": 0.8778,
+            "recall@3": 0.9,
+            "recall@5": 0.9,
             "hit@1": 0.8667,
             "hit@3": 1.0,
         },
         "files": {
             "recall@1": 0.8333,
-            "recall@3": 0.9667,
-            "recall@5": 0.9667,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
             "hit@1": 0.9333,
             "hit@3": 1.0,
         },
@@ -88,18 +88,8 @@ BASELINE_METRICS: dict[str, dict[str, dict[str, float]]] = {
 # Per-variant deltas against the `full` baseline: only the non-zero entries.
 EXPECTED_DELTAS: dict[str, dict[str, dict[str, dict[str, float]]]] = {
     "full": {},
-    "without_cochange": {
-        "guide": {
-            "symbols": {"recall@3": 0.0222, "recall@5": 0.0222},
-            "files": {"recall@3": 0.0333, "recall@5": 0.0333},
-        }
-    },
-    "without_verified_tests": {
-        "guide": {
-            "symbols": {"recall@3": 0.0222, "recall@5": 0.0222},
-            "files": {"recall@3": 0.0333, "recall@5": 0.0333},
-        }
-    },
+    "without_cochange": {},
+    "without_verified_tests": {},
     "name_order_only": {
         "search": {
             "symbols": {"recall@5": 0.0667},
@@ -115,25 +105,18 @@ EXPECTED_DELTAS: dict[str, dict[str, dict[str, dict[str, float]]]] = {
     },
     "tight_budget": {
         "guide": {
-            "symbols": {"recall@3": -0.1889, "recall@5": -0.1889, "hit@3": -0.1333},
-            "files": {"recall@3": -0.1334, "recall@5": -0.1334, "hit@3": -0.0667},
+            "symbols": {"recall@3": -0.0778, "recall@5": -0.0778},
+            "files": {"recall@3": -0.0667, "recall@5": -0.0667},
         }
     },
 }
 
 EXPECTED_CHANGED_QUERIES: dict[str, list[str]] = {
     "full": [],
-    "without_cochange": ["place-order-flow"],
-    "without_verified_tests": ["place-order-flow"],
+    "without_cochange": [],
+    "without_verified_tests": [],
     "name_order_only": ["order-module", "billing-module"],
-    "tight_budget": [
-        "place-order-flow",
-        "render-invoice",
-        "user-display-name",
-        "default-limit",
-        "order-module",
-        "billing-module",
-    ],
+    "tight_budget": ["place-order-flow", "render-invoice"],
 }
 
 
@@ -348,6 +331,7 @@ def test_each_query_reports_its_baseline_rankings_and_changed_surfaces(
     assert place_order["baseline"]["guide"]["ranked_symbols"] == [
         "app.orders.place_order",
         "app.orders.OrderService.place_order",
+        "tests.test_orders.test_place_order_builds_a_user",
     ]
     assert place_order["baseline"]["search"]["ranked_symbols"] == [
         "app.orders.place_order",
@@ -355,7 +339,7 @@ def test_each_query_reports_its_baseline_rankings_and_changed_surfaces(
         "tests.test_orders.test_place_order_builds_a_user",
     ]
     assert place_order["variants"]["full"]["changed_surfaces"] == []
-    assert place_order["variants"]["without_cochange"]["changed_surfaces"] == ["guide"]
+    assert place_order["variants"]["without_cochange"]["changed_surfaces"] == []
     assert place_order["variants"]["name_order_only"]["changed_surfaces"] == []
     assert queries["order-module"]["variants"]["name_order_only"]["changed_surfaces"] == [
         "search",
@@ -406,7 +390,7 @@ def test_report_json_and_markdown_carry_the_baseline_and_the_ablations(
     assert "# Code golden-query evaluation report" in markdown
     assert "## Baseline metrics" in markdown
     assert "## Ablation variants" in markdown
-    assert "| `guide` | `symbols` | 0.6889 | 0.8778 | 0.8778 | 0.8667 | 1.0000 |" in markdown
+    assert "| `guide` | `symbols` | 0.6889 | 0.9000 | 0.9000 | 0.8667 | 1.0000 |" in markdown
     for label in EXPECTED_DELTAS:
         assert f"`{label}`" in markdown
     assert "place-order-flow" in markdown
