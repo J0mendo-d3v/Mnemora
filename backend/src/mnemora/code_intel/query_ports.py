@@ -18,6 +18,7 @@ from mnemora.code_intel.kinds import (
     SymbolKind,
     UnresolvedReason,
 )
+from mnemora.code_intel.related_tests import CodeRelatedTest
 
 DEFAULT_MAX_DEPTH = 2
 HARD_MAX_DEPTH = 4
@@ -43,6 +44,12 @@ MAX_FOCUS_SYMBOLS = 20
 MAX_FOCUS_PATHS = 20
 MAX_FOCUS_SYMBOL_CHARS = 512
 MAX_FOCUS_PATH_CHARS = 512
+DEFAULT_GUIDE_MAX_BYTES = 1200
+HARD_MAX_GUIDE_MAX_BYTES = 4000
+GUIDE_MAX_ITEMS = 3
+MAX_GUIDE_INTENT_CHARS = 512
+GUIDE_PARTIAL_BUDGET = "budget_exhausted"
+GUIDE_PARTIAL_ITEM_LIMIT = "item_limit"
 
 
 class CodeQueryValidationError(ValueError):
@@ -324,6 +331,7 @@ class CodeImpactResponse:
     reached_depth: int
     freshness: CodeFreshnessInfo
     co_changed: CoChangeEvidence = field(default_factory=CoChangeEvidence)
+    related_tests: tuple[CodeRelatedTest, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -446,6 +454,45 @@ class CodeExploreResponse:
     evidence: tuple[CodeEvidence, ...]
     freshness: CodeFreshnessInfo
     context_limits: CodeExploreContextLimits
+
+
+@dataclass(frozen=True, slots=True)
+class CodeGuideCaller:
+    """A definitive caller of a guided symbol."""
+
+    qualified_name: str
+    file_path: str
+    start_line: int
+    end_line: int
+
+
+@dataclass(frozen=True, slots=True)
+class CodeGuideItem:
+    """One recommended module or symbol with read coordinates and verified evidence."""
+
+    qualified_name: str
+    kind: SymbolKind
+    file_path: str
+    start_line: int
+    end_line: int
+    read_hint: str
+    callers: tuple[CodeGuideCaller, ...] = ()
+    tests: tuple[CodeRelatedTest, ...] = ()
+    co_changed: CoChangeEvidence | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CodeGuideResponse:
+    """Compact budgeted code guide answer for agents (S4)."""
+
+    primary: CodeGuideItem | None
+    secondary: tuple[CodeGuideItem, ...]
+    shown: int
+    total: int
+    partial: bool
+    partial_reason: str | None
+    freshness: CodeFreshnessInfo
+    text: str
 
 
 class CodeQueryReadPort(Protocol):

@@ -19,15 +19,19 @@ from mnemora.code_intel.kinds import (
     UnresolvedReason,
 )
 from mnemora.code_intel.query_ports import (
+    DEFAULT_GUIDE_MAX_BYTES,
     DEFAULT_UNRESOLVED_LIMIT,
+    HARD_MAX_GUIDE_MAX_BYTES,
     HARD_MAX_UNRESOLVED_LIMIT,
     MAX_EXPLORE_QUERY_CHARS,
     MAX_FOCUS_PATH_CHARS,
     MAX_FOCUS_PATHS,
     MAX_FOCUS_SYMBOL_CHARS,
     MAX_FOCUS_SYMBOLS,
+    MAX_GUIDE_INTENT_CHARS,
     MIN_MAX_BYTES,
 )
+from mnemora.code_intel.related_tests import RelatedTestEvidence
 
 FocusSymbol = Annotated[str, StringConstraints(min_length=1, max_length=MAX_FOCUS_SYMBOL_CHARS)]
 FocusPath = Annotated[str, StringConstraints(min_length=1, max_length=MAX_FOCUS_PATH_CHARS)]
@@ -242,6 +246,16 @@ class CodeCoChangeModel(CodeModel):
     label: str
 
 
+class CodeRelatedTestModel(CodeModel):
+    """One test block statically or heuristically related to a symbol (S3)."""
+
+    name: str
+    path: str
+    start_line: int
+    end_line: int
+    evidence: RelatedTestEvidence
+
+
 class CodeGraphResponseModel(CodeModel):
     """Response contract for callers, callees, dependencies and neighborhood."""
 
@@ -289,6 +303,9 @@ class CodeImpactResponseModel(CodeModel):
     reached_depth: int
     freshness: CodeFreshnessModel
     co_changed: CodeCoChangeModel
+    related_tests: list[CodeRelatedTestModel] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
 
 
 class CodeProjectRegistrationRequest(BaseModel):
@@ -499,3 +516,48 @@ class CodeExploreResponseModel(CodeModel):
     evidence: list[CodeEvidenceModel]
     freshness: CodeFreshnessModel
     context_limits: CodeExploreContextLimitsModel
+
+
+class CodeGuideRequest(BaseModel):
+    """Request body for `POST .../code/guide` (S4)."""
+
+    intent: str = Field(min_length=1, max_length=MAX_GUIDE_INTENT_CHARS)
+    max_bytes: int = Field(default=DEFAULT_GUIDE_MAX_BYTES, ge=1, le=HARD_MAX_GUIDE_MAX_BYTES)
+
+
+class CodeGuideCallerModel(CodeModel):
+    """A definitive caller of a guided symbol."""
+
+    qualified_name: str
+    file_path: str
+    start_line: int
+    end_line: int
+
+
+class CodeGuideItemModel(CodeModel):
+    """One recommended module or symbol with read coordinates and evidence."""
+
+    qualified_name: str
+    kind: SymbolKind
+    file_path: str
+    start_line: int
+    end_line: int
+    read_hint: str
+    callers: list[CodeGuideCallerModel]
+    tests: list[CodeRelatedTestModel]
+    co_changed: CodeCoChangeModel | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+
+class CodeGuideResponseModel(CodeModel):
+    """Compact budgeted `code.guide` response (S4)."""
+
+    primary: CodeGuideItemModel | None
+    secondary: list[CodeGuideItemModel]
+    shown: int
+    total: int
+    partial: bool
+    partial_reason: str | None
+    freshness: CodeFreshnessModel
+    text: str

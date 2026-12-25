@@ -15,6 +15,7 @@ from mnemora.code_intel.discovery import FileDiscovery
 from mnemora.code_intel.explore import CodeExploreService
 from mnemora.code_intel.filesystem import LocalFileSystem
 from mnemora.code_intel.freshness import FreshnessReport, FreshnessService
+from mnemora.code_intel.guide import CodeGuideService
 from mnemora.code_intel.index_ports import SystemClock
 from mnemora.code_intel.indexer import CodeIndexerService
 from mnemora.code_intel.queries import CodeQueryService
@@ -313,6 +314,14 @@ class CodeServices:
     explore: CodeExploreService
     indexer: CodeIndexerService
     project_loader: Callable[[str, str], RegisteredProject | None]
+
+    def guide_service(self) -> CodeGuideService:
+        """Build the read-only compact guide service over this request's stack."""
+        return CodeGuideService(
+            read_port=self.read_port,
+            freshness=self.freshness,
+            cochange=CoChangeService(file_system=self.file_system),
+        )
 
     def load_project(self, tenant_id: str, project_id: str) -> RegisteredProject | None:
         """Load one registered authorized project scoped by tenant and id."""

@@ -52,6 +52,7 @@ from mnemora.code_intel.query_ports import (
     CodeRelevantSymbol,
     CodeSnippet,
     CodeSymbolView,
+    QuerySearchHit,
     QuerySymbol,
     freshness_info,
     validate_traversal_bounds,
@@ -152,6 +153,21 @@ class _RelevantEntry:
     view: CodeSymbolView
     score: float | None
     focus: bool
+
+
+def ranked_search_hits(
+    read_port: CodeQueryReadPort,
+    *,
+    query: str,
+    tenant_id: str,
+    project_id: str,
+    limit: int = _FTS_CANDIDATE_LIMIT,
+) -> tuple[QuerySearchHit, ...]:
+    """Rank FTS candidates deterministically; shared by explore and guide (S11, S4)."""
+    hits = read_port.search_symbols(query, tenant_id=tenant_id, project_id=project_id, limit=limit)
+    return tuple(
+        sorted(hits, key=lambda hit: (-hit.score, hit.symbol.qualified_name, hit.symbol.id))
+    )
 
 
 def _validate_query(query: ExploreQuery) -> str:
@@ -792,17 +808,12 @@ class CodeExploreService:
                 for symbol in symbols:
                     add_entry(symbol, score=None, focus=True)
 
-        hits = self._read_port.search_symbols(
-            cleaned,
+        for hit in ranked_search_hits(
+            self._read_port,
+            query=cleaned,
             tenant_id=project.tenant_id,
             project_id=project.project_id,
-            limit=_FTS_CANDIDATE_LIMIT,
-        )
-        ranked_hits = sorted(
-            hits,
-            key=lambda hit: (-hit.score, hit.symbol.qualified_name, hit.symbol.id),
-        )
-        for hit in ranked_hits:
+        ):
             add_entry(hit.symbol, score=hit.score, focus=False)
 
         seed_symbols = [entry.symbol for entry in entries[:_SEED_LIMIT]]

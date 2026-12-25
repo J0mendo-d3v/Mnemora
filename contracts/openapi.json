@@ -1798,6 +1798,186 @@
         "title": "CodeGraphResponseModel",
         "type": "object"
       },
+      "CodeGuideCallerModel": {
+        "description": "A definitive caller of a guided symbol.",
+        "properties": {
+          "end_line": {
+            "title": "End Line",
+            "type": "integer"
+          },
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "qualified_name": {
+            "title": "Qualified Name",
+            "type": "string"
+          },
+          "start_line": {
+            "title": "Start Line",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "qualified_name",
+          "file_path",
+          "start_line",
+          "end_line"
+        ],
+        "title": "CodeGuideCallerModel",
+        "type": "object"
+      },
+      "CodeGuideItemModel": {
+        "description": "One recommended module or symbol with read coordinates and evidence.",
+        "properties": {
+          "callers": {
+            "items": {
+              "$ref": "#/components/schemas/CodeGuideCallerModel"
+            },
+            "title": "Callers",
+            "type": "array"
+          },
+          "co_changed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CodeCoChangeModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "end_line": {
+            "title": "End Line",
+            "type": "integer"
+          },
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SymbolKind"
+          },
+          "qualified_name": {
+            "title": "Qualified Name",
+            "type": "string"
+          },
+          "read_hint": {
+            "title": "Read Hint",
+            "type": "string"
+          },
+          "start_line": {
+            "title": "Start Line",
+            "type": "integer"
+          },
+          "tests": {
+            "items": {
+              "$ref": "#/components/schemas/CodeRelatedTestModel"
+            },
+            "title": "Tests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "qualified_name",
+          "kind",
+          "file_path",
+          "start_line",
+          "end_line",
+          "read_hint",
+          "callers",
+          "tests"
+        ],
+        "title": "CodeGuideItemModel",
+        "type": "object"
+      },
+      "CodeGuideRequest": {
+        "description": "Request body for `POST .../code/guide` (S4).",
+        "properties": {
+          "intent": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Intent",
+            "type": "string"
+          },
+          "max_bytes": {
+            "default": 1200,
+            "maximum": 4000.0,
+            "minimum": 1.0,
+            "title": "Max Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "intent"
+        ],
+        "title": "CodeGuideRequest",
+        "type": "object"
+      },
+      "CodeGuideResponseModel": {
+        "description": "Compact budgeted `code.guide` response (S4).",
+        "properties": {
+          "freshness": {
+            "$ref": "#/components/schemas/CodeFreshnessModel"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "partial_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partial Reason"
+          },
+          "primary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CodeGuideItemModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "secondary": {
+            "items": {
+              "$ref": "#/components/schemas/CodeGuideItemModel"
+            },
+            "title": "Secondary",
+            "type": "array"
+          },
+          "shown": {
+            "title": "Shown",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "primary",
+          "secondary",
+          "shown",
+          "total",
+          "partial",
+          "partial_reason",
+          "freshness",
+          "text"
+        ],
+        "title": "CodeGuideResponseModel",
+        "type": "object"
+      },
       "CodeImpactResponseModel": {
         "description": "Response contract for `GET .../code/impact`.",
         "properties": {
@@ -1834,6 +2014,13 @@
           "reached_depth": {
             "title": "Reached Depth",
             "type": "integer"
+          },
+          "related_tests": {
+            "items": {
+              "$ref": "#/components/schemas/CodeRelatedTestModel"
+            },
+            "title": "Related Tests",
+            "type": "array"
           },
           "relations": {
             "items": {
@@ -2159,6 +2346,39 @@
           "freshness"
         ],
         "title": "CodeProjectResponseModel",
+        "type": "object"
+      },
+      "CodeRelatedTestModel": {
+        "description": "One test block statically or heuristically related to a symbol (S3).",
+        "properties": {
+          "end_line": {
+            "title": "End Line",
+            "type": "integer"
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/RelatedTestEvidence"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "start_line": {
+            "title": "Start Line",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "start_line",
+          "end_line",
+          "evidence"
+        ],
+        "title": "CodeRelatedTestModel",
         "type": "object"
       },
       "CodeRelevantSymbolModel": {
@@ -7078,6 +7298,15 @@
         ],
         "title": "ReinforceOperation",
         "type": "object"
+      },
+      "RelatedTestEvidence": {
+        "description": "How a test block is related to the queried symbol (S3).",
+        "enum": [
+          "verified",
+          "path-only"
+        ],
+        "title": "RelatedTestEvidence",
+        "type": "string"
       },
       "RelationDetectionRequest": {
         "additionalProperties": false,
@@ -15067,6 +15296,162 @@
           }
         ],
         "summary": "Explore Code",
+        "tags": [
+          "code"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/code/guide": {
+      "post": {
+        "description": "Return a compact budgeted code guide for an agent intent (S4).",
+        "operationId": "guide_code_v1_projects__project_id__code_guide_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeGuideRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeGuideResponseModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or symbol not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Code index run already active"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid input, bound or root"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Guide Code",
         "tags": [
           "code"
         ]

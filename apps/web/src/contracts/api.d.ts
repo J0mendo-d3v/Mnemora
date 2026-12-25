@@ -903,6 +903,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/projects/{project_id}/code/guide': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Guide Code
+     * @description Return a compact budgeted code guide for an agent intent (S4).
+     */
+    post: operations['guide_code_v1_projects__project_id__code_guide_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/projects/{project_id}/code/impact': {
     parameters: {
       query?: never;
@@ -1878,6 +1898,75 @@ export interface components {
       unresolved_truncated: boolean;
     };
     /**
+     * CodeGuideCallerModel
+     * @description A definitive caller of a guided symbol.
+     */
+    CodeGuideCallerModel: {
+      /** End Line */
+      end_line: number;
+      /** File Path */
+      file_path: string;
+      /** Qualified Name */
+      qualified_name: string;
+      /** Start Line */
+      start_line: number;
+    };
+    /**
+     * CodeGuideItemModel
+     * @description One recommended module or symbol with read coordinates and evidence.
+     */
+    CodeGuideItemModel: {
+      /** Callers */
+      callers: components['schemas']['CodeGuideCallerModel'][];
+      co_changed?: components['schemas']['CodeCoChangeModel'] | null;
+      /** End Line */
+      end_line: number;
+      /** File Path */
+      file_path: string;
+      kind: components['schemas']['SymbolKind'];
+      /** Qualified Name */
+      qualified_name: string;
+      /** Read Hint */
+      read_hint: string;
+      /** Start Line */
+      start_line: number;
+      /** Tests */
+      tests: components['schemas']['CodeRelatedTestModel'][];
+    };
+    /**
+     * CodeGuideRequest
+     * @description Request body for `POST .../code/guide` (S4).
+     */
+    CodeGuideRequest: {
+      /** Intent */
+      intent: string;
+      /**
+       * Max Bytes
+       * @default 1200
+       */
+      max_bytes: number;
+    };
+    /**
+     * CodeGuideResponseModel
+     * @description Compact budgeted `code.guide` response (S4).
+     */
+    CodeGuideResponseModel: {
+      freshness: components['schemas']['CodeFreshnessModel'];
+      /** Partial */
+      partial: boolean;
+      /** Partial Reason */
+      partial_reason: string | null;
+      primary: components['schemas']['CodeGuideItemModel'] | null;
+      /** Secondary */
+      secondary: components['schemas']['CodeGuideItemModel'][];
+      /** Shown */
+      shown: number;
+      /** Text */
+      text: string;
+      /** Total */
+      total: number;
+    };
+    /**
      * CodeImpactResponseModel
      * @description Response contract for `GET .../code/impact`.
      */
@@ -1893,6 +1982,8 @@ export interface components {
       nodes: components['schemas']['CodeGraphNodeModel'][];
       /** Reached Depth */
       reached_depth: number;
+      /** Related Tests */
+      related_tests?: components['schemas']['CodeRelatedTestModel'][];
       /** Relations */
       relations: components['schemas']['CodeEdgeModel'][];
       /** Returned Edges */
@@ -1999,6 +2090,21 @@ export interface components {
       project_id: string;
       /** Tenant Id */
       tenant_id: string;
+    };
+    /**
+     * CodeRelatedTestModel
+     * @description One test block statically or heuristically related to a symbol (S3).
+     */
+    CodeRelatedTestModel: {
+      /** End Line */
+      end_line: number;
+      evidence: components['schemas']['RelatedTestEvidence'];
+      /** Name */
+      name: string;
+      /** Path */
+      path: string;
+      /** Start Line */
+      start_line: number;
     };
     /**
      * CodeRelevantSymbolModel
@@ -3952,6 +4058,12 @@ export interface components {
       /** Version Id */
       version_id: string;
     };
+    /**
+     * RelatedTestEvidence
+     * @description How a test block is related to the queried symbol (S3).
+     * @enum {string}
+     */
+    RelatedTestEvidence: 'verified' | 'path-only';
     /**
      * RelationDetectionRequest
      * @description Request body for one deterministic S7 relation detection run.
@@ -8240,6 +8352,102 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CodeExploreResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Project or symbol not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Code index run already active */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input, bound or root */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  guide_code_v1_projects__project_id__code_guide_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CodeGuideRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CodeGuideResponseModel'];
         };
       };
       /** @description Missing or invalid bearer token */

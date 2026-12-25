@@ -23,6 +23,8 @@ from mnemora.api.code_schemas import (
     CodeExploreResponseModel,
     CodeFreshnessModel,
     CodeGraphResponseModel,
+    CodeGuideRequest,
+    CodeGuideResponseModel,
     CodeImpactResponseModel,
     CodeIndexRunResponseModel,
     CodeProjectRegistrationRequest,
@@ -39,6 +41,7 @@ from mnemora.api.errors import request_log_context
 from mnemora.api.schemas import ErrorResponse
 from mnemora.code_intel.discovery import ProjectTooLargeError
 from mnemora.code_intel.explore import ExploreQuery
+from mnemora.code_intel.guide import GuideQuery
 from mnemora.code_intel.indexer import (
     IndexRootDiscoveryError,
     IndexRunBusyError,
@@ -657,3 +660,24 @@ def explore_code(
     except CodeQueryValidationError as exc:
         raise _graph_error(exc) from exc
     return CodeExploreResponseModel.model_validate(result)
+
+
+@router.post(
+    "/guide",
+    response_model=CodeGuideResponseModel,
+    responses=ERROR_RESPONSES,
+)
+def guide_code(
+    project_id: Annotated[str, Path(min_length=1)],
+    payload: CodeGuideRequest,
+    services: CodeServicesDep,
+    tenant_id: EffectiveTenant,
+) -> CodeGuideResponseModel:
+    """Return a compact budgeted code guide for an agent intent (S4)."""
+    project = _load_project(services, project_id, tenant_id)
+    query = GuideQuery(intent=payload.intent, max_bytes=payload.max_bytes)
+    try:
+        result = services.guide_service().guide(project, query)
+    except CodeQueryValidationError as exc:
+        raise _graph_error(exc) from exc
+    return CodeGuideResponseModel.model_validate(result)

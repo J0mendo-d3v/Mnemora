@@ -450,6 +450,90 @@ Safety properties, enforced in `code_intel/cochange.py`:
   fails the walk and yields `git_failed`;
 - only changed file names are read; no file content is captured or stored.
 
+## Verified symbol-to-test mapping (S3)
+
+`GET .../code/impact` carries an additional, optional `related_tests` list: the
+test blocks related to the queried symbol, with the line range of each block and
+the evidence that relates them. It is read-only over the symbols and definitive
+`CALLS` edges the index already stores — no repository file is parsed again and
+nothing is written — and it never changes any existing field of the impact
+response.
+
+Each entry is `name`, `path`, `start_line`, `end_line` and `evidence`, where
+`evidence` is one of:
+
+| Evidence    | Meaning                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------ |
+| `verified`  | A definitive `CALLS` edge (`RESOLVED_EXACT`/`RESOLVED_STATIC`) proves the block calls the symbol |
+| `path-only` | Name or path heuristic only; no call proof                                                       |
+
+Rules:
+
+- A test block is an indexed symbol in a test file (a path with a `test`,
+  `tests` or `__tests__` directory, or a file name with a `test`/`tests`/`spec`
+  token). For Python it is a `test_*` function, or a `test_*` method of a class
+  whose name starts with `Test`. For TypeScript/JavaScript it is a function,
+  method or constant whose name starts with `test`; `describe`/`it`/`test`
+  callback blocks are not indexed as symbols, so they are not reported.
+- `verified` requires a definitive `CALLS` edge from the block to the symbol.
+  Ambiguous, dynamic and unresolved references are never consulted, so they can
+  never produce a `verified` entry; unresolved references never appear in the
+  list at all.
+- `path-only` is a heuristic match on the indexed test blocks: the block name
+  carries every token of the symbol name (case-insensitive, split on
+  camelCase/snake_case boundaries), or the test file path carries the tokens of
+  the symbol's file stem.
+- A block reached by a definitive call keeps `verified`; the same block is never
+  listed twice.
+- Entries are ordered by evidence (`verified` first), then path, start line, end
+  line and name, and at most five are returned.
+- When no test block matches, the field is omitted from the response entirely, so
+  an impact answer without related tests is byte-identical to the one before
+  this field existed.
+
+## Compact code guide (S4)
+
+`POST .../code/guide` (`CodeGuideService`) answers a short natural-language intent
+with a compact, byte-budgeted guide for agents. It is read-only, reuses the
+existing code search/explore ranking without adding a ranking of its own, keeps
+the structured endpoints unchanged, never executes repository code and keeps the
+redaction rules of the code query layer.
+
+The request body is `intent` (1–512 characters, blank rejected with `422`) and an
+optional `max_bytes` (default `1200`, hard max `4000`; values outside `1..4000`
+return `422`). The endpoint registers and authorizes the project exactly like the
+other code queries: an unknown project returns `404`, a foreign `tenant_id`
+returns `403` before any read, and the optional bearer token applies to it.
+
+The response returns at most three recommended modules or symbols:
+
+- `primary` — the first ranked result, with `qualified_name`, `kind`, `file_path`,
+  `start_line`, `end_line`, a ready `read_hint` (`<path>:<start>-<end>`), its
+  verified `callers` and `tests`, and the optional `co_changed` block;
+- `secondary` — up to two further results in the same shape;
+- `shown`/`total` — results rendered versus ranked matches;
+- `partial` and `partial_reason` — `null`, `item_limit` when the three-item cap cut
+  matches, or `budget_exhausted` when the byte budget dropped results or optional
+  detail;
+- `freshness` — the same freshness block every code query response carries;
+- `text` — the rendered compact text that fits `max_bytes` exactly.
+
+Evidence per item is only what the index already stores: `callers` are definitive
+incoming `CALLS` edges (at most three, ordered by qualified name, file path and
+line range), `tests` are the `verified` entries of the related symbol-to-test
+mapping (at most three; unresolved, dynamic and ambiguous references are never
+consulted) and `co_changed` is the labelled `weak` co-change block (S2), present
+only when sibling files qualify. Fields that match the code query redaction are
+replaced by `[REDACTED]`, so secret-like text never reaches the answer.
+
+The rendered text is one header line (`freshness: <STATUS>`) followed by whole
+lines per item. The budget is applied deterministically: the header and the
+primary result with its read coordinates are reserved before any optional detail,
+then optional blocks of the primary are restored whole, then secondary items are
+added one at a time, followed by their optional blocks. Anything that does not fit
+is dropped whole — nothing is cut mid-item — and when even the header exceeds the
+budget the text is empty. Rejected input and unauthorized requests write nothing.
+
 ## CLI commands (S5)
 
 The `mnemora code` command group manages registered projects and their index over
@@ -498,8 +582,9 @@ and `explore` accepts it in its body. Errors use `{"detail": "..."}`.
 | GET    | `.../code/inheritance`           | Bounded `EXTENDS` (`direction` both/outgoing/incoming)                                      |     200 |
 | GET    | `.../code/implementations`       | Bounded `IMPLEMENTS` (`direction`)                                                          |     200 |
 | GET    | `.../code/neighborhood`          | Bounded all definitive edges (`direction`)                                                  |     200 |
-| GET    | `.../code/impact`                | Bounded direct/transitive impact plus assumptions and weak co-change evidence               |     200 |
+| GET    | `.../code/impact`                | Bounded impact plus assumptions, co-change and related tests                                |     200 |
 | POST   | `.../code/explore`               | Structured bounded context package                                                          |     200 |
+| POST   | `.../code/guide`                 | Compact budgeted code guide for agents                                                      |     200 |
 
 Error codes:
 
@@ -542,6 +627,9 @@ curl "http://127.0.0.1:8000/v1/projects/demo/code/impact?qualified_name=app.mode
 curl -X POST "http://127.0.0.1:8000/v1/projects/demo/code/explore" \
   -H "content-type: application/json" \
   -d '{"query": "UserService", "max_snippets": 10, "max_chars": 4000, "max_bytes": 32768}'
+curl -X POST "http://127.0.0.1:8000/v1/projects/demo/code/guide" \
+  -H "content-type: application/json" \
+  -d '{"intent": "where is a user built", "max_bytes": 1200}'
 ```
 
 ## Behavior notes
