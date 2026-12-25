@@ -2,6 +2,7 @@ import type { PiContext, PiHost, ToolDefinition, ToolResult } from './host';
 import { runAdvisorAction } from './tools/advisor';
 import { runCodeAction } from './tools/code';
 import { runContextAction } from './tools/context';
+import { MEMORY_EVIDENCE_GUIDANCE } from './tools/guidance';
 import { runMemoryAction } from './tools/memory';
 import { errorResult } from './tools/result';
 import {
@@ -95,13 +96,18 @@ const TOOL_SPECS: readonly ToolSpec[] = [
   },
 ];
 
+// The memory-as-evidence contract is shared guidance: it is appended once, to the
+// first tool's guidelines, so it is not repeated per tool.
+const SHARED_GUIDANCE: readonly string[] = [MEMORY_EVIDENCE_GUIDANCE];
+
 function buildDefinition(spec: ToolSpec, deps: ResolvedToolDeps): ToolDefinition {
+  const shared = spec.name === 'mnemora_memory' ? SHARED_GUIDANCE : [];
   return {
     name: spec.name,
     label: spec.label,
     description: spec.description,
     promptSnippet: spec.promptSnippet,
-    promptGuidelines: spec.promptGuidelines,
+    promptGuidelines: [...spec.promptGuidelines, ...shared],
     parameters: spec.parameters,
     async execute(_toolCallId, params, signal, _onUpdate, ctx): Promise<ToolResult> {
       let action = 'unknown';
