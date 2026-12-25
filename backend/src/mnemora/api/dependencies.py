@@ -10,6 +10,7 @@ from mnemora.advisor.generator import RuleBasedDictamenGenerator
 from mnemora.advisor.service import AdvisorService
 from mnemora.audit.models import AuditEvent
 from mnemora.capture.service import CaptureService
+from mnemora.code_intel.cochange import CoChangeService
 from mnemora.code_intel.discovery import FileDiscovery
 from mnemora.code_intel.explore import CodeExploreService
 from mnemora.code_intel.filesystem import LocalFileSystem
@@ -357,7 +358,11 @@ def get_code_services(request: Request) -> Iterator[CodeServices]:
             database_path=settings.database_path,
         )
         registry = DefaultCodeLanguageRegistry()
-        query = CodeQueryService(read_port=read_port, freshness=freshness)
+        query = CodeQueryService(
+            read_port=read_port,
+            freshness=freshness,
+            cochange=CoChangeService(file_system=file_system),
+        )
         explore = CodeExploreService(read_port=read_port, freshness=freshness)
         indexer = CodeIndexerService(
             discovery=FileDiscovery(

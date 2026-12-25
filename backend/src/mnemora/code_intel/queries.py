@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from mnemora.code_intel.cochange import CoChangeEvidence, CoChangeService
 from mnemora.code_intel.freshness import FreshnessService
 from mnemora.code_intel.kinds import (
     IMPLEMENTED_EDGE_KINDS,
@@ -475,9 +476,21 @@ def _module_to_module(edge: QueryEdge) -> bool:
 class CodeQueryService:
     """Pure query service layered over `CodeQueryReadPort` and `FreshnessService`."""
 
-    def __init__(self, *, read_port: CodeQueryReadPort, freshness: FreshnessService) -> None:
+    def __init__(
+        self,
+        *,
+        read_port: CodeQueryReadPort,
+        freshness: FreshnessService,
+        cochange: CoChangeService | None = None,
+    ) -> None:
         self._read_port = read_port
         self._freshness = freshness
+        self._cochange = cochange
+
+    def _co_change(self, project: RegisteredProject, relative_path: str) -> CoChangeEvidence:
+        if self._cochange is None:
+            return CoChangeEvidence()
+        return self._cochange.evidence_for(project, relative_path)
 
     def _freshness_info(self, project: RegisteredProject) -> CodeFreshnessInfo:
         return freshness_info(self._freshness.check(project))
@@ -889,4 +902,5 @@ class CodeQueryService:
             returned_edges=len(outcome.relations),
             reached_depth=outcome.reached_depth,
             freshness=self._freshness_info(project),
+            co_changed=self._co_change(project, raw.file_path),
         )

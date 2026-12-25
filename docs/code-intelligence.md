@@ -394,6 +394,56 @@ Property-style tests cover budgets from 4096 bytes to 256 KiB on both corpora an
 a dense synthetic project. Graph query endpoints still use the D10 traversal
 bounds. Results are deterministic for the same index state.
 
+## Co-change evidence (S2)
+
+`GET .../code/impact` carries an additional, optional `co_changed` block: a
+read-only, advisory signal derived from the local git history of the
+authorized project root. It answers which sibling files changed together with
+the file that defines the queried symbol, and it is labelled `weak` evidence —
+it never enters graph traversal, ranking or freshness, and it never changes any
+existing field of the impact response.
+
+Rules:
+
+- The last 30 commits are inspected; a commit that touches more than 64 paths is
+  skipped and counted in `skipped_bulk_commits`.
+- A sibling file is reported only when it shares at least two inspected commits
+  with the anchor file. Files are ordered by shared-commit count descending, then
+  by path ascending, and at most five are returned.
+- The anchor file itself is never listed, and renames are not followed.
+- `label` is always `weak`.
+
+The block is `files`, `reason`, `inspected_commits`, `skipped_bulk_commits` and
+`label`. When no files qualify, `files` is empty and `reason` explains why:
+
+| Reason              | Meaning                                                          |
+| ------------------- | ---------------------------------------------------------------- |
+| `no_co_change`      | History was read but no sibling reached the two-commit threshold |
+| `git_unavailable`   | The git executable could not be started                          |
+| `not_a_repository`  | The authorized root is not the top level of a git repository     |
+| `shallow_history`   | The repository is a shallow clone                                |
+| `no_history`        | The repository has no commits yet                                |
+| `git_failed`        | git timed out, failed, or produced more output than the bound    |
+| `path_outside_root` | The anchor path is not a clean path inside the authorized root   |
+
+Safety properties, enforced in `code_intel/cochange.py`:
+
+- git runs without a shell, with a fixed argument vector, a 5-second timeout and
+  a 256 KiB captured-output bound; the process group is killed on timeout or
+  overflow;
+- the working directory is the authorized root and the root must equal the
+  repository top level reported by git, so a parent repository is never used;
+- the anchor path must validate as a repository-relative path and canonicalize
+  inside the authorized root, otherwise no process runs at all;
+- the environment is rebuilt from scratch: inherited `GIT_*` variables are
+  dropped, system and global git configuration point at `GIT_CONFIG_NOSYSTEM`/
+  `/dev/null`, `HOME` is the root, prompts and optional locks are disabled and
+  `GIT_CEILING_DIRECTORIES` is the root's parent;
+- `--no-ext-diff`, `--no-textconv`, `--no-renames` and `core.fsmonitor=false`/
+  `core.hooksPath=/dev/null` overrides are passed so repository configuration
+  cannot execute code and no hooks run during the read-only walk;
+- only changed file names are read; no file content is captured or stored.
+
 ## CLI commands (S5)
 
 The `mnemora code` command group manages registered projects and their index over
@@ -442,7 +492,7 @@ and `explore` accepts it in its body. Errors use `{"detail": "..."}`.
 | GET    | `.../code/inheritance`           | Bounded `EXTENDS` (`direction` both/outgoing/incoming)                                      |     200 |
 | GET    | `.../code/implementations`       | Bounded `IMPLEMENTS` (`direction`)                                                          |     200 |
 | GET    | `.../code/neighborhood`          | Bounded all definitive edges (`direction`)                                                  |     200 |
-| GET    | `.../code/impact`                | Bounded direct/transitive impact plus assumptions                                           |     200 |
+| GET    | `.../code/impact`                | Bounded direct/transitive impact plus assumptions and weak co-change evidence               |     200 |
 | POST   | `.../code/explore`               | Structured bounded context package                                                          |     200 |
 
 Error codes:

@@ -1531,6 +1531,32 @@ export interface components {
       symbol_ids: string[];
     };
     /**
+     * CodeCoChangeModel
+     * @description Optional weak co-change evidence derived from local git history (S2).
+     */
+    CodeCoChangeModel: {
+      /** Files */
+      files: components['schemas']['CodeCoChangedFileModel'][];
+      /** Inspected Commits */
+      inspected_commits: number;
+      /** Label */
+      label: string;
+      /** Reason */
+      reason: string | null;
+      /** Skipped Bulk Commits */
+      skipped_bulk_commits: number;
+    };
+    /**
+     * CodeCoChangedFileModel
+     * @description One sibling file co-changed with the anchor in several commits.
+     */
+    CodeCoChangedFileModel: {
+      /** Commits */
+      commits: number;
+      /** Path */
+      path: string;
+    };
+    /**
      * CodeEdgeModel
      * @description A definitive edge with evidence and provenance.
      */
@@ -1859,6 +1885,7 @@ export interface components {
       /** Assumptions */
       assumptions: string[];
       bounds: components['schemas']['CodeGraphBoundsModel'];
+      co_changed: components['schemas']['CodeCoChangeModel'];
       /** Direct */
       direct: components['schemas']['CodeGraphNodeModel'][];
       freshness: components['schemas']['CodeFreshnessModel'];

@@ -962,6 +962,69 @@
         "title": "CodeCallPathModel",
         "type": "object"
       },
+      "CodeCoChangeModel": {
+        "description": "Optional weak co-change evidence derived from local git history (S2).",
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/CodeCoChangedFileModel"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "inspected_commits": {
+            "title": "Inspected Commits",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "skipped_bulk_commits": {
+            "title": "Skipped Bulk Commits",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "files",
+          "reason",
+          "inspected_commits",
+          "skipped_bulk_commits",
+          "label"
+        ],
+        "title": "CodeCoChangeModel",
+        "type": "object"
+      },
+      "CodeCoChangedFileModel": {
+        "description": "One sibling file co-changed with the anchor in several commits.",
+        "properties": {
+          "commits": {
+            "title": "Commits",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "commits"
+        ],
+        "title": "CodeCoChangedFileModel",
+        "type": "object"
+      },
       "CodeEdgeModel": {
         "description": "A definitive edge with evidence and provenance.",
         "properties": {
@@ -1748,6 +1811,9 @@
           "bounds": {
             "$ref": "#/components/schemas/CodeGraphBoundsModel"
           },
+          "co_changed": {
+            "$ref": "#/components/schemas/CodeCoChangeModel"
+          },
           "direct": {
             "items": {
               "$ref": "#/components/schemas/CodeGraphNodeModel"
@@ -1849,7 +1915,8 @@
           "returned_nodes",
           "returned_edges",
           "reached_depth",
-          "freshness"
+          "freshness",
+          "co_changed"
         ],
         "title": "CodeImpactResponseModel",
         "type": "object"
