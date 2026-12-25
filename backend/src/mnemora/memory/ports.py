@@ -255,6 +255,16 @@ class MemoryFeedbackRepository(Protocol):
     def delete_for_session(self, *, tenant_id: str, project_id: str, session_id: str) -> int: ...
 
 
+class MemorySpendLedgerPurgeRepository(Protocol):
+    """Purge of spending ledger rows of one session, scoped by tenant and project.
+
+    The spending ledger is operational telemetry with no content text, not
+    memory: this port has no write capability and deletes only ledger rows.
+    """
+
+    def purge_for_session(self, *, tenant_id: str, project_id: str, session_id: str) -> int: ...
+
+
 class MemoryVerdictCleanupRepository(Protocol):
     """Curator-owned cleanup of advisor verdicts that quote deleted memory text."""
 
@@ -316,6 +326,7 @@ class MemoryRepositories:
     search_index: MemoryIndexRepository
     embeddings: MemoryEmbeddingCleanupRepository
     verdict_cleanup: MemoryVerdictCleanupRepository
+    spend_ledger: MemorySpendLedgerPurgeRepository
     audit: AuditEventRepository
 
 
