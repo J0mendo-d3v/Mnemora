@@ -44,7 +44,13 @@ measured evaluation numbers, security model and remaining limits are summarized 
 excerpts, anchors, the opt-in session index, outcome feedback, `mnemora reflect`,
 the command table, the memory/proposal API reference, configuration variables,
 privacy notes and troubleshooting) is documented in
-[`docs/memory-lifecycle.md`](docs/memory-lifecycle.md).
+[`docs/memory-lifecycle.md`](docs/memory-lifecycle.md). Measured evaluation of
+retrieval and curation changes is documented in
+[`docs/code-golden-evaluation.md`](docs/code-golden-evaluation.md) (code golden
+queries with counterfactual ablation) and
+[`docs/curator-evaluation.md`](docs/curator-evaluation.md) (curation set and model
+selection); the one-week trial checklist is
+[`docs/mvp-trial.md`](docs/mvp-trial.md).
 
 ## Install
 

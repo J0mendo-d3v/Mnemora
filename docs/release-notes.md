@@ -228,6 +228,27 @@ version-13 database in place; existing memories become kind `fact` and source
 trust `UNTRUSTED`, and Tier 2 auto-apply stays disabled until it is enabled per
 project.
 
+## Code intelligence additions
+
+On top of the MVP code graph, code intelligence adds: an optional read-only co-change
+signal derived from the local git history of the authorized root (`co_changed` on
+`GET .../code/impact`, labelled `weak`, never part of ranking); a verified
+symbol-to-test mapping (`related_tests` in `impact`, marked `verified` when a
+definitive call edge proves the call and `path-only` when only a name or path
+heuristic matches); a compact byte-budgeted code guide for agents
+(`POST /v1/projects/{project_id}/code/guide`) reporting `shown`/`total` and the
+reason when partial; a portable evidence token carried by each guide item and
+revalidated by the read-only `POST .../code/evidence/validate` endpoint; reuse
+rules created only as anchored Tier 3 proposals (`POST
+/v1/memory/proposals/reuse-rules`, `mnemora proposals reuse-rule`) with stale and
+`symbol_missing` markers and weak duplicate-helper hints; and a committed
+golden-query benchmark with counterfactual ablation (`python -m mnemora.evaluation
+code-golden`). Details are in [`code-intelligence.md`](code-intelligence.md), the
+memory side in [`memory-lifecycle.md`](memory-lifecycle.md) and the benchmark in
+[`code-golden-evaluation.md`](code-golden-evaluation.md). These code intelligence
+additions add no database migration: they read the existing code, anchor and memory
+tables and add no new writable guide file to the worktree.
+
 ## Evidence
 
 - Release-candidate local runs (backend, real-model, migration, evaluation,
