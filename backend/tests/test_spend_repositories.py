@@ -11,6 +11,8 @@ import pytest
 from mnemora.infra.sqlite.spend_ledger import SqliteSpendLedgerRepository
 from mnemora.infra.sqlite.spend_uow import SqliteSpendUnitOfWork
 from mnemora.spend import (
+    MAX_SUMMARY_DAY_BUCKETS,
+    MAX_SUMMARY_REASON_CODES,
     SpendBatch,
     SpendService,
     SpendSource,
@@ -250,3 +252,104 @@ def test_service_exposes_purge_helpers_with_tenant_project_scoping(
         service.purge_for_project(tenant_id="", project_id=PROJECT)
     with pytest.raises(SpendValidationError):
         service.purge_for_session(tenant_id=TENANT, project_id=PROJECT, session_id="")
+
+
+def test_append_batch_rolls_back_the_whole_batch_mid_way(
+    connection: sqlite3.Connection,
+) -> None:
+    connection.execute(
+        """
+        CREATE TRIGGER spend_ledger_fail_second
+        BEFORE INSERT ON spend_ledger
+        WHEN NEW.entry_id = 'boom'
+        BEGIN
+            SELECT RAISE(ABORT, 'simulated mid-batch failure');
+        END
+        """
+    )
+    service = _service(connection)
+    batch = SpendBatch.parse(
+        {
+            "entries": [
+                entry(entry_id="first"),
+                entry(entry_id="boom"),
+                entry(entry_id="third"),
+            ]
+        }
+    )
+
+    with pytest.raises(sqlite3.IntegrityError):
+        service.record_batch(batch)
+
+    assert ledger_rows(connection) == []
+
+
+def test_purge_for_project_also_deletes_refusal_rows(connection: sqlite3.Connection) -> None:
+    insert_refusal_row(connection, refusal_code="invented_code")
+    insert_refusal_row(connection, tenant_id=OTHER_TENANT, refusal_code="invented_code")
+    insert_refusal_row(connection, project_id=OTHER_PROJECT, refusal_code="invented_code")
+
+    repo = SqliteSpendLedgerRepository(connection)
+    assert repo.purge_for_project(tenant_id=TENANT, project_id=PROJECT) == 0
+
+    remaining = [
+        tuple(row)
+        for row in connection.execute(
+            "SELECT tenant_id, project_id FROM spend_refusals ORDER BY id"
+        ).fetchall()
+    ]
+    assert remaining == [(OTHER_TENANT, PROJECT), (TENANT, OTHER_PROJECT)]
+
+
+def test_summary_bounds_day_and_reason_buckets_and_reports_truncation(
+    connection: sqlite3.Connection,
+) -> None:
+    for day in range(1, 9):
+        insert_ledger_row(
+            connection,
+            entry_id=f"e{day}",
+            estimated_tokens=10 + day,
+            created_at=f"2026-01-{day:02d}T00:00:00.000000+00:00",
+        )
+    codes = (
+        "session_start_index",
+        "post_compaction_reshow",
+        "first_turn_signal",
+        "tool_search",
+        "tool_guide",
+        "tool_context",
+    )
+    for index, code in enumerate(codes):
+        insert_ledger_row(
+            connection,
+            entry_id=f"code-{index}",
+            reason_code=code,
+            estimated_tokens=1000 - index,
+            created_at="2026-01-01T00:00:00.000000+00:00",
+        )
+
+    summary = _service(connection).summary(
+        tenant_id=TENANT,
+        project_id=PROJECT,
+        since=datetime(2026, 1, 1, tzinfo=UTC),
+        until=datetime(2026, 1, 8, tzinfo=UTC),
+    )
+
+    assert list(summary.by_day) == [
+        f"2026-01-{day:02d}" for day in range(1, MAX_SUMMARY_DAY_BUCKETS + 1)
+    ]
+    assert summary.days_total == MAX_SUMMARY_DAY_BUCKETS
+    assert summary.days_truncated is True
+    assert list(summary.by_reason_code) == list(codes[:MAX_SUMMARY_REASON_CODES])
+    assert summary.reason_codes_truncated is True
+
+
+def test_summary_does_not_report_truncation_when_every_bucket_fits(
+    connection: sqlite3.Connection,
+) -> None:
+    insert_ledger_row(connection, entry_id="e1", reason_code="tool_search")
+    summary = _service(connection).summary(
+        tenant_id=TENANT, project_id=PROJECT, since=SINCE, until=UNTIL
+    )
+    assert summary.days_truncated is False
+    assert summary.reason_codes_truncated is False

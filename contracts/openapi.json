@@ -8055,6 +8055,10 @@
             "title": "Project Id",
             "type": "string"
           },
+          "reason_codes_truncated": {
+            "title": "Reason Codes Truncated",
+            "type": "boolean"
+          },
           "refusals": {
             "$ref": "#/components/schemas/SpendRefusalsModel"
           },
@@ -8089,6 +8093,7 @@
           "by_reason_code",
           "days_total",
           "days_truncated",
+          "reason_codes_truncated",
           "refusals"
         ],
         "title": "SpendSummaryResponse",

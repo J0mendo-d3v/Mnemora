@@ -51,8 +51,14 @@ The registry of reason codes is closed and versioned in code
 
 A request that declares a code outside this list is refused: the HTTP route
 returns `422` and the refusal is counted in `spend_refusals`, leaving the
-ledger unchanged. The registry version is reported in every summary so a reader
-knows which closed list applied.
+ledger unchanged. The refusal row stores only a sanitized identifier that must
+match `[A-Za-z0-9._:-]{1,32}` as a full match; any other unknown code is
+recorded as `invalid_reason_code`, so a code carrying a line feed or characters
+outside the allowed set can never fail the insert. The tenant and project of
+entry are checked before any refusal row is written, and one request writes at
+most `MAX_SUMMARY_REFUSAL_CODES` refusal rows (repeated codes are counted once).
+The registry version is reported in every summary so a reader knows which
+closed list applied.
 
 ## Estimation
 
@@ -80,14 +86,18 @@ Appends one idempotent batch for a single tenant and project. The body has
 `project_id` and `entries` with 1 to 50 entries; each entry carries `entry_id`,
 `session_id`, `source`, `feature`, `reason_code`, `characters`, and optional
 `tenant_id`, `project_id`, `actual_tokens`, `used` and `created_at`. A batch is
-limited to 64 KiB serialized by the streaming body-limit middleware (`413`
-before routing when exceeded).
+limited to 64 KiB serialized by the streaming body-limit middleware: a body of
+exactly 64 KiB is parsed, one byte more returns `413` before routing.
 
 The append is idempotent per client entry id `(tenant_id, project_id,
 entry_id)`: resending a retried adapter batch is a no-op counted in
-`duplicates` and leaves stored rows unchanged. An unknown `reason_code` refuses
-the whole batch with `422` (`entries.<n>.reason_code: unknown reason code`),
-records the refusal count and writes nothing to the ledger.
+`duplicates` and leaves stored rows unchanged, and resending an existing
+`entry_id` with different content keeps the first stored row. An unknown
+`reason_code` refuses the whole batch with `422` (`entries.<n>.reason_code:
+unknown reason code`), records the refusal and writes nothing to the ledger,
+even when the batch also carries entries that would have been accepted. A
+SQLite lock during the append returns `503` with `Retry-After: 1` and writes
+nothing.
 
 ```json
 {
@@ -112,12 +122,17 @@ Response: `{"accepted": 1, "duplicates": 0}`.
 
 Returns bounded aggregates by source, by day and by reason code for one project
 and time window. Query parameters: `project_id` (required), `since` and `until`
-(timezone-aware UTC datetimes; at most 7 days apart) or `days` (1 to 7, default
-7, used when `since` or `until` is omitted). The response repeats the window
-bounds, the `registry_version`, the `estimate` label and ratio, `estimated_only`,
-separate `estimated_tokens` and `actual_tokens` totals, the bounded groups,
-`days_total`/`days_truncated`, and the refusal count plus bounded
-`refusals.by_code` with `codes_total` and `truncated`.
+(timezone-aware UTC datetimes; the window must be at most 7 days long, and a
+`until` so early that subtracting `days` underflows the calendar returns `422`)
+or `days` (1 to 7, default 7, used when `since` or `until` is omitted). The
+response repeats the window bounds, the `registry_version`, the `estimate` label
+and ratio, `estimated_only`, separate `estimated_tokens` and `actual_tokens`
+totals, the bounded groups, `days_total`/`days_truncated`,
+`reason_codes_truncated`, and the refusal count plus bounded `refusals.by_code`
+with `codes_total` and `truncated`. `by_day` keeps at most
+`MAX_SUMMARY_DAY_BUCKETS` days and `by_reason_code` at most
+`MAX_SUMMARY_REASON_CODES` codes, each with a truncation flag that is true only
+when a bucket was dropped.
 
 The response stays under its declared budget: **at most 2048 bytes** of
 canonical compact JSON, which at the documented ratio is at most **512
@@ -150,9 +165,11 @@ The ledger carries no content text, but its rows are purged with their origin:
   and does not re-delete, and a rejected call (missing consent, missing or wrong
   credential) leaves the ledger untouched.
 - **Project purge helper** (`purge_for_project` in the repository and service)
-  deletes every ledger row of `(tenant, project)` with identical scoping and is
-  tested directly, but it is **not wired**: the repository has no project
-  deletion path yet, so nothing calls it.
+  deletes every ledger row and every refusal row of `(tenant, project)` with
+  identical scoping in one savepoint, and is tested directly, but it is **not
+  wired**: the repository has no project deletion path yet, so nothing calls it.
+  Delete by origin leaves `spend_refusals` untouched because a refusal row
+  carries no session.
 - **Capture journal**: `capture_*` tables stay append-only and have no purge;
   that gap is tracked separately as B26. This ledger deliberately does not
   mirror capture's append-only triggers.

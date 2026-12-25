@@ -25,14 +25,13 @@ from mnemora.api.spend_schemas import (
 )
 from mnemora.spend.errors import SpendValidationError
 from mnemora.spend.models import (
+    DEFAULT_SUMMARY_DAYS,
     MAX_SUMMARY_DAYS,
-    MAX_SUMMARY_REFUSAL_CODE_CHARS,
     SCOPE_ID_PATTERN,
     SpendBatch,
     SpendEntry,
 )
 from mnemora.spend.registry import REASON_CODES, is_known_reason_code
-from mnemora.spend.service import DEFAULT_SUMMARY_DAYS
 
 _FIELD_PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[0-9]+)?(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 _MAX_ERROR_DETAIL_ENTRIES = 10
@@ -43,7 +42,6 @@ _MODEL_FIELDS = frozenset(
 )
 _KNOWN_SPEND_FIELDS = _MODEL_FIELDS | frozenset({"entries"})
 _REGISTERED_CODES = frozenset(REASON_CODES)
-_REFUSAL_CODE_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 
 
 def _storage_unavailable_response() -> dict[str, Any]:
@@ -140,14 +138,10 @@ def _spend_error_detail(exc: SpendValidationError, *, prefix: str | None = None)
 
 
 def _unknown_reason_codes(payload: SpendEntriesRequest) -> tuple[str, ...]:
-    """Return sanitized identifiers of entries whose reason code is not registered."""
-    codes: list[str] = []
-    for item in payload.entries:
-        if is_known_reason_code(item.reason_code):
-            continue
-        clipped = item.reason_code[:MAX_SUMMARY_REFUSAL_CODE_CHARS]
-        codes.append(clipped if _REFUSAL_CODE_PATTERN.match(clipped) else "invalid_reason_code")
-    return tuple(codes)
+    """Return the raw unknown reason codes so storage sanitizes and bounds them."""
+    return tuple(
+        item.reason_code for item in payload.entries if not is_known_reason_code(item.reason_code)
+    )
 
 
 def _entry_payload(
@@ -206,6 +200,15 @@ def submit_spend_entries(
     """Append one idempotent batch of spend entries and report counts."""
     unknown_codes = _unknown_reason_codes(payload)
     if unknown_codes:
+        # Scope errors win over refusal counting: a foreign entry must not
+        # leave a refusal row behind in the caller's project scope.
+        for index, item in enumerate(payload.entries):
+            _entry_payload(
+                item,
+                index=index,
+                tenant_id=tenant_id,
+                project_id=payload.project_id,
+            )
         services.service.record_refusals(
             tenant_id=tenant_id,
             project_id=payload.project_id,
@@ -243,7 +246,16 @@ def get_spend_summary(
 ) -> SpendSummaryResponse:
     """Return the bounded spending summary for one project and window."""
     upper = until if until is not None else datetime.now(UTC)
-    lower = since if since is not None else upper - timedelta(days=days)
+    if since is None:
+        try:
+            lower = upper - timedelta(days=days)
+        except OverflowError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="query: until is out of range for the requested days",
+            ) from exc
+    else:
+        lower = since
     if upper.tzinfo is None or lower.tzinfo is None:
         raise HTTPException(status_code=422, detail="query: timezone-aware UTC datetime required")
     try:
@@ -277,5 +289,6 @@ def get_spend_summary(
         },
         days_total=summary.days_total,
         days_truncated=summary.days_truncated,
+        reason_codes_truncated=summary.reason_codes_truncated,
         refusals=SpendRefusalsModel.model_validate(summary.refusals.model_dump()),
     )

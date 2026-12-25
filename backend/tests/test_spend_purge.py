@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
 
-from memory_api_support import connection, payload
+from memory_api_support import connection, curator, payload
 from mnemora.api import create_app
 from mnemora.config.settings import Settings
 from spend_support import (
@@ -17,7 +18,9 @@ from spend_support import (
     PROJECT,
     SESSION,
     insert_ledger_row,
+    insert_refusal_row,
     ledger_rows,
+    refusal_rows,
 )
 
 API_TOKEN = "fixture-api-token-1234"
@@ -80,6 +83,11 @@ def _seed(settings: Settings) -> None:
 def _ledger(settings: Settings) -> list[tuple[object, ...]]:
     with connection(settings) as conn:
         return ledger_rows(conn)
+
+
+def _refusals(settings: Settings) -> list[tuple[object, ...]]:
+    with connection(settings) as conn:
+        return refusal_rows(conn)
 
 
 def _audit_payload(settings: Settings) -> dict[str, object]:
@@ -187,3 +195,67 @@ def test_delete_by_origin_unknown_session_without_memories_clears_ledger(
 
     assert response.status_code == 200, response.text
     assert [row[2] for row in _ledger(tmp_settings)] == ["e2", "e3", "e4"]
+
+
+def test_delete_by_origin_stores_removed_spend_rows_in_the_idempotency_result(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    _ingest(client, content="origin fact", key="k1")
+    _seed(tmp_settings)
+    with connection(tmp_settings) as conn:
+        insert_refusal_row(
+            conn,
+            refusal_code="invented_code",
+            created_at="2026-02-03T00:00:00.000000+00:00",
+        )
+
+    response = _origin_delete(client, key="origin-stored")
+
+    assert response.status_code == 200, response.text
+    with connection(tmp_settings) as conn:
+        row = conn.execute(
+            "SELECT result_json FROM memory_origin_delete_idempotency "
+            "WHERE idempotency_key = 'origin-stored'"
+        ).fetchone()
+    assert row is not None
+    stored = json.loads(str(row["result_json"]))
+    assert stored["removed_spend_rows"] == 1
+    assert _audit_payload(tmp_settings)["removed_spend_rows"] == 1
+    # Refusals carry no session, so delete by origin leaves them for a project purge.
+    assert [row[2] for row in _refusals(tmp_settings)] == ["invented_code"]
+
+
+def test_delete_by_origin_rolls_back_the_ledger_purge_when_the_delete_fails(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    _ingest(client, content="origin fact", key="k1")
+    _seed(tmp_settings)
+    with connection(tmp_settings) as conn:
+        conn.execute(
+            """
+            CREATE TRIGGER spend_ledger_fail_delete
+            BEFORE DELETE ON spend_ledger
+            WHEN OLD.entry_id = 'e1'
+            BEGIN
+                SELECT RAISE(ABORT, 'simulated purge failure');
+            END
+            """
+        )
+    before = _ledger(tmp_settings)
+
+    with curator(tmp_settings) as service, pytest.raises(sqlite3.IntegrityError):
+        service.delete_by_origin(
+            SESSION,
+            actor="reviewer",
+            reason="remove this session",
+            idempotency_key="origin-rollback",
+            tenant_id="default",
+            project_id=PROJECT,
+        )
+
+    assert _ledger(tmp_settings) == before
+    with connection(tmp_settings) as conn:
+        stored = conn.execute("SELECT COUNT(*) FROM memory_origin_delete_idempotency").fetchone()[0]
+        memories = conn.execute("SELECT COUNT(*) FROM memory_items").fetchone()[0]
+    assert stored == 0
+    assert memories == 1

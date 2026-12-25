@@ -16,6 +16,7 @@ the label are fixed by the estimation helper and repeated in every summary.
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 from typing import Self
 
@@ -52,13 +53,23 @@ MAX_BATCH_ENTRIES = 50
 MAX_BATCH_BYTES = 64 * 1024
 DEFAULT_SUMMARY_DAYS = 7
 MAX_SUMMARY_DAYS = 7
+MAX_SUMMARY_DAY_BUCKETS = MAX_SUMMARY_DAYS
+MAX_SUMMARY_REASON_CODES = 4
 MAX_SUMMARY_REFUSAL_CODES = 3
 MAX_SUMMARY_REFUSAL_CODE_CHARS = 32
+INVALID_REFUSAL_CODE = "invalid_reason_code"
 MAX_SUMMARY_BYTES = 2048
 MAX_SUMMARY_ESTIMATED_TOKENS = MAX_SUMMARY_BYTES // CHARS_PER_TOKEN
 
 SCOPE_ID_PATTERN = r"^[A-Za-z0-9._:-]{1,128}$"
 IDENTIFIER_PATTERN = r"^[A-Za-z0-9._:-]{1,64}$"
+_REFUSAL_CODE_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,64}")
+
+
+def sanitize_refusal_code(value: str) -> str:
+    """Return a bounded identifier for an unknown reason code, never raw text."""
+    clipped = value[:MAX_SUMMARY_REFUSAL_CODE_CHARS]
+    return clipped if _REFUSAL_CODE_PATTERN.fullmatch(clipped) else INVALID_REFUSAL_CODE
 
 
 def canonical_json(payload: object) -> str:
@@ -232,6 +243,7 @@ class SpendSummary(SpendModel):
     by_reason_code: dict[str, SpendAggregate] = Field(default_factory=dict)
     days_total: int = Field(default=0, ge=0)
     days_truncated: bool = False
+    reason_codes_truncated: bool = False
     refusals: SpendRefusals = Field(default_factory=SpendRefusals)
 
     @field_validator("since", "until")
@@ -252,6 +264,7 @@ class SpendSummary(SpendModel):
 __all__ = [
     "DEFAULT_SUMMARY_DAYS",
     "IDENTIFIER_PATTERN",
+    "INVALID_REFUSAL_CODE",
     "MAX_ACTUAL_TOKENS",
     "MAX_BATCH_BYTES",
     "MAX_BATCH_ENTRIES",
@@ -263,7 +276,9 @@ __all__ = [
     "MAX_SESSION_ID_LENGTH",
     "MAX_SUMMARY_BYTES",
     "MAX_SUMMARY_DAYS",
+    "MAX_SUMMARY_DAY_BUCKETS",
     "MAX_SUMMARY_ESTIMATED_TOKENS",
+    "MAX_SUMMARY_REASON_CODES",
     "MAX_SUMMARY_REFUSAL_CODES",
     "MAX_SUMMARY_REFUSAL_CODE_CHARS",
     "MAX_TENANT_LENGTH",
@@ -279,5 +294,6 @@ __all__ = [
     "SpendTotals",
     "canonical_json",
     "ensure_utc",
+    "sanitize_refusal_code",
     "serialized_bytes",
 ]
