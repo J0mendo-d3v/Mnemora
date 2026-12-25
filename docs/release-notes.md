@@ -1,3 +1,36 @@
+# Mnemora / Quipu 0.2.0 — release notes
+
+- **Version:** `0.2.0` (consistent across `backend/pyproject.toml`,
+  root/workspace `package.json` files, `contracts/openapi.json` and
+  `mnemora --version` / `mnemora version`).
+- **What this version adds:**
+  - **Memory lifecycle** — kinds and constraints, validity with `as_of` and
+    supersede, global preferences, reviewable proposals with human-only
+    decisions, risk-tiered approval (Tier 2 auto-apply with a review digest and
+    a veto-window undo), bounded evidence excerpts, delete by origin,
+    near-duplicate and conflict proposals, code-linked memories (anchors), the
+    opt-in session index behind `MNEMORA_SESSION_INDEX=1` and outcome feedback
+    with the `reflect` command. Guide: [`memory-lifecycle.md`](memory-lifecycle.md);
+    one-week trial checklist: [`mvp-trial.md`](mvp-trial.md).
+  - **Curator model** — an optional model that only drafts reviewable proposals,
+    with the deterministic rules as the fallback, and its selection in the Pi
+    adapter ([`curator-model.md`](curator-model.md)).
+  - **Code intelligence** — optional co-change signal, verified symbol-to-test
+    mapping, the byte-budgeted code guide with portable evidence tokens and
+    reuse rules as anchored Tier 3 proposals
+    ([`code-intelligence.md`](code-intelligence.md)).
+  - **Evaluation sets** — committed code golden-query set with counterfactual
+    ablation ([`code-golden-evaluation.md`](code-golden-evaluation.md)) and
+    committed curation evaluation set with model selection
+    ([`curator-evaluation.md`](curator-evaluation.md)).
+  - **Hardening** — content preservation on ingestion and `409` on a conflicting
+    idempotency key, `Host`/`Origin` validation with a local token, adapter
+    backend identity verification before sending credentials, a single
+    generated secret catalog for Python and TypeScript, and a stable project id
+    with an explicit migration.
+
+The 0.1.0 MVP notes follow.
+
 # Mnemora / Quipu 0.1.0 — MVP release notes
 
 - **Version:** `0.1.0` (stable MVP candidate; consistent across

@@ -2,7 +2,8 @@
 
 - [`release-notes.md`](release-notes.md) — `0.1.0` MVP release notes: included
   spec 17.2 A–H scope, explicit out-of-scope items, known limitations, upgrade
-  and migration notes, security summary and evidence links.
+  and migration notes, security summary and evidence links; the top section
+  covers the `0.2.0` release.
 - [`mvp-closure-matrix.md`](mvp-closure-matrix.md) — requirement-by-requirement
   MVP closure state against spec V1.1 section 17.2 with evidence pointers,
   remaining gaps and accepted-scope notes.
