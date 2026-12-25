@@ -1,0 +1,62 @@
+{
+  "description": "sha256 of every committed fixture file under fixture/; the code-golden loader verifies these before running.",
+  "files": [
+    {
+      "path": "app/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "app/invoices.py",
+      "sha256": "903a9c2c6da8d54f9e33105ca0021db200965ab10514b9e6437c75ed938b2aab"
+    },
+    {
+      "path": "app/main.py",
+      "sha256": "6783374f95c89d601ef92b85f8effeeafe7ab46e6efaa8533315bf4f848e5398"
+    },
+    {
+      "path": "app/models.py",
+      "sha256": "381dbd860abf2ac88419516f4d9a40f1666160f8e6c440925bff882ffbdb706e"
+    },
+    {
+      "path": "app/orders.py",
+      "sha256": "db969f9c99892632a99e6f5124db562cf9e441f4155ac27d235db4ad93570a1f"
+    },
+    {
+      "path": "src/billing.ts",
+      "sha256": "e156031527a2a1071f41eefadb6c1f1216602e3f990a76a643614701462acb83"
+    },
+    {
+      "path": "src/index.ts",
+      "sha256": "fdab8ca0fa78761f4aea7ad2cb86b6925fe7bc5b392bddf11dcfec15315b1bfc"
+    },
+    {
+      "path": "src/models.ts",
+      "sha256": "bbda4d29962aed71aa98dee02d11c6de2a13b41508f55cbe58d4eb3ecd9d9d9d"
+    },
+    {
+      "path": "src/reports.ts",
+      "sha256": "3f4e722b3c32b4c853ac1f06590ce78068326ef7410a1d3e2e6cb31d2c373b1c"
+    },
+    {
+      "path": "tests/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "tests/billing.test.ts",
+      "sha256": "0702caa977c8f40dca766eddbfb0bde0511a031835f21d131b02f67faf4924c4"
+    },
+    {
+      "path": "tests/reports.test.ts",
+      "sha256": "8e998e25516ece781312efe5c4a0d604ec3f1cbcf2a89142a3f658f912e81980"
+    },
+    {
+      "path": "tests/test_invoices.py",
+      "sha256": "67043f02130d06e0d40a453261eda5e53f3eb3095b08b101f32df62a44ccf006"
+    },
+    {
+      "path": "tests/test_orders.py",
+      "sha256": "c8e6982ca1d3492f6b5423e861a5b79a87c17a5caa295728531357d79d265d04"
+    }
+  ],
+  "schema_version": 1
+}
