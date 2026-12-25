@@ -256,8 +256,9 @@ def tier2_undo_key(tenant_id: str, project_id: str, proposal_id: str) -> str:
     return f"{TIER2_UNDO_PREFIX}:{tenant_id}:{project_id}:{proposal_id}"
 
 
-def _origin_result_to_json(result: OriginDeleteResult) -> str:
+def _origin_result_to_json(result: OriginDeleteResult, *, removed_spend_rows: int = 0) -> str:
     payload = result.model_dump(mode="json", exclude={"replayed"})
+    payload["removed_spend_rows"] = removed_spend_rows
     return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
@@ -888,6 +889,9 @@ class CuratorService:
             removed_feedback = repos.feedback.delete_for_session(
                 tenant_id=tenant_id, project_id=project_id, session_id=session_id
             )
+            removed_spend_rows = repos.spend_ledger.purge_for_session(
+                tenant_id=tenant_id, project_id=project_id, session_id=session_id
+            )
             removed_texts: set[str] = set()
             now = datetime.now(UTC)
             for memory_id in touched_ids:
@@ -1039,6 +1043,7 @@ class CuratorService:
                             "removed_supersede_rows": removed_supersede,
                             "removed_anchors": removed_anchors,
                             "removed_feedback": removed_feedback,
+                            "removed_spend_rows": removed_spend_rows,
                         },
                         "created_at": now,
                     }
@@ -1066,7 +1071,9 @@ class CuratorService:
                     idempotency_key=idempotency_key,
                     actor=actor,
                     reason=reason,
-                    result_json=_origin_result_to_json(result),
+                    result_json=_origin_result_to_json(
+                        result, removed_spend_rows=removed_spend_rows
+                    ),
                     created_at=now,
                 )
             )

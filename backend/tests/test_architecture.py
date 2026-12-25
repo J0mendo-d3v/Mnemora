@@ -20,6 +20,7 @@ DOMAIN_CONTEXTS = (
     "curator",
     "integrations",
     "audit",
+    "spend",
 )
 
 ML_ROOTS = ("onnxruntime", "openvino", "huggingface_hub", "tokenizers")

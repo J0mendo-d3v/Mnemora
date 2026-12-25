@@ -511,9 +511,9 @@ def test_memory_applies_to_migration_proves_on_populated_v15_database(tmp_path: 
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 22
-        assert state.latest_version == 22
-        assert state.latest_name == "memory_feedback"
+        assert state.applied_count == 23
+        assert state.latest_version == 23
+        assert state.latest_name == "spend_ledger"
         integrity = [tuple(row) for row in connection.execute("PRAGMA integrity_check").fetchall()]
         assert integrity == [("ok",)]
         row = connection.execute(

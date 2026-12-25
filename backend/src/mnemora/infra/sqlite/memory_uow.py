@@ -29,6 +29,7 @@ from mnemora.infra.sqlite.memory_repository import (
 )
 from mnemora.infra.sqlite.memory_tier2_config import SqliteMemoryTier2ConfigRepository
 from mnemora.infra.sqlite.memory_verdicts import SqliteMemoryVerdictCleanupRepository
+from mnemora.infra.sqlite.spend_ledger import SqliteSpendLedgerRepository
 from mnemora.memory.authorization import (
     MemoryWriteCapability,
     require_memory_write_capability,
@@ -336,6 +337,7 @@ class SqliteMemoryUnitOfWork:
                 verdict_cleanup=SqliteMemoryVerdictCleanupRepository(
                     self._connection, capability=capability
                 ),
+                spend_ledger=SqliteSpendLedgerRepository(self._connection),
                 audit=SqliteAuditEventRepository(self._connection),
             )
 
