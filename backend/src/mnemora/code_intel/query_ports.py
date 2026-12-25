@@ -18,6 +18,7 @@ from mnemora.code_intel.kinds import (
     SymbolKind,
     UnresolvedReason,
 )
+from mnemora.code_intel.related_tests import CodeRelatedTest
 
 DEFAULT_MAX_DEPTH = 2
 HARD_MAX_DEPTH = 4
@@ -324,6 +325,7 @@ class CodeImpactResponse:
     reached_depth: int
     freshness: CodeFreshnessInfo
     co_changed: CoChangeEvidence = field(default_factory=CoChangeEvidence)
+    related_tests: tuple[CodeRelatedTest, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

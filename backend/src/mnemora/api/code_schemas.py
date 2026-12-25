@@ -28,6 +28,7 @@ from mnemora.code_intel.query_ports import (
     MAX_FOCUS_SYMBOLS,
     MIN_MAX_BYTES,
 )
+from mnemora.code_intel.related_tests import RelatedTestEvidence
 
 FocusSymbol = Annotated[str, StringConstraints(min_length=1, max_length=MAX_FOCUS_SYMBOL_CHARS)]
 FocusPath = Annotated[str, StringConstraints(min_length=1, max_length=MAX_FOCUS_PATH_CHARS)]
@@ -242,6 +243,16 @@ class CodeCoChangeModel(CodeModel):
     label: str
 
 
+class CodeRelatedTestModel(CodeModel):
+    """One test block statically or heuristically related to a symbol (S3)."""
+
+    name: str
+    path: str
+    start_line: int
+    end_line: int
+    evidence: RelatedTestEvidence
+
+
 class CodeGraphResponseModel(CodeModel):
     """Response contract for callers, callees, dependencies and neighborhood."""
 
@@ -289,6 +300,9 @@ class CodeImpactResponseModel(CodeModel):
     reached_depth: int
     freshness: CodeFreshnessModel
     co_changed: CodeCoChangeModel
+    related_tests: list[CodeRelatedTestModel] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
 
 
 class CodeProjectRegistrationRequest(BaseModel):

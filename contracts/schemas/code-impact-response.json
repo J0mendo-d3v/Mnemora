@@ -279,6 +279,39 @@
       "title": "CodeGraphNodeModel",
       "type": "object"
     },
+    "CodeRelatedTestModel": {
+      "description": "One test block statically or heuristically related to a symbol (S3).",
+      "properties": {
+        "end_line": {
+          "title": "End Line",
+          "type": "integer"
+        },
+        "evidence": {
+          "$ref": "#/$defs/RelatedTestEvidence"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "start_line": {
+          "title": "Start Line",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "start_line",
+        "end_line",
+        "evidence"
+      ],
+      "title": "CodeRelatedTestModel",
+      "type": "object"
+    },
     "CodeRunCountsModel": {
       "description": "All counters of one index or sync run.",
       "properties": {
@@ -633,6 +666,15 @@
       "title": "ReferenceKind",
       "type": "string"
     },
+    "RelatedTestEvidence": {
+      "description": "How a test block is related to the queried symbol (S3).",
+      "enum": [
+        "verified",
+        "path-only"
+      ],
+      "title": "RelatedTestEvidence",
+      "type": "string"
+    },
     "ResolutionConfidence": {
       "description": "Confidence of a reference resolution (S7).\n\n`RESOLVED_EXACT` binds through a direct definition in the same module/scope or a\nsingle explicit import/export binding (including aliases and relative paths).\n`RESOLVED_STATIC` resolves deterministically through at least one indirection:\na barrel/re-export chain, a package re-export, or an inherited member lookup.",
       "enum": [
@@ -727,6 +769,13 @@
     "reached_depth": {
       "title": "Reached Depth",
       "type": "integer"
+    },
+    "related_tests": {
+      "items": {
+        "$ref": "#/$defs/CodeRelatedTestModel"
+      },
+      "title": "Related Tests",
+      "type": "array"
     },
     "relations": {
       "items": {

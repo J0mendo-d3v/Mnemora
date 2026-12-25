@@ -450,6 +450,47 @@ Safety properties, enforced in `code_intel/cochange.py`:
   fails the walk and yields `git_failed`;
 - only changed file names are read; no file content is captured or stored.
 
+## Verified symbol-to-test mapping (S3)
+
+`GET .../code/impact` carries an additional, optional `related_tests` list: the
+test blocks related to the queried symbol, with the line range of each block and
+the evidence that relates them. It is read-only over the symbols and definitive
+`CALLS` edges the index already stores — no repository file is parsed again and
+nothing is written — and it never changes any existing field of the impact
+response.
+
+Each entry is `name`, `path`, `start_line`, `end_line` and `evidence`, where
+`evidence` is one of:
+
+| Evidence    | Meaning                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------ |
+| `verified`  | A definitive `CALLS` edge (`RESOLVED_EXACT`/`RESOLVED_STATIC`) proves the block calls the symbol |
+| `path-only` | Name or path heuristic only; no call proof                                                       |
+
+Rules:
+
+- A test block is an indexed symbol in a test file (a path with a `test`,
+  `tests` or `__tests__` directory, or a file name with a `test`/`tests`/`spec`
+  token). For Python it is a `test_*` function, or a `test_*` method of a class
+  whose name starts with `Test`. For TypeScript/JavaScript it is a function,
+  method or constant whose name starts with `test`; `describe`/`it`/`test`
+  callback blocks are not indexed as symbols, so they are not reported.
+- `verified` requires a definitive `CALLS` edge from the block to the symbol.
+  Ambiguous, dynamic and unresolved references are never consulted, so they can
+  never produce a `verified` entry; unresolved references never appear in the
+  list at all.
+- `path-only` is a heuristic match on the indexed test blocks: the block name
+  carries every token of the symbol name (case-insensitive, split on
+  camelCase/snake_case boundaries), or the test file path carries the tokens of
+  the symbol's file stem.
+- A block reached by a definitive call keeps `verified`; the same block is never
+  listed twice.
+- Entries are ordered by evidence (`verified` first), then path, start line, end
+  line and name, and at most five are returned.
+- When no test block matches, the field is omitted from the response entirely, so
+  an impact answer without related tests is byte-identical to the one before
+  this field existed.
+
 ## CLI commands (S5)
 
 The `mnemora code` command group manages registered projects and their index over
@@ -498,7 +539,7 @@ and `explore` accepts it in its body. Errors use `{"detail": "..."}`.
 | GET    | `.../code/inheritance`           | Bounded `EXTENDS` (`direction` both/outgoing/incoming)                                      |     200 |
 | GET    | `.../code/implementations`       | Bounded `IMPLEMENTS` (`direction`)                                                          |     200 |
 | GET    | `.../code/neighborhood`          | Bounded all definitive edges (`direction`)                                                  |     200 |
-| GET    | `.../code/impact`                | Bounded direct/transitive impact plus assumptions and weak co-change evidence               |     200 |
+| GET    | `.../code/impact`                | Bounded impact plus assumptions, co-change and related tests                                |     200 |
 | POST   | `.../code/explore`               | Structured bounded context package                                                          |     200 |
 
 Error codes:

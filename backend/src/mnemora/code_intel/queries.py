@@ -41,6 +41,7 @@ from mnemora.code_intel.query_ports import (
     validate_unresolved_limit,
 )
 from mnemora.code_intel.registration import RegisteredProject
+from mnemora.code_intel.related_tests import related_tests_for
 from mnemora.ingestion.sanitization import contains_secret_like
 
 Direction = Literal["outgoing", "incoming", "both"]
@@ -903,4 +904,5 @@ class CodeQueryService:
             reached_depth=outcome.reached_depth,
             freshness=self._freshness_info(project),
             co_changed=self._co_change(project, raw.file_path),
+            related_tests=related_tests_for(self._read_port, project, raw),
         )

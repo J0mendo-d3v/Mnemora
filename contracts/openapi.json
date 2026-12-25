@@ -1835,6 +1835,13 @@
             "title": "Reached Depth",
             "type": "integer"
           },
+          "related_tests": {
+            "items": {
+              "$ref": "#/components/schemas/CodeRelatedTestModel"
+            },
+            "title": "Related Tests",
+            "type": "array"
+          },
           "relations": {
             "items": {
               "$ref": "#/components/schemas/CodeEdgeModel"
@@ -2159,6 +2166,39 @@
           "freshness"
         ],
         "title": "CodeProjectResponseModel",
+        "type": "object"
+      },
+      "CodeRelatedTestModel": {
+        "description": "One test block statically or heuristically related to a symbol (S3).",
+        "properties": {
+          "end_line": {
+            "title": "End Line",
+            "type": "integer"
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/RelatedTestEvidence"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "start_line": {
+            "title": "Start Line",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "start_line",
+          "end_line",
+          "evidence"
+        ],
+        "title": "CodeRelatedTestModel",
         "type": "object"
       },
       "CodeRelevantSymbolModel": {
@@ -7078,6 +7118,15 @@
         ],
         "title": "ReinforceOperation",
         "type": "object"
+      },
+      "RelatedTestEvidence": {
+        "description": "How a test block is related to the queried symbol (S3).",
+        "enum": [
+          "verified",
+          "path-only"
+        ],
+        "title": "RelatedTestEvidence",
+        "type": "string"
       },
       "RelationDetectionRequest": {
         "additionalProperties": false,

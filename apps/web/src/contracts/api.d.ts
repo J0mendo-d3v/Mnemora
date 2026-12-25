@@ -1893,6 +1893,8 @@ export interface components {
       nodes: components['schemas']['CodeGraphNodeModel'][];
       /** Reached Depth */
       reached_depth: number;
+      /** Related Tests */
+      related_tests?: components['schemas']['CodeRelatedTestModel'][];
       /** Relations */
       relations: components['schemas']['CodeEdgeModel'][];
       /** Returned Edges */
@@ -1999,6 +2001,21 @@ export interface components {
       project_id: string;
       /** Tenant Id */
       tenant_id: string;
+    };
+    /**
+     * CodeRelatedTestModel
+     * @description One test block statically or heuristically related to a symbol (S3).
+     */
+    CodeRelatedTestModel: {
+      /** End Line */
+      end_line: number;
+      evidence: components['schemas']['RelatedTestEvidence'];
+      /** Name */
+      name: string;
+      /** Path */
+      path: string;
+      /** Start Line */
+      start_line: number;
     };
     /**
      * CodeRelevantSymbolModel
@@ -3952,6 +3969,12 @@ export interface components {
       /** Version Id */
       version_id: string;
     };
+    /**
+     * RelatedTestEvidence
+     * @description How a test block is related to the queried symbol (S3).
+     * @enum {string}
+     */
+    RelatedTestEvidence: 'verified' | 'path-only';
     /**
      * RelationDetectionRequest
      * @description Request body for one deterministic S7 relation detection run.
