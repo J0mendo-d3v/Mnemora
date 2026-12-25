@@ -8,6 +8,11 @@ from fastapi import Request
 
 from mnemora.advisor.generator import RuleBasedDictamenGenerator
 from mnemora.advisor.service import AdvisorService
+from mnemora.api.reuse_rules import (
+    SqliteReuseRuleAnchorIndex,
+    SqliteReuseRuleReadPort,
+    SqliteReuseRuleSymbolReader,
+)
 from mnemora.audit.models import AuditEvent
 from mnemora.capture.service import CaptureService
 from mnemora.code_intel.cochange import CoChangeService
@@ -253,6 +258,7 @@ class MemoryServices:
     gateway: IngestionGateway
     retrieval: RetrievalService
     curator: CuratorService
+    reuse_anchors: SqliteReuseRuleAnchorIndex
 
 
 def _open_memory_services(request: Request, *, resolve_indexing: bool) -> Iterator[MemoryServices]:
@@ -285,6 +291,7 @@ def _open_memory_services(request: Request, *, resolve_indexing: bool) -> Iterat
                 session_index_enabled=settings.session_index,
             ),
             curator=curator,
+            reuse_anchors=SqliteReuseRuleAnchorIndex(connection),
         )
     finally:
         connection.close()
@@ -314,6 +321,7 @@ class CodeServices:
     explore: CodeExploreService
     indexer: CodeIndexerService
     project_loader: Callable[[str, str], RegisteredProject | None]
+    reuse_rules: SqliteReuseRuleReadPort | None = None
 
     def guide_service(self) -> CodeGuideService:
         """Build the read-only compact guide service over this request's stack."""
@@ -321,6 +329,7 @@ class CodeServices:
             read_port=self.read_port,
             freshness=self.freshness,
             cochange=CoChangeService(file_system=self.file_system),
+            reuse_rules=self.reuse_rules,
         )
 
     def load_project(self, tenant_id: str, project_id: str) -> RegisteredProject | None:
@@ -401,6 +410,7 @@ def get_code_services(request: Request) -> Iterator[CodeServices]:
             explore=explore,
             indexer=indexer,
             project_loader=load_project,
+            reuse_rules=SqliteReuseRuleReadPort(connection, clock=clock),
         )
     finally:
         connection.close()
@@ -441,12 +451,14 @@ class LazyContextEngine:
 def _build_request_context_engine(request: Request, connection: Any) -> ContextEngineService:
     settings = request.app.state.settings
     resolver = RequestEmbeddingResolver(request, connection)
-    return build_context_engine(
+    engine = build_context_engine(
         connection,
         settings,
         embedding_provider=_LazyEmbeddingQueries(resolver),
         vector_store=_LazyVectorStore(resolver),
     )
+    engine.bind_reuse_rules(SqliteReuseRuleSymbolReader(connection))
+    return engine
 
 
 class CapturingContextBuilder:

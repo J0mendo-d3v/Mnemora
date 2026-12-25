@@ -63,6 +63,45 @@
       "title": "CodeCoChangedFileModel",
       "type": "object"
     },
+    "CodeDuplicateHelperModel": {
+      "description": "One weak duplicate-helper hint: same name and shape in another file (S5).",
+      "properties": {
+        "end_line": {
+          "title": "End Line",
+          "type": "integer"
+        },
+        "file_path": {
+          "title": "File Path",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "qualified_name": {
+          "title": "Qualified Name",
+          "type": "string"
+        },
+        "start_line": {
+          "title": "Start Line",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "label",
+        "name",
+        "qualified_name",
+        "file_path",
+        "start_line",
+        "end_line"
+      ],
+      "title": "CodeDuplicateHelperModel",
+      "type": "object"
+    },
     "CodeEdgeModel": {
       "description": "A definitive edge with evidence and provenance.",
       "properties": {
@@ -754,6 +793,13 @@
         "$ref": "#/$defs/CodeGraphNodeModel"
       },
       "title": "Direct",
+      "type": "array"
+    },
+    "duplicate_helpers": {
+      "items": {
+        "$ref": "#/$defs/CodeDuplicateHelperModel"
+      },
+      "title": "Duplicate Helpers",
       "type": "array"
     },
     "freshness": {

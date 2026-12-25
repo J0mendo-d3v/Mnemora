@@ -258,6 +258,15 @@ class SqliteCodeQueryReadPort(Repository):
             ).fetchone()
         return None if row is None else _symbol_from_row(row)
 
+    def get_file_sha256(self, relative_path: str, *, tenant_id: str, project_id: str) -> str | None:
+        with translate_storage_errors():
+            row = self.connection.execute(
+                "SELECT sha256 FROM code_files "
+                "WHERE tenant_id = ? AND project_id = ? AND relative_path = ?",
+                (tenant_id, project_id, relative_path),
+            ).fetchone()
+        return None if row is None else str(row["sha256"])
+
     def list_symbols_by_path_prefix(
         self,
         path_prefix: str,

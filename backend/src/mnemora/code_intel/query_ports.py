@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from mnemora.code_intel.cochange import CoChangeEvidence
+from mnemora.code_intel.duplicate_helpers import DuplicateHelper
 from mnemora.code_intel.freshness import FreshnessReport, FreshnessStatus
 from mnemora.code_intel.index_ports import RunCounts, StoredRun
 from mnemora.code_intel.kinds import (
@@ -19,6 +20,7 @@ from mnemora.code_intel.kinds import (
     UnresolvedReason,
 )
 from mnemora.code_intel.related_tests import CodeRelatedTest
+from mnemora.code_intel.reuse_rules import CodeReuseRule
 
 DEFAULT_MAX_DEPTH = 2
 HARD_MAX_DEPTH = 4
@@ -332,6 +334,7 @@ class CodeImpactResponse:
     freshness: CodeFreshnessInfo
     co_changed: CoChangeEvidence = field(default_factory=CoChangeEvidence)
     related_tests: tuple[CodeRelatedTest, ...] = ()
+    duplicate_helpers: tuple[DuplicateHelper, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -476,9 +479,12 @@ class CodeGuideItem:
     start_line: int
     end_line: int
     read_hint: str
+    evidence_token: str | None = None
     callers: tuple[CodeGuideCaller, ...] = ()
     tests: tuple[CodeRelatedTest, ...] = ()
     co_changed: CoChangeEvidence | None = None
+    duplicate_helpers: tuple[DuplicateHelper, ...] = ()
+    reuse_rules: tuple[CodeReuseRule, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -526,6 +532,10 @@ class CodeQueryReadPort(Protocol):
     def get_module_for_file(
         self, relative_path: str, *, tenant_id: str, project_id: str
     ) -> QuerySymbol | None: ...
+
+    def get_file_sha256(
+        self, relative_path: str, *, tenant_id: str, project_id: str
+    ) -> str | None: ...
 
     def list_symbols_by_path_prefix(
         self,

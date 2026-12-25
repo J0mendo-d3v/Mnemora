@@ -35,6 +35,8 @@ from mnemora.api.capture_schemas import (
     CaptureSnapshotResponse,
 )
 from mnemora.api.code_schemas import (
+    CodeEvidenceValidateRequest,
+    CodeEvidenceValidationModel,
     CodeExploreRequest,
     CodeExploreResponseModel,
     CodeGraphResponseModel,
@@ -71,6 +73,7 @@ from mnemora.api.proposal_schemas import (
     ReflectResponse,
     RelationDetectionRequest,
     RelationDetectionResponse,
+    ReuseRuleCreateRequest,
     Tier2ConfigResponse,
     Tier2ConfigUpdateRequest,
 )
@@ -121,6 +124,8 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "capture-events-response.json": CaptureEventsResponse,
     "capture-session-list-response.json": CaptureSessionListResponse,
     "capture-snapshot-response.json": CaptureSnapshotResponse,
+    "code-evidence-validate-request.json": CodeEvidenceValidateRequest,
+    "code-evidence-validation.json": CodeEvidenceValidationModel,
     "code-explore-request.json": CodeExploreRequest,
     "code-explore-response.json": CodeExploreResponseModel,
     "code-graph-response.json": CodeGraphResponseModel,
@@ -166,6 +171,7 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "memory-proposal-reflect-response.json": ReflectResponse,
     "memory-proposal-relation-detect-request.json": RelationDetectionRequest,
     "memory-proposal-relation-detect-response.json": RelationDetectionResponse,
+    "memory-reuse-rule-create-request.json": ReuseRuleCreateRequest,
     "memory-proposal-response.json": ProposalResponse,
     "memory-proposal-undo-request.json": ProposalUndoRequest,
     "memory-tier2-config-update-request.json": Tier2ConfigUpdateRequest,

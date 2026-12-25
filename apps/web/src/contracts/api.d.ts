@@ -539,6 +539,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/memory/proposals/reuse-rules': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Create Reuse Rule Proposal
+     * @description Draft a Tier 3 reuse-rule convention proposal anchored to indexed code (S5).
+     *
+     *     Applying the proposal stays human-only; the route never writes a memory.
+     */
+    post: operations['create_reuse_rule_proposal_v1_memory_proposals_reuse_rules_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/memory/proposals/{proposal_id}': {
     parameters: {
       query?: never;
@@ -877,6 +899,26 @@ export interface paths {
     get: operations['get_code_dependencies_v1_projects__project_id__code_dependencies_get'];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/projects/{project_id}/code/evidence/validate': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Validate Code Evidence
+     * @description Revalidate a portable evidence token against the current project files (S6).
+     */
+    post: operations['validate_code_evidence_v1_projects__project_id__code_evidence_validate_post'];
     delete?: never;
     options?: never;
     head?: never;
@@ -1577,6 +1619,24 @@ export interface components {
       path: string;
     };
     /**
+     * CodeDuplicateHelperModel
+     * @description One weak duplicate-helper hint: same name and shape in another file (S5).
+     */
+    CodeDuplicateHelperModel: {
+      /** End Line */
+      end_line: number;
+      /** File Path */
+      file_path: string;
+      /** Label */
+      label: string;
+      /** Name */
+      name: string;
+      /** Qualified Name */
+      qualified_name: string;
+      /** Start Line */
+      start_line: number;
+    };
+    /**
      * CodeEdgeModel
      * @description A definitive edge with evidence and provenance.
      */
@@ -1641,6 +1701,34 @@ export interface components {
       strategy: components['schemas']['ResolutionStrategy'];
       /** Target */
       target: string;
+    };
+    /**
+     * CodeEvidenceValidateRequest
+     * @description Request body for `POST .../code/evidence/validate` (S6).
+     */
+    CodeEvidenceValidateRequest: {
+      /** Token */
+      token: string;
+    };
+    /**
+     * CodeEvidenceValidationModel
+     * @description Result of revalidating one portable evidence token; never file contents.
+     */
+    CodeEvidenceValidationModel: {
+      /** Current Sha256 */
+      current_sha256: string | null;
+      /** End Line */
+      end_line: number | null;
+      /** Path */
+      path: string | null;
+      /** Project Id */
+      project_id: string | null;
+      /** Reason */
+      reason: string | null;
+      /** Start Line */
+      start_line: number | null;
+      /** Valid */
+      valid: boolean;
     };
     /**
      * CodeExploreContextLimitsModel
@@ -1919,8 +2007,12 @@ export interface components {
       /** Callers */
       callers: components['schemas']['CodeGuideCallerModel'][];
       co_changed?: components['schemas']['CodeCoChangeModel'] | null;
+      /** Duplicate Helpers */
+      duplicate_helpers?: components['schemas']['CodeDuplicateHelperModel'][];
       /** End Line */
       end_line: number;
+      /** Evidence Token */
+      evidence_token?: string | null;
       /** File Path */
       file_path: string;
       kind: components['schemas']['SymbolKind'];
@@ -1928,6 +2020,8 @@ export interface components {
       qualified_name: string;
       /** Read Hint */
       read_hint: string;
+      /** Reuse Rules */
+      reuse_rules?: components['schemas']['CodeReuseRuleModel'][];
       /** Start Line */
       start_line: number;
       /** Tests */
@@ -1977,6 +2071,8 @@ export interface components {
       co_changed: components['schemas']['CodeCoChangeModel'];
       /** Direct */
       direct: components['schemas']['CodeGraphNodeModel'][];
+      /** Duplicate Helpers */
+      duplicate_helpers?: components['schemas']['CodeDuplicateHelperModel'][];
       freshness: components['schemas']['CodeFreshnessModel'];
       /** Nodes */
       nodes: components['schemas']['CodeGraphNodeModel'][];
@@ -2141,6 +2237,24 @@ export interface components {
       start_line: number;
       /** Tenant Id */
       tenant_id: string;
+    };
+    /**
+     * CodeReuseRuleModel
+     * @description One active reuse rule anchored to a guided file or symbol (S5).
+     */
+    CodeReuseRuleModel: {
+      /** Memory Id */
+      memory_id: string;
+      /** Qualified Name */
+      qualified_name: string;
+      /** Relative Path */
+      relative_path: string;
+      /** Stale */
+      stale: boolean;
+      /** Symbol Missing */
+      symbol_missing: boolean;
+      /** Text */
+      text: string;
     };
     /**
      * CodeRunCountsModel
@@ -4105,6 +4219,26 @@ export interface components {
      */
     ResolutionStrategy:
       'declaration' | 'local_definition' | 'import_resolution' | 'member_lookup' | 'name_only';
+    /**
+     * ReuseRuleCreateRequest
+     * @description Request body for `POST /v1/memory/proposals/reuse-rules` (S5).
+     */
+    ReuseRuleCreateRequest: {
+      /** Actor */
+      actor: string;
+      /** Domain Label */
+      domain_label: string;
+      /** Entry Path */
+      entry_path: string;
+      /** Guidance */
+      guidance: string;
+      /** Project Id */
+      project_id: string;
+      /** Symbol */
+      symbol?: string | null;
+      /** Tenant Id */
+      tenant_id?: string | null;
+    };
     /**
      * RrfParams
      * @description Configurable Reciprocal Rank Fusion parameters (D3; no universal weights).
@@ -6753,6 +6887,91 @@ export interface operations {
       };
     };
   };
+  create_reuse_rule_proposal_v1_memory_proposals_reuse_rules_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ReuseRuleCreateRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProposalResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Proposal or referenced memory not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Stale proposal, decided proposal or invalid transition */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid proposal input */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
   get_proposal_v1_memory_proposals__proposal_id__get: {
     parameters: {
       query?: {
@@ -8256,6 +8475,102 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CodeGraphResponseModel'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Project or symbol not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Code index run already active */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid input, bound or root */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  validate_code_evidence_v1_projects__project_id__code_evidence_validate_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CodeEvidenceValidateRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CodeEvidenceValidationModel'];
         };
       };
       /** @description Missing or invalid bearer token */

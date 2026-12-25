@@ -22,6 +22,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from mnemora.code_intel.cochange import CoChangeEvidence, CoChangeService
+from mnemora.code_intel.duplicate_helpers import duplicate_helpers_for
+from mnemora.code_intel.evidence import encode_evidence_token
 from mnemora.code_intel.explore import ranked_search_hits
 from mnemora.code_intel.freshness import FreshnessService
 from mnemora.code_intel.kinds import SymbolKind
@@ -47,6 +49,13 @@ from mnemora.code_intel.related_tests import (
     CodeRelatedTest,
     RelatedTestEvidence,
     related_tests_for,
+)
+from mnemora.code_intel.reuse_rules import (
+    MAX_GUIDE_REUSE_RULES,
+    REUSE_RULE_STALE_MARKER,
+    REUSE_RULE_SYMBOL_MISSING_MARKER,
+    CodeReuseRule,
+    ReuseRuleReadPort,
 )
 from mnemora.ingestion.sanitization import contains_secret_like
 
@@ -148,12 +157,31 @@ def _verified_tests(
     return tuple(tests[:_GUIDE_TESTS_LIMIT])
 
 
+def _evidence_token(
+    read_port: CodeQueryReadPort, project: RegisteredProject, symbol: QuerySymbol
+) -> str | None:
+    """Build the bounded token from the indexed file hash; never file contents."""
+    file_sha256 = read_port.get_file_sha256(
+        symbol.file_path, tenant_id=project.tenant_id, project_id=project.project_id
+    )
+    if file_sha256 is None:
+        return None
+    return encode_evidence_token(
+        project_id=project.project_id,
+        path=symbol.file_path,
+        start_line=symbol.start_line,
+        end_line=symbol.end_line,
+        sha256=file_sha256,
+    )
+
+
 def _guide_item(
     read_port: CodeQueryReadPort,
     project: RegisteredProject,
     symbol: QuerySymbol,
     *,
     cochange: CoChangeService | None,
+    reuse_rules: Sequence[CodeReuseRule] = (),
 ) -> CodeGuideItem:
     view = symbol_view(symbol)
     is_module = symbol.kind is SymbolKind.MODULE
@@ -169,9 +197,12 @@ def _guide_item(
         start_line=view.start_line,
         end_line=view.end_line,
         read_hint=_read_hint(_safe_text(view.file_path), view.start_line, view.end_line),
+        evidence_token=_evidence_token(read_port, project, symbol),
         callers=() if is_module else _verified_callers(read_port, project, symbol),
         tests=() if is_module else _verified_tests(read_port, project, symbol),
         co_changed=evidence,
+        duplicate_helpers=() if is_module else duplicate_helpers_for(read_port, project, symbol),
+        reuse_rules=tuple(reuse_rules),
     )
 
 
@@ -195,11 +226,36 @@ def _item_lines(item: CodeGuideItem) -> list[str]:
             f"{_safe_text(changed.path)} ({changed.commits})" for changed in item.co_changed.files
         )
         lines.append(f"co-changed (weak): {pairs}")
+    if item.duplicate_helpers:
+        rendered = "; ".join(
+            f"{helper.qualified_name} "
+            f"{_read_hint(_safe_text(helper.file_path), helper.start_line, helper.end_line)}"
+            for helper in item.duplicate_helpers
+        )
+        lines.append(f"duplicate ({item.duplicate_helpers[0].label}): {rendered}")
+    for rule in item.reuse_rules:
+        markers = []
+        if rule.stale:
+            markers.append(REUSE_RULE_STALE_MARKER)
+        if rule.symbol_missing:
+            markers.append(REUSE_RULE_SYMBOL_MISSING_MARKER)
+        line = f"reuse-rule: {_safe_text(rule.text)}"
+        if markers:
+            line = " ".join([line, *(f"({marker})" for marker in markers)])
+        lines.append(line)
     return lines
 
 
 def _head_line(item: CodeGuideItem, index: int) -> str:
     return f"{index}. {item.qualified_name} [{item.kind.value}] read {item.read_hint}"
+
+
+def _head_lines(item: CodeGuideItem, index: int) -> list[str]:
+    """Render the reserved item unit: head coordinates plus its evidence token."""
+    lines = [_head_line(item, index)]
+    if item.evidence_token is not None:
+        lines.append(f"evidence: {item.evidence_token}")
+    return lines
 
 
 def _header_line(freshness: CodeFreshnessInfo) -> str:
@@ -213,10 +269,10 @@ def _render_text(
 ) -> str:
     lines = [_header_line(freshness)]
     if primary is not None:
-        lines.append(_head_line(primary, 1))
+        lines.extend(_head_lines(primary, 1))
         lines.extend(_item_lines(primary))
     for offset, item in enumerate(secondary, start=2):
-        lines.append(_head_line(item, offset))
+        lines.extend(_head_lines(item, offset))
         lines.extend(_item_lines(item))
     return "\n".join(lines)
 
@@ -237,7 +293,14 @@ def _restore_optional_blocks(
     original: CodeGuideItem,
 ) -> CodeGuideItem:
     """Add back optional blocks whole while the rendering still fits."""
-    restored = replace(original, callers=(), tests=(), co_changed=None)
+    restored = replace(
+        original,
+        callers=(),
+        tests=(),
+        co_changed=None,
+        duplicate_helpers=(),
+        reuse_rules=(),
+    )
     candidates = (
         replace(restored, callers=original.callers),
         replace(restored, callers=original.callers, tests=original.tests),
@@ -246,6 +309,21 @@ def _restore_optional_blocks(
             callers=original.callers,
             tests=original.tests,
             co_changed=original.co_changed,
+        ),
+        replace(
+            restored,
+            callers=original.callers,
+            tests=original.tests,
+            co_changed=original.co_changed,
+            duplicate_helpers=original.duplicate_helpers,
+        ),
+        replace(
+            restored,
+            callers=original.callers,
+            tests=original.tests,
+            co_changed=original.co_changed,
+            duplicate_helpers=original.duplicate_helpers,
+            reuse_rules=original.reuse_rules,
         ),
     )
     for trial in candidates:
@@ -273,11 +351,25 @@ def _apply_budget(
 
     final_items: list[CodeGuideItem] = []
     if items:
-        head_only = replace(items[0], callers=(), tests=(), co_changed=None)
+        head_only = replace(
+            items[0],
+            callers=(),
+            tests=(),
+            co_changed=None,
+            duplicate_helpers=(),
+            reuse_rules=(),
+        )
         if _fits(max_bytes, freshness, [head_only]):
             final_items.append(_restore_optional_blocks(max_bytes, freshness, (), items[0]))
         for item in items[1:]:
-            candidate_head = replace(item, callers=(), tests=(), co_changed=None)
+            candidate_head = replace(
+                item,
+                callers=(),
+                tests=(),
+                co_changed=None,
+                duplicate_helpers=(),
+                reuse_rules=(),
+            )
             if not _fits(max_bytes, freshness, [*final_items, candidate_head]):
                 break
             final_items.append(_restore_optional_blocks(max_bytes, freshness, final_items, item))
@@ -308,10 +400,12 @@ class CodeGuideService:
         read_port: CodeQueryReadPort,
         freshness: FreshnessService,
         cochange: CoChangeService | None = None,
+        reuse_rules: ReuseRuleReadPort | None = None,
     ) -> None:
         self._read_port = read_port
         self._freshness = freshness
         self._cochange = cochange
+        self._reuse_rules = reuse_rules
 
     def guide(self, project: RegisteredProject, query: GuideQuery) -> CodeGuideResponse:
         """Build a compact guide answer that fits the requested byte budget."""
@@ -333,9 +427,21 @@ class CodeGuideService:
             seen.add(hit.symbol.id)
             symbols.append(hit.symbol)
         total = len(symbols)
+        top_symbols = symbols[:GUIDE_MAX_ITEMS]
+        rules_by_path: dict[str, tuple[CodeReuseRule, ...]] = {}
+        if self._reuse_rules is not None and top_symbols:
+            rules_by_path = self._rules_for_files(
+                project, tuple(sorted({symbol.file_path for symbol in top_symbols}))
+            )
         items = tuple(
-            _guide_item(self._read_port, project, symbol, cochange=self._cochange)
-            for symbol in symbols[:GUIDE_MAX_ITEMS]
+            _guide_item(
+                self._read_port,
+                project,
+                symbol,
+                cochange=self._cochange,
+                reuse_rules=self._rules_for_symbol(rules_by_path.get(symbol.file_path, ()), symbol),
+            )
+            for symbol in top_symbols
         )
         primary, secondary, reason, partial = _apply_budget(
             max_bytes=query.max_bytes,
@@ -353,6 +459,26 @@ class CodeGuideService:
             freshness=fresh,
             text=_render_fitting_text(fresh, primary, secondary, query.max_bytes),
         )
+
+    def _rules_for_files(
+        self, project: RegisteredProject, file_paths: tuple[str, ...]
+    ) -> dict[str, tuple[CodeReuseRule, ...]]:
+        assert self._reuse_rules is not None
+        grouped: dict[str, list[CodeReuseRule]] = {}
+        for rule in self._reuse_rules.list_reuse_rules(project, file_paths=file_paths):
+            grouped.setdefault(rule.relative_path, []).append(rule)
+        return {path: tuple(rules) for path, rules in grouped.items()}
+
+    def _rules_for_symbol(
+        self, rules: Sequence[CodeReuseRule], symbol: QuerySymbol
+    ) -> tuple[CodeReuseRule, ...]:
+        """Attach the rules anchored to this symbol or its file, bounded."""
+        if symbol.kind is SymbolKind.MODULE:
+            return tuple(rules)[:MAX_GUIDE_REUSE_RULES]
+        selected = tuple(
+            rule for rule in rules if rule.qualified_name in ("", symbol.qualified_name)
+        )
+        return selected[:MAX_GUIDE_REUSE_RULES]
 
 
 __all__ = ["CodeGuideService", "GuideQuery"]

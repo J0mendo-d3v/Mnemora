@@ -509,7 +509,8 @@ The response returns at most three recommended modules or symbols:
 
 - `primary` — the first ranked result, with `qualified_name`, `kind`, `file_path`,
   `start_line`, `end_line`, a ready `read_hint` (`<path>:<start>-<end>`), its
-  verified `callers` and `tests`, and the optional `co_changed` block;
+  optional `evidence_token` (S6), its verified `callers` and `tests`, and the
+  optional `co_changed` block;
 - `secondary` — up to two further results in the same shape;
 - `shown`/`total` — results rendered versus ranked matches;
 - `partial` and `partial_reason` — `null`, `item_limit` when the three-item cap cut
@@ -528,11 +529,106 @@ replaced by `[REDACTED]`, so secret-like text never reaches the answer.
 
 The rendered text is one header line (`freshness: <STATUS>`) followed by whole
 lines per item. The budget is applied deterministically: the header and the
-primary result with its read coordinates are reserved before any optional detail,
-then optional blocks of the primary are restored whole, then secondary items are
-added one at a time, followed by their optional blocks. Anything that does not fit
-is dropped whole — nothing is cut mid-item — and when even the header exceeds the
+primary result with its read coordinates and evidence token are reserved before
+any optional detail, then optional blocks of the primary are restored whole, then
+secondary items are added one at a time, followed by their optional blocks.
+An item's reserved unit is its head line plus its `evidence: <token>` line, so a
+budget cut never emits a head without its token. Anything that does not fit is
+dropped whole — nothing is cut mid-item — and when even the header exceeds the
 budget the text is empty. Rejected input and unauthorized requests write nothing.
+
+## Portable evidence tokens (S6)
+
+A code guide item carries an optional `evidence_token`: a bounded string a parent
+agent can hand to a child agent to reference one location without sending any file
+contents. The token is additive (an optional `evidence_token` field on each guide
+item and one rendered `evidence: <token>` line right after the item head); an item
+whose file has no indexed hash omits it, and no structured endpoint changes shape.
+The token is a plain integrity-checked string, not a capability: it grants no
+access by itself, carries no secret and contains only the fields below.
+
+Token format: `mnev1.<payload>.<checksum>`, at most 8192 characters. `<payload>`
+is unpadded URL-safe base64 of the sorted, compact UTF-8 JSON object
+
+```json
+{
+  "end_line": 2,
+  "path": "pkg/solo.py",
+  "project_id": "demo",
+  "sha256": "<64 hex>",
+  "start_line": 1
+}
+```
+
+and `<checksum>` is the first 16 hex characters of the SHA-256 over the
+length-prefixed fields `("mnev1", project_id, path, start_line, end_line, sha256)` —
+the same length-prefixed digest construction used for symbol ids. The token never
+contains file contents, and its `sha256` is the indexed file hash from `code_files`.
+
+Revalidation is the read-only endpoint
+`POST /v1/projects/{project_id}/code/evidence/validate`, whose body is
+`{"token": "<token>"}` (1–8192 characters; empty or longer input returns `422`).
+It authorizes the project like the other code queries (unknown project `404`,
+foreign `tenant_id` `403`, optional bearer token) and answers `200` with:
+
+| Field                                          | Valid                   | Rejected                                             |
+| ---------------------------------------------- | ----------------------- | ---------------------------------------------------- |
+| `valid`                                        | `true`                  | `false`                                              |
+| `reason`                                       | `null`                  | one typed code below                                 |
+| `project_id`, `path`, `start_line`, `end_line` | the token's coordinates | `null`                                               |
+| `current_sha256`                               | the file hash now       | the file hash now for `stale_hash`, otherwise `null` |
+
+Typed rejection reasons, checked in this order:
+
+| Reason                | Meaning                                                                                                                                                                                            |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `malformed`           | Not a well-formed `mnev1` token: wrong part count or version, bad base64 or JSON, a field set that is not exactly the five payload fields, a tampered payload, a bad checksum or an oversize token |
+| `unknown_project`     | A validly checksummed token whose `project_id` is not the path project                                                                                                                             |
+| `path_outside_root`   | The token's path is not a clean repository-relative path (absolute, `..`, `.` or `//` segments) or resolves outside the authorized root (a symlink escape is caught before any read)               |
+| `stale_hash`          | The file vanished or changed since it was indexed; `current_sha256` carries the file's hash now                                                                                                    |
+| `range_out_of_bounds` | The range is not positive, is inverted, or `end_line` exceeds the file's current line count                                                                                                        |
+
+Validation is deterministic and read-only: the parse of a token performs no
+filesystem access, and once a token passes the shape and project check the
+service resolves the path under the authorized root, streams the file once for its
+SHA-256 and line count (never retained or returned), compares the hash with the
+recorded one, and then bounds the range. A stale, malformed or out-of-root token
+is rejected and reported, never silently accepted; no repository code is executed
+and rejected input changes no stored row.
+
+## Reuse rules and duplicate-helper hints (S5)
+
+The code guide (`POST .../code/guide`) and code impact (`GET .../code/impact`) carry
+read-only hints derived from indexed reuse rules and from the symbol index itself;
+neither changes any existing field of either response.
+
+**Reuse rules.** A reuse rule is a `convention` memory anchored to an entry file
+and an optional symbol, created only through the proposals path (see
+[`memory-lifecycle.md`](memory-lifecycle.md#reuse-rules)). The guide attaches the
+active rules anchored to a result to its `reuse_rules` list (omitted when empty):
+`memory_id`, `text`, `relative_path`, `qualified_name`, `stale` and `symbol_missing`,
+at most five per item, in anchor order. A module item receives every rule of its
+file; any other symbol receives the rules anchored to that symbol or to the file
+without a symbol. The rendered text adds one `reuse-rule: <text>` line per rule,
+with ` (revisar: el código cambió)` when the anchor hash no longer matches the
+indexed file hash and ` (symbol_missing)` when the anchored symbol disappeared from
+`code_symbols`; a rule without markers carries no parenthesized suffix. The stale
+marker is the one the context engine already uses for every anchor, so the guide
+and context never disagree.
+
+**Duplicate-helper hints.** For an indexed callable (function or method), the
+guide and impact report a weak hint when another indexed symbol with the same
+`name`, kind, language and signature shape exists in a different file.
+`signature_shape` is deterministic: it normalizes whitespace, keeps parameter order
+and arity, parameter types, `*`/`**`/`...` spread markers, optional and default
+markers and the return annotation, and drops parameter names. Signatures with no
+callable shape (a class, a variable without a call) never produce a hint. Hints are
+bounded to three, ordered by file path, start line and qualified name, and each is
+`label = weak`, `name`, `qualified_name`, `file_path`, `start_line` and `end_line`.
+When no duplicate exists the `duplicate_helpers` field is omitted from the impact
+response and from the guide item, so an answer without hints is byte-identical to
+the one before the field existed. The guide renders them as one
+`duplicate (weak): <qualified_name> <path>:<start>-<end>` line per item.
 
 ## CLI commands (S5)
 
@@ -585,6 +681,7 @@ and `explore` accepts it in its body. Errors use `{"detail": "..."}`.
 | GET    | `.../code/impact`                | Bounded impact plus assumptions, co-change and related tests                                |     200 |
 | POST   | `.../code/explore`               | Structured bounded context package                                                          |     200 |
 | POST   | `.../code/guide`                 | Compact budgeted code guide for agents                                                      |     200 |
+| POST   | `.../code/evidence/validate`     | Revalidate a portable evidence token                                                        |     200 |
 
 Error codes:
 

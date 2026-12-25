@@ -35,6 +35,7 @@ from mnemora.api.proposal_schemas import (
     ReflectResponse,
     RelationDetectionRequest,
     RelationDetectionResponse,
+    ReuseRuleCreateRequest,
     Tier2ConfigResponse,
     Tier2ConfigUpdateRequest,
 )
@@ -46,6 +47,7 @@ from mnemora.curator.model_draft import (
     prepare_curation_request,
     store_curation_response,
 )
+from mnemora.memory.enums import IngestionChannel
 from mnemora.memory.errors import (
     InvalidMemoryTransitionError,
     MemoryConstraintError,
@@ -336,6 +338,59 @@ def _profile_from_request(profile: CuratorModelProfileRequest) -> CuratorModelPr
         return profile.to_profile()
     except CuratorModelValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _reuse_rule_channel(request: Request) -> IngestionChannel:
+    """Resolve origin from the server channel; a wrong human header is rejected."""
+    settings = request.app.state.settings
+    if settings.human_token is None:
+        return IngestionChannel.AGENT_ADAPTER
+    supplied = request.headers.get("X-Mnemora-Human")
+    if supplied is None:
+        return IngestionChannel.AGENT_ADAPTER
+    if not hmac.compare_digest(supplied.encode("utf-8"), settings.human_token.encode("utf-8")):
+        raise HTTPException(status_code=403, detail=HUMAN_CREDENTIAL_REQUIRED_DETAIL)
+    return IngestionChannel.HUMAN
+
+
+@router.post(
+    "/reuse-rules",
+    status_code=201,
+    response_model=ProposalResponse,
+    responses=PROPOSAL_ERROR_RESPONSES,
+)
+def create_reuse_rule_proposal(
+    payload: ReuseRuleCreateRequest,
+    request: Request,
+    tenant_id: EffectiveTenant,
+    services: MemoryServicesDep,
+) -> ProposalResponse:
+    """Draft a Tier 3 reuse-rule convention proposal anchored to indexed code (S5).
+
+    Applying the proposal stays human-only; the route never writes a memory.
+    """
+    if payload.tenant_id is not None and payload.tenant_id != tenant_id:
+        raise HTTPException(status_code=403, detail="tenant not allowed")
+    channel = _reuse_rule_channel(request)
+    try:
+        proposal = services.curator.create_reuse_rule(
+            tenant_id=tenant_id,
+            project_id=payload.project_id,
+            domain_label=payload.domain_label,
+            entry_path=payload.entry_path,
+            symbol=payload.symbol,
+            guidance=payload.guidance,
+            actor=payload.actor,
+            channel=channel,
+            anchor_index=services.reuse_anchors,
+        )
+    except ProposalNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ProposalConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (ProposalValidationError, MemoryValidationError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return ProposalResponse.from_proposal(proposal)
 
 
 @router.post(

@@ -1,0 +1,70 @@
+{
+  "additionalProperties": false,
+  "description": "Request body for `POST /v1/memory/proposals/reuse-rules` (S5).",
+  "properties": {
+    "actor": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Actor",
+      "type": "string"
+    },
+    "domain_label": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Domain Label",
+      "type": "string"
+    },
+    "entry_path": {
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Entry Path",
+      "type": "string"
+    },
+    "guidance": {
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Guidance",
+      "type": "string"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "symbol": {
+      "anyOf": [
+        {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Symbol"
+    },
+    "tenant_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Tenant Id"
+    }
+  },
+  "required": [
+    "project_id",
+    "domain_label",
+    "entry_path",
+    "guidance",
+    "actor"
+  ],
+  "title": "ReuseRuleCreateRequest",
+  "type": "object"
+}

@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict
 
+from mnemora.code_intel.reuse_rules import REUSE_RULE_SYMBOL_MISSING_MARKER
 from mnemora.context_engine.budget import ContextBudgetManager
 from mnemora.context_engine.enums import ContextItemKind
 from mnemora.context_engine.errors import ContextBuildError, SemanticChannelUnavailableError
@@ -49,6 +50,7 @@ from mnemora.context_engine.ports import (
     MemoryProvenance,
     MemoryProvenanceReader,
     ProfileReader,
+    ReuseRuleSymbolReader,
     SemanticMemoryChannel,
 )
 from mnemora.context_engine.rrf import FusedEntry, reciprocal_rank_fusion
@@ -64,7 +66,7 @@ from mnemora.context_engine.sections import (
     memory_kind_for,
 )
 from mnemora.context_engine.validation import validate_context_request
-from mnemora.memory.enums import MemoryState
+from mnemora.memory.enums import MemoryKind, MemoryState
 
 if TYPE_CHECKING:
     from mnemora.config.pip import ProjectProfile
@@ -203,6 +205,7 @@ class ContextEngineService:
         profile: ProfileReader,
         code: CodeSymbolChannel | None = None,
         semantic: SemanticMemoryChannel | None = None,
+        reuse_rules: ReuseRuleSymbolReader | None = None,
     ) -> None:
         self._lexical = lexical
         self._provenance = provenance
@@ -210,6 +213,11 @@ class ContextEngineService:
         self._profile = profile
         self._code = code
         self._semantic = semantic
+        self._reuse_rules = reuse_rules
+
+    def bind_reuse_rules(self, reader: ReuseRuleSymbolReader | None) -> None:
+        """Attach the anchored reuse-rule symbol reader composed by the API layer."""
+        self._reuse_rules = reader
 
     def build(self, request: ContextRequest) -> ContextPackage:
         """Return the context package for one validated request (ContextBuilder port)."""
@@ -401,11 +409,18 @@ class ContextEngineService:
                 ChannelDiagnostic(channel=CHANNEL_PROVENANCE, used=True, candidates=0)
             )
 
+        missing_symbol_ids = self._missing_reuse_symbol_ids(validated, selected_memory)
         channel_items: list[ContextItem] = []
         evidence_items: list[ContextItem] = []
         for entry, candidate, kind in selected_memory:
             resolved = resolved_provenance.get(candidate.memory_id)
             item = build_memory_item(kind, candidate, entry, resolved)
+            if candidate.memory_id in missing_symbol_ids:
+                item = item.model_copy(
+                    update={
+                        "text": f"{item.text} ({REUSE_RULE_SYMBOL_MISSING_MARKER})",
+                    }
+                )
             channel_items.append(item)
             if resolved is not None:
                 evidence_items.extend(build_evidence_items(item, resolved))
@@ -523,6 +538,29 @@ class ContextEngineService:
             budget_bytes=min(request.budget_bytes, stored.context_budget_bytes),
             constraint_keywords=DEFAULT_CONSTRAINT_KEYWORDS,
         )
+
+    def _missing_reuse_symbol_ids(
+        self,
+        request: ContextRequest,
+        selected: Sequence[tuple[FusedEntry, MemoryCandidate, ContextItemKind]],
+    ) -> frozenset[str]:
+        if self._reuse_rules is None:
+            return frozenset()
+        candidate_ids = tuple(
+            candidate.memory_id
+            for _, candidate, _ in selected
+            if candidate.kind is MemoryKind.CONVENTION
+        )
+        if not candidate_ids:
+            return frozenset()
+        try:
+            return self._reuse_rules.symbol_missing_memory_ids(
+                tenant_id=request.tenant_id,
+                project_id=request.project_id,
+                memory_ids=candidate_ids,
+            )
+        except Exception:
+            return frozenset()
 
     def _memory_in_scope(self, candidate: MemoryCandidate, request: ContextRequest) -> bool:
         if candidate.tenant_id != request.tenant_id:

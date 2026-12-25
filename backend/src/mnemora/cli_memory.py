@@ -175,6 +175,39 @@ def add_subcommands(subparsers: Any) -> None:
     _add_json(proposals_reject)
     _add_url(proposals_reject)
 
+    proposals_reuse_rule = proposals_sub.add_parser(
+        "reuse-rule",
+        help="propose a reuse rule anchored to an indexed entry file or symbol",
+        description=(
+            "Draft a Tier 3 reuse-rule convention proposal anchored to an indexed entry "
+            "file and optional symbol. The proposal is never applied by this command."
+        ),
+    )
+    proposals_reuse_rule.add_argument(
+        "entry_path",
+        nargs="?",
+        help="repository-relative entry file of the helper or loader",
+    )
+    _add_project(proposals_reuse_rule)
+    proposals_reuse_rule.add_argument(
+        "--domain",
+        dest="domain_label",
+        default=None,
+        help="short domain label naming what the rule applies to",
+    )
+    proposals_reuse_rule.add_argument(
+        "--symbol",
+        default=None,
+        help="optional qualified symbol name in the entry file",
+    )
+    proposals_reuse_rule.add_argument(
+        "--guidance",
+        default=None,
+        help="guidance text of the reuse rule",
+    )
+    _add_json(proposals_reuse_rule)
+    _add_url(proposals_reuse_rule)
+
     proposals_digest = proposals_sub.add_parser(
         "digest",
         help="show auto-applied Tier 2 proposals awaiting review",
@@ -818,6 +851,39 @@ def _proposals_list(
     return _EXIT_OK
 
 
+def _proposals_reuse_rule(
+    args: argparse.Namespace,
+    *,
+    stdout: TextIO,
+    env: Mapping[str, str],
+    data_dir: Path,
+) -> int:
+    entry_path = _require_value(cast(str | None, args.entry_path), name="entry path")
+    project = resolve_project(cast(str | None, args.project), env=env)
+    domain = _require_value(cast(str | None, args.domain_label), name="--domain")
+    guidance = _require_value(cast(str | None, args.guidance), name="--guidance")
+    body: dict[str, object] = {
+        "project_id": project,
+        "domain_label": domain,
+        "entry_path": entry_path,
+        "guidance": guidance,
+        "actor": _ACTOR,
+    }
+    symbol = cast(str | None, args.symbol)
+    if symbol is not None and symbol.strip():
+        body["symbol"] = symbol
+    payload = _client(args, env=env, data_dir=data_dir).request(
+        "POST",
+        "/v1/memory/proposals/reuse-rules",
+        body=body,
+    )
+    if bool(args.json):
+        _emit_json(stdout, payload)
+    else:
+        _render_proposal(stdout, payload)
+    return _EXIT_OK
+
+
 def _proposals_show(
     args: argparse.Namespace,
     *,
@@ -1065,6 +1131,8 @@ def run_command(
                 raise CliConfigError("proposals requires a subcommand")
             if subcommand == "list":
                 return _proposals_list(args, stdout=stdout, env=env, data_dir=data_dir)
+            if subcommand == "reuse-rule":
+                return _proposals_reuse_rule(args, stdout=stdout, env=env, data_dir=data_dir)
             if subcommand == "show":
                 return _proposals_show(args, stdout=stdout, env=env, data_dir=data_dir)
             if subcommand == "digest":

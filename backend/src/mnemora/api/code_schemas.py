@@ -6,6 +6,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from mnemora.code_intel.evidence import MAX_EVIDENCE_TOKEN_CHARS
 from mnemora.code_intel.freshness import FreshnessStatus
 from mnemora.code_intel.index_ports import RunCounts
 from mnemora.code_intel.indexer import IndexRunKind, IndexRunStatus
@@ -256,6 +257,28 @@ class CodeRelatedTestModel(CodeModel):
     evidence: RelatedTestEvidence
 
 
+class CodeDuplicateHelperModel(CodeModel):
+    """One weak duplicate-helper hint: same name and shape in another file (S5)."""
+
+    label: str
+    name: str
+    qualified_name: str
+    file_path: str
+    start_line: int
+    end_line: int
+
+
+class CodeReuseRuleModel(CodeModel):
+    """One active reuse rule anchored to a guided file or symbol (S5)."""
+
+    memory_id: str
+    text: str
+    relative_path: str
+    qualified_name: str
+    stale: bool
+    symbol_missing: bool
+
+
 class CodeGraphResponseModel(CodeModel):
     """Response contract for callers, callees, dependencies and neighborhood."""
 
@@ -304,6 +327,9 @@ class CodeImpactResponseModel(CodeModel):
     freshness: CodeFreshnessModel
     co_changed: CodeCoChangeModel
     related_tests: list[CodeRelatedTestModel] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+    duplicate_helpers: list[CodeDuplicateHelperModel] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
 
@@ -543,10 +569,17 @@ class CodeGuideItemModel(CodeModel):
     start_line: int
     end_line: int
     read_hint: str
+    evidence_token: str | None = None
     callers: list[CodeGuideCallerModel]
     tests: list[CodeRelatedTestModel]
     co_changed: CodeCoChangeModel | None = Field(
         default=None, exclude_if=lambda value: value is None
+    )
+    duplicate_helpers: list[CodeDuplicateHelperModel] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+    reuse_rules: list[CodeReuseRuleModel] = Field(
+        default_factory=list, exclude_if=lambda value: not value
     )
 
 
@@ -561,3 +594,21 @@ class CodeGuideResponseModel(CodeModel):
     partial_reason: str | None
     freshness: CodeFreshnessModel
     text: str
+
+
+class CodeEvidenceValidateRequest(BaseModel):
+    """Request body for `POST .../code/evidence/validate` (S6)."""
+
+    token: str = Field(min_length=1, max_length=MAX_EVIDENCE_TOKEN_CHARS)
+
+
+class CodeEvidenceValidationModel(CodeModel):
+    """Result of revalidating one portable evidence token; never file contents."""
+
+    valid: bool
+    reason: str | None
+    project_id: str | None
+    path: str | None
+    start_line: int | None
+    end_line: int | None
+    current_sha256: str | None
