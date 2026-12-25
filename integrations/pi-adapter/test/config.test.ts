@@ -1,5 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config';
+import { installHermeticHome, type HermeticHome } from './support/hermetic-home';
+
+let home: HermeticHome | null = null;
+
+beforeEach(() => {
+  home = installHermeticHome();
+});
+
+afterEach(() => {
+  home?.restore();
+  home = null;
+});
 
 describe('config defaults and project id', () => {
   it('returns frozen defaults from an empty environment', () => {

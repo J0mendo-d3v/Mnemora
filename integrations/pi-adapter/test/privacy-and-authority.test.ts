@@ -1,11 +1,23 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Timer } from '../src/time';
+import { installHermeticHome, type HermeticHome } from './support/hermetic-home';
 import { installExtension } from '../src/wiring';
 import { createFetch, jsonResponse, mnemoraHealth } from './fake-http';
 import { FakeTime } from './fake-time';
 import { FakeContext, FakeHost } from './support/fake-host';
 import { notifiedText, runCommand, setupCommands } from './support/command-fixtures';
 import { resultText, runTool, setupTools } from './support/tool-fixtures';
+
+let home: HermeticHome | null = null;
+
+beforeEach(() => {
+  home = installHermeticHome();
+});
+
+afterEach(() => {
+  home?.restore();
+  home = null;
+});
 import {
   sampleCaptureResponse,
   sampleDecision,

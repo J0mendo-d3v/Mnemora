@@ -163,13 +163,38 @@ describe.skipIf(!pythonAvailable && !requireBackend)(
       });
     }
 
-    async function snapshot(sessionId: string): Promise<CaptureSnapshot> {
+    async function readSnapshot(
+      sessionId: string,
+    ): Promise<{ status: number; snapshot: CaptureSnapshot | null }> {
       const response = await api(
         `/v1/capture/sessions/${encodeURIComponent(sessionId)}/snapshot` +
           `?project_id=${encodeURIComponent(projectId)}`,
       );
-      expect(response.status).toBe(200);
-      return (await response.json()) as CaptureSnapshot;
+      if (response.status !== 200) return { status: response.status, snapshot: null };
+      return { status: response.status, snapshot: (await response.json()) as CaptureSnapshot };
+    }
+
+    // The session-start batch is flushed asynchronously by the adapter sender,
+    // so the snapshot endpoint answers 404 until the batch lands. Poll on the
+    // observable condition instead of reading once.
+    async function waitForSnapshot(
+      sessionId: string,
+      label = `capture snapshot for ${sessionId}`,
+      timeoutMs = 30_000,
+    ): Promise<CaptureSnapshot> {
+      const deadline = Date.now() + timeoutMs;
+      let lastStatus = 0;
+      for (;;) {
+        const result = await readSnapshot(sessionId);
+        lastStatus = result.status;
+        if (result.snapshot !== null) return result.snapshot;
+        if (Date.now() >= deadline) {
+          throw new Error(
+            `timed out waiting for ${label} after ${timeoutMs}ms: last status ${lastStatus}`,
+          );
+        }
+        await delay(25);
+      }
     }
 
     async function waitFor<T>(
@@ -325,7 +350,7 @@ describe.skipIf(!pythonAvailable && !requireBackend)(
       await host.emit('session_shutdown', { reason: 'quit' }, ctx);
       expect(host.handlerErrors).toEqual([]);
 
-      const snapshot1 = await snapshot(sessionId);
+      const snapshot1 = await waitForSnapshot(sessionId);
       expect(snapshot1.event_counts).toEqual({
         FILE_CHANGED: 2,
         SESSION_COMPACTED: 1,
@@ -367,7 +392,7 @@ describe.skipIf(!pythonAvailable && !requireBackend)(
       };
       expect(resendBody.accepted).toBe(0);
       expect(resendBody.duplicates).toBe(9);
-      const snapshotAfterResend = await snapshot(sessionId);
+      const snapshotAfterResend = await waitForSnapshot(sessionId);
       expect(snapshotAfterResend.event_counts).toEqual(snapshot1.event_counts);
       expect(snapshotAfterResend.snapshot_hash).toBe(snapshot1.snapshot_hash);
 
@@ -396,7 +421,7 @@ describe.skipIf(!pythonAvailable && !requireBackend)(
       await reloadHost.emit('session_shutdown', { reason: 'reload' }, reloadCtx);
       expect(reloadHost.handlerErrors).toEqual([]);
 
-      const snapshot2 = await snapshot(sessionId);
+      const snapshot2 = await waitForSnapshot(sessionId);
       expect(snapshot2.event_counts).toEqual({
         FILE_CHANGED: 2,
         SESSION_COMPACTED: 1,
@@ -420,7 +445,7 @@ describe.skipIf(!pythonAvailable && !requireBackend)(
       };
       expect(resendAfterReloadBody.accepted).toBe(0);
       expect(resendAfterReloadBody.duplicates).toBe(9);
-      const snapshotAfterReloadResend = await snapshot(sessionId);
+      const snapshotAfterReloadResend = await waitForSnapshot(sessionId);
       expect(snapshotAfterReloadResend.event_counts).toEqual(snapshot2.event_counts);
       expect(snapshotAfterReloadResend.snapshot_hash).toBe(snapshot2.snapshot_hash);
 
@@ -618,7 +643,9 @@ describe.skipIf(!pythonAvailable && !requireBackend)(
       await waitFor(
         'capture events after recovery',
         async () => {
-          const snap = await snapshot(sessionId);
+          const result = await readSnapshot(sessionId);
+          if (result.snapshot === null) return false;
+          const snap = result.snapshot;
           return (
             snap.event_counts['TOOL_EXECUTED'] === 1 && snap.event_counts['SESSION_STARTED'] === 1
           );
@@ -626,7 +653,7 @@ describe.skipIf(!pythonAvailable && !requireBackend)(
         OUTAGE_DEADLINE_MS,
       );
       await host.emit('session_shutdown', { reason: 'quit' }, ctx);
-      const finalSnapshot = await snapshot(sessionId);
+      const finalSnapshot = await waitForSnapshot(sessionId);
       expect(finalSnapshot.event_counts).toEqual({
         SESSION_ENDED: 1,
         SESSION_STARTED: 1,
