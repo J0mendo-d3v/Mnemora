@@ -1,4 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import {
+  SESSION_INDEX_BLOCK_END,
+  SESSION_INDEX_BLOCK_START,
+  SESSION_INDEX_CHAR_LIMIT,
+  SESSION_INDEX_ESTIMATED_TOKEN_BUDGET,
+  SESSION_INDEX_POINTER,
+  renderSessionIndexContent,
+} from '../src/session-index';
+import { estimateSpendTokens } from '../src/spend';
 import { installExtension } from '../src/wiring';
 import { createFetch, jsonResponse, mnemoraHealth, type RecordedRequest } from './fake-http';
 import { FakeTime } from './fake-time';
@@ -38,6 +47,18 @@ const sampleIndex = {
   ],
 };
 
+const changedIndex = {
+  ...sampleIndex,
+  text: [
+    'Mnemora · proyecto proj · 3 vigentes, 1 por revisar',
+    '[c1] constraint  No usar MongoDB',
+    '[d2] decision    PostgreSQL por pgvector (desde 2026-11)',
+    '[g3] gotcha      Cuidado con migraciones',
+    'Detalle: mnemora_memory get <id>',
+  ].join('\n'),
+  current_count: 3,
+};
+
 function emptyVerdicts() {
   return {
     project_id: 'proj',
@@ -62,6 +83,7 @@ function setup(options: SetupOptions) {
     if (request.url.pathname === '/v1/advisor/verdicts') return jsonResponse(emptyVerdicts());
     if (request.url.pathname === '/v1/memory/proposals') return jsonResponse({ proposals: [] });
     if (request.url.pathname === '/v1/capture/events') return jsonResponse(sampleCaptureResponse);
+    if (request.url.pathname === '/v1/spend') return jsonResponse({ accepted: 1, duplicates: 0 });
     if (request.url.pathname === '/v1/memory/session-index') return options.sessionIndex(request);
     return jsonResponse({ detail: 'not found' }, 404);
   });
@@ -156,9 +178,13 @@ describe('session index injection (S8)', () => {
     expect(indexRequests()).toHaveLength(1);
   });
 
-  it('re-shows the index after a compaction and then suppresses duplicates again', async () => {
+  it('re-shows the index after a compaction when the content changed and then suppresses duplicates again', async () => {
+    let calls = 0;
     const { host, ctx, time, indexRequests } = setup({
-      sessionIndex: () => jsonResponse(sampleIndex),
+      sessionIndex: () => {
+        calls += 1;
+        return jsonResponse(calls === 1 ? sampleIndex : changedIndex);
+      },
     });
     await startSession(host, ctx, time);
     expect(
@@ -189,8 +215,110 @@ describe('session index injection (S8)', () => {
     expect(message).toBeDefined();
     expect(message?.display).toBe(false);
     expect(String(message?.content)).toContain('[c1] constraint  No usar MongoDB');
+    expect(String(message?.content)).toContain('[g3] gotcha      Cuidado con migraciones');
     expect(resultMessage(again)).toBeUndefined();
     expect(indexRequests()).toHaveLength(2);
+  });
+
+  it('does not re-show the index after a compaction when the content is unchanged', async () => {
+    const { host, ctx, time, indexRequests } = setup({
+      sessionIndex: () => jsonResponse(sampleIndex),
+    });
+    await startSession(host, ctx, time);
+    expect(
+      resultMessage(
+        await host.emitResults('before_agent_start', { messageType: 'user', prompt: 'one' }, ctx),
+      ),
+    ).toBeDefined();
+
+    await host.emit('session_before_compact', { reason: 'manual', willRetry: false }, ctx);
+    await host.emit(
+      'session_compact',
+      { reason: 'manual', fromExtension: false, willRetry: false },
+      ctx,
+    );
+
+    const afterCompact = await host.emitResults(
+      'before_agent_start',
+      { messageType: 'user', prompt: 'two' },
+      ctx,
+    );
+    const again = await host.emitResults(
+      'before_agent_start',
+      { messageType: 'user', prompt: 'three' },
+      ctx,
+    );
+
+    expect(resultMessage(afterCompact)).toBeUndefined();
+    expect(resultMessage(again)).toBeUndefined();
+    expect(indexRequests()).toHaveLength(2);
+    expect(host.handlerErrors).toEqual([]);
+  });
+
+  it('re-shows the index after a second compaction when the content changes again', async () => {
+    const thirdIndex = {
+      ...sampleIndex,
+      text: `${sampleIndex.text}\n[f4] fact        La base usa WAL`,
+    };
+    let calls = 0;
+    const { host, ctx, time } = setup({
+      sessionIndex: () => {
+        calls += 1;
+        if (calls === 1) return jsonResponse(sampleIndex);
+        return jsonResponse(calls === 2 ? changedIndex : thirdIndex);
+      },
+    });
+    await startSession(host, ctx, time);
+    await host.emitResults('before_agent_start', { messageType: 'user', prompt: 'one' }, ctx);
+
+    const compact = async () => {
+      await host.emit('session_before_compact', { reason: 'manual', willRetry: false }, ctx);
+      await host.emit(
+        'session_compact',
+        { reason: 'manual', fromExtension: false, willRetry: false },
+        ctx,
+      );
+    };
+    await compact();
+    const firstReshow = resultMessage(
+      await host.emitResults('before_agent_start', { messageType: 'user', prompt: 'two' }, ctx),
+    );
+    await compact();
+    const secondReshow = resultMessage(
+      await host.emitResults('before_agent_start', { messageType: 'user', prompt: 'three' }, ctx),
+    );
+
+    expect(String(firstReshow?.content ?? '')).toContain(
+      '[g3] gotcha      Cuidado con migraciones',
+    );
+    expect(String(secondReshow?.content ?? '')).toContain('[f4] fact        La base usa WAL');
+    expect(host.handlerErrors).toEqual([]);
+  });
+
+  it('does not inject again within a session when the content changes without a compaction', async () => {
+    let calls = 0;
+    const { host, ctx, time, indexRequests } = setup({
+      sessionIndex: () => {
+        calls += 1;
+        return jsonResponse(calls === 1 ? sampleIndex : changedIndex);
+      },
+    });
+    await startSession(host, ctx, time);
+
+    const first = await host.emitResults(
+      'before_agent_start',
+      { messageType: 'user', prompt: 'one' },
+      ctx,
+    );
+    const second = await host.emitResults(
+      'before_agent_start',
+      { messageType: 'user', prompt: 'two' },
+      ctx,
+    );
+
+    expect(resultMessage(first)).toBeDefined();
+    expect(resultMessage(second)).toBeUndefined();
+    expect(indexRequests()).toHaveLength(1);
   });
 
   it('fails open without injecting when the endpoint is disabled, unreachable, slow or malformed', async () => {
@@ -443,7 +571,7 @@ describe('session index injection (S8)', () => {
       sessionIndex: () => {
         calls += 1;
         if (calls === 2) return jsonResponse({ detail: 'service unavailable' }, 503);
-        return jsonResponse(sampleIndex);
+        return jsonResponse(calls === 1 ? sampleIndex : changedIndex);
       },
     });
     await startSession(host, ctx, time);
@@ -506,5 +634,139 @@ describe('session index injection (S8)', () => {
       'mnemora_advisor',
       'mnemora_context',
     ]);
+  });
+});
+
+describe('session index stable content (S5)', () => {
+  it('keeps a stable prefix with no timestamps and the same bytes on every render', () => {
+    const first = renderSessionIndexContent(sampleIndex.text);
+    const second = renderSessionIndexContent(sampleIndex.text);
+
+    expect(first).not.toBeNull();
+    expect(first).toBe(second);
+    expect(
+      String(first).startsWith(`${SESSION_INDEX_POINTER}\n${SESSION_INDEX_BLOCK_START}\n`),
+    ).toBe(true);
+    expect(String(first).endsWith(`\n${SESSION_INDEX_BLOCK_END}`)).toBe(true);
+    // No timestamp is ever added by the adapter: the only date-shaped token is
+    // the server's month marker inside the projected item.
+    expect(String(first)).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    expect(String(first)).not.toMatch(/\d{2}:\d{2}/);
+  });
+
+  it('produces the same injected bytes for the same index at different times', async () => {
+    const first = setup({ sessionIndex: () => jsonResponse(sampleIndex) });
+    await startSession(first.host, first.ctx, first.time);
+    const early = String(
+      resultMessage(
+        await first.host.emitResults(
+          'before_agent_start',
+          { messageType: 'user', prompt: 'one' },
+          first.ctx,
+        ),
+      )?.content ?? '',
+    );
+
+    const second = setup({ sessionIndex: () => jsonResponse(sampleIndex) });
+    await startSession(second.host, second.ctx, second.time);
+    await second.time.advance(500);
+    const later = String(
+      resultMessage(
+        await second.host.emitResults(
+          'before_agent_start',
+          { messageType: 'user', prompt: 'one' },
+          second.ctx,
+        ),
+      )?.content ?? '',
+    );
+
+    expect(early).not.toBe('');
+    expect(later).toBe(early);
+  });
+
+  it('keeps the server ordering and the id-derived references byte for byte', () => {
+    const reorderedText = [
+      'Mnemora · proyecto proj · 2 vigentes, 1 por revisar',
+      '[d2] decision    PostgreSQL por pgvector (desde 2026-11)',
+      '[c1] constraint  No usar MongoDB',
+      'Detalle: mnemora_memory get <id>',
+    ].join('\n');
+    const direct = renderSessionIndexContent(sampleIndex.text);
+    const reordered = renderSessionIndexContent(reorderedText);
+
+    expect(direct).toBe(renderSessionIndexContent(sampleIndex.text));
+    // The adapter never re-sorts the lines the server projected: the rendered
+    // order and the refs inside each line are the ones received.
+    expect(String(direct).indexOf('[c1] constraint  No usar MongoDB')).toBeLessThan(
+      String(direct).indexOf('[d2] decision    PostgreSQL por pgvector'),
+    );
+    expect(String(reordered).indexOf('[d2] decision    PostgreSQL por pgvector')).toBeLessThan(
+      String(reordered).indexOf('[c1] constraint  No usar MongoDB'),
+    );
+    expect(String(direct)).toContain('[c1] constraint  No usar MongoDB');
+    expect(String(direct)).toContain('[d2] decision    PostgreSQL por pgvector');
+  });
+});
+
+describe('session index declared budget (S8)', () => {
+  it('pins the character budget and the estimated-token budget derived from the ratio', () => {
+    expect(SESSION_INDEX_CHAR_LIMIT).toBe(1500);
+    expect(SESSION_INDEX_ESTIMATED_TOKEN_BUDGET).toBe(375);
+    expect(SESSION_INDEX_ESTIMATED_TOKEN_BUDGET).toBe(
+      estimateSpendTokens(SESSION_INDEX_CHAR_LIMIT),
+    );
+    expect(estimateSpendTokens(SESSION_INDEX_CHAR_LIMIT)).toBe(375);
+  });
+
+  it('never exceeds the declared budget for a worst-case index', () => {
+    const worstCase = [
+      'Mnemora · proyecto proj · 250 vigentes, 250 por revisar',
+      ...Array.from(
+        { length: 250 },
+        (_value, index) => `[c${index}] constraint  ${'á'.repeat(400)}`,
+      ),
+      'Detalle: mnemora_memory get <id>',
+    ].join('\n');
+
+    const content = String(renderSessionIndexContent(worstCase) ?? '');
+
+    expect(content).not.toBe('');
+    expect(content.length).toBeLessThanOrEqual(SESSION_INDEX_CHAR_LIMIT);
+    expect(estimateSpendTokens(content.length)).toBeLessThanOrEqual(
+      SESSION_INDEX_ESTIMATED_TOKEN_BUDGET,
+    );
+  });
+
+  it('reports at most the declared estimated tokens to the ledger for one injection', async () => {
+    const { host, ctx, time, indexRequests, requests } = setup({
+      sessionIndex: () =>
+        jsonResponse({
+          ...sampleIndex,
+          text: `${sampleIndex.text}\n${'f'.repeat(3000)}`,
+        }),
+    });
+    await startSession(host, ctx, time);
+    const results = await host.emitResults(
+      'before_agent_start',
+      { messageType: 'user', prompt: 'hola' },
+      ctx,
+    );
+    const content = String(resultMessage(results)?.content ?? '');
+    await time.flush();
+
+    expect(indexRequests()).toHaveLength(1);
+    expect(content.length).toBeLessThanOrEqual(SESSION_INDEX_CHAR_LIMIT);
+    const spendBodies = requests
+      .filter((request) => request.url.pathname === '/v1/spend')
+      .flatMap(
+        (request) =>
+          (JSON.parse(request.body ?? '{}') as { entries?: { characters?: number }[] }).entries ??
+          [],
+      );
+    expect(spendBodies).toHaveLength(1);
+    expect(spendBodies[0]?.characters).toBe(content.length);
+    expect(estimateSpendTokens(spendBodies[0]?.characters ?? 0)).toBeLessThanOrEqual(
+      SESSION_INDEX_ESTIMATED_TOKEN_BUDGET,
+    );
   });
 });

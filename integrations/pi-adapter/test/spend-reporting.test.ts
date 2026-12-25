@@ -148,7 +148,9 @@ describe('SpendReporter fail-open, batching and breaker (S2)', () => {
     const batches: unknown[] = [];
     return {
       batches,
-      postSpend: async (batch: unknown): Promise<Result<{ accepted: number; duplicates: number }>> => {
+      postSpend: async (
+        batch: unknown,
+      ): Promise<Result<{ accepted: number; duplicates: number }>> => {
         batches.push(batch);
         return outcome(batch);
       },
@@ -576,6 +578,45 @@ describe('adapter spend reporting through the extension (S2, W1b)', () => {
   });
 
   it('reports the post-compaction re-show with its own reason code', async () => {
+    let calls = 0;
+    const changed = {
+      ...sampleIndex,
+      text: `${sampleIndex.text}\n[g2] gotcha      Cuidado con migraciones`,
+    };
+    const { host, ctx, time, spendRequests } = setupExtension({
+      sessionIndex: () => {
+        calls += 1;
+        return jsonResponse(calls === 1 ? sampleIndex : changed);
+      },
+    });
+    await host.emit('session_start', { reason: 'startup' }, ctx);
+    await host.emitResults('before_agent_start', { messageType: 'user', prompt: 'one' }, ctx);
+    await time.flush();
+    await host.emit('session_before_compact', { reason: 'manual', willRetry: false }, ctx);
+    await host.emit(
+      'session_compact',
+      { reason: 'manual', fromExtension: false, willRetry: false },
+      ctx,
+    );
+    const reshow = await host.emitResults(
+      'before_agent_start',
+      { messageType: 'user', prompt: 'two' },
+      ctx,
+    );
+    await time.flush();
+
+    expect(resultMessage(reshow)).toBeDefined();
+    const reasons = spendRequests().flatMap(
+      (request) =>
+        (JSON.parse(request.body ?? '{}') as SpendBody).entries?.map(
+          (entry) => entry.reason_code,
+        ) ?? [],
+    );
+    expect(reasons).toEqual(['session_start_index', 'post_compaction_reshow']);
+    expect(host.handlerErrors).toEqual([]);
+  });
+
+  it('reports nothing when a compaction re-show is suppressed for unchanged content', async () => {
     const { host, ctx, time, spendRequests } = setupExtension({});
     await host.emit('session_start', { reason: 'startup' }, ctx);
     await host.emitResults('before_agent_start', { messageType: 'user', prompt: 'one' }, ctx);
@@ -586,15 +627,21 @@ describe('adapter spend reporting through the extension (S2, W1b)', () => {
       { reason: 'manual', fromExtension: false, willRetry: false },
       ctx,
     );
-    await host.emitResults('before_agent_start', { messageType: 'user', prompt: 'two' }, ctx);
+    const suppressed = await host.emitResults(
+      'before_agent_start',
+      { messageType: 'user', prompt: 'two' },
+      ctx,
+    );
     await time.flush();
 
+    expect(resultMessage(suppressed)).toBeUndefined();
     const reasons = spendRequests().flatMap(
       (request) =>
-        (JSON.parse(request.body ?? '{}') as SpendBody).entries?.map((entry) => entry.reason_code) ??
-        [],
+        (JSON.parse(request.body ?? '{}') as SpendBody).entries?.map(
+          (entry) => entry.reason_code,
+        ) ?? [],
     );
-    expect(reasons).toEqual(['session_start_index', 'post_compaction_reshow']);
+    expect(reasons).toEqual(['session_start_index']);
     expect(host.handlerErrors).toEqual([]);
   });
 
@@ -684,7 +731,11 @@ describe('adapter spend reporting through the extension (S2, W1b)', () => {
 
     const off = setupExtension({ env: { MNEMORA_ADAPTER_MODE: 'off' } });
     await off.host.emit('session_start', { reason: 'startup' }, off.ctx);
-    await off.host.emitResults('before_agent_start', { messageType: 'user', prompt: 'hola' }, off.ctx);
+    await off.host.emitResults(
+      'before_agent_start',
+      { messageType: 'user', prompt: 'hola' },
+      off.ctx,
+    );
     await off.time.flush();
     expect(off.spendRequests()).toEqual([]);
   });
@@ -708,8 +759,9 @@ describe('adapter spend reporting through the extension (S2, W1b)', () => {
     await time.flush();
     const reasons = spendRequests().flatMap(
       (request) =>
-        (JSON.parse(request.body ?? '{}') as SpendBody).entries?.map((entry) => entry.reason_code) ??
-        [],
+        (JSON.parse(request.body ?? '{}') as SpendBody).entries?.map(
+          (entry) => entry.reason_code,
+        ) ?? [],
     );
     expect(reasons).toContain('session_start_index');
     expect(host.handlerErrors).toEqual([]);

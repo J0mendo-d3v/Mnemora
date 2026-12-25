@@ -184,11 +184,15 @@ a timestamp; real tokens are added only when the harness reports usage.
 
 What is reported (registry version 1):
 
-| Event                                   | Source          | Feature         | Reason code              |
-| --------------------------------------- | --------------- | --------------- | ------------------------ |
-| Session index injected at session start | `injection`     | `session_index` | `session_start_index`    |
-| Session index re-shown after compaction | `injection`     | `session_index` | `post_compaction_reshow` |
-| Curator model draft call                | `curator_model` | `curator`       | `curator_draft`          |
+| Event                                                        | Source          | Feature         | Reason code              |
+| ------------------------------------------------------------ | --------------- | --------------- | ------------------------ |
+| Session index injected at session start                      | `injection`     | `session_index` | `session_start_index`    |
+| Session index re-shown after compaction with changed content | `injection`     | `session_index` | `post_compaction_reshow` |
+| Curator model draft call                                     | `curator_model` | `curator`       | `curator_draft`          |
+
+A compaction re-show whose rendered text is identical to what the session
+already received is suppressed and reports nothing: no row is written because no
+tokens were spent.
 
 Reporting is fail-open in every path: an unreachable, slow, busy (`503`) or
 refusing backend never blocks a hook or a command, never surfaces an error to the
@@ -199,6 +203,32 @@ duplicate instead of double counting, and opens a circuit breaker after repeated
 unavailable responses. Pending entries are flushed on the periodic flush and
 within the shutdown deadline. When the adapter is off, or an entry carries an
 unknown reason code or an invalid session id or feature, nothing is sent.
+
+## Inject only on change and stable content
+
+Passive injections spend tokens whether or not the agent reads them, so an
+injected block is sent only when it changes and its bytes are stable enough for
+a provider cache to reuse. Both rules are applied to the session index
+(`docs/pi-adapter.md`, "Session index injection").
+
+**Inject only on change.** The session index is injected once per session and
+again only after a compaction whose index text actually changed. The same
+rendered bytes are never injected twice in the same session: a compaction
+re-show with unchanged content is skipped and writes no ledger row. A change
+between two turns without a compaction is not fetched, so it costs nothing.
+
+**Stable content.** The injected block has a stable prefix: a fixed one-line
+pointer to the memory-as-evidence contract, fixed block markers and no timestamp
+or counter added by the adapter. Ordering and the id-derived short references
+come from the server projection and are never re-sorted, so the same index
+produces the same bytes on every render and at any time, and a change in the
+bytes is a change in meaning.
+
+**Declared budget.** One injected session index message is at most **1,500
+characters** and at most **375 estimated tokens** (`CHARS_PER_TOKEN = 4`, rounded
+up, derived from the character ceiling). Both figures are pinned by tests that
+fail when the budget is exceeded, and the token figure is an estimate, never a
+measured count.
 
 ## Not built yet
 

@@ -4,10 +4,13 @@ import type { MemorySessionIndexResponse } from './contracts';
 import { sanitizeTerminalText } from './format';
 import type { BeforeAgentStartEvent, BeforeAgentStartResult, PiContext, PiHost } from './host';
 import { REDACTION_MARKER, redactText } from './redact';
-import type { SpendRecorder } from './spend';
+import { estimateSpendTokens, type SpendRecorder } from './spend';
 import type { Timer } from './time';
 
 export const SESSION_INDEX_CHAR_LIMIT = 1500;
+// Declared budget (S8): the hard character ceiling above, converted with the
+// documented estimate ratio so the ledger figure and this budget never drift.
+export const SESSION_INDEX_ESTIMATED_TOKEN_BUDGET = estimateSpendTokens(SESSION_INDEX_CHAR_LIMIT);
 export const SESSION_INDEX_MAX_ATTEMPTS = 3;
 export const SESSION_INDEX_CUSTOM_TYPE = 'mnemora-session-index';
 export const SESSION_INDEX_BLOCK_START = '<mnemora_session_index>';
@@ -135,6 +138,9 @@ export function createSessionIndex(deps: SessionIndexDeps): SessionIndexControll
   let reshow = false;
   let attempts = 0;
   let terminal = false;
+  // Last rendered text delivered in this session, so a compaction never
+  // re-injects bytes the agent already received (S5, inject only on change).
+  let lastContent: string | null = null;
 
   function reset(): void {
     trackedSessionId = null;
@@ -142,6 +148,7 @@ export function createSessionIndex(deps: SessionIndexDeps): SessionIndexControll
     reshow = false;
     attempts = 0;
     terminal = false;
+    lastContent = null;
   }
 
   function markCompacted(): void {
@@ -176,6 +183,7 @@ export function createSessionIndex(deps: SessionIndexDeps): SessionIndexControll
       reshow = false;
       attempts = 0;
       terminal = false;
+      lastContent = null;
     }
     if (terminal) return undefined;
     if (delivered && !reshow) return undefined;
@@ -194,6 +202,10 @@ export function createSessionIndex(deps: SessionIndexDeps): SessionIndexControll
     attempts = 0;
     const content = renderSessionIndexContent(outcome.value.text, deps.config.token);
     if (content === null) return undefined;
+    // A compaction re-show only spends tokens when the index text changed; the
+    // same bytes in the same session are never injected twice (S5).
+    if (wasReshow && content === lastContent) return undefined;
+    lastContent = content;
     recordInjection(sessionId, content, wasReshow);
     return {
       message: {
