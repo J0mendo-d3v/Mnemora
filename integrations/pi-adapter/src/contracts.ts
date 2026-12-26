@@ -514,6 +514,8 @@ export interface MemoryProposal {
   readonly tier: ProposalTier;
   readonly summary: string;
   readonly operations: readonly ProposalOperation[];
+  // Deterministic digest of the operations; absent from a backend that predates it.
+  readonly operations_digest?: string;
   readonly base_versions: Readonly<Record<string, string>>;
   readonly created_at: string;
   readonly decided_at: string | null;
@@ -1372,6 +1374,7 @@ function parseMemoryProposal(value: unknown): MemoryProposal | null {
   }
   const operations = parseArray(value.operations, parseProposalOperation);
   if (operations === null) return null;
+  if (value.operations_digest !== undefined && !isString(value.operations_digest)) return null;
   return {
     id: value.id,
     tenant_id: value.tenant_id,
@@ -1381,6 +1384,9 @@ function parseMemoryProposal(value: unknown): MemoryProposal | null {
     tier: value.tier,
     summary: value.summary,
     operations,
+    ...(value.operations_digest === undefined
+      ? {}
+      : { operations_digest: value.operations_digest }),
     base_versions: value.base_versions,
     created_at: value.created_at,
     decided_at: value.decided_at,

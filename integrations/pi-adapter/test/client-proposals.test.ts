@@ -108,6 +108,47 @@ describe('client proposal and history endpoints', () => {
     }
   });
 
+  it('sends the optional operations digest on apply and keeps the legacy body without it', async () => {
+    const harness = createFetch(withHealth(() => jsonResponse(decision)));
+    const client = makeClient(harness.fetchImpl);
+
+    await client.applyProposal('prop-1', 'human', 'idem-digest', 'b'.repeat(64));
+    await client.applyProposal('prop-1', 'human', 'idem-legacy');
+
+    const requests = endpointRequests(harness);
+    expect(JSON.parse(requests[0]?.body ?? '{}')).toEqual({
+      actor: 'human',
+      idempotency_key: 'idem-digest',
+      operations_digest: 'b'.repeat(64),
+    });
+    expect(JSON.parse(requests[1]?.body ?? '{}')).toEqual({
+      actor: 'human',
+      idempotency_key: 'idem-legacy',
+    });
+  });
+
+  it('parses a proposal operations digest when present and rejects a non-string one', async () => {
+    const digest = 'c'.repeat(64);
+    const withDigest = createFetch(
+      withHealth(() => jsonResponse({ ...proposal, operations_digest: digest })),
+    );
+    const parsed = await makeClient(withDigest.fetchImpl).getProposal('prop-1');
+    expect(parsed.ok).toBe(true);
+    expect(parsed.ok && parsed.value.operations_digest).toBe(digest);
+
+    const withoutDigest = createFetch(withHealth(() => jsonResponse(proposal)));
+    const legacy = await makeClient(withoutDigest.fetchImpl).getProposal('prop-1');
+    expect(legacy.ok).toBe(true);
+    expect(legacy.ok && legacy.value.operations_digest).toBeUndefined();
+
+    const malformed = createFetch(
+      withHealth(() => jsonResponse({ ...proposal, operations_digest: 42 })),
+    );
+    const rejected = await makeClient(malformed.fetchImpl).getProposal('prop-1');
+    expect(rejected.ok).toBe(false);
+    expect(!rejected.ok && rejected.error.kind).toBe('protocol');
+  });
+
   it('rejects with optional reason and reads history by topic key', async () => {
     const harness = createFetch(
       withHealth((request) => {

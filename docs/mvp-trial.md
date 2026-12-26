@@ -83,8 +83,8 @@ Inside Pi, check the connection first:
 It reports mode, backend reachability, queue counters and `token: set|unset`.
 Then work normally for a few sessions with `MNEMORA_SESSION_INDEX=1` set: the
 adapter injects the approved-only session index at session start as project
-data (never as instructions), once per session and again after a compaction, and
-it is off when the route answers `404`.
+data (never as instructions), once per session and again after a compaction when
+its rendered text changed, and it is off when the route answers `404`.
 
 The agent can propose a memory with the `mnemora_memory submit_observation`
 tool; the result reports the new candidate id. It has no apply, reject, delete

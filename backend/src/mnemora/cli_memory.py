@@ -21,6 +21,7 @@ from mnemora.cli_http import (
     sanitize_terminal_stream_text,
 )
 from mnemora.config.tiering import MAX_VETO_WINDOW, MIN_VETO_WINDOW
+from mnemora.proposals.models import MAX_APPLY_SUMMARY_CHARS, SHORT_OPERATIONS_DIGEST_CHARS
 
 _EXIT_OK = 0
 _EXIT_FAILURE = 1
@@ -164,7 +165,16 @@ def add_subcommands(subparsers: Any) -> None:
     _add_json(proposals_show)
     _add_url(proposals_show)
 
-    proposals_apply = proposals_sub.add_parser("apply", help="apply a pending proposal")
+    proposals_apply = proposals_sub.add_parser(
+        "apply",
+        help="apply a pending proposal after showing its short digest and summary",
+        description=(
+            "Apply a pending proposal. The command reads the proposal, prints its short "
+            "operations digest and a one-line summary, and sends that digest with the "
+            "apply request so the backend refuses it with 409 when the proposal changed "
+            "in between."
+        ),
+    )
     proposals_apply.add_argument("proposal_id", nargs="?")
     _add_json(proposals_apply)
     _add_url(proposals_apply)
@@ -1065,6 +1075,11 @@ def _proposals_decision(
         "actor": _ACTOR,
         "idempotency_key": str(uuid4()),
     }
+    digest: str | None = None
+    if action == "apply":
+        digest = _digest_from_proposal(proposal)
+        if digest is not None:
+            body["operations_digest"] = digest
     if action == "reject" and args.reason is not None:
         body["reason"] = cast(str, args.reason)
     payload = client.request(
@@ -1077,8 +1092,33 @@ def _proposals_decision(
     if bool(args.json):
         _emit_json(stdout, payload)
     else:
+        if action == "apply":
+            _render_apply_summary(stdout, proposal)
         _render_decision(stdout, payload)
     return _EXIT_OK
+
+
+def _digest_from_proposal(proposal: object) -> str | None:
+    """Read the digest the backend computes over the proposal operations (S6)."""
+    if isinstance(proposal, dict):
+        value = cast(dict[str, object], proposal).get("operations_digest")
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def _render_apply_summary(stdout: TextIO, proposal: object) -> None:
+    """Show what is about to be applied: the short digest and a one-line summary."""
+    item = _require_object(proposal, what="proposal")
+    digest = _text(item.get("operations_digest"))
+    short = digest[:SHORT_OPERATIONS_DIGEST_CHARS] if digest else "unavailable"
+    print(f"digest: {short}", file=stdout)
+    operations = _object_list(item.get("operations"))
+    count = len(operations)
+    noun = "operation" if count == 1 else "operations"
+    names = ", ".join(_text(entry.get("op")) for entry in operations) or "none"
+    summary = _clip_proposal_text(item.get("summary"), max_chars=MAX_APPLY_SUMMARY_CHARS)
+    print(f"{count} {noun}: {names} · {summary}", file=stdout)
 
 
 def run_command(

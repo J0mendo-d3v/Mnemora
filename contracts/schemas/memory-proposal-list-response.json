@@ -458,6 +458,12 @@
           "title": "Operations",
           "type": "array"
         },
+        "operations_digest": {
+          "maxLength": 64,
+          "minLength": 64,
+          "title": "Operations Digest",
+          "type": "string"
+        },
         "origin": {
           "$ref": "#/$defs/ProposalOrigin"
         },
@@ -500,6 +506,7 @@
         "tier",
         "summary",
         "operations",
+        "operations_digest",
         "base_versions",
         "created_at"
       ],

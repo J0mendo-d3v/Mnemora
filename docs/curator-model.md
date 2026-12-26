@@ -177,7 +177,10 @@ The two routes are:
 
 Both routes use the API bearer token; a supplied wrong `X-Mnemora-Human` header is
 rejected with `403` exactly like the other memory routes, while applying and rejecting
-stay human-only through their own routes.
+stay human-only through their own routes. Model-drafted proposals carry the same
+`operations_digest` as any other proposal, so reviewing one with `/mnemora:apply` or
+`mnemora proposals apply` shows its short digest and one-line summary and refuses it
+with `409` if the operations changed before the confirmation was sent.
 
 In the Pi adapter the single human command `/mnemora:models` shows one row per role
 (`curator`, `consultant`): each row chooses a model from those registered in Pi (the same

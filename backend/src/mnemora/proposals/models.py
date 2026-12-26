@@ -7,6 +7,7 @@ can be stored.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -33,6 +34,12 @@ MAX_ACTOR_CHARS = 128
 MAX_REASON_CHARS = 1000
 MAX_TOPIC_KEY_CHARS = 200
 MAX_EVIDENCE_REF_CHARS = 256
+# Declared display budget for the approval digest (S6, S8): the short digest is a
+# prefix of the 64-character digest and the one-line summary clips the proposal
+# summary to 120 characters. Both are human-facing only and never enter the model
+# context.
+SHORT_OPERATIONS_DIGEST_CHARS = 12
+MAX_APPLY_SUMMARY_CHARS = 120
 
 
 def _no_secret(value: str | None) -> str | None:
@@ -284,6 +291,11 @@ class MemoryProposal(BaseModel):
     def _decided_by_no_secret(cls, value: str | None) -> str | None:
         return _no_secret(value)
 
+    @property
+    def operations_digest(self) -> str:
+        """Deterministic digest of the stored operations (S6)."""
+        return operations_digest(self.operations)
+
 
 class ProposalDecisionRecord(BaseModel):
     """Stored apply/reject result replayed for a repeated idempotency key."""
@@ -374,6 +386,11 @@ def operations_from_json(value: object) -> tuple[ProposalOperation, ...]:
     return tuple(_OPERATION_ADAPTER.validate_python(item) for item in raw)
 
 
+def operations_digest(operations: Sequence[ProposalOperation]) -> str:
+    """Return the deterministic sha256 digest of the canonical operations JSON."""
+    return hashlib.sha256(operations_to_json(operations).encode("utf-8")).hexdigest()
+
+
 def base_versions_to_json(base_versions: dict[str, str]) -> str:
     """Serialize stored base versions deterministically."""
     return json.dumps(base_versions, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
@@ -393,7 +410,10 @@ def base_versions_from_json(value: object) -> dict[str, str]:
 
 
 __all__ = [
+    "MAX_APPLY_SUMMARY_CHARS",
     "MAX_PROPOSAL_OPERATIONS",
+    "MAX_TOPIC_KEY_CHARS",
+    "SHORT_OPERATIONS_DIGEST_CHARS",
     "CreateFields",
     "CreateOperation",
     "DeprecateOperation",
@@ -412,6 +432,7 @@ __all__ = [
     "base_versions_from_json",
     "base_versions_to_json",
     "ensure_proposal_text_safe",
+    "operations_digest",
     "operations_from_json",
     "operations_to_json",
     "referenced_memory_versions",

@@ -162,6 +162,8 @@ const MAX_PROPOSAL_SUMMARY_CHARS = 200;
 const MAX_PROPOSAL_OPERATION_CHARS = 160;
 const MAX_PROPOSAL_EXCERPT_CHARS = 500;
 const MAX_CONFIRM_OPERATIONS = 20;
+const MAX_SHORT_DIGEST_CHARS = 12;
+const MAX_ONE_LINE_SUMMARY_CHARS = 120;
 const MAX_HISTORY_CONTENT_CHARS = 200;
 
 function isEnabled(config: AdapterConfig): boolean {
@@ -509,13 +511,33 @@ function decisionConfirmationMessage(
     `Origin: ${proposal.origin}`,
     `Summary: ${clipProposalText(proposal.summary, MAX_PROPOSAL_SUMMARY_CHARS)}`,
     `Operations: ${operationNames(proposal)}`,
-    ...formatConfirmationOperations(proposal),
   ];
+  if (action === 'apply') {
+    lines.push(`Digest: ${shortOperationsDigest(proposal)}`);
+    lines.push(`One line: ${oneLineProposalSummary(proposal)}`);
+  }
+  lines.push(...formatConfirmationOperations(proposal));
   if (action === 'reject') {
     lines.push(`Reason: ${reason === '' ? '(none)' : clipProposalText(reason, 200)}`);
   }
   lines.push(`Action: ${action.toUpperCase()}`);
   return sanitizeTerminalText(lines.join('\n'));
+}
+
+// Short digest of the operations the confirmation is about: the same prefix the
+// CLI prints, sent back so a proposal that changed in between is refused (S6).
+function shortOperationsDigest(proposal: MemoryProposal): string {
+  const digest = proposal.operations_digest;
+  if (digest === undefined || digest === '') return 'unavailable';
+  return sanitizeTerminalText(digest).slice(0, MAX_SHORT_DIGEST_CHARS);
+}
+
+function oneLineProposalSummary(proposal: MemoryProposal): string {
+  const count = proposal.operations.length;
+  const noun = count === 1 ? 'operation' : 'operations';
+  const names = operationNames(proposal);
+  const summary = clipProposalText(proposal.summary, MAX_ONE_LINE_SUMMARY_CHARS);
+  return `${count} ${noun}: ${names} · ${summary}`;
 }
 
 async function confirmDecision(
@@ -576,7 +598,12 @@ async function handleApply(args: string, ctx: PiContext, deps: CommandDeps): Pro
 
   let result;
   try {
-    result = await deps.client.applyProposal(proposalId, HUMAN_ACTOR, randomUUID());
+    result = await deps.client.applyProposal(
+      proposalId,
+      HUMAN_ACTOR,
+      randomUUID(),
+      proposal.operations_digest,
+    );
   } catch {
     safeNotify(ctx, `mnemora:apply ${proposalId} failed: unexpected`, 'error');
     refreshPending(deps);

@@ -491,6 +491,7 @@ def apply_proposal(
             project_id=project_id,
             actor=payload.actor,
             idempotency_key=payload.idempotency_key,
+            expected_operations_digest=payload.operations_digest,
         )
     except ProposalNotFoundError as exc:
         raise HTTPException(status_code=404, detail="proposal not found") from exc

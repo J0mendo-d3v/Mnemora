@@ -334,13 +334,16 @@ export class MnemoraClient {
     id: string,
     actor: string,
     idempotencyKey: string,
+    operationsDigest?: string,
     options?: RequestOptions,
   ): Promise<Result<ProposalDecisionResponse>> {
+    const body: Record<string, string> = { actor, idempotency_key: idempotencyKey };
+    if (operationsDigest !== undefined) body.operations_digest = operationsDigest;
     return this.request(
       'POST',
       `/v1/memory/proposals/${encodeURIComponent(id)}/apply`,
       { project_id: this.projectId },
-      { actor, idempotency_key: idempotencyKey },
+      body,
       parseProposalDecisionResponse,
       options,
     );

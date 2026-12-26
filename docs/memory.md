@@ -446,8 +446,11 @@ leave the validated backend URL.
 
 `memory list` reuses the existing read-only, project-scoped, paginated
 `GET /v1/console/memories` route. `proposals apply`, `reject` and `undo` first read
-the proposal to obtain its `project_id` before calling the decision route. The
-`code` commands reuse the existing `/v1/projects/{project_id}/code` routes:
+the proposal to obtain its `project_id` before calling the decision route; `apply`
+also prints the short operations digest and a one-line summary (see
+[Approval digest](memory-lifecycle.md#approval-digest-s6)) and sends that digest in
+the `operations_digest` field so a proposal that changed in between is refused with
+`409`. The `code` commands reuse the existing `/v1/projects/{project_id}/code` routes:
 `register` sends the authorized root plus optional `languages` and `extra_ignores`
 when those flags are given, `index` and `sync` start the synchronous runs, and
 `status` shows freshness and the last run. Code commands send only the API
@@ -988,7 +991,8 @@ unreachable, the request exceeds the adapter `MNEMORA_REQUEST_TIMEOUT_MS` hook
 budget, or the response is malformed, the hook returns no message and the
 session continues without an index and without an error shown to the agent.
 The index is injected at most once per session; after a compaction the adapter
-re-shows it on the next `before_agent_start`, then suppresses duplicates again.
+re-shows it on the next `before_agent_start` only when the rendered text changed,
+then suppresses duplicates again.
 A retryable failure (timeout, network error, 5xx or malformed response) restores
 the pending state so the next `before_agent_start` retries, bounded to at most
 three attempts per session or per compaction so a down backend cannot add the

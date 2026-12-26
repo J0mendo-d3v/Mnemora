@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -123,10 +124,13 @@ def _decision(
     key: str = "decision-key-1",
     reason: str | None = None,
     headers: dict[str, str] | None = None,
+    operations_digest: str | None = None,
 ):
     body: dict[str, object] = {"actor": actor, "idempotency_key": key}
     if reason is not None:
         body["reason"] = reason
+    if operations_digest is not None:
+        body["operations_digest"] = operations_digest
     return client.post(
         f"/v1/memory/proposals/{proposal_id}/{action}",
         params={"project_id": "proj-1"},
@@ -762,6 +766,171 @@ def _auth_headers(*, human: bool = False, api: bool = True) -> dict[str, str]:
     if human:
         headers["X-Mnemora-Human"] = HUMAN_TOKEN
     return headers
+
+
+def test_proposal_exposes_a_deterministic_operations_digest(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    candidate = _ingest(client, "digest target", key="digest-target")["memory_id"]
+    version = _version_id(client, str(candidate))
+    body = _proposal_body(
+        {
+            "op": "promote",
+            "memory_id": candidate,
+            "version_id": version,
+            "reason": "approve",
+        }
+    )
+    first = _create_proposal(client, body)
+    second = _create_proposal(client, body)
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    first_digest = str(first.json()["operations_digest"])
+    assert re.fullmatch(r"[0-9a-f]{64}", first_digest)
+    assert second.json()["operations_digest"] == first_digest
+
+    proposal_id = str(first.json()["id"])
+    fetched = client.get(f"/v1/memory/proposals/{proposal_id}", params={"project_id": "proj-1"})
+    assert fetched.status_code == 200, fetched.text
+    assert fetched.json()["operations_digest"] == first_digest
+    listed = client.get("/v1/memory/proposals", params={"project_id": "proj-1"})
+    assert listed.status_code == 200, listed.text
+    listed_digests = {item["id"]: item["operations_digest"] for item in listed.json()["proposals"]}
+    assert listed_digests[proposal_id] == first_digest
+    assert listed_digests[str(second.json()["id"])] == first_digest
+
+    other = _create_proposal(client, _proposal_body({"op": "create", "content": "another fact"}))
+    assert other.status_code == 201, other.text
+    assert other.json()["operations_digest"] != first_digest
+
+
+def test_apply_accepts_the_matching_digest_and_an_omitted_digest(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    matching = _ingest(client, "matching digest target", key="digest-match")["memory_id"]
+    matching_version = _version_id(client, str(matching))
+    created = _create_proposal(
+        client,
+        _proposal_body(
+            {
+                "op": "promote",
+                "memory_id": matching,
+                "version_id": matching_version,
+                "reason": "approve",
+            }
+        ),
+    )
+    assert created.status_code == 201, created.text
+    digest = str(created.json()["operations_digest"])
+    applied = _decision(
+        client,
+        str(created.json()["id"]),
+        "apply",
+        key="digest-match-apply",
+        operations_digest=digest,
+    )
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["proposal"]["operations_digest"] == digest
+    assert _memory_state(tmp_settings, str(matching)) == "ACTIVE"
+
+    legacy = _ingest(client, "legacy client target", key="digest-legacy")["memory_id"]
+    legacy_version = _version_id(client, str(legacy))
+    legacy_proposal = _create_proposal(
+        client,
+        _proposal_body(
+            {
+                "op": "promote",
+                "memory_id": legacy,
+                "version_id": legacy_version,
+                "reason": "approve",
+            }
+        ),
+    )
+    assert legacy_proposal.status_code == 201, legacy_proposal.text
+    without_digest = _decision(
+        client,
+        str(legacy_proposal.json()["id"]),
+        "apply",
+        key="digest-legacy-apply",
+    )
+    assert without_digest.status_code == 200, without_digest.text
+    assert _memory_state(tmp_settings, str(legacy)) == "ACTIVE"
+
+
+def test_apply_refuses_a_proposal_changed_since_the_digest_was_shown(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    deleted = _ingest(client, "obsolete guidance phrase", key="digest-deleted")["memory_id"]
+    candidate = _ingest(client, "digest candidate", key="digest-candidate")["memory_id"]
+    version = _version_id(client, str(candidate))
+    created = _create_proposal(
+        client,
+        _proposal_body(
+            {
+                "op": "promote",
+                "memory_id": candidate,
+                "version_id": version,
+                "reason": "obsolete guidance phrase said so",
+            }
+        ),
+    )
+    assert created.status_code == 201, created.text
+    proposal_id = str(created.json()["id"])
+    shown_digest = str(created.json()["operations_digest"])
+
+    approval = client.post(
+        f"/v1/memory/{deleted}/approvals",
+        params={"project_id": "proj-1"},
+        json={"actor": "approver", "reason": "delete request"},
+    )
+    assert approval.status_code == 201, approval.text
+    removed = client.request(
+        "DELETE",
+        f"/v1/memory/{deleted}",
+        params={"project_id": "proj-1"},
+        json={
+            "approval_id": approval.json()["approval_id"],
+            "idempotency_key": "digest-delete",
+        },
+    )
+    assert removed.status_code == 200, removed.text
+
+    fetched = client.get(f"/v1/memory/proposals/{proposal_id}", params={"project_id": "proj-1"})
+    assert fetched.status_code == 200, fetched.text
+    assert fetched.json()["status"] == "PENDING"
+    changed_digest = str(fetched.json()["operations_digest"])
+    assert changed_digest != shown_digest
+    before_audits = len(_audits(tmp_settings))
+
+    refused = _decision(
+        client,
+        proposal_id,
+        "apply",
+        key="digest-stale-apply",
+        operations_digest=shown_digest,
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == "proposal changed since the digest was shown"
+    still = client.get(f"/v1/memory/proposals/{proposal_id}", params={"project_id": "proj-1"})
+    assert still.json()["status"] == "PENDING"
+    assert still.json()["operations"] == fetched.json()["operations"]
+    assert _memory_state(tmp_settings, str(candidate)) == "CANDIDATE"
+    with connection(tmp_settings) as conn:
+        decisions = int(
+            conn.execute("SELECT COUNT(*) FROM memory_proposal_decisions").fetchone()[0]
+        )
+    assert decisions == 0
+    assert len(_audits(tmp_settings)) == before_audits
+
+    accepted = _decision(
+        client,
+        proposal_id,
+        "apply",
+        key="digest-fresh-apply",
+        operations_digest=changed_digest,
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert _memory_state(tmp_settings, str(candidate)) == "ACTIVE"
 
 
 def test_agent_api_token_cannot_decide_and_human_credential_can(
