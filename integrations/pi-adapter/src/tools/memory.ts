@@ -147,5 +147,4 @@ async function submitObservation(
     state: value.state,
     duplicate: value.duplicate,
   });
-
 }

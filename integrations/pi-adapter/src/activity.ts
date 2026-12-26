@@ -206,11 +206,12 @@ export function formatToolResultLine(
   if (level === 'off') return null;
   const details = asRecord(result.details);
   const record = asRecord(args);
-  const action = typeof details?.action === 'string'
-    ? details.action
-    : typeof record?.action === 'string'
-      ? record.action
-      : '';
+  const action =
+    typeof details?.action === 'string'
+      ? details.action
+      : typeof record?.action === 'string'
+        ? record.action
+        : '';
   const errorKind = typeof details?.error === 'string' ? details.error : null;
   if (result.isError === true || errorKind !== null) {
     const prefix = TOOL_NAMES[toolName] ?? 'Mnemora';
@@ -332,7 +333,8 @@ export function createActivity(deps: ActivityDeps): ActivityHandle {
       if (level === 'off' || level === 'quiet') return emptyComponent();
       const details = asRecord(message.details);
       const memories = numericDetail(details, 'memories') ?? 0;
-      const tokens = numericDetail(details, 'tokens') ?? estimateSpendTokens(message.content.length);
+      const tokens =
+        numericDetail(details, 'tokens') ?? estimateSpendTokens(message.content.length);
       const candidates = numericDetail(details, 'candidates') ?? undefined;
       return lineComponent(
         formatIndexLine({

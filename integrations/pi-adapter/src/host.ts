@@ -284,11 +284,7 @@ export interface ToolDefinition {
     ctx: PiContext,
   ): Promise<ToolResult>;
   // Optional display-only renderers (S10). They never change the result text.
-  renderCall?(
-    args: unknown,
-    theme: unknown,
-    context: ToolRenderContext,
-  ): HarnessComponent;
+  renderCall?(args: unknown, theme: unknown, context: ToolRenderContext): HarnessComponent;
   renderResult?(
     result: ToolResult,
     options: ToolRenderOptions,

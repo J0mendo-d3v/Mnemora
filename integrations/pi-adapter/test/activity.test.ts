@@ -229,7 +229,12 @@ describe('activity line builders and declared budgets (S8)', () => {
     const longContent = 'c'.repeat(2000);
     const longResult = 'r'.repeat(16 * 1024);
     const lines = [
-      formatIndexLine({ memories: 9_999_999, tokens: 10_000_000, candidates: 9_999_999, level: 'verbose' }),
+      formatIndexLine({
+        memories: 9_999_999,
+        tokens: 10_000_000,
+        candidates: 9_999_999,
+        level: 'verbose',
+      }),
       formatSaveLine({
         kind: 'preference',
         state: 'UNCERTAIN',
@@ -267,7 +272,10 @@ describe('activity line builders and declared budgets (S8)', () => {
       ),
       formatToolResultLine(
         'mnemora_advisor',
-        { content: [{ type: 'text', text: longResult }], details: { action: 'verdicts', count: 9_999_999 } },
+        {
+          content: [{ type: 'text', text: longResult }],
+          details: { action: 'verdicts', count: 9_999_999 },
+        },
         { action: 'verdicts' },
         'verbose',
       ),
@@ -287,9 +295,7 @@ describe('activity line builders and declared budgets (S8)', () => {
       expect(text.length, text).toBeLessThanOrEqual(ACTIVITY_LINE_CHAR_LIMIT);
       expect(text).not.toContain('\n');
     }
-    expect(activityFragment(longContent).length).toBeLessThanOrEqual(
-      ACTIVITY_FRAGMENT_CHAR_LIMIT,
-    );
+    expect(activityFragment(longContent).length).toBeLessThanOrEqual(ACTIVITY_FRAGMENT_CHAR_LIMIT);
     const fragment = activityFragment(longContent);
     expect(fragment.endsWith('…')).toBe(true);
   });
@@ -358,9 +364,12 @@ describe('activity layer through the Pi host', () => {
 
     const result = await runTool(host, 'mnemora_memory', args, ctx);
     const text = resultText(result);
-    const resultLines = tool
-      .renderResult!(result, { expanded: false, isPartial: false }, theme, renderContext(args))
-      .render(80);
+    const resultLines = tool.renderResult!(
+      result,
+      { expanded: false, isPartial: false },
+      theme,
+      renderContext(args),
+    ).render(80);
     expect(resultLines).toHaveLength(1);
     expect(resultLines[0]).toBe(
       `búsqueda · 1 resultado · ~${Math.ceil(text.length / 4)} tokens (estimado)`,
@@ -561,34 +570,38 @@ describe('activity layer through the Pi host', () => {
     await runTool(quiet.host, 'mnemora_memory', searchArgs, quiet.ctx);
     const searchResult = await runTool(quiet.host, 'mnemora_memory', searchArgs, quiet.ctx);
     expect(
-      quietTool
-        .renderResult!(
-          searchResult,
-          { expanded: false, isPartial: false },
-          theme,
-          renderContext(searchArgs),
-        )
-        .render(80),
-    ).toEqual([]);
-
-    const errorResult = await runTool(quiet.host, 'mnemora_memory', { action: 'decide' }, quiet.ctx);
-    const errorLines = quietTool
-      .renderResult!(
-        errorResult,
+      quietTool.renderResult!(
+        searchResult,
         { expanded: false, isPartial: false },
         theme,
-        renderContext({ action: 'decide' }),
-      )
-      .render(80);
+        renderContext(searchArgs),
+      ).render(80),
+    ).toEqual([]);
+
+    const errorResult = await runTool(
+      quiet.host,
+      'mnemora_memory',
+      { action: 'decide' },
+      quiet.ctx,
+    );
+    const errorLines = quietTool.renderResult!(
+      errorResult,
+      { expanded: false, isPartial: false },
+      theme,
+      renderContext({ action: 'decide' }),
+    ).render(80);
     expect(errorLines).toEqual(['memoria · error · invalid']);
 
     const advisor = toolFor(quiet.host, 'mnemora_advisor');
     const advisorArgs = { action: 'evaluate', question: 'Which option?', impact: 'MEDIUM' };
     const verdict = await runTool(quiet.host, 'mnemora_advisor', advisorArgs, quiet.ctx);
     expect(
-      advisor
-        .renderResult!(verdict, { expanded: false, isPartial: false }, theme, renderContext(advisorArgs))
-        .render(80),
+      advisor.renderResult!(
+        verdict,
+        { expanded: false, isPartial: false },
+        theme,
+        renderContext(advisorArgs),
+      ).render(80),
     ).toEqual(['Advisor · riesgo medio']);
 
     // Quiet shows errors and decisions only: the verdict notification stays and the
@@ -645,14 +658,12 @@ describe('activity layer through the Pi host', () => {
     const verboseResult = await runTool(verbose.host, 'mnemora_memory', verboseArgs, verbose.ctx);
     const text = resultText(verboseResult);
     expect(
-      verboseTool
-        .renderResult!(
-          verboseResult,
-          { expanded: false, isPartial: false },
-          theme,
-          renderContext(verboseArgs),
-        )
-        .render(80),
+      verboseTool.renderResult!(
+        verboseResult,
+        { expanded: false, isPartial: false },
+        theme,
+        renderContext(verboseArgs),
+      ).render(80),
     ).toEqual([
       `búsqueda · 1 resultado · ${text.length} caracteres · ~${Math.ceil(text.length / 4)} tokens (estimado)`,
     ]);
@@ -668,8 +679,7 @@ describe('activity layer through the Pi host', () => {
     );
     expect(verbose.ctx.ui.notifications).toEqual([
       {
-        message:
-          'guardado · convención · «Reutilizar el cargador de tokens» · candidata · mem-1',
+        message: 'guardado · convención · «Reutilizar el cargador de tokens» · candidata · mem-1',
         level: 'info',
       },
     ]);
@@ -695,9 +705,12 @@ describe('activity layer through the Pi host', () => {
     expect(tool.renderCall!(args, theme, renderContext(args)).render(80)).toEqual([]);
     const result = await runTool(off.host, 'mnemora_memory', args, off.ctx);
     expect(
-      tool
-        .renderResult!(result, { expanded: false, isPartial: false }, theme, renderContext(args))
-        .render(80),
+      tool.renderResult!(
+        result,
+        { expanded: false, isPartial: false },
+        theme,
+        renderContext(args),
+      ).render(80),
     ).toEqual([]);
     await runTool(
       off.host,
@@ -725,8 +738,12 @@ describe('activity layer through the Pi host', () => {
     };
     const options = { expanded: false, isPartial: false };
     const context = renderContext(null);
-    expect(() => activity.renderToolResult('mnemora_memory', throwing, options, context)).not.toThrow();
-    expect(activity.renderToolResult('mnemora_memory', throwing, options, context).render(80)).toEqual([]);
+    expect(() =>
+      activity.renderToolResult('mnemora_memory', throwing, options, context),
+    ).not.toThrow();
+    expect(
+      activity.renderToolResult('mnemora_memory', throwing, options, context).render(80),
+    ).toEqual([]);
   });
 
   it('keeps the index line hidden in quiet mode and shows the candidate count in verbose mode', async () => {
@@ -802,8 +819,8 @@ describe('activity preserves existing behavior', () => {
     });
     expect(ctx.ui.notifications).toEqual([]);
     expect(sampleTimestamp).toBe('2026-02-03T12:00:05+00:00');
-    expect(formatToolCallLine('mnemora_advisor', { action: 'evaluate', impact: 'MEDIUM' }, 'normal')).toBe(
-      'Advisor · riesgo medio',
-    );
+    expect(
+      formatToolCallLine('mnemora_advisor', { action: 'evaluate', impact: 'MEDIUM' }, 'normal'),
+    ).toBe('Advisor · riesgo medio');
   });
 });
