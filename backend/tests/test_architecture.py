@@ -21,6 +21,7 @@ DOMAIN_CONTEXTS = (
     "integrations",
     "audit",
     "spend",
+    "process_audit",
 )
 
 ML_ROOTS = ("onnxruntime", "openvino", "huggingface_hub", "tokenizers")

@@ -1,6 +1,82 @@
 {
   "components": {
     "schemas": {
+      "ActorKind": {
+        "description": "Who set a lifecycle status.\n\n``MODEL`` exists so the transition rules can reject it with a typed error;\nit is never stored in the append-only lifecycle events table.",
+        "enum": [
+          "orchestrator",
+          "check",
+          "person",
+          "model"
+        ],
+        "title": "ActorKind",
+        "type": "string"
+      },
+      "AddPendingRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /v1/audit/process/pending`.",
+        "properties": {
+          "key": {
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:/#@-]{1,256}$",
+            "title": "Key",
+            "type": "string"
+          },
+          "project_id": {
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PendingSource"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "key",
+          "title",
+          "source"
+        ],
+        "title": "AddPendingRequest",
+        "type": "object"
+      },
+      "AddPendingResponse": {
+        "description": "Response body for `POST /v1/audit/process/pending`.",
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "item": {
+            "$ref": "#/components/schemas/PendingItemResponse"
+          }
+        },
+        "required": [
+          "item",
+          "created"
+        ],
+        "title": "AddPendingResponse",
+        "type": "object"
+      },
       "AdvisorAlternativeRequest": {
         "additionalProperties": false,
         "description": "One caller-supplied alternative in an advisor evaluation request.",
@@ -927,6 +1003,42 @@
           "locator"
         ],
         "title": "CitationModel",
+        "type": "object"
+      },
+      "ClosePendingRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /v1/audit/process/pending/{id}/close`.",
+        "properties": {
+          "closure_ref": {
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:/#@-]{1,256}$",
+            "title": "Closure Ref",
+            "type": "string"
+          },
+          "project_id": {
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          }
+        },
+        "required": [
+          "project_id",
+          "closure_ref"
+        ],
+        "title": "ClosePendingRequest",
         "type": "object"
       },
       "CodeCallPathModel": {
@@ -5204,6 +5316,42 @@
         "title": "EvaluateDiagnosticsModel",
         "type": "object"
       },
+      "EvidenceKind": {
+        "description": "Kind of evidence reference a finding rests on (S2).",
+        "enum": [
+          "file",
+          "commit",
+          "task",
+          "specification",
+          "test",
+          "probe",
+          "review",
+          "migration",
+          "record",
+          "event"
+        ],
+        "title": "EvidenceKind",
+        "type": "string"
+      },
+      "EvidenceRefModel": {
+        "description": "Bounded evidence reference of one finding.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/EvidenceKind"
+          },
+          "ref": {
+            "pattern": "^[A-Za-z0-9._:/#@-]{1,256}$",
+            "title": "Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "ref"
+        ],
+        "title": "EvidenceRefModel",
+        "type": "object"
+      },
       "FeedbackOutcome": {
         "description": "Outcome signal recorded for one memory and session (S10).",
         "enum": [
@@ -5212,6 +5360,204 @@
           "corrected"
         ],
         "title": "FeedbackOutcome",
+        "type": "string"
+      },
+      "FindingClass": {
+        "description": "Finding class; the first three are protected (S12, S19).",
+        "enum": [
+          "security",
+          "unverified_claim",
+          "pending_item",
+          "process",
+          "coverage",
+          "traceability",
+          "other"
+        ],
+        "title": "FindingClass",
+        "type": "string"
+      },
+      "FindingConfidence": {
+        "description": "Closed confidence enum; numeric scores are never used (S2, S15).",
+        "enum": [
+          "high",
+          "medium",
+          "low"
+        ],
+        "title": "FindingConfidence",
+        "type": "string"
+      },
+      "FindingListResponse": {
+        "description": "Response body for `GET /v1/audit/process/findings`.",
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/FindingResponse"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id",
+          "findings",
+          "total",
+          "truncated"
+        ],
+        "title": "FindingListResponse",
+        "type": "object"
+      },
+      "FindingResponse": {
+        "description": "One finding with its lifecycle and evidence references.",
+        "properties": {
+          "confidence": {
+            "$ref": "#/components/schemas/FindingConfidence"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "evidence_refs": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceRefModel"
+            },
+            "title": "Evidence Refs",
+            "type": "array"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "finding_class": {
+            "$ref": "#/components/schemas/FindingClass"
+          },
+          "finding_id": {
+            "title": "Finding Id",
+            "type": "string"
+          },
+          "last_shown_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Shown At"
+          },
+          "location": {
+            "title": "Location",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "repeat_count": {
+            "title": "Repeat Count",
+            "type": "integer"
+          },
+          "reverted": {
+            "title": "Reverted",
+            "type": "boolean"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/FindingSeverity"
+          },
+          "shown_count": {
+            "title": "Shown Count",
+            "type": "integer"
+          },
+          "specification_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Specification Ids",
+            "type": "array"
+          },
+          "stable_key": {
+            "title": "Stable Key",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/FindingStatus"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "finding_id",
+          "project_id",
+          "rule_id",
+          "location",
+          "stable_key",
+          "severity",
+          "confidence",
+          "finding_class",
+          "specification_ids",
+          "evidence_refs",
+          "status",
+          "shown_count",
+          "repeat_count",
+          "reverted",
+          "last_shown_at",
+          "created_at",
+          "updated_at",
+          "expires_at"
+        ],
+        "title": "FindingResponse",
+        "type": "object"
+      },
+      "FindingSeverity": {
+        "description": "Severity of one process finding (S19).",
+        "enum": [
+          "blocker",
+          "major",
+          "minor"
+        ],
+        "title": "FindingSeverity",
+        "type": "string"
+      },
+      "FindingStatus": {
+        "description": "Lifecycle status of a finding (S19).",
+        "enum": [
+          "open",
+          "acknowledged",
+          "corrected",
+          "waived",
+          "disproven",
+          "expired"
+        ],
+        "title": "FindingStatus",
         "type": "string"
       },
       "FirstTurnSignalResponse": {
@@ -5339,6 +5685,56 @@
         ],
         "title": "Language",
         "type": "string"
+      },
+      "LifecycleEventResponse": {
+        "description": "One appended lifecycle event row.",
+        "properties": {
+          "actor_kind": {
+            "title": "Actor Kind",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "evidence_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Ref"
+          },
+          "finding_id": {
+            "title": "Finding Id",
+            "type": "string"
+          },
+          "from_status": {
+            "$ref": "#/components/schemas/FindingStatus"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "to_status": {
+            "$ref": "#/components/schemas/FindingStatus"
+          }
+        },
+        "required": [
+          "finding_id",
+          "from_status",
+          "to_status",
+          "actor_kind",
+          "reason",
+          "evidence_ref",
+          "created_at"
+        ],
+        "title": "LifecycleEventResponse",
+        "type": "object"
       },
       "MemoryApprovalRequest": {
         "additionalProperties": false,
@@ -6702,6 +7098,159 @@
         "title": "NotReadyResponse",
         "type": "object"
       },
+      "PendingDueResponse": {
+        "description": "Response body for `GET /v1/audit/process/pending`.",
+        "properties": {
+          "digest": {
+            "items": {
+              "$ref": "#/components/schemas/PendingItemResponse"
+            },
+            "title": "Digest",
+            "type": "array"
+          },
+          "due": {
+            "items": {
+              "$ref": "#/components/schemas/PendingItemResponse"
+            },
+            "title": "Due",
+            "type": "array"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id",
+          "due",
+          "digest",
+          "truncated"
+        ],
+        "title": "PendingDueResponse",
+        "type": "object"
+      },
+      "PendingItemResponse": {
+        "description": "One pending register item with its backoff and closure state.",
+        "properties": {
+          "backoff_stage": {
+            "title": "Backoff Stage",
+            "type": "integer"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "closure_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closure Ref"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "last_shown_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Shown At"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "pending_id": {
+            "title": "Pending Id",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PendingSource"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "waived_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waived By"
+          },
+          "waiver_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiver Reason"
+          }
+        },
+        "required": [
+          "pending_id",
+          "project_id",
+          "key",
+          "title",
+          "source",
+          "opened_at",
+          "last_shown_at",
+          "backoff_stage",
+          "closed_at",
+          "closure_ref",
+          "waived_by",
+          "waiver_reason"
+        ],
+        "title": "PendingItemResponse",
+        "type": "object"
+      },
+      "PendingSource": {
+        "description": "Origin of one pending register item (S9).",
+        "enum": [
+          "advisory",
+          "deferred_hardening",
+          "unapplied_migration",
+          "needed_restart",
+          "open_question"
+        ],
+        "title": "PendingSource",
+        "type": "string"
+      },
       "ProfileResponse": {
         "description": "Effective project profile plus whether a stored row exists.",
         "properties": {
@@ -7410,6 +7959,128 @@
         "title": "ReadyResponse",
         "type": "object"
       },
+      "RecordFindingRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /v1/audit/process/findings`.",
+        "properties": {
+          "confidence": {
+            "$ref": "#/components/schemas/FindingConfidence"
+          },
+          "evidence_refs": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceRefModel"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Evidence Refs",
+            "type": "array"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "finding_class": {
+            "$ref": "#/components/schemas/FindingClass"
+          },
+          "location": {
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:/#@-]{1,240}$",
+            "title": "Location",
+            "type": "string"
+          },
+          "project_id": {
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "rule_id": {
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9._:-]{0,47}$",
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/FindingSeverity"
+          },
+          "specification_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Specification Ids",
+            "type": "array"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          }
+        },
+        "required": [
+          "project_id",
+          "rule_id",
+          "location",
+          "severity",
+          "confidence",
+          "finding_class",
+          "evidence_refs"
+        ],
+        "title": "RecordFindingRequest",
+        "type": "object"
+      },
+      "RecordFindingResponse": {
+        "description": "Response body for `POST /v1/audit/process/findings`.",
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "duplicate": {
+            "title": "Duplicate",
+            "type": "boolean"
+          },
+          "escalation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FindingResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "finding": {
+            "$ref": "#/components/schemas/FindingResponse"
+          },
+          "reverted": {
+            "title": "Reverted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "finding",
+          "created",
+          "duplicate",
+          "reverted"
+        ],
+        "title": "RecordFindingResponse",
+        "type": "object"
+      },
       "ReferenceKind": {
         "description": "Reference kinds emitted by extractors and consumed by resolvers (S6).",
         "enum": [
@@ -7811,6 +8482,62 @@
           }
         },
         "title": "RrfParams",
+        "type": "object"
+      },
+      "RuleStatResponse": {
+        "description": "Per-rule measurement counts of the S13 ledger.",
+        "properties": {
+          "acknowledged": {
+            "title": "Acknowledged",
+            "type": "integer"
+          },
+          "later_disproven": {
+            "title": "Later Disproven",
+            "type": "integer"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "shown": {
+            "title": "Shown",
+            "type": "integer"
+          },
+          "waived": {
+            "title": "Waived",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rule_id",
+          "shown",
+          "acknowledged",
+          "waived",
+          "later_disproven"
+        ],
+        "title": "RuleStatResponse",
+        "type": "object"
+      },
+      "RuleStatsResponse": {
+        "description": "Response body for `GET /v1/audit/process/stats`.",
+        "properties": {
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/RuleStatResponse"
+            },
+            "title": "Rules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "project_id",
+          "rules"
+        ],
+        "title": "RuleStatsResponse",
         "type": "object"
       },
       "SessionIndexItem": {
@@ -8892,6 +9619,79 @@
         "title": "Tier2DigestEntry",
         "type": "object"
       },
+      "TransitionFindingRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /v1/audit/process/findings/{id}/transition`.",
+        "properties": {
+          "actor_kind": {
+            "$ref": "#/components/schemas/ActorKind"
+          },
+          "evidence_ref": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9._:/#@-]{1,256}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Ref"
+          },
+          "project_id": {
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/FindingStatus"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          }
+        },
+        "required": [
+          "project_id",
+          "status",
+          "actor_kind"
+        ],
+        "title": "TransitionFindingRequest",
+        "type": "object"
+      },
+      "TransitionFindingResponse": {
+        "description": "Response body for a finding transition.",
+        "properties": {
+          "event": {
+            "$ref": "#/components/schemas/LifecycleEventResponse"
+          },
+          "finding": {
+            "$ref": "#/components/schemas/FindingResponse"
+          }
+        },
+        "required": [
+          "finding",
+          "event"
+        ],
+        "title": "TransitionFindingResponse",
+        "type": "object"
+      },
       "UnavailableChannelModel": {
         "description": "One retrieval channel that did not run and why.",
         "properties": {
@@ -9077,6 +9877,48 @@
         ],
         "title": "VerdictStatus",
         "type": "string"
+      },
+      "WaivePendingRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /v1/audit/process/pending/{id}/waive`.",
+        "properties": {
+          "project_id": {
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          },
+          "waived_by": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Waived By",
+            "type": "string"
+          },
+          "waiver_reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Waiver Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "waived_by",
+          "waiver_reason"
+        ],
+        "title": "WaivePendingRequest",
+        "type": "object"
       },
       "mnemora__advisor__enums__Confidence": {
         "description": "Advisor confidence levels; VERIFIED is impossible for the Advisor (D5).",
@@ -9850,6 +10692,1320 @@
         "summary": "Record Advisor Decision",
         "tags": [
           "advisor"
+        ]
+      }
+    },
+    "/v1/audit/process/findings": {
+      "get": {
+        "description": "List findings of one project with optional status and rule filters.",
+        "operationId": "list_findings_v1_audit_process_findings_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/FindingStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "rule_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "pattern": "^[a-z0-9][a-z0-9._:-]{0,47}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rule Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "severity",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/FindingSeverity"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Severity"
+            }
+          },
+          {
+            "in": "query",
+            "name": "finding_class",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/FindingClass"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Finding Class"
+            }
+          },
+          {
+            "in": "query",
+            "name": "finding_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Finding Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FindingListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Finding or pending item not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Illegal lifecycle transition or item already settled"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid audit input or bound exceeded"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Findings",
+        "tags": [
+          "process-audit"
+        ]
+      },
+      "post": {
+        "description": "Record one finding idempotently by its stable key.",
+        "operationId": "record_finding_v1_audit_process_findings_post",
+        "parameters": [
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordFindingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordFindingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Finding or pending item not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Illegal lifecycle transition or item already settled"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid audit input or bound exceeded"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Record Finding",
+        "tags": [
+          "process-audit"
+        ]
+      }
+    },
+    "/v1/audit/process/findings/{finding_id}/transition": {
+      "post": {
+        "description": "Apply one lifecycle transition to a finding (waives and disproves included).",
+        "operationId": "transition_finding_v1_audit_process_findings__finding_id__transition_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Finding Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransitionFindingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransitionFindingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Finding or pending item not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Illegal lifecycle transition or item already settled"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid audit input or bound exceeded"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Transition Finding",
+        "tags": [
+          "process-audit"
+        ]
+      }
+    },
+    "/v1/audit/process/pending": {
+      "get": {
+        "description": "List pending register items due for display plus the digest list.",
+        "operationId": "list_pending_due_v1_audit_process_pending_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingDueResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Finding or pending item not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Illegal lifecycle transition or item already settled"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid audit input or bound exceeded"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Pending Due",
+        "tags": [
+          "process-audit"
+        ]
+      },
+      "post": {
+        "description": "Add one pending register item idempotently by its key.",
+        "operationId": "add_pending_item_v1_audit_process_pending_post",
+        "parameters": [
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddPendingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddPendingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Finding or pending item not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Illegal lifecycle transition or item already settled"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid audit input or bound exceeded"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add Pending Item",
+        "tags": [
+          "process-audit"
+        ]
+      }
+    },
+    "/v1/audit/process/pending/{pending_id}/close": {
+      "post": {
+        "description": "Close one pending item citing the commit or record that closes it.",
+        "operationId": "close_pending_item_v1_audit_process_pending__pending_id__close_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pending_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Pending Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClosePendingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingItemResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Finding or pending item not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Illegal lifecycle transition or item already settled"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid audit input or bound exceeded"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Close Pending Item",
+        "tags": [
+          "process-audit"
+        ]
+      }
+    },
+    "/v1/audit/process/pending/{pending_id}/waive": {
+      "post": {
+        "description": "Waive one pending item by a person, with a reason.",
+        "operationId": "waive_pending_item_v1_audit_process_pending__pending_id__waive_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pending_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Pending Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaivePendingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingItemResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Finding or pending item not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Illegal lifecycle transition or item already settled"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid audit input or bound exceeded"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Waive Pending Item",
+        "tags": [
+          "process-audit"
+        ]
+      }
+    },
+    "/v1/audit/process/stats": {
+      "get": {
+        "description": "Return the per-rule measurement counts of one project (S13).",
+        "operationId": "get_rule_stats_v1_audit_process_stats_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "rule_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "pattern": "^[a-z0-9][a-z0-9._:-]{0,47}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rule Id"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleStatsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Finding or pending item not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Illegal lifecycle transition or item already settled"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid audit input or bound exceeded"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SQLite is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Rule Stats",
+        "tags": [
+          "process-audit"
         ]
       }
     },

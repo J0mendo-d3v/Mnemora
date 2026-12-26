@@ -61,10 +61,12 @@ from mnemora.infra.sqlite.embedding_vectors import SqliteEmbeddingVectorStore
 from mnemora.infra.sqlite.first_turn_counts import SqliteFirstTurnCountsPort
 from mnemora.infra.sqlite.memory_curator import build_memory_curator
 from mnemora.infra.sqlite.memory_retrieval import SqliteMemoryRetrievalRepository
+from mnemora.infra.sqlite.process_audit_uow import SqliteProcessAuditUnitOfWork
 from mnemora.infra.sqlite.spend_uow import SqliteSpendUnitOfWork
 from mnemora.ingestion.gateway import IngestionGateway
 from mnemora.memory.entities import MemoryVersion
 from mnemora.memory.enums import MemoryState
+from mnemora.process_audit.service import ProcessAuditService
 from mnemora.retrieval.models import MAX_SEARCH_QUERY_LENGTH, SemanticSearchQuery
 from mnemora.retrieval.semantic import SemanticSearchService
 from mnemora.retrieval.service import RetrievalService
@@ -630,6 +632,32 @@ def get_spend_services(request: Request) -> Iterator[SpendServices]:
         unit_of_work = SqliteSpendUnitOfWork(connection)
         yield SpendServices(
             service=SpendService(unit_of_work=unit_of_work),
+            unit_of_work=unit_of_work,
+        )
+    finally:
+        connection.close()
+
+
+@dataclass(frozen=True)
+class ProcessAuditServices:
+    """Process auditor service and unit of work for one request connection."""
+
+    service: ProcessAuditService
+    unit_of_work: SqliteProcessAuditUnitOfWork
+
+
+def get_process_audit_services(request: Request) -> Iterator[ProcessAuditServices]:
+    """Open one SQLite connection and wire process auditor services for the request."""
+    settings = request.app.state.settings
+    connection = connect(
+        settings.database_path,
+        busy_timeout_ms=settings.sqlite_busy_timeout_ms,
+        check_same_thread=False,
+    )
+    try:
+        unit_of_work = SqliteProcessAuditUnitOfWork(connection)
+        yield ProcessAuditServices(
+            service=ProcessAuditService(unit_of_work=unit_of_work),
             unit_of_work=unit_of_work,
         )
     finally:

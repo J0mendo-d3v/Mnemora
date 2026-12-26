@@ -1,0 +1,271 @@
+{
+  "$defs": {
+    "EvidenceKind": {
+      "description": "Kind of evidence reference a finding rests on (S2).",
+      "enum": [
+        "file",
+        "commit",
+        "task",
+        "specification",
+        "test",
+        "probe",
+        "review",
+        "migration",
+        "record",
+        "event"
+      ],
+      "title": "EvidenceKind",
+      "type": "string"
+    },
+    "EvidenceRefModel": {
+      "description": "Bounded evidence reference of one finding.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/EvidenceKind"
+        },
+        "ref": {
+          "pattern": "^[A-Za-z0-9._:/#@-]{1,256}$",
+          "title": "Ref",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "ref"
+      ],
+      "title": "EvidenceRefModel",
+      "type": "object"
+    },
+    "FindingClass": {
+      "description": "Finding class; the first three are protected (S12, S19).",
+      "enum": [
+        "security",
+        "unverified_claim",
+        "pending_item",
+        "process",
+        "coverage",
+        "traceability",
+        "other"
+      ],
+      "title": "FindingClass",
+      "type": "string"
+    },
+    "FindingConfidence": {
+      "description": "Closed confidence enum; numeric scores are never used (S2, S15).",
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "title": "FindingConfidence",
+      "type": "string"
+    },
+    "FindingResponse": {
+      "description": "One finding with its lifecycle and evidence references.",
+      "properties": {
+        "confidence": {
+          "$ref": "#/$defs/FindingConfidence"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "evidence_refs": {
+          "items": {
+            "$ref": "#/$defs/EvidenceRefModel"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "expires_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Expires At"
+        },
+        "finding_class": {
+          "$ref": "#/$defs/FindingClass"
+        },
+        "finding_id": {
+          "title": "Finding Id",
+          "type": "string"
+        },
+        "last_shown_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Last Shown At"
+        },
+        "location": {
+          "title": "Location",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "repeat_count": {
+          "title": "Repeat Count",
+          "type": "integer"
+        },
+        "reverted": {
+          "title": "Reverted",
+          "type": "boolean"
+        },
+        "rule_id": {
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/FindingSeverity"
+        },
+        "shown_count": {
+          "title": "Shown Count",
+          "type": "integer"
+        },
+        "specification_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Specification Ids",
+          "type": "array"
+        },
+        "stable_key": {
+          "title": "Stable Key",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/FindingStatus"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "title": "Updated At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "finding_id",
+        "project_id",
+        "rule_id",
+        "location",
+        "stable_key",
+        "severity",
+        "confidence",
+        "finding_class",
+        "specification_ids",
+        "evidence_refs",
+        "status",
+        "shown_count",
+        "repeat_count",
+        "reverted",
+        "last_shown_at",
+        "created_at",
+        "updated_at",
+        "expires_at"
+      ],
+      "title": "FindingResponse",
+      "type": "object"
+    },
+    "FindingSeverity": {
+      "description": "Severity of one process finding (S19).",
+      "enum": [
+        "blocker",
+        "major",
+        "minor"
+      ],
+      "title": "FindingSeverity",
+      "type": "string"
+    },
+    "FindingStatus": {
+      "description": "Lifecycle status of a finding (S19).",
+      "enum": [
+        "open",
+        "acknowledged",
+        "corrected",
+        "waived",
+        "disproven",
+        "expired"
+      ],
+      "title": "FindingStatus",
+      "type": "string"
+    },
+    "LifecycleEventResponse": {
+      "description": "One appended lifecycle event row.",
+      "properties": {
+        "actor_kind": {
+          "title": "Actor Kind",
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "evidence_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Evidence Ref"
+        },
+        "finding_id": {
+          "title": "Finding Id",
+          "type": "string"
+        },
+        "from_status": {
+          "$ref": "#/$defs/FindingStatus"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "to_status": {
+          "$ref": "#/$defs/FindingStatus"
+        }
+      },
+      "required": [
+        "finding_id",
+        "from_status",
+        "to_status",
+        "actor_kind",
+        "reason",
+        "evidence_ref",
+        "created_at"
+      ],
+      "title": "LifecycleEventResponse",
+      "type": "object"
+    }
+  },
+  "description": "Response body for a finding transition.",
+  "properties": {
+    "event": {
+      "$ref": "#/$defs/LifecycleEventResponse"
+    },
+    "finding": {
+      "$ref": "#/$defs/FindingResponse"
+    }
+  },
+  "required": [
+    "finding",
+    "event"
+  ],
+  "title": "TransitionFindingResponse",
+  "type": "object"
+}

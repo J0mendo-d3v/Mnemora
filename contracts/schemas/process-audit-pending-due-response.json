@@ -1,0 +1,155 @@
+{
+  "$defs": {
+    "PendingItemResponse": {
+      "description": "One pending register item with its backoff and closure state.",
+      "properties": {
+        "backoff_stage": {
+          "title": "Backoff Stage",
+          "type": "integer"
+        },
+        "closed_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Closed At"
+        },
+        "closure_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Closure Ref"
+        },
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "last_shown_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Last Shown At"
+        },
+        "opened_at": {
+          "format": "date-time",
+          "title": "Opened At",
+          "type": "string"
+        },
+        "pending_id": {
+          "title": "Pending Id",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/PendingSource"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "waived_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Waived By"
+        },
+        "waiver_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Waiver Reason"
+        }
+      },
+      "required": [
+        "pending_id",
+        "project_id",
+        "key",
+        "title",
+        "source",
+        "opened_at",
+        "last_shown_at",
+        "backoff_stage",
+        "closed_at",
+        "closure_ref",
+        "waived_by",
+        "waiver_reason"
+      ],
+      "title": "PendingItemResponse",
+      "type": "object"
+    },
+    "PendingSource": {
+      "description": "Origin of one pending register item (S9).",
+      "enum": [
+        "advisory",
+        "deferred_hardening",
+        "unapplied_migration",
+        "needed_restart",
+        "open_question"
+      ],
+      "title": "PendingSource",
+      "type": "string"
+    }
+  },
+  "description": "Response body for `GET /v1/audit/process/pending`.",
+  "properties": {
+    "digest": {
+      "items": {
+        "$ref": "#/$defs/PendingItemResponse"
+      },
+      "title": "Digest",
+      "type": "array"
+    },
+    "due": {
+      "items": {
+        "$ref": "#/$defs/PendingItemResponse"
+      },
+      "title": "Due",
+      "type": "array"
+    },
+    "project_id": {
+      "title": "Project Id",
+      "type": "string"
+    },
+    "truncated": {
+      "title": "Truncated",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "project_id",
+    "due",
+    "digest",
+    "truncated"
+  ],
+  "title": "PendingDueResponse",
+  "type": "object"
+}

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TextIO, cast
 
 import mnemora
-from mnemora import cli_code, cli_memory, cli_spend
+from mnemora import cli_audit, cli_code, cli_memory, cli_spend
 from mnemora.cli_http import sanitize_terminal_stream_text
 from mnemora.config.settings import API_TOKEN_FILENAME, HUMAN_TOKEN_FILENAME
 
@@ -311,6 +311,7 @@ def build_parser() -> argparse.ArgumentParser:
     cli_memory.add_subcommands(subparsers)
     cli_code.add_subcommands(subparsers)
     cli_spend.add_subcommands(subparsers)
+    cli_audit.add_subcommands(subparsers)
     return parser
 
 
@@ -473,12 +474,12 @@ def main(
         return _EXIT_FAILURE if exc.code else _EXIT_OK
 
     if (
-        args.command not in {"memory", "proposals", "reflect", "code", "spend"}
+        args.command not in {"memory", "proposals", "reflect", "code", "spend", "audit"}
         and args.url is not None
     ):
         print(
-            "mnemora: --url is only supported by the memory, proposals, reflect, code and spend "
-            "commands",
+            "mnemora: --url is only supported by the memory, proposals, reflect, code, spend "
+            "and audit commands",
             file=err,
         )
         return _EXIT_USAGE
@@ -503,6 +504,15 @@ def main(
     if args.command == "spend":
         resolved_data = default_data_dir() if data_dir is None else data_dir
         return cli_spend.run_command(
+            args,
+            stdout=cast(TextIO, _SanitizingWriter(out)),
+            stderr=cast(TextIO, _SanitizingWriter(err)),
+            env=os.environ,
+            data_dir=resolved_data,
+        )
+    if args.command == "audit":
+        resolved_data = default_data_dir() if data_dir is None else data_dir
+        return cli_audit.run_command(
             args,
             stdout=cast(TextIO, _SanitizingWriter(out)),
             stderr=cast(TextIO, _SanitizingWriter(err)),

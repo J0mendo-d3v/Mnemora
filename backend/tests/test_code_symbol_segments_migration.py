@@ -21,8 +21,8 @@ from mnemora.infra.sqlite.code_symbols import SqliteCodeSymbolRepository
 from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.migrations import MIGRATIONS_DIR, apply_migrations
 
-LATEST_VERSION = 25
-LATEST_NAME = "code_symbol_segments"
+LATEST_VERSION = 26
+LATEST_NAME = "process_audit"
 
 
 def _open(path: Path) -> sqlite3.Connection:
@@ -33,7 +33,7 @@ def _pre_0025_dir(tmp_path: Path) -> Path:
     base_dir = tmp_path / "pre-0025-migrations"
     base_dir.mkdir()
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
-        if path.name.startswith("0025"):
+        if path.name.startswith(("0025", "0026")):
             continue
         shutil.copyfile(path, base_dir / path.name)
     return base_dir

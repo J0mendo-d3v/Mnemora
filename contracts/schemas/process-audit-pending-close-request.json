@@ -1,0 +1,37 @@
+{
+  "additionalProperties": false,
+  "description": "Request body for `POST /v1/audit/process/pending/{id}/close`.",
+  "properties": {
+    "closure_ref": {
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9._:/#@-]{1,256}$",
+      "title": "Closure Ref",
+      "type": "string"
+    },
+    "project_id": {
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "title": "Project Id",
+      "type": "string"
+    },
+    "tenant_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Tenant Id"
+    }
+  },
+  "required": [
+    "project_id",
+    "closure_ref"
+  ],
+  "title": "ClosePendingRequest",
+  "type": "object"
+}

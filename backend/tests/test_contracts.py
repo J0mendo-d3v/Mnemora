@@ -232,3 +232,56 @@ def test_new_phase6_contract_models_are_exported() -> None:
     ):
         assert name in SCHEMA_MODELS
         assert (CONTRACTS_DIR / "schemas" / name).is_file()
+
+
+def test_generated_openapi_includes_process_audit_endpoints() -> None:
+    document: dict[str, Any] = build_openapi_document()
+
+    paths = document["paths"]
+    prefix = "/v1/audit/process"
+    assert "get" in paths[f"{prefix}/findings"]
+    assert "post" in paths[f"{prefix}/findings"]
+    assert "post" in paths[f"{prefix}/findings/{{finding_id}}/transition"]
+    assert "get" in paths[f"{prefix}/pending"]
+    assert "post" in paths[f"{prefix}/pending"]
+    assert "post" in paths[f"{prefix}/pending/{{pending_id}}/close"]
+    assert "post" in paths[f"{prefix}/pending/{{pending_id}}/waive"]
+    assert "get" in paths[f"{prefix}/stats"]
+
+    schemas = document["components"]["schemas"]
+    for name in (
+        "RecordFindingRequest",
+        "RecordFindingResponse",
+        "FindingResponse",
+        "FindingListResponse",
+        "TransitionFindingRequest",
+        "TransitionFindingResponse",
+        "AddPendingRequest",
+        "AddPendingResponse",
+        "PendingItemResponse",
+        "PendingDueResponse",
+        "RuleStatsResponse",
+    ):
+        assert name in schemas
+
+
+def test_process_audit_contract_models_are_exported() -> None:
+    for name in (
+        "process-audit-finding-list-response.json",
+        "process-audit-finding-record-response.json",
+        "process-audit-finding-request.json",
+        "process-audit-finding-response.json",
+        "process-audit-finding-transition-request.json",
+        "process-audit-finding-transition-response.json",
+        "process-audit-lifecycle-event-response.json",
+        "process-audit-pending-add-response.json",
+        "process-audit-pending-close-request.json",
+        "process-audit-pending-due-response.json",
+        "process-audit-pending-item-response.json",
+        "process-audit-pending-request.json",
+        "process-audit-pending-waive-request.json",
+        "process-audit-rule-stat-response.json",
+        "process-audit-stats-response.json",
+    ):
+        assert name in SCHEMA_MODELS
+        assert (CONTRACTS_DIR / "schemas" / name).is_file()

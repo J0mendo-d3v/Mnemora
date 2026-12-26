@@ -55,7 +55,7 @@ Goal: the Consultant reviews code with a method of its own, built from the defec
 
 ## Tasks
 
-- [ ] P1 (S2, S9, S13) backend: audit ledger, warning model, pending register with backoff and dedupe; Risk: item 1 (migration) and 6; stage A
+- [x] P1 DONE f748391, f2a450f, e097f83 (independent verifier: S2, S9, S10, S13, S19, S15 and the migration met on isolated state; native review PARTIAL, not closed: the first pass on migration and domain found a real stable-key ambiguity, fixed with a `#` delimiter and injective escalation ids, and the full commit exceeds the native review context budget at 4.7k lines, so service, routes and CLI were covered by the verifier only; advisories: evidence_refs CHECK validates only the array not each element, expired findings keep occupying the cap until transitioned, events have no FK by design; plan commits under 2.5k lines from now on) (S2, S9, S13) backend: audit ledger, warning model, pending register with backoff and dedupe; Risk: item 1 (migration) and 6; stage A
 - [ ] P2 (S3, S8) backend: coverage invariant and review-tier compliance over task documents, commits and lineage records; Risk: item 6; stage A
 - [ ] P3 (S4, S6) backend and adapter: claim against evidence at the current revision, operational probes per component; Risk: item 6; stage B
 - [ ] P4 (S5) backend: specification matrix with ids, acceptance checks and declared deviations; Risk: item 6; stage B

@@ -1,0 +1,43 @@
+{
+  "additionalProperties": false,
+  "description": "Request body for `POST /v1/audit/process/pending/{id}/waive`.",
+  "properties": {
+    "project_id": {
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "title": "Project Id",
+      "type": "string"
+    },
+    "tenant_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Tenant Id"
+    },
+    "waived_by": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Waived By",
+      "type": "string"
+    },
+    "waiver_reason": {
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Waiver Reason",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project_id",
+    "waived_by",
+    "waiver_reason"
+  ],
+  "title": "WaivePendingRequest",
+  "type": "object"
+}

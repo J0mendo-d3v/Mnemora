@@ -230,9 +230,9 @@ def test_tier2_config_migration_upgrades_v19_preserving_data_and_defaults(
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 25
-        assert state.latest_version == 25
-        assert state.latest_name == "code_symbol_segments"
+        assert state.applied_count == 26
+        assert state.latest_version == 26
+        assert state.latest_name == "process_audit"
         assert [tuple(row) for row in connection.execute("PRAGMA integrity_check")] == [("ok",)]
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         checksum_row = connection.execute(

@@ -1,0 +1,34 @@
+{
+  "description": "Per-rule measurement counts of the S13 ledger.",
+  "properties": {
+    "acknowledged": {
+      "title": "Acknowledged",
+      "type": "integer"
+    },
+    "later_disproven": {
+      "title": "Later Disproven",
+      "type": "integer"
+    },
+    "rule_id": {
+      "title": "Rule Id",
+      "type": "string"
+    },
+    "shown": {
+      "title": "Shown",
+      "type": "integer"
+    },
+    "waived": {
+      "title": "Waived",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "rule_id",
+    "shown",
+    "acknowledged",
+    "waived",
+    "later_disproven"
+  ],
+  "title": "RuleStatResponse",
+  "type": "object"
+}
