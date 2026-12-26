@@ -148,7 +148,9 @@ describe('SpendReporter fail-open, batching and breaker (S2)', () => {
     const batches: unknown[] = [];
     return {
       batches,
-      postSpend: async (batch: unknown): Promise<Result<{ accepted: number; duplicates: number }>> => {
+      postSpend: async (
+        batch: unknown,
+      ): Promise<Result<{ accepted: number; duplicates: number }>> => {
         batches.push(batch);
         return outcome(batch);
       },
@@ -591,8 +593,9 @@ describe('adapter spend reporting through the extension (S2, W1b)', () => {
 
     const reasons = spendRequests().flatMap(
       (request) =>
-        (JSON.parse(request.body ?? '{}') as SpendBody).entries?.map((entry) => entry.reason_code) ??
-        [],
+        (JSON.parse(request.body ?? '{}') as SpendBody).entries?.map(
+          (entry) => entry.reason_code,
+        ) ?? [],
     );
     expect(reasons).toEqual(['session_start_index', 'post_compaction_reshow']);
     expect(host.handlerErrors).toEqual([]);
@@ -684,7 +687,11 @@ describe('adapter spend reporting through the extension (S2, W1b)', () => {
 
     const off = setupExtension({ env: { MNEMORA_ADAPTER_MODE: 'off' } });
     await off.host.emit('session_start', { reason: 'startup' }, off.ctx);
-    await off.host.emitResults('before_agent_start', { messageType: 'user', prompt: 'hola' }, off.ctx);
+    await off.host.emitResults(
+      'before_agent_start',
+      { messageType: 'user', prompt: 'hola' },
+      off.ctx,
+    );
     await off.time.flush();
     expect(off.spendRequests()).toEqual([]);
   });
@@ -708,8 +715,9 @@ describe('adapter spend reporting through the extension (S2, W1b)', () => {
     await time.flush();
     const reasons = spendRequests().flatMap(
       (request) =>
-        (JSON.parse(request.body ?? '{}') as SpendBody).entries?.map((entry) => entry.reason_code) ??
-        [],
+        (JSON.parse(request.body ?? '{}') as SpendBody).entries?.map(
+          (entry) => entry.reason_code,
+        ) ?? [],
     );
     expect(reasons).toContain('session_start_index');
     expect(host.handlerErrors).toEqual([]);

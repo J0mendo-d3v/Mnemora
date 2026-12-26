@@ -1453,7 +1453,8 @@ function reportedTotalTokens(message: HarnessAssistantMessage): number | null {
     typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
   const total = amount(usage.totalTokens);
   if (total > 0) return total;
-  const sum = amount(usage.input) + amount(usage.output) + amount(usage.cacheRead) + amount(usage.cacheWrite);
+  const sum =
+    amount(usage.input) + amount(usage.output) + amount(usage.cacheRead) + amount(usage.cacheWrite);
   if (sum > 0) return sum;
   // A reported total of zero is still real usage; only absent usage stays null.
   return usage.totalTokens === 0 ? 0 : null;

@@ -193,14 +193,7 @@ export class MnemoraClient {
     batch: SpendEntriesRequest,
     options?: RequestOptions,
   ): Promise<Result<SpendEntriesResponse>> {
-    return this.request(
-      'POST',
-      '/v1/spend',
-      {},
-      batch,
-      parseSpendEntriesResponse,
-      options,
-    );
+    return this.request('POST', '/v1/spend', {}, batch, parseSpendEntriesResponse, options);
   }
 
   getSnapshot(sessionId: string, options?: RequestOptions): Promise<Result<CaptureSnapshot>> {
