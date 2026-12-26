@@ -299,6 +299,99 @@ export interface CodeImpactResponse {
   readonly unresolved_callers?: readonly CodeUnresolvedRef[];
 }
 
+// Compact code guide (S4) and portable evidence validation (S6): read-only
+// query surfaces exposed by the code tool.
+export interface CodeGuideRequest {
+  readonly intent: string;
+  readonly max_bytes?: number;
+}
+
+export interface CodeGuideCaller {
+  readonly qualified_name: string;
+  readonly file_path: string;
+  readonly start_line: number;
+  readonly end_line: number;
+}
+
+export interface CodeGuideRelatedTest {
+  readonly name: string;
+  readonly path: string;
+  readonly start_line: number;
+  readonly end_line: number;
+  readonly evidence: string;
+}
+
+export interface CodeGuideCoChangedFile {
+  readonly path: string;
+  readonly commits: number;
+}
+
+export interface CodeGuideCoChange {
+  readonly files: readonly CodeGuideCoChangedFile[];
+  readonly reason: string | null;
+  readonly inspected_commits: number;
+  readonly skipped_bulk_commits: number;
+  readonly label: string;
+}
+
+export interface CodeGuideDuplicateHelper {
+  readonly label: string;
+  readonly name: string;
+  readonly qualified_name: string;
+  readonly file_path: string;
+  readonly start_line: number;
+  readonly end_line: number;
+}
+
+export interface CodeGuideReuseRule {
+  readonly memory_id: string;
+  readonly text: string;
+  readonly relative_path: string;
+  readonly qualified_name: string;
+  readonly stale: boolean;
+  readonly symbol_missing: boolean;
+}
+
+export interface CodeGuideItem {
+  readonly qualified_name: string;
+  readonly kind: string;
+  readonly file_path: string;
+  readonly start_line: number;
+  readonly end_line: number;
+  readonly read_hint: string;
+  readonly evidence_token: string | null;
+  readonly callers: readonly CodeGuideCaller[];
+  readonly tests: readonly CodeGuideRelatedTest[];
+  readonly co_changed: CodeGuideCoChange | null;
+  readonly duplicate_helpers: readonly CodeGuideDuplicateHelper[];
+  readonly reuse_rules: readonly CodeGuideReuseRule[];
+}
+
+export interface CodeGuideResponse {
+  readonly primary: CodeGuideItem | null;
+  readonly secondary: readonly CodeGuideItem[];
+  readonly shown: number;
+  readonly total: number;
+  readonly partial: boolean;
+  readonly partial_reason: string | null;
+  readonly freshness: JsonObject;
+  readonly text: string;
+}
+
+export interface CodeEvidenceValidationRequest {
+  readonly token: string;
+}
+
+export interface CodeEvidenceValidation {
+  readonly valid: boolean;
+  readonly reason: string | null;
+  readonly project_id: string | null;
+  readonly path: string | null;
+  readonly start_line: number | null;
+  readonly end_line: number | null;
+  readonly current_sha256: string | null;
+}
+
 // Autonomous code index contracts (S11, W9): registration, freshness status
 // and an incremental sync run. The adapter only reads the freshness status and
 // the run status; the rest of the payload stays an untyped JSON object.
@@ -1279,6 +1372,228 @@ export function parseCodeImpactResponse(value: unknown): CodeImpactResponse | nu
     transitive,
     ...tail,
     ...(unresolved.unresolved === undefined ? {} : { unresolved_callers: unresolved.unresolved }),
+  };
+}
+
+function isNullableInteger(value: unknown): value is number | null {
+  return value === null || isInteger(value);
+}
+
+function parseCodeGuideCaller(value: unknown): CodeGuideCaller | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.qualified_name) ||
+    !isString(value.file_path) ||
+    !isInteger(value.start_line) ||
+    !isInteger(value.end_line)
+  ) {
+    return null;
+  }
+  return {
+    qualified_name: value.qualified_name,
+    file_path: value.file_path,
+    start_line: value.start_line,
+    end_line: value.end_line,
+  };
+}
+
+function parseCodeGuideRelatedTest(value: unknown): CodeGuideRelatedTest | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.name) ||
+    !isString(value.path) ||
+    !isInteger(value.start_line) ||
+    !isInteger(value.end_line) ||
+    !isString(value.evidence)
+  ) {
+    return null;
+  }
+  return {
+    name: value.name,
+    path: value.path,
+    start_line: value.start_line,
+    end_line: value.end_line,
+    evidence: value.evidence,
+  };
+}
+
+function parseCodeGuideCoChangedFile(value: unknown): CodeGuideCoChangedFile | null {
+  if (!isRecord(value) || !isString(value.path) || !isInteger(value.commits)) return null;
+  return { path: value.path, commits: value.commits };
+}
+
+function parseCodeGuideCoChange(value: unknown): CodeGuideCoChange | null {
+  if (!isRecord(value)) return null;
+  const files = parseArray(value.files, parseCodeGuideCoChangedFile);
+  if (files === null) return null;
+  if (
+    !isNullableString(value.reason) ||
+    !isInteger(value.inspected_commits) ||
+    !isInteger(value.skipped_bulk_commits) ||
+    !isString(value.label)
+  ) {
+    return null;
+  }
+  return {
+    files,
+    reason: value.reason,
+    inspected_commits: value.inspected_commits,
+    skipped_bulk_commits: value.skipped_bulk_commits,
+    label: value.label,
+  };
+}
+
+function parseCodeGuideDuplicateHelper(value: unknown): CodeGuideDuplicateHelper | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.label) ||
+    !isString(value.name) ||
+    !isString(value.qualified_name) ||
+    !isString(value.file_path) ||
+    !isInteger(value.start_line) ||
+    !isInteger(value.end_line)
+  ) {
+    return null;
+  }
+  return {
+    label: value.label,
+    name: value.name,
+    qualified_name: value.qualified_name,
+    file_path: value.file_path,
+    start_line: value.start_line,
+    end_line: value.end_line,
+  };
+}
+
+function parseCodeGuideReuseRule(value: unknown): CodeGuideReuseRule | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.memory_id) ||
+    !isString(value.text) ||
+    !isString(value.relative_path) ||
+    !isString(value.qualified_name) ||
+    typeof value.stale !== 'boolean' ||
+    typeof value.symbol_missing !== 'boolean'
+  ) {
+    return null;
+  }
+  return {
+    memory_id: value.memory_id,
+    text: value.text,
+    relative_path: value.relative_path,
+    qualified_name: value.qualified_name,
+    stale: value.stale,
+    symbol_missing: value.symbol_missing,
+  };
+}
+
+function parseCodeGuideItem(value: unknown): CodeGuideItem | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.qualified_name) ||
+    !isString(value.kind) ||
+    !isString(value.file_path) ||
+    !isInteger(value.start_line) ||
+    !isInteger(value.end_line) ||
+    !isString(value.read_hint)
+  ) {
+    return null;
+  }
+  const callers = parseArray(value.callers, parseCodeGuideCaller);
+  const tests = parseArray(value.tests, parseCodeGuideRelatedTest);
+  if (callers === null || tests === null) return null;
+  const token = value.evidence_token;
+  if (token !== undefined && !isNullableString(token)) return null;
+  const coChangedRaw = value.co_changed;
+  let coChanged: CodeGuideCoChange | null = null;
+  if (coChangedRaw !== undefined && coChangedRaw !== null) {
+    const parsed = parseCodeGuideCoChange(coChangedRaw);
+    if (parsed === null) return null;
+    coChanged = parsed;
+  }
+  const duplicateHelpersRaw = value.duplicate_helpers;
+  let duplicateHelpers: readonly CodeGuideDuplicateHelper[] = [];
+  if (duplicateHelpersRaw !== undefined) {
+    const parsed = parseArray(duplicateHelpersRaw, parseCodeGuideDuplicateHelper);
+    if (parsed === null) return null;
+    duplicateHelpers = parsed;
+  }
+  const reuseRulesRaw = value.reuse_rules;
+  let reuseRules: readonly CodeGuideReuseRule[] = [];
+  if (reuseRulesRaw !== undefined) {
+    const parsed = parseArray(reuseRulesRaw, parseCodeGuideReuseRule);
+    if (parsed === null) return null;
+    reuseRules = parsed;
+  }
+  return {
+    qualified_name: value.qualified_name,
+    kind: value.kind,
+    file_path: value.file_path,
+    start_line: value.start_line,
+    end_line: value.end_line,
+    read_hint: value.read_hint,
+    evidence_token: token === undefined ? null : token,
+    callers,
+    tests,
+    co_changed: coChanged,
+    duplicate_helpers: duplicateHelpers,
+    reuse_rules: reuseRules,
+  };
+}
+
+export function parseCodeGuideResponse(value: unknown): CodeGuideResponse | null {
+  if (!isRecord(value)) return null;
+  let primary: CodeGuideItem | null = null;
+  if (value.primary !== null && value.primary !== undefined) {
+    const parsed = parseCodeGuideItem(value.primary);
+    if (parsed === null) return null;
+    primary = parsed;
+  }
+  const secondary = parseArray(value.secondary, parseCodeGuideItem);
+  if (secondary === null) return null;
+  if (
+    !isInteger(value.shown) ||
+    !isInteger(value.total) ||
+    typeof value.partial !== 'boolean' ||
+    !isNullableString(value.partial_reason) ||
+    !isRecord(value.freshness) ||
+    !isString(value.text)
+  ) {
+    return null;
+  }
+  return {
+    primary,
+    secondary,
+    shown: value.shown,
+    total: value.total,
+    partial: value.partial,
+    partial_reason: value.partial_reason,
+    freshness: value.freshness,
+    text: value.text,
+  };
+}
+
+export function parseCodeEvidenceValidation(value: unknown): CodeEvidenceValidation | null {
+  if (!isRecord(value)) return null;
+  if (
+    typeof value.valid !== 'boolean' ||
+    !isNullableString(value.reason) ||
+    !isNullableString(value.project_id) ||
+    !isNullableString(value.path) ||
+    !isNullableInteger(value.start_line) ||
+    !isNullableInteger(value.end_line) ||
+    !isNullableString(value.current_sha256)
+  ) {
+    return null;
+  }
+  return {
+    valid: value.valid,
+    reason: value.reason,
+    project_id: value.project_id,
+    path: value.path,
+    start_line: value.start_line,
+    end_line: value.end_line,
+    current_sha256: value.current_sha256,
   };
 }
 

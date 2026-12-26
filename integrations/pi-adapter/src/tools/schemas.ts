@@ -14,9 +14,18 @@ import {
   MAX_QUESTION_CHARS,
   MAX_SYMBOL_CHARS,
 } from './validate';
+import { CODE_EVIDENCE_TOKEN_MAX_CHARS, CODE_GUIDE_INTENT_MAX_CHARS } from './code';
 
 export const MEMORY_ACTIONS = ['search', 'get', 'submit_observation'] as const;
-export const CODE_ACTIONS = ['explore', 'search', 'callers', 'callees', 'impact'] as const;
+export const CODE_ACTIONS = [
+  'explore',
+  'search',
+  'callers',
+  'callees',
+  'impact',
+  'guide',
+  'validate_evidence',
+] as const;
 export const ADVISOR_ACTIONS = ['evaluate', 'verdicts'] as const;
 export const CONTEXT_ACTIONS = ['build', 'snapshot'] as const;
 
@@ -90,12 +99,24 @@ export const codeParameters: Readonly<Record<string, unknown>> = {
     action: {
       type: 'string',
       enum: [...CODE_ACTIONS],
-      description: 'explore | search | callers | callees | impact',
+      description: 'explore | search | callers | callees | impact | guide | validate_evidence',
     },
     query: {
       type: 'string',
       maxLength: MAX_QUERY_CHARS,
       description: 'Explore or symbol search text',
+    },
+    intent: {
+      type: 'string',
+      minLength: 1,
+      maxLength: CODE_GUIDE_INTENT_MAX_CHARS,
+      description: 'Short natural-language intent (guide, read-only)',
+    },
+    token: {
+      type: 'string',
+      minLength: 1,
+      maxLength: CODE_EVIDENCE_TOKEN_MAX_CHARS,
+      description: 'Portable evidence token to revalidate (validate_evidence, read-only)',
     },
     symbol: {
       type: 'string',

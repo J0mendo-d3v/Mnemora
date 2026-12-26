@@ -3,9 +3,13 @@ import type {
   AdvisorEvaluateRequest,
   AdvisorEvaluateResponse,
   CaptureSnapshot,
+  CodeEvidenceValidation,
+  CodeEvidenceValidationRequest,
   CodeExploreRequest,
   CodeExploreResponse,
   CodeGraphResponse,
+  CodeGuideRequest,
+  CodeGuideResponse,
   CodeImpactResponse,
   CodeSearchResponse,
   ContextBuildRequest,
@@ -167,6 +171,22 @@ export class FakeClient {
   ): Promise<FakeResult<CodeImpactResponse>> {
     return this.invoke('codeImpact', [symbol, maxNodes], options) as Promise<
       FakeResult<CodeImpactResponse>
+    >;
+  }
+
+  codeGuide(
+    args: CodeGuideRequest,
+    options?: RequestOptions,
+  ): Promise<FakeResult<CodeGuideResponse>> {
+    return this.invoke('codeGuide', [args], options) as Promise<FakeResult<CodeGuideResponse>>;
+  }
+
+  codeValidateEvidence(
+    args: CodeEvidenceValidationRequest,
+    options?: RequestOptions,
+  ): Promise<FakeResult<CodeEvidenceValidation>> {
+    return this.invoke('codeValidateEvidence', [args], options) as Promise<
+      FakeResult<CodeEvidenceValidation>
     >;
   }
 
