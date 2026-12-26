@@ -399,6 +399,7 @@ class SqliteCodeQueryReadPort(Repository):
         source_symbol_ids: Sequence[str] = (),
         candidate_symbol_ids: Sequence[str] = (),
         target_names: Sequence[str] = (),
+        target_suffixes: Sequence[str] = (),
         limit: int = DEFAULT_UNRESOLVED_LIMIT,
     ) -> QueryUnresolvedResult:
         if limit <= 0:
@@ -406,7 +407,8 @@ class SqliteCodeQueryReadPort(Repository):
         source_ids = sorted(set(source_symbol_ids))
         candidate_ids = sorted(set(candidate_symbol_ids))
         names = sorted(set(target_names))
-        if not source_ids and not candidate_ids and not names:
+        suffixes = sorted({item for item in target_suffixes if item})
+        if not source_ids and not candidate_ids and not names and not suffixes:
             return QueryUnresolvedResult()
         chunk_size = 400
         branches: list[str] = []
@@ -438,6 +440,13 @@ class SqliteCodeQueryReadPort(Repository):
                 f"AND name IN ({placeholders})"
             )
             branch_params.extend((tenant_id, project_id, *chunk))
+        for suffix in suffixes:
+            branches.append(
+                "SELECT id FROM code_unresolved_refs "
+                "WHERE tenant_id = ? AND project_id = ? "
+                "AND substr(name, -?) = ?"
+            )
+            branch_params.extend((tenant_id, project_id, len(suffix), suffix))
         cte = "WITH matched AS (" + " UNION ".join(branches) + ")"
         sql = f"""
             {cte}

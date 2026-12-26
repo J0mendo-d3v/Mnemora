@@ -458,3 +458,61 @@ def test_query_endpoints_support_symbol_id_and_reject_unknown_symbol(
         )
         assert unknown_project.status_code == 404, endpoint
         assert unknown_project.json() == {"detail": "project not found"}
+
+
+def test_callers_and_impact_report_caller_side_unresolved_method_references(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    root = tmp_settings.database_path.parent / "spend-unresolved"
+    (root / "src").mkdir(parents=True, exist_ok=True)
+    (root / "src" / "spend.ts").write_text(
+        "export class SpendReporter {\n"
+        "  report(): string {\n"
+        "    return 'ok';\n"
+        "  }\n"
+        "}\n"
+        "\n"
+        "export class Caller {\n"
+        "  run(deps: { spend: { report(): string } }): string {\n"
+        "    return deps.spend.report();\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    register_and_index(client, project_id="spend", root=root, languages=["typescript"])
+
+    for endpoint in ("callers", "impact"):
+        body = _get(
+            client,
+            "spend",
+            endpoint,
+            qualified_name="src/spend.SpendReporter.report",
+            max_depth=1,
+        )
+        assert body["relations"] == []
+        reported = [item for item in body["unresolved_refs"] if item["name"] == "deps.spend.report"]
+        assert len(reported) == 1
+        assert reported[0]["source_qualified_name"] == "src/spend.Caller.run"
+        assert reported[0]["kind"] == "CALLS"
+        assert [item["name"] for item in body["unresolved_callers"]] == ["deps.spend.report"]
+
+
+def test_search_finds_nested_function_declaration(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    root = tmp_settings.database_path.parent / "nested-fn"
+    (root / "src").mkdir(parents=True, exist_ok=True)
+    (root / "src" / "index.ts").write_text(
+        "export function createCodeIndexController(): () => void {\n"
+        "  function registerRoot(root: string): void {\n"
+        "    void root;\n"
+        "  }\n"
+        "  return registerRoot;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    register_and_index(client, project_id="nested", root=root, languages=["typescript"])
+    results = _get(client, "nested", "search", q="registerRoot")["results"]
+    assert "src/index.createCodeIndexController.registerRoot" in {
+        item["qualified_name"] for item in results
+    }

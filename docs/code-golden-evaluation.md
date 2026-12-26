@@ -38,11 +38,19 @@ differs, a missing fixture file, an unlisted file, a symlink inside the fixture,
 a manifest path that leaves the fixture, a query naming a file that is not in
 the manifest, and duplicated query ids. Nothing in the fixture is executed.
 
-The 15 queries cover both languages and three kinds of intent: a symbol name
-(`place_order`, `formatReport`, `charge`), a natural-language phrase
+The 15 retrieval queries cover both languages and three kinds of intent: a
+symbol name (`place_order`, `formatReport`, `charge`), a natural-language phrase
 (`place order`, `render invoice`, `entry point`, `order test`) and a module
 (`orders`, `billing`, `customer`). Each query declares its `expected_files` and
 `expected_symbols`; the scorer never rewrites them.
+
+Alongside retrieval, the evaluation module (`mnemora.evaluation.code_golden`)
+pins seven relation golden queries for callers and callees over fixture symbols
+for both languages (`RELATION_QUERIES`). Each relation query names the relation
+(`callers` or `callees`), the fixture symbol's `qualified_name` and the exact set
+of expected related qualified names; it passes only when the observed related
+set matches the expected set exactly, so a relation regression is reported as a
+failed query.
 
 ## Deterministic scorer
 
@@ -56,6 +64,11 @@ temporary copy of the verified fixture:
 | `explore` | `CodeExploreService.explore` | Ranked qualified names and relative paths      |
 | `guide`   | `CodeGuideService.guide`     | Rendered items (primary first, then secondary) |
 
+Relation golden queries are answered through the shipped
+`CodeQueryService.callers`/`callees` over the same isolated fixture index and
+reported with `expected_symbols`, `observed_symbols` and `passed`; they are not
+affected by retrieval ablation variants.
+
 For each surface both units are scored with the shared
 `mnemora.retrieval.quality` implementation after deduplication, so a repeated
 file or symbol never counts twice:
@@ -68,9 +81,9 @@ file or symbol never counts twice:
 Values are averaged over the 15 queries and rounded to four decimals. Ranking
 order is the shipped deterministic order, so identical code produces identical
 numbers. The report records `generated_at`, but every compared field (golden set
-summary, scoring parameters, baseline metrics, variant deltas and per-query
-rankings) is sorted and timestamp-free; two runs on the same code differ only in
-that one field.
+summary, scoring parameters, baseline metrics, variant deltas, per-query
+rankings and relation query results) is sorted and timestamp-free; two runs on
+the same code differ only in that one field.
 
 ## Counterfactual ablation
 
@@ -112,7 +125,10 @@ timeout 300 .venv/bin/python -m mnemora.evaluation code-golden --out /tmp/mnemor
   `code-golden-report.md`; both are written atomically. The JSON report is the
   deterministic sorted-key document.
 - The command prints a bounded JSON summary (baseline metrics, golden set
-  summary, each variant's deltas and changed queries, and the two written paths).
+  summary, each variant's deltas and changed queries, the relation golden query
+  results and the two written paths). The report includes a `relations` section
+  and a Markdown table with each relation query's expected/observed symbols and
+  pass flag.
 - Exit codes: `1` when the golden set or its manifest cannot be verified, `0` on
   success. An unverified golden set writes no report.
 

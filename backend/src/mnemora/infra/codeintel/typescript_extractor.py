@@ -303,6 +303,12 @@ class _ExtractionBuilder:
             lines.pop()
         return "\n".join(lines)
 
+    def _qualified_name_for_key(self, key: str) -> str:
+        index = self._symbol_index.get(key)
+        if index is None:
+            return self.module_qualified
+        return self.symbols[index].qualified_name
+
     def _add_symbol(
         self,
         *,
@@ -1290,9 +1296,27 @@ class _ExtractionBuilder:
                 for value in reversed(values):
                     stack.append((value, current_source, current_locals, current_class))
                 continue
+            if kind in ("function_declaration", "generator_function_declaration"):
+                name_node = self._first_identifier(current)
+                name = self._text(name_node) if name_node is not None else ""
+                nested_source = current_source
+                if name:
+                    symbol = self._add_symbol(
+                        kind=SymbolKind.FUNCTION,
+                        name=name,
+                        parent_key=current_source,
+                        parent_qualified=self._qualified_name_for_key(current_source),
+                        node=current,
+                        span_node=current,
+                        doc_anchor=current,
+                        body_types=frozenset({"statement_block"}),
+                    )
+                    nested_source = symbol.local_key
+                body, nested_locals = self._nested_function_body(current, current_locals)
+                if body is not None:
+                    stack.append((body, nested_source, nested_locals, current_class))
+                continue
             if kind in (
-                "function_declaration",
-                "generator_function_declaration",
                 "function_expression",
                 "arrow_function",
                 "generator_function",
@@ -1609,6 +1633,8 @@ def _mask_ambiguous_import_types(source: bytes) -> bytes:
 
 class TypeScriptExtractor:
     """`LanguageExtractor` adapter for TypeScript, TSX, JavaScript and JSX."""
+
+    VERSION = "2"
 
     def extract(self, source: bytes, relative_path: str) -> ExtractionResult:
         language = language_for_path(relative_path)

@@ -6,6 +6,7 @@ passed in: it performs no filesystem access and never runs repository code.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -86,6 +87,13 @@ KNOWN_GLOBALS = frozenset(
     }
 )
 
+_TYPE_NAME_PATTERN = r"[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*"
+_FIELD_TYPE_RE = re.compile(r":\s*(" + _TYPE_NAME_PATTERN + r")")
+_PARAM_PROPERTY_RE = re.compile(
+    r"(?:\b(?:public|private|protected|readonly|override)\b\s*)+"
+    r"([A-Za-z_$][A-Za-z0-9_$]*)\s*\??\s*:\s*(" + _TYPE_NAME_PATTERN + r")"
+)
+
 _VALUE_KIND_ORDER: dict[SymbolKind, int] = {
     SymbolKind.CLASS: 0,
     SymbolKind.FUNCTION: 1,
@@ -108,6 +116,7 @@ class _SymbolInfo:
     qualified_name: str
     parent_id: str | None
     exported: bool
+    signature: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,6 +221,7 @@ class _Resolver:
                     qualified_name=symbol.qualified_name,
                     parent_id=parent_id,
                     exported=symbol.exported,
+                    signature=symbol.signature,
                 )
                 self._register_symbol(info)
 
@@ -1034,6 +1044,146 @@ class _Resolver:
                     if target_id not in bases:
                         bases.append(target_id)
 
+    def _field_declared_type(
+        self,
+        class_id: str,
+        field_name: str,
+        visited: frozenset[str] = frozenset(),
+    ) -> str | None:
+        if class_id in visited:
+            return None
+        for field_id in self.class_members.get(class_id, {}).get(field_name, []):
+            info = self.symbols_by_id.get(field_id)
+            if info is not None and info.kind is SymbolKind.PROPERTY and info.signature:
+                match = _FIELD_TYPE_RE.search(info.signature)
+                if match is not None:
+                    return match.group(1)
+        for constructor_id in self.class_members.get(class_id, {}).get("constructor", []):
+            info = self.symbols_by_id.get(constructor_id)
+            if info is None or not info.signature:
+                continue
+            for match in _PARAM_PROPERTY_RE.finditer(info.signature):
+                if match.group(1) == field_name:
+                    return match.group(2)
+        next_visited = visited | {class_id}
+        for base_id in self.class_bases.get(class_id, []):
+            found = self._field_declared_type(base_id, field_name, next_visited)
+            if found is not None:
+                return found
+        return None
+
+    def _resolve_this_field_member_call(
+        self,
+        path: str,
+        source_id: str,
+        ref: ExtractedReference,
+        field_name: str,
+        method_name: str,
+    ) -> None:
+        strategy = ResolutionStrategy.MEMBER_LOOKUP
+        class_id = self._enclosing_class(source_id)
+        if class_id is None:
+            self._add_unresolved(
+                ReferenceKind.CALLS,
+                source_id,
+                ref.target,
+                ResolutionConfidence.UNRESOLVED,
+                UnresolvedReason.NO_DEFINITION,
+                strategy,
+                ref,
+            )
+            return
+        type_name = self._field_declared_type(class_id, field_name)
+        if not type_name:
+            self._add_unresolved(
+                ReferenceKind.CALLS,
+                source_id,
+                ref.target,
+                ResolutionConfidence.UNRESOLVED,
+                UnresolvedReason.NO_DEFINITION,
+                strategy,
+                ref,
+            )
+            return
+        outcome = self._resolve_name_target(path, type_name)
+        if outcome.status == "ambiguous" and len(outcome.symbol_ids) >= 2:
+            self._add_unresolved(
+                ReferenceKind.CALLS,
+                source_id,
+                ref.target,
+                ResolutionConfidence.AMBIGUOUS,
+                UnresolvedReason.MULTIPLE_CANDIDATES,
+                strategy,
+                ref,
+                outcome.symbol_ids,
+            )
+            return
+        if outcome.status != "bound" or len(outcome.symbol_ids) != 1:
+            self._add_unresolved(
+                ReferenceKind.CALLS,
+                source_id,
+                ref.target,
+                ResolutionConfidence.UNRESOLVED,
+                UnresolvedReason.NO_DEFINITION,
+                strategy,
+                ref,
+            )
+            return
+        type_id = outcome.symbol_ids[0]
+        type_info = self.symbols_by_id.get(type_id)
+        if type_info is None or type_info.kind not in (
+            SymbolKind.CLASS,
+            SymbolKind.INTERFACE,
+            SymbolKind.ENUM,
+        ):
+            self._add_unresolved(
+                ReferenceKind.CALLS,
+                source_id,
+                ref.target,
+                ResolutionConfidence.UNRESOLVED,
+                UnresolvedReason.NO_DEFINITION,
+                strategy,
+                ref,
+            )
+            return
+        member_ids, inherited = self._lookup_member(type_id, method_name)
+        if len(member_ids) == 1:
+            confidence = (
+                ResolutionConfidence.RESOLVED_STATIC
+                if inherited or outcome.indirect
+                else ResolutionConfidence.RESOLVED_EXACT
+            )
+            self._add_edge(
+                EdgeKind.CALLS,
+                source_id,
+                member_ids[0],
+                confidence,
+                strategy,
+                ref,
+            )
+            return
+        if len(member_ids) > 1:
+            self._add_unresolved(
+                ReferenceKind.CALLS,
+                source_id,
+                ref.target,
+                ResolutionConfidence.AMBIGUOUS,
+                UnresolvedReason.MULTIPLE_CANDIDATES,
+                strategy,
+                ref,
+                tuple(member_ids),
+            )
+            return
+        self._add_unresolved(
+            ReferenceKind.CALLS,
+            source_id,
+            ref.target,
+            ResolutionConfidence.UNRESOLVED,
+            UnresolvedReason.NO_DEFINITION,
+            strategy,
+            ref,
+        )
+
     def _enclosing_class(self, source_id: str) -> str | None:
         info = self.symbols_by_id.get(source_id)
         if info is None or info.parent_id is None:
@@ -1098,6 +1248,9 @@ class _Resolver:
         target_id: str | None = None
         confidence = ResolutionConfidence.RESOLVED_EXACT
         strategy = ResolutionStrategy.MEMBER_LOOKUP
+        if root == "this" and len(rest) == 2:
+            self._resolve_this_field_member_call(path, source_id, ref, rest[0], rest[1])
+            return
         if root in ("this", "super") and len(rest) == 1:
             class_id = self._enclosing_class(source_id)
             if class_id is not None:
@@ -1323,27 +1476,28 @@ class _Resolver:
                             ref,
                         )
                         return
-                if root in KNOWN_GLOBALS:
-                    self._add_unresolved(
-                        ReferenceKind.CALLS,
-                        source_id,
-                        ref.target,
-                        ResolutionConfidence.UNRESOLVED,
-                        UnresolvedReason.EXTERNAL_DEPENDENCY,
-                        ResolutionStrategy.MEMBER_LOOKUP,
-                        ref,
-                    )
-                else:
-                    self._add_unresolved(
-                        ReferenceKind.CALLS,
-                        source_id,
-                        ref.target,
-                        ResolutionConfidence.UNRESOLVED,
-                        UnresolvedReason.NO_DEFINITION,
-                        ResolutionStrategy.MEMBER_LOOKUP,
-                        ref,
-                    )
-                return
+                if target_id is None:
+                    if root in KNOWN_GLOBALS:
+                        self._add_unresolved(
+                            ReferenceKind.CALLS,
+                            source_id,
+                            ref.target,
+                            ResolutionConfidence.UNRESOLVED,
+                            UnresolvedReason.EXTERNAL_DEPENDENCY,
+                            ResolutionStrategy.MEMBER_LOOKUP,
+                            ref,
+                        )
+                    else:
+                        self._add_unresolved(
+                            ReferenceKind.CALLS,
+                            source_id,
+                            ref.target,
+                            ResolutionConfidence.UNRESOLVED,
+                            UnresolvedReason.NO_DEFINITION,
+                            ResolutionStrategy.MEMBER_LOOKUP,
+                            ref,
+                        )
+                    return
         if target_id is not None:
             self._add_edge(
                 EdgeKind.CALLS,

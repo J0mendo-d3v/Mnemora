@@ -9,6 +9,7 @@ import {
   sampleCodeImpact,
   sampleCodeSearch,
   sampleCodeSymbol,
+  sampleCodeUnresolved,
 } from './support/tool-samples';
 
 describe('parseCodeSearchResponse', () => {
@@ -62,6 +63,27 @@ describe('parseCodeGraphResponse', () => {
     });
   });
 
+  it('accepts and validates the optional unresolved_callers field', () => {
+    const withUnresolved = { ...sampleCodeGraph, unresolved_callers: [sampleCodeUnresolved] };
+    expect(parseCodeGraphResponse(withUnresolved)).toEqual(withUnresolved);
+    expect(parseCodeGraphResponse({ ...sampleCodeGraph, unresolved_callers: [] })).toEqual({
+      ...sampleCodeGraph,
+      unresolved_callers: [],
+    });
+    expect(
+      parseCodeGraphResponse({
+        ...sampleCodeGraph,
+        unresolved_callers: [{ ...sampleCodeUnresolved, ref_start_line: '12' }],
+      }),
+    ).toBeNull();
+    expect(
+      parseCodeGraphResponse({
+        ...sampleCodeGraph,
+        unresolved_callers: [{ ...sampleCodeUnresolved, candidates: 'app.report' }],
+      }),
+    ).toBeNull();
+  });
+
   it('rejects missing root, malformed nodes, edges and tail fields', () => {
     const withoutRoot = { ...sampleCodeGraph };
     Reflect.deleteProperty(withoutRoot, 'root');
@@ -107,6 +129,17 @@ describe('parseCodeImpactResponse', () => {
       returned_nodes: 0,
       returned_edges: 0,
     });
+  });
+
+  it('accepts and validates the optional unresolved_callers field', () => {
+    const withUnresolved = { ...sampleCodeImpact, unresolved_callers: [sampleCodeUnresolved] };
+    expect(parseCodeImpactResponse(withUnresolved)).toEqual(withUnresolved);
+    expect(
+      parseCodeImpactResponse({
+        ...sampleCodeImpact,
+        unresolved_callers: [{ ...sampleCodeUnresolved, source_file_path: null }],
+      }),
+    ).toBeNull();
   });
 
   it('rejects missing impact lists and malformed node fields', () => {

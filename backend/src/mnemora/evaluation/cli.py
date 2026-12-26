@@ -238,6 +238,7 @@ def _run_code_golden(args: argparse.Namespace) -> int:
                     }
                     for variant in document["variants"]
                 ],
+                "relations": document["relations"],
                 "json": str(json_path),
                 "markdown": str(markdown_path),
             },

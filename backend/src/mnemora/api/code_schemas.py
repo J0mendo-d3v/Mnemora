@@ -291,6 +291,9 @@ class CodeGraphResponseModel(CodeModel):
     unresolved_limit: int
     unresolved_total: int
     unresolved_truncated: bool
+    unresolved_callers: list[CodeUnresolvedModel] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     assumptions: list[str]
     bounds: CodeGraphBoundsModel
     truncated: bool
@@ -315,6 +318,9 @@ class CodeImpactResponseModel(CodeModel):
     unresolved_limit: int
     unresolved_total: int
     unresolved_truncated: bool
+    unresolved_callers: list[CodeUnresolvedModel] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     assumptions: list[str]
     bounds: CodeGraphBoundsModel
     truncated: bool

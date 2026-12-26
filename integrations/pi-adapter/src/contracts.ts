@@ -258,6 +258,24 @@ export interface CodeEdge {
   readonly depth: number;
 }
 
+export interface CodeUnresolvedRef {
+  readonly source_id: string;
+  readonly source_qualified_name: string;
+  readonly source_file_path: string;
+  readonly kind: string;
+  readonly name: string;
+  readonly confidence: string;
+  readonly reason: string;
+  readonly candidates: readonly string[];
+  readonly evidence_source: string;
+  readonly strategy: string;
+  readonly ref_start_line: number;
+  readonly ref_start_column: number;
+  readonly ref_end_line: number;
+  readonly ref_end_column: number;
+  readonly retry_state: string;
+}
+
 export interface CodeGraphResponse {
   readonly root: CodeSymbolSummary;
   readonly nodes: readonly CodeGraphNode[];
@@ -266,6 +284,8 @@ export interface CodeGraphResponse {
   readonly returned_nodes: number;
   readonly returned_edges: number;
   readonly truncated: boolean;
+  // Additive caller-side unresolved references; older backends omit the field.
+  readonly unresolved_callers?: readonly CodeUnresolvedRef[];
 }
 
 export interface CodeImpactResponse {
@@ -276,6 +296,7 @@ export interface CodeImpactResponse {
   readonly returned_nodes: number;
   readonly returned_edges: number;
   readonly truncated: boolean;
+  readonly unresolved_callers?: readonly CodeUnresolvedRef[];
 }
 
 // Autonomous code index contracts (S11, W9): registration, freshness status
@@ -1133,6 +1154,57 @@ function parseGraphTail(value: UnknownRecord): {
   };
 }
 
+function parseCodeUnresolvedRef(value: unknown): CodeUnresolvedRef | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.source_id) ||
+    !isString(value.source_qualified_name) ||
+    !isString(value.source_file_path) ||
+    !isString(value.kind) ||
+    !isString(value.name) ||
+    !isString(value.confidence) ||
+    !isString(value.reason) ||
+    !isStringArray(value.candidates) ||
+    !isString(value.evidence_source) ||
+    !isString(value.strategy) ||
+    !isInteger(value.ref_start_line) ||
+    !isInteger(value.ref_start_column) ||
+    !isInteger(value.ref_end_line) ||
+    !isInteger(value.ref_end_column) ||
+    !isString(value.retry_state)
+  ) {
+    return null;
+  }
+  return {
+    source_id: value.source_id,
+    source_qualified_name: value.source_qualified_name,
+    source_file_path: value.source_file_path,
+    kind: value.kind,
+    name: value.name,
+    confidence: value.confidence,
+    reason: value.reason,
+    candidates: value.candidates,
+    evidence_source: value.evidence_source,
+    strategy: value.strategy,
+    ref_start_line: value.ref_start_line,
+    ref_start_column: value.ref_start_column,
+    ref_end_line: value.ref_end_line,
+    ref_end_column: value.ref_end_column,
+    retry_state: value.retry_state,
+  };
+}
+
+function parseUnresolvedCallers(
+  value: UnknownRecord,
+):
+  | { readonly ok: true; readonly unresolved: readonly CodeUnresolvedRef[] | undefined }
+  | { readonly ok: false } {
+  if (value.unresolved_callers === undefined) return { ok: true, unresolved: undefined };
+  const unresolved = parseArray(value.unresolved_callers, parseCodeUnresolvedRef);
+  if (unresolved === null) return { ok: false };
+  return { ok: true, unresolved };
+}
+
 export function parseCodeGraphResponse(value: unknown): CodeGraphResponse | null {
   if (!isRecord(value)) return null;
   const root = parseCodeSymbolSummary(value.root);
@@ -1141,7 +1213,15 @@ export function parseCodeGraphResponse(value: unknown): CodeGraphResponse | null
   const nodes = parseArray(value.nodes, parseCodeGraphNode);
   const relations = parseArray(value.relations, parseCodeEdge);
   if (nodes === null || relations === null) return null;
-  return { root, nodes, relations, ...tail };
+  const unresolved = parseUnresolvedCallers(value);
+  if (!unresolved.ok) return null;
+  return {
+    root,
+    nodes,
+    relations,
+    ...tail,
+    ...(unresolved.unresolved === undefined ? {} : { unresolved_callers: unresolved.unresolved }),
+  };
 }
 
 function parseCodeFreshnessBlock(value: unknown): CodeFreshnessBlock | null {
@@ -1191,7 +1271,15 @@ export function parseCodeImpactResponse(value: unknown): CodeImpactResponse | nu
   const direct = parseArray(value.direct, parseCodeGraphNode);
   const transitive = parseArray(value.transitive, parseCodeGraphNode);
   if (direct === null || transitive === null) return null;
-  return { root, direct, transitive, ...tail };
+  const unresolved = parseUnresolvedCallers(value);
+  if (!unresolved.ok) return null;
+  return {
+    root,
+    direct,
+    transitive,
+    ...tail,
+    ...(unresolved.unresolved === undefined ? {} : { unresolved_callers: unresolved.unresolved }),
+  };
 }
 
 function parseCitation(value: unknown): Citation | null {

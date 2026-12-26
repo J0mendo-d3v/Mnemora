@@ -814,9 +814,9 @@ write project files and never call the Advisor decision endpoint.
 |                   | `submit_observation` | `content` <= 2,000 chars, `evidence_ref` required <= 256 chars, `confidence` LOW/MEDIUM/HIGH (default MEDIUM), `memory_type` (default PROJECT_MEMORY) | `memoryIngest(observation)`                        |
 | `mnemora_code`    | `explore`            | `query` <= 500 chars, `paths` <= 20 relative paths, `limit` 1..20 (default 5 -> `max_snippets`)                                                       | `codeExplore({query, focus_paths?, max_snippets})` |
 |                   | `search`             | `query` <= 500 chars, at most one relative path (`path_prefix`), `limit` 1..20                                                                        | `codeSearch(q, limit, pathPrefix)`                 |
-|                   | `callers`            | `symbol` <= 512 chars, `limit` 1..20 (`max_nodes`)                                                                                                    | `codeCallers(symbol, maxNodes)`                    |
-|                   | `callees`            | `symbol` <= 512 chars, `limit` 1..20 (`max_nodes`)                                                                                                    | `codeCallees(symbol, maxNodes)`                    |
-|                   | `impact`             | `symbol` <= 512 chars, `limit` 1..20 (`max_nodes`)                                                                                                    | `codeImpact(symbol, maxNodes)`                     |
+|                   | `callers`            | `symbol` <= 512 chars (qualified, or a bare name resolved by one search), `limit` 1..20 (`max_nodes`)                                                 | `codeCallers(symbol, maxNodes)`                    |
+|                   | `callees`            | `symbol` <= 512 chars (qualified, or a bare name resolved by one search), `limit` 1..20 (`max_nodes`)                                                 | `codeCallees(symbol, maxNodes)`                    |
+|                   | `impact`             | `symbol` <= 512 chars (qualified, or a bare name resolved by one search), `limit` 1..20 (`max_nodes`)                                                 | `codeImpact(symbol, maxNodes)`                     |
 | `mnemora_advisor` | `evaluate`           | `question` <= 4,000 chars, `alternatives` <= 10 (title <= 200, description <= 2,000), `impact` enum (default LOW)                                     | `advisorEvaluate(...)`                             |
 |                   | `verdicts`           | `status` PROPOSED/ACCEPTED/REJECTED/SUPERSEDED (default PROPOSED), `limit` 1..20                                                                      | `advisorListVerdicts(status, limit)`               |
 | `mnemora_context` | `build`              | `query` <= 500 chars, `paths` <= 20 relative paths                                                                                                    | `contextBuild({project_id, query, focus_paths?})`  |
@@ -852,6 +852,38 @@ Rules shared by all tools:
   `register the project root in the backend first`.
 - Client methods that throw or reject are caught: the result is an error text
   (`failed: unexpected`) and the adapter never throws into Pi.
+
+### Code graph symbol resolution (S3, S5, S8)
+
+`callers`, `callees` and `impact` send the symbol as `qualified_name`. When the
+backend answers `not_found` (404) and the symbol is a bare name (no dotted,
+path, `::` or `#` qualification), the adapter calls the existing code search
+once with the same name and the declared candidate limit:
+
+- Exactly one search hit whose `name` equals the symbol exactly: the graph
+  request is retried once with that hit's `qualified_name`.
+- Several exact hits, fuzzy hits, or no hit: no graph request is retried and no
+  candidate is guessed; the result prints the bounded candidate list
+  (`qualified_name [kind] file_path:start_line`) so the model can choose a
+  qualified name. An empty search reports `no matching symbol found`.
+- A qualified or path-like symbol is never searched; its `not_found` stays the
+  normal error. A search failure is returned once with the same error mapping
+  and never retried. The tool never registers or indexes a project.
+
+Callers and impact responses also render the additive `unresolved_callers`
+field when the backend returns it: a count plus at most 3 caller-side
+unresolved references (`source_qualified_name file:line kind name (reason)`,
+with `(+N more unresolved callers)` beyond the bound), so an empty graph result
+is explained. Older backends that omit the field render nothing for it.
+
+Declared bounds (S8), pinned by tests:
+
+- Bare-name candidate list: **at most 10** search hits requested and rendered
+  (`CODE_SYMBOL_CANDIDATE_LIMIT`), with `(+N more candidates)` beyond it.
+- Unresolved caller short list: **at most 3** entries shown
+  (`CODE_UNRESOLVED_SHOWN_LIMIT`) with the total count in details.
+- Every result text stays within the existing 16 KiB UTF-8 truncation budget
+  (`truncateText`).
 
 ### Memory candidate intake (`submit_observation`)
 
