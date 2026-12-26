@@ -967,6 +967,6 @@ def test_url_option_rejected_for_other_commands() -> None:
         assert code == 2
         assert out.getvalue() == ""
         assert (
-            "--url is only supported by the memory, proposals, reflect, code and spend commands"
-            in err.getvalue()
+            "--url is only supported by the memory, proposals, reflect, code, spend and audit "
+            "commands" in err.getvalue()
         )
