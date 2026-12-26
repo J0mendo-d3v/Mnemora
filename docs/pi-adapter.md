@@ -103,7 +103,9 @@ still registering the disabled command/tool responses.
 - `src/contracts.ts`: typed request/response contracts and strict runtime
   response validators, including reviewable proposals, proposal decisions and
   topic history (`kind`, `state`, validity bounds, `superseded_by`,
-  `applies_to`, `suggested_kind`).
+  `applies_to`, `suggested_kind`). The optional display-only `suggested_kind`
+  on the ingest response is dropped when it is a string outside the known
+  kinds, so version skew never turns a saved memory into a failed ingest.
 - `src/client.ts`: `MnemoraClient` over injected `fetch`/clock/timer with bearer
   auth, request timeout, response size cap and `Result` error mapping. Before
   every request, including `/ready`, the client sends an unauthenticated
@@ -446,19 +448,22 @@ exposes `registerMessageRenderer` and the renderer was registered; its content
 bytes are unchanged and the rendered line carries the memory count and the
 estimated tokens. Without that host method the message stays hidden
 (`display: false`), exactly as before. A host that throws while registering the
-renderer is treated the same way. The opt-in first-turn message is already a
-single bounded line: it is shown in `normal` and `verbose` and stays hidden in
-`quiet` and `off`.
+renderer is treated the same way. Rendering the index or any tool activity line
+adds zero entries to the spending ledger; only the index injection itself is
+reported. The opt-in first-turn message is already a single bounded line: it is
+shown in `normal` and `verbose` and stays hidden in `quiet` and `off`.
 
-**Saved fragment.** The save line names the kind and a fragment of at most 60
+**Saved fragment.** The save line names the kind when the backend sent one and
+omits it otherwise (it never invents one), followed by a fragment of at most 60
 characters of the saved content that has passed the sensitive-data filter
 (`redactText`, plus the configured token replaced by `[REDACTED]`). The filter
 runs **before** clipping, so a credential is never shortened into a partial
 leak. The fragment is flattened to one line (terminal escapes removed, CR/LF
 tabs collapsed) and is omitted when `MNEMORA_ACTIVITY_FRAGMENT=0`: then only
-the id and the kind are shown (`guardado · convención · mem-1`). The line also
-shows the pending count (`pendientes N`) when the adapter knows one. Duplicates
-still do not notify.
+the id and the kind (when present) are shown (`guardado · convención · mem-1`,
+or `guardado · mem-1` when no kind was sent). The line also shows the pending
+count (`pendientes N`) when the adapter knows one. Duplicates still do not
+notify.
 
 **Verbosity levels** (`MNEMORA_ACTIVITY`):
 
@@ -469,9 +474,16 @@ still do not notify.
 | `verbose`          | Adds the result character count, the `~N tokens` figure on the Advisor line, the saved id and the index candidate count                             |
 | `off`              | No activity lines and no save notification; the index and first-turn lines stay hidden                                                              |
 
-Every renderer and notification is fail-open: a thrown error or a malformed
-details object returns an empty component or no notification and never reaches
-the host, a tool or a hook.
+In `quiet` mode the result content is not measured before returning. In
+`verbose` mode the raw `action` argument and `details.error` are flattened to
+one line with terminal escape sequences and control characters removed before
+they are bounded by the line budget.
+
+Every renderer and notification is fail-open: a thrown error, a malformed
+message, non-string message content or a throwing details getter returns an
+empty component or no notification and never reaches the host, a tool or a
+hook. Inherited property names such as `constructor` are never accepted as
+activity labels or risk levels.
 
 **Declared budgets (S8), pinned by tests:**
 
@@ -1109,9 +1121,11 @@ secret` (or `... looks like a secret and cannot be ingested`) and zero network
 calls. On success the result reports the memory id,
 its state (`CANDIDATE`) and whether it was a duplicate; a newly saved candidate
 sends one `ui.notify` with the activity save line: `guardado · <kind> ·
-«<fragmento>» · <estado>` (the fragment is filtered and at most 60 characters;
-with `MNEMORA_ACTIVITY_FRAGMENT=0` only `guardado · <kind> · <id>`), never the
-full content. Duplicates do not notify.
+«<fragmento>» · <estado>` (the kind is omitted when the backend sent no
+`suggested_kind`, and is never fabricated; the fragment is filtered and at most
+60 characters; with `MNEMORA_ACTIVITY_FRAGMENT=0` only `guardado · <kind> ·
+<id>`, or `guardado · <id>` without a kind), never the full content. Duplicates
+do not notify.
 
 ## Commands
 
@@ -1194,7 +1208,7 @@ explicit interactive confirmation is the Pi human gate.
 | Extension wiring disabled at startup    | `mnemora: off (<reason>)` (one notification, first `session_start`)                                                                                                                                                                                                                                                                                                                                                                                         |
 | Pending verdicts found at session start | `N pending verdict(s): /mnemora:pending` (once per session start)                                                                                                                                                                                                                                                                                                                                                                                           |
 | Advisor evaluate created a verdict      | `advisor verdict created: <id> (<impact>, <intervention>)`                                                                                                                                                                                                                                                                                                                                                                                                  |
-| Memory candidate saved                  | `guardado · <kind> · «<fragmento>» · <estado>` (once per newly saved candidate; the fragment is filtered and at most 60 characters; with `MNEMORA_ACTIVITY_FRAGMENT=0` only `guardado · <kind> · <id>`); never the full content                                                                                                                                                                                                                             |     |
+| Memory candidate saved                  | `guardado · <kind> · «<fragmento>» · <estado>` (once per newly saved candidate; the kind is omitted when the backend sent none; the fragment is filtered and at most 60 characters; with `MNEMORA_ACTIVITY_FRAGMENT=0` only `guardado · <kind> · <id>` or `guardado · <id>`); never the full content                                                                                                                                                        |
 | Transition to/from `degraded`           | `Mnemora backend unavailable (backend log: <path>)` / `Mnemora backend recovered` (once each); a spawn, health or recovery failure uses this same unavailable warning instead of failing silently. Without autostart the warning is the plain `Mnemora backend unavailable`. When no backend command exists the warning is `Mnemora backend not found. Install it with: uv tool install "git+https://github.com/J0mendo-d3v/Mnemora#subdirectory=backend"`. |
 | Decision on an already decided verdict  | First attempt: `verdict <id>: already decided` on `409`; after the post-decision forced refresh drops the verdict from the cached `PROPOSED` list, a later attempt reports `verdict summary unavailable for <id>; decision cancelled` without confirm or request. Neither changes decision state.                                                                                                                                                           |
 | Decision summary cannot be fetched      | `verdict summary unavailable for <id>; decision cancelled` (no confirm/send, no state change)                                                                                                                                                                                                                                                                                                                                                               |
@@ -1523,7 +1537,7 @@ target) and a corrupt file is reported instead of silently reset to empty.
 | `MNEMORA_AUTOSTART_IDLE_SECONDS`          | `300`                   | Idle timeout passed to spawned backend; clamped 10..86400                                             |
 | `MNEMORA_BACKEND_PYTHON`                  | unset                   | Autostart interpreter override; wins over `PATH` discovery and the repo venv                          |
 | `MNEMORA_ACTIVITY`                        | `normal`                | Activity verbosity: `off`, `quiet`, `normal` or `verbose`; any other value keeps `normal`             |
-| `MNEMORA_ACTIVITY_FRAGMENT`               | enabled                 | `0` hides the saved-content fragment and shows only the id and the kind                               |
+| `MNEMORA_ACTIVITY_FRAGMENT`               | enabled                 | `0` hides the saved-content fragment and shows only the id and the kind (when present)                |
 | `MNEMORA_AUTO_INDEX`                      | `1`                     | `0` disables the autonomous code index: no root confirmation, no status check, no background sync     |
 | `MNEMORA_AUTO_INDEX_DEBOUNCE_SECONDS`     | `20`                    | Quiet period that turns a burst of `FILE_CHANGED` events into one sync; clamped 1..3600               |
 | `MNEMORA_AUTO_INDEX_MIN_INTERVAL_SECONDS` | `60`                    | Minimum interval between background syncs (bounded CPU/time); clamped 1..3600                         |

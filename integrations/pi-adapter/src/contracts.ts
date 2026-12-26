@@ -998,8 +998,10 @@ export function parseMemoryIngestResponse(value: unknown): MemoryIngestResponse 
     state: value.state,
     duplicate: value.duplicate,
   };
-  if (value.suggested_kind !== undefined && value.suggested_kind !== null) {
-    if (!isOneOf(value.suggested_kind, MEMORY_KINDS)) return null;
+  // The suggested kind is display-only and optional: a value outside the known
+  // kinds (for example from a newer backend) is dropped so version skew never
+  // reports a saved memory as a failed ingest.
+  if (isOneOf(value.suggested_kind, MEMORY_KINDS)) {
     return { ...parsed, suggested_kind: value.suggested_kind };
   }
   return parsed;

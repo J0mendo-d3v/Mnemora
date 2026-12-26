@@ -72,7 +72,7 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
 };
 
 export interface ActivitySaveInput {
-  readonly kind: string;
+  readonly kind: string | null;
   readonly state: string;
   readonly id: string;
   readonly fragment: string;
@@ -147,6 +147,7 @@ function stateLabel(state: string): string {
 
 function riskLabel(impact: unknown): string | null {
   if (typeof impact !== 'string') return null;
+  if (!Object.prototype.hasOwnProperty.call(RISKS, impact)) return null;
   const label = RISKS[impact];
   return label === undefined ? null : `riesgo ${label}`;
 }
@@ -186,7 +187,8 @@ export function formatIndexFreshnessLine(input: ActivityFreshnessInput): string 
 }
 
 export function formatSaveLine(input: ActivitySaveInput): string {
-  const parts = ['guardado', kindLabel(input.kind)];
+  const parts = ['guardado'];
+  if (input.kind !== null && input.kind !== '') parts.push(kindLabel(input.kind));
   if (input.fragmentEnabled) {
     const fragment = activityFragment(input.fragment);
     if (fragment !== '') parts.push(`«${fragment}»`);
@@ -218,7 +220,7 @@ export function formatToolCallLine(
     const risk = riskLabel(record?.impact);
     if (risk !== null) parts.push(risk);
   }
-  if (level === 'verbose' && action !== '') parts.push(action);
+  if (level === 'verbose' && action !== '') parts.push(oneLine(action));
   return boundedLine(parts);
 }
 
@@ -242,21 +244,24 @@ export function formatToolResultLine(
       : typeof record?.action === 'string'
         ? record.action
         : '';
-  const errorKind = typeof details?.error === 'string' ? details.error : null;
-  if (result.isError === true || errorKind !== null) {
+  const rawError = typeof details?.error === 'string' ? details.error : null;
+  if (result.isError === true || rawError !== null) {
     const prefix = TOOL_NAMES[toolName] ?? 'Mnemora';
-    return boundedLine([prefix, 'error', errorKind ?? 'failed']);
+    const errorText = rawError === null ? 'failed' : oneLine(rawError) || 'failed';
+    return boundedLine([prefix, 'error', errorText]);
   }
-  const tokens = estimateSpendTokens(resultCharacters(result));
-  const characters = resultCharacters(result);
   const label = ACTION_LABELS[`${toolName}:${action}`] ?? TOOL_NAMES[toolName] ?? 'Mnemora';
   if (action === 'evaluate') {
     const risk = riskLabel(record?.impact) ?? 'evaluación';
     const parts = ['Advisor', risk];
-    if (level === 'verbose') parts.push(tokenSuffix(tokens));
+    if (level === 'verbose') {
+      parts.push(tokenSuffix(estimateSpendTokens(resultCharacters(result))));
+    }
     return boundedLine(parts);
   }
   if (level === 'quiet') return null;
+  const characters = resultCharacters(result);
+  const tokens = estimateSpendTokens(characters);
   const parts: string[] = [label];
   const countValue = numericDetail(details, 'count');
   if (countValue !== null) parts.push(plural(countValue, 'resultado', 'resultados'));
@@ -328,7 +333,7 @@ export interface ActivityHandle {
     context: ToolRenderContext,
   ): HarnessComponent;
   saveNotification(input: {
-    readonly kind: string;
+    readonly kind: string | null;
     readonly state: string;
     readonly id: string;
     readonly content: string;
@@ -368,20 +373,28 @@ export function createActivity(deps: ActivityDeps): ActivityHandle {
       };
     },
     renderIndexMessage(message: HarnessMessage): HarnessComponent {
-      if (level === 'off' || level === 'quiet') return emptyComponent();
-      const details = asRecord(message.details);
-      const memories = numericDetail(details, 'memories') ?? 0;
-      const tokens =
-        numericDetail(details, 'tokens') ?? estimateSpendTokens(message.content.length);
-      const candidates = numericDetail(details, 'candidates') ?? undefined;
-      return lineComponent(
-        formatIndexLine({
-          memories,
-          tokens,
-          ...(candidates === undefined ? {} : { candidates }),
-          level,
-        }),
-      );
+      try {
+        if (level === 'off' || level === 'quiet') return emptyComponent();
+        const raw: unknown = message;
+        if (raw === null || typeof raw !== 'object') return emptyComponent();
+        const record = raw as HarnessMessage;
+        if (typeof record.content !== 'string') return emptyComponent();
+        const details = asRecord(record.details);
+        const memories = numericDetail(details, 'memories') ?? 0;
+        const tokens =
+          numericDetail(details, 'tokens') ?? estimateSpendTokens(record.content.length);
+        const candidates = numericDetail(details, 'candidates') ?? undefined;
+        return lineComponent(
+          formatIndexLine({
+            memories,
+            tokens,
+            ...(candidates === undefined ? {} : { candidates }),
+            level,
+          }),
+        );
+      } catch {
+        return emptyComponent();
+      }
     },
     renderToolCall(toolName: string, args: unknown): HarnessComponent {
       try {

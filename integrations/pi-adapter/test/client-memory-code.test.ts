@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parseMemoryIngestResponse } from '../src/contracts';
 import { createFetch, jsonResponse } from './fake-http';
 import { endpointRequests, makeClient, withHealth } from './client-helpers';
 import {
@@ -112,5 +113,21 @@ describe('client memory and code endpoints', () => {
     expect(explore?.url.pathname).toBe('/v1/projects/proj/code/explore');
     expect(explore?.url.searchParams.has('tenant_id')).toBe(false);
     expect(JSON.parse(explore?.body ?? '{}')).toEqual({ query: 'find symbol' });
+  });
+
+  it('drops an unknown suggested_kind from a successful ingest response', async () => {
+    const base = { memory_id: 'mem-1', state: 'CANDIDATE', duplicate: false };
+    expect(parseMemoryIngestResponse({ ...base, suggested_kind: 'future_kind' })).toEqual(base);
+    expect(parseMemoryIngestResponse({ ...base, suggested_kind: null })).toEqual(base);
+    expect(parseMemoryIngestResponse({ ...base, suggested_kind: 'convention' })).toEqual({
+      ...base,
+      suggested_kind: 'convention',
+    });
+
+    const harness = createFetch(
+      withHealth(() => jsonResponse({ ...base, suggested_kind: 'future_kind' })),
+    );
+    const client = makeClient(harness.fetchImpl);
+    expect(await client.memoryIngest(memoryIngestInput)).toEqual({ ok: true, value: base });
   });
 });
