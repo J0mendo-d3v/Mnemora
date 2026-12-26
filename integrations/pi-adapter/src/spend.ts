@@ -146,7 +146,9 @@ export class SpendReporter implements SpendRecorder {
       new CircuitBreaker({ failureThreshold: 3, cooldownMs: 10_000, clock: this.clock });
     this.newEntryId = options.newEntryId ?? (() => randomUUID());
     const capacity = options.queueSize ?? options.config.limits.queueSize;
-    this.queue = new BoundedQueue<SpendEntry>(Number.isInteger(capacity) && capacity > 0 ? capacity : 50);
+    this.queue = new BoundedQueue<SpendEntry>(
+      Number.isInteger(capacity) && capacity > 0 ? capacity : 50,
+    );
   }
 
   // Accepts one spend record. Returns false when the entry cannot be reported
@@ -291,9 +293,7 @@ export class SpendReporter implements SpendRecorder {
     }
   }
 
-  private async safePost(
-    entries: readonly SpendEntry[],
-  ): Promise<Result<SpendEntriesResponse>> {
+  private async safePost(entries: readonly SpendEntry[]): Promise<Result<SpendEntriesResponse>> {
     try {
       return await this.client.postSpend({
         project_id: this.config.projectId,
