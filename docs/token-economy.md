@@ -202,8 +202,22 @@ per request (inside the 64 KiB batch budget), keeps a bounded drop-oldest queue,
 reuses the entry ids of a retried batch so the backend counts a resend as a
 duplicate instead of double counting, and opens a circuit breaker after repeated
 unavailable responses. Pending entries are flushed on the periodic flush and
-within the shutdown deadline. When the adapter is off, or an entry carries an
-unknown reason code or an invalid session id or feature, nothing is sent.
+within the shutdown deadline. A flush owns its deadline: it keeps draining until
+every queued entry is sent or kept for a later retry, a retryable failure stops
+the drain, or its own deadline expires. That holds for a queue larger than one
+batch of 50, for entries reported mid-drain, and when the flush starts by
+joining a drain already running under a shorter deadline, so a shutdown or
+periodic flush never returns with entries still queued behind a shorter drain.
+When the adapter is off, or an entry carries an unknown reason code or an
+invalid session id or feature, nothing is sent.
+
+`used` is recorded only when it is actually known, and the backend field stays
+an optional boolean: an absent value means "not known", never "false". The
+session index injection (and its compaction re-show) sets `used: true` because
+the message is delivered into the turn. The curator model call leaves `used`
+unset: its output is a draft proposal whose acceptance is decided later by a
+person, so use is not known when the spend is reported. Injection sites that do
+not know whether the content was used leave it unset as well.
 
 ## Inject only on change and stable content
 

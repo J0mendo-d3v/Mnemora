@@ -53,6 +53,9 @@ export const MAX_SPEND_ACTUAL_TOKENS = 10_000_000;
 const SCOPE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 const FEATURE_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
 
+// Why a drain pass stopped, so a joined flush knows whether to keep draining.
+type DrainStop = 'empty' | 'deadline' | 'unavailable' | 'breaker';
+
 export interface SpendReport {
   readonly source: SpendSource;
   readonly feature: string;
@@ -129,7 +132,7 @@ export class SpendReporter implements SpendRecorder {
   private readonly newEntryId: () => string;
   private readonly queue: BoundedQueue<SpendEntry>;
   private inflight: SpendEntry[] | null = null;
-  private activeDrain: Promise<void> | null = null;
+  private activeDrain: Promise<DrainStop> | null = null;
   private scheduled = false;
   private sent = 0;
   private dropped = 0;
@@ -206,10 +209,31 @@ export class SpendReporter implements SpendRecorder {
   }
 
   // Bounded drain: used by the periodic flush and at shutdown. Never throws.
+  // A flush owns its deadline: it keeps draining until every queued entry is
+  // sent or retained, a retryable failure stops the drain, or its own deadline
+  // expires, even when it starts by joining a drain bounded by a shorter one.
   async flush(deadlineMs: number): Promise<void> {
     const deadlineAt = this.clock.now() + Math.max(0, deadlineMs);
-    const active = this.activeDrain ?? this.startDrain(deadlineAt);
-    await this.withDeadline(active, deadlineAt);
+    for (;;) {
+      if (this.clock.now() >= deadlineAt) return;
+      if (!this.hasPending()) return;
+      const active = this.activeDrain;
+      if (active === null) {
+        // Nothing is draining: this flush drains on its own deadline.
+        await this.settleWithinDeadline(this.startDrain(deadlineAt), deadlineAt);
+        return;
+      }
+      const stop = await this.settleWithinDeadline(active, deadlineAt);
+      // Our own deadline expired, or the joined drain stopped on a retryable
+      // failure (its batch is kept for a later retry) or on an open breaker.
+      if (stop === null || stop === 'unavailable' || stop === 'breaker') return;
+      // The joined drain ended on its own (its shorter deadline or an empty
+      // queue): loop to re-check, draining entries added mid-drain.
+    }
+  }
+
+  private hasPending(): boolean {
+    return this.inflight !== null || this.queue.size > 0;
   }
 
   private schedule(): void {
@@ -225,7 +249,7 @@ export class SpendReporter implements SpendRecorder {
     });
   }
 
-  private startDrain(deadlineAt: number): Promise<void> {
+  private startDrain(deadlineAt: number): Promise<DrainStop> {
     const promise = this.drain(deadlineAt).finally(() => {
       if (this.activeDrain === promise) this.activeDrain = null;
     });
@@ -233,19 +257,19 @@ export class SpendReporter implements SpendRecorder {
     return promise;
   }
 
-  private async drain(deadlineAt: number): Promise<void> {
+  private async drain(deadlineAt: number): Promise<DrainStop> {
     try {
       for (;;) {
-        if (this.clock.now() >= deadlineAt) break;
+        if (this.clock.now() >= deadlineAt) return 'deadline';
         if (this.inflight === null) {
           const batch = this.queue.take(MAX_SPEND_BATCH_ENTRIES);
-          if (batch.length === 0) break;
+          if (batch.length === 0) return 'empty';
           this.inflight = batch;
         }
-        if (!this.breaker.allowRequest()) break;
+        if (!this.breaker.allowRequest()) return 'breaker';
         const batch = this.inflight;
         const result = await this.attempt(batch);
-        if (result === null) break;
+        if (result === null) return 'deadline';
         if (result.ok) {
           this.sent += batch.length;
           this.inflight = null;
@@ -256,7 +280,7 @@ export class SpendReporter implements SpendRecorder {
           this.lastError = this.sanitizeReason(`${result.error.kind}: ${result.error.message}`);
           // Entries stay in flight for a later retry with the same entry ids,
           // so the backend treats a resend as a duplicate and never double counts.
-          break;
+          return 'unavailable';
         }
         this.failures += 1;
         this.dropped += batch.length;
@@ -265,6 +289,7 @@ export class SpendReporter implements SpendRecorder {
       }
     } catch {
       this.lastError = 'unexpected spend reporter error';
+      return 'deadline';
     }
   }
 
@@ -312,19 +337,23 @@ export class SpendReporter implements SpendRecorder {
     }
   }
 
-  private async withDeadline(promise: Promise<void>, deadlineAt: number): Promise<void> {
+  private async settleWithinDeadline(
+    promise: Promise<DrainStop>,
+    deadlineAt: number,
+  ): Promise<DrainStop | null> {
     const remaining = deadlineAt - this.clock.now();
-    if (remaining <= 0) return;
+    if (remaining <= 0) return null;
     let timerStarted = false;
     let handle: unknown;
-    const timeout = new Promise<void>((resolve) => {
-      handle = this.timer.setTimeout(resolve, remaining);
+    const timeout = new Promise<null>((resolve) => {
+      handle = this.timer.setTimeout(() => resolve(null), remaining);
       timerStarted = true;
     });
     try {
-      await Promise.race([promise, timeout]);
+      return await Promise.race([promise, timeout]);
     } catch {
       // Fail open: a ledger flush never surfaces an error.
+      return null;
     } finally {
       if (timerStarted) this.timer.clearTimeout(handle);
     }

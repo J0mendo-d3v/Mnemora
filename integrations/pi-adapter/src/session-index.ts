@@ -168,6 +168,9 @@ export function createSessionIndex(deps: SessionIndexDeps): SessionIndexControll
         reasonCode: reshow ? 'post_compaction_reshow' : 'session_start_index',
         characters: content.length,
         sessionId,
+        // The returned message is delivered into the turn, so the injection is
+        // known to be used; nothing else here is guessed.
+        used: true,
       });
     } catch {
       // The ledger is fail-open: reporting never blocks or breaks the injection.
