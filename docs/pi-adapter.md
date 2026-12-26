@@ -250,13 +250,20 @@ still registering the disabled command/tool responses.
   message.
 - `src/code-index.ts`: the autonomous code index controller (S11, W9). It asks
   once for root confirmation with the absolute root path (host `ctx.ui.confirm`),
-  persists the decision in `<XDG_CONFIG_HOME>/mnemora/code-roots.json`
-  (mode 0600, no credentials), registers the root only after an acceptance, and
-  drives the debounced background incremental sync from `FILE_CHANGED` events
-  (default 20 s quiet, at most one sync per 60 s, bounded in time, never on a
-  turn's critical path, fail-open). It reports the freshness state as one
-  activity line. It is the only path that calls `PUT .../code` or
-  `POST .../code/sync`, and no agent tool can reach it.
+  persists only the person's decision in
+  `<XDG_CONFIG_HOME>/mnemora/code-roots.json` (mode 0600, no credentials): a
+  refusal, or a `pending` consent whose registration has not succeeded yet. An
+  answer that is neither an explicit yes nor an explicit refusal (a thrown
+  dialog, or a dismissed or timed-out dialog the host reports as no answer)
+  registers and remembers nothing, so the person is asked again later. Only a
+  successful `PUT .../code` is the registered state (`allowed`); a failed or
+  timed-out
+  registration stays `pending` and is retried on a later session or file-change
+  trigger without asking again. A background sync is armed only for a
+  registered root (debounced from `FILE_CHANGED`, default 20 s quiet, at most one
+  sync per 60 s, bounded in time, never on a turn's critical path, fail-open).
+  It reports the freshness state as one activity line. It is the only path that
+  calls `PUT .../code` or `POST .../code/sync`, and no agent tool can reach it.
 
 ## Session index injection
 
@@ -426,30 +433,38 @@ authorizing a root stays a person's decision.
 
 **Root registration.** In the first session inside a Git repository whose root
 is not registered, the adapter shows the absolute root path and asks once,
-using the host confirmation (`ctx.ui.confirm`). No answer registers nothing;
-an acceptance registers the root and the first index runs in the background; a
-refusal is remembered for that root and is never asked again. The decision is
-stored in adapter configuration at
-`<XDG_CONFIG_HOME>/mnemora/code-roots.json` (mode 0600, atomic write) as a
-root -> `allowed`/`refused` map: it never carries credentials, tokens or
-headers, and a corrupt file is never trusted as an acceptance (the person is
+using the host confirmation (`ctx.ui.confirm`). An explicit acceptance sends
+`PUT .../code`; only a successful registration is the registered state. A
+failed or timed-out registration leaves the root `pending` and is retried on a
+later session or later file-change trigger within the bounds, without asking
+the person again. An explicit refusal is remembered for that root and is never
+asked again; no answer (a thrown dialog, or a dismissed or timed-out dialog the
+host reports as no answer rather than an explicit `false` answer) registers
+nothing and remembers nothing, so the person is asked again in a later session.
+The decision is stored in adapter configuration at
+`<XDG_CONFIG_HOME>/mnemora/code-roots.json` (mode 0600, atomic write,
+`version: 1`) as a root -> `pending`/`allowed`/`refused` map: it never carries
+credentials, tokens or headers, and a file that is corrupt, has an unrecognized
+`version` or an invalid shape is never trusted as an acceptance (the person is
 asked again). The model/agent can never register a root: no agent tool reaches
 this path, and the client method that calls `PUT .../code` is not exposed to
 any tool.
 
-**Refresh.** For a registered root, after a burst of `FILE_CHANGED` capture
+**Refresh.** For a registered root only, after a burst of `FILE_CHANGED` capture
 events the adapter requests an incremental sync with a debounce (default 20
 seconds of quiet, at most one sync per 60 seconds), in the background, bounded
 in time (`min(MNEMORA_REQUEST_TIMEOUT_MS, 30 s)`), never during a turn's
-critical path. A file change event arms the timer and returns immediately; the
-request is fired later and is never awaited by a hook or a tool. When a sync
-finishes, the freshness state is shown as one activity line (see "Activity
-layer"): `índice al día`, `índice pendiente`, `índice degradado`. A session
-start also checks `GET .../code/status` in the background, shows the freshness
-line and arms a background refresh when the index is not `SYNCED`. Indexing
-costs zero model tokens and never executes repository code; every part is
-fail-open, so a backend error, a network failure, a timer failure or a corrupt
-state file never blocks a turn.
+critical path. A refused, awaiting-answer or failed-registration root arms no
+sync; a `pending` root arms only the bounded registration retry. A file change
+event arms the timer and returns immediately; the request is fired later and is
+never awaited by a hook or a tool. When a sync finishes, the freshness state is
+shown as one activity line (see "Activity layer"): `índice al día`, `índice
+pendiente`, `índice degradado`. A session start of a registered root also checks
+`GET .../code/status` in the background, shows the freshness line and arms a
+background refresh when the index is not `SYNCED`. Indexing costs zero model
+tokens and never executes repository code; every part is fail-open, so a backend
+error, a network failure, a timer failure or a corrupt state file never blocks
+a turn.
 
 **Switches** (see "Configuration"): `MNEMORA_AUTO_INDEX=0` turns the whole
 feature off (no confirmation, no status check, no background sync);
@@ -462,9 +477,12 @@ quiet period; `MNEMORA_AUTO_INDEX_MIN_INTERVAL_SECONDS` (default 60, clamped
 - Freshness activity line: **at most 120 characters**
   (`ACTIVITY_LINE_CHAR_LIMIT`), single line.
 - Background sync request: **at most 30 seconds** (capped by
-  `MNEMORA_REQUEST_TIMEOUT_MS`), at most one in flight per adapter.
-- Root decision state file: one root -> decision entry per root, mode 0600,
-  no credentials.
+  `MNEMORA_REQUEST_TIMEOUT_MS`, and never past `CODE_SYNC_TIMEOUT_CAP_MS`),
+  at most one in flight per adapter.
+- Registration retry of a `pending` root: at most one attempt in flight, and a
+  file-change trigger waits one quiet period before retrying.
+- Root decision state file: one root -> decision entry per root (`version: 1`),
+  mode 0600, no credentials.
 - Injected tokens: **0** (the freshness line is display-only).
 
 ## Capture loss ledger

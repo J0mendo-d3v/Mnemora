@@ -237,3 +237,81 @@ def test_new_extractor_version_reaches_every_indexed_file_on_sync(tmp_path: Path
         assert settled.counts.unchanged == 2
     finally:
         connection.close()
+
+
+def test_overlong_extractor_version_is_bounded_to_the_column_limit(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    _write(root / "app" / "a.py", "def alpha():\n    return 1\n")
+    registered = register_project(root, project_id="proj", languages=(Language.PYTHON,))
+    connection = open_database(tmp_path / "index.db")
+    try:
+        # A registry that reports an unbounded version must not fail the CHECK
+        # constraint of the column: the stored key is bounded to 64 characters.
+        registry = _VersionedRegistry("v" * 100)
+        indexer, _ = build_services(
+            connection, clock=FixedClock(), extractors=registry, resolvers=registry
+        )
+        indexer.index(registered)
+
+        row = connection.execute("SELECT extractor_version FROM code_files").fetchone()
+        assert row is not None
+        stored = str(row["extractor_version"])
+        assert len(stored) == 64
+        assert stored == "v" * 64
+
+        registry.calls.clear()
+        settled = indexer.sync(registered)
+        assert registry.calls == []
+        assert settled.counts.modified == 0
+        assert settled.counts.unchanged == 1
+    finally:
+        connection.close()
+
+
+def test_registry_without_a_version_key_keeps_the_index_settled(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    _write(root / "app" / "a.py", "def alpha():\n    return 1\n")
+    registered = register_project(root, project_id="proj", languages=(Language.PYTHON,))
+    connection = open_database(tmp_path / "index.db")
+    try:
+        # Fail-open: a registry that cannot report a version yields the empty
+        # key, so version-driven re-extraction is disabled instead of failing.
+        class _VersionlessRegistry(_VersionedRegistry):
+            def extractor_version_for(self, language: Language) -> str:
+                del language
+                raise AttributeError("extractor_version_for")
+
+        registry = _VersionlessRegistry("ignored")
+        indexer, _ = build_services(
+            connection, clock=FixedClock(), extractors=registry, resolvers=registry
+        )
+        indexer.index(registered)
+        row = connection.execute("SELECT extractor_version FROM code_files").fetchone()
+        assert row is not None
+        assert str(row["extractor_version"]) == ""
+
+        registry.calls.clear()
+        settled = indexer.sync(registered)
+        assert registry.calls == []
+        assert settled.counts.modified == 0
+        assert settled.counts.unchanged == 1
+    finally:
+        connection.close()
+
+
+def test_default_registry_reports_a_bounded_version_for_every_language() -> None:
+    registry = DefaultCodeLanguageRegistry()
+    versions = {
+        language: registry.extractor_version_for(language)
+        for language in (
+            Language.PYTHON,
+            Language.TYPESCRIPT,
+            Language.TSX,
+            Language.JAVASCRIPT,
+            Language.JSX,
+        )
+    }
+    for language, version in versions.items():
+        assert version != "", language
+        assert len(version) <= 64, language
+        assert registry.extractor_version_for(language) == version

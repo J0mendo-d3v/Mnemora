@@ -1,10 +1,17 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ACTIVITY_LINE_CHAR_LIMIT, formatIndexFreshnessLine } from '../src/activity';
+import type { RequestOptions, Result } from '../src/client';
+import {
+  CODE_SYNC_TIMEOUT_CAP_MS,
+  createCodeIndexController,
+  type CodeIndexClient,
+} from '../src/code-index';
 import { describeConfig, loadConfig } from '../src/config';
+import type { CodeProjectStatus, CodeSyncResult } from '../src/contracts';
 import { installExtension } from '../src/wiring';
 import { createFetch, jsonResponse, mnemoraHealth } from './fake-http';
 import { FakeTime } from './fake-time';
@@ -37,6 +44,55 @@ function gitRepo(): string {
   const dir = tempDir();
   execFileSync('git', ['init', '-q'], { cwd: dir, stdio: 'ignore' });
   return dir;
+}
+
+function rootStatePath(): string {
+  return join(process.env.XDG_CONFIG_HOME ?? '', 'mnemora', 'code-roots.json');
+}
+
+function writeRootStateFile(content: unknown): void {
+  mkdirSync(join(process.env.XDG_CONFIG_HOME ?? '', 'mnemora'), { recursive: true });
+  writeFileSync(rootStatePath(), JSON.stringify(content), 'utf8');
+}
+
+function readRootStateFile(): { version?: unknown; roots?: Record<string, string> } {
+  return JSON.parse(readFileSync(rootStatePath(), 'utf8')) as {
+    version?: unknown;
+    roots?: Record<string, string>;
+  };
+}
+
+async function writeBurst(
+  host: FakeHost,
+  ctx: FakeContext,
+  count: number,
+  start = 0,
+): Promise<void> {
+  for (let index = 0; index < count; index += 1) {
+    const id = `w${start + index}`;
+    await host.emit(
+      'tool_execution_start',
+      { toolCallId: id, toolName: 'write', args: { path: `src/f${index}.py` } },
+      ctx,
+    );
+    await host.emit(
+      'tool_execution_end',
+      { toolCallId: id, toolName: 'write', isError: false },
+      ctx,
+    );
+  }
+}
+
+function registerPuts(requests: ReturnType<typeof createFetch>['requests']) {
+  return requests.filter(
+    (request) => request.method === 'PUT' && request.url.pathname === '/v1/projects/proj/code',
+  );
+}
+
+function codeSyncPaths(requests: ReturnType<typeof createFetch>['requests']): string[] {
+  return requests
+    .map((request) => request.url.pathname)
+    .filter((path) => path === '/v1/projects/proj/code/sync');
 }
 
 function emptyVerdicts() {
@@ -139,11 +195,14 @@ interface SetupOptions {
   readonly freshStatus?: string;
   readonly confirmAnswer?: boolean;
   readonly codeStatusResult?: string;
+  readonly registerFailures?: number;
+  readonly hasUI?: boolean;
 }
 
 function setup(options: SetupOptions = {}) {
   const root = options.root ?? gitRepo();
   const time = new FakeTime();
+  let registerAttempts = 0;
   const { fetchImpl, requests } = createFetch((request) => {
     const path = request.url.pathname;
     if (path === '/health') return jsonResponse(mnemoraHealth);
@@ -153,6 +212,10 @@ function setup(options: SetupOptions = {}) {
     if (path === '/v1/capture/events') return jsonResponse(sampleCaptureResponse);
     if (path === '/v1/spend') return jsonResponse({ accepted: 1, duplicates: 0 });
     if (path === '/v1/projects/proj/code' && request.method === 'PUT') {
+      registerAttempts += 1;
+      if (registerAttempts <= (options.registerFailures ?? 0)) {
+        return jsonResponse({ detail: 'internal error' }, 500);
+      }
       return jsonResponse(projectRegistration(root));
     }
     if (path === '/v1/projects/proj/code/status') {
@@ -164,7 +227,7 @@ function setup(options: SetupOptions = {}) {
     return jsonResponse({ detail: 'not found' }, 404);
   });
   const host = new FakeHost();
-  installExtension(host, {
+  const handle = installExtension(host, {
     env: {
       MNEMORA_PROJECT_ID: 'proj',
       MNEMORA_AUTOSTART: '0',
@@ -178,10 +241,15 @@ function setup(options: SetupOptions = {}) {
     timer: time,
     fetch: fetchImpl,
   });
-  const ctx = new FakeContext({ cwd: root, sessionId: 'sess-auto' });
+  const ctx = new FakeContext({
+    cwd: root,
+    sessionId: 'sess-auto',
+    hasUI: options.hasUI ?? true,
+  });
   ctx.ui.answer = options.confirmAnswer ?? true;
   return {
     host,
+    handle,
     ctx,
     time,
     requests,
@@ -354,6 +422,345 @@ describe('root registration confirmation (S11)', () => {
   });
 });
 
+describe('root registration outcomes (S11, W9b)', () => {
+  it('does not treat an allowed answer as registered until the PUT succeeds, and retries on a later session without asking again', async () => {
+    const root = gitRepo();
+    const first = setup({ root, confirmAnswer: true, registerFailures: 1 });
+    await first.host.emit('session_start', { reason: 'startup' }, first.ctx);
+    await first.time.flush();
+    await first.time.advance(120_000);
+    await first.time.flush();
+
+    expect(first.ctx.ui.confirms).toHaveLength(1);
+    expect(registerPuts(first.requests)).toHaveLength(1);
+    // A failed registration is not the registered state and arms no sync.
+    expect(readRootStateFile().roots?.[root]).toBe('pending');
+    expect(codeSyncPaths(first.requests)).toHaveLength(0);
+    await first.host.emit('session_shutdown', { reason: 'quit' }, first.ctx);
+    await first.time.flush();
+
+    // Later session: the consent already given is reused, the PUT is retried
+    // without asking the person again, and success is the registered state.
+    const second = setup({ root, confirmAnswer: true });
+    await second.host.emit('session_start', { reason: 'startup' }, second.ctx);
+    await second.time.flush();
+    await second.time.advance(120_000);
+    await second.time.flush();
+
+    expect(second.ctx.ui.confirms).toHaveLength(0);
+    expect(registerPuts(second.requests)).toHaveLength(1);
+    expect(readRootStateFile().roots?.[root]).toBe('allowed');
+    expect(codeSyncPaths(second.requests)).toHaveLength(1);
+    await second.host.emit('session_shutdown', { reason: 'quit' }, second.ctx);
+    await second.time.flush();
+
+    // Once registered, a third session neither asks nor registers again.
+    const third = setup({ root, confirmAnswer: true });
+    await third.host.emit('session_start', { reason: 'startup' }, third.ctx);
+    await third.time.flush();
+    expect(third.ctx.ui.confirms).toHaveLength(0);
+    expect(registerPuts(third.requests)).toHaveLength(0);
+    expect(third.requests.some((request) => request.url.pathname.endsWith('/code/status'))).toBe(
+      true,
+    );
+    await third.host.emit('session_shutdown', { reason: 'quit' }, third.ctx);
+    await third.time.flush();
+  });
+
+  it('retries a pending registration on a later file-change trigger, at most one attempt in flight', async () => {
+    const root = gitRepo();
+    const { host, ctx, time, requests } = setup({
+      root,
+      confirmAnswer: true,
+      registerFailures: 1,
+    });
+    await host.emit('session_start', { reason: 'startup' }, ctx);
+    await time.flush();
+    expect(registerPuts(requests)).toHaveLength(1);
+
+    await writeBurst(host, ctx, 3);
+    await time.advance(1_000);
+    await time.flush();
+    // The pending consent retries the registration without asking again.
+    expect(ctx.ui.confirms).toHaveLength(1);
+    expect(registerPuts(requests)).toHaveLength(2);
+    expect(readRootStateFile().roots?.[root]).toBe('allowed');
+    // The newly registered root then gets its first background index.
+    await time.advance(1_000);
+    await time.flush();
+    expect(codeSyncPaths(requests)).toHaveLength(1);
+    expect(host.handlerErrors).toEqual([]);
+    await host.emit('session_shutdown', { reason: 'quit' }, ctx);
+    await time.flush();
+  });
+
+  it('does not remember a thrown confirmation as a refusal and asks again in a later session', async () => {
+    const root = gitRepo();
+    const first = setup({ root, confirmAnswer: true });
+    first.ctx.ui.confirm = () => Promise.reject(new Error('dialog host unavailable'));
+    await first.host.emit('session_start', { reason: 'startup' }, first.ctx);
+    await first.time.flush();
+    await first.time.advance(120_000);
+    await first.time.flush();
+
+    expect(registerPuts(first.requests)).toHaveLength(0);
+    expect(codeSyncPaths(first.requests)).toHaveLength(0);
+    expect(existsSync(rootStatePath())).toBe(false);
+    await first.host.emit('session_shutdown', { reason: 'quit' }, first.ctx);
+    await first.time.flush();
+
+    const second = setup({ root, confirmAnswer: true });
+    await second.host.emit('session_start', { reason: 'startup' }, second.ctx);
+    await second.time.flush();
+    expect(second.ctx.ui.confirms).toHaveLength(1);
+    expect(registerPuts(second.requests)).toHaveLength(1);
+    expect(readRootStateFile().roots?.[root]).toBe('allowed');
+    await second.host.emit('session_shutdown', { reason: 'quit' }, second.ctx);
+    await second.time.flush();
+  });
+
+  it('remembers nothing when the host reports no answer and asks again later', async () => {
+    const root = gitRepo();
+    const first = setup({ root, confirmAnswer: true });
+    // A dismissed or timed-out dialog the host reports as no answer (not an
+    // explicit refusal of false).
+    first.ctx.ui.confirm = (title, message) => {
+      void first.ctx.ui.confirms.push({ title, message });
+      return Promise.resolve(undefined) as unknown as Promise<boolean>;
+    };
+    await first.host.emit('session_start', { reason: 'startup' }, first.ctx);
+    await first.time.flush();
+    await first.time.advance(120_000);
+    await first.time.flush();
+
+    expect(registerPuts(first.requests)).toHaveLength(0);
+    expect(codeSyncPaths(first.requests)).toHaveLength(0);
+    expect(existsSync(rootStatePath())).toBe(false);
+    await first.host.emit('session_shutdown', { reason: 'quit' }, first.ctx);
+    await first.time.flush();
+
+    const second = setup({ root, confirmAnswer: true });
+    await second.host.emit('session_start', { reason: 'startup' }, second.ctx);
+    await second.time.flush();
+    expect(second.ctx.ui.confirms).toHaveLength(1);
+    expect(registerPuts(second.requests)).toHaveLength(1);
+    await second.host.emit('session_shutdown', { reason: 'quit' }, second.ctx);
+    await second.time.flush();
+  });
+
+  it('treats an unrecognized state version as unreadable and asks again', async () => {
+    const root = gitRepo();
+    writeRootStateFile({ version: 9, roots: { [root]: 'allowed' } });
+    const { host, ctx, time, requests } = setup({ root, confirmAnswer: true });
+    await host.emit('session_start', { reason: 'startup' }, ctx);
+    await time.flush();
+
+    expect(ctx.ui.confirms).toHaveLength(1);
+    expect(registerPuts(requests)).toHaveLength(1);
+    const stored = readRootStateFile();
+    expect(stored.version).toBe(1);
+    expect(stored.roots?.[root]).toBe('allowed');
+    await host.emit('session_shutdown', { reason: 'quit' }, ctx);
+    await time.flush();
+  });
+});
+
+describe('background sync only for a registered root (S11, W9b)', () => {
+  it('arms no sync for a refused root', async () => {
+    const root = gitRepo();
+    const { host, ctx, time, requests } = setup({ root, confirmAnswer: false });
+    await host.emit('session_start', { reason: 'startup' }, ctx);
+    await time.flush();
+    await writeBurst(host, ctx, 3);
+    await time.advance(120_000);
+    await time.flush();
+
+    expect(ctx.ui.confirms).toHaveLength(1);
+    expect(registerPuts(requests)).toHaveLength(0);
+    expect(codeSyncPaths(requests)).toHaveLength(0);
+    await host.emit('session_shutdown', { reason: 'quit' }, ctx);
+    await time.flush();
+  });
+
+  it('arms no sync while the confirmation is still awaiting an answer', async () => {
+    const root = gitRepo();
+    const { host, ctx, time, requests } = setup({ root, confirmAnswer: true });
+    const originalConfirm = ctx.ui.confirm.bind(ctx.ui);
+    ctx.ui.confirm = (title, message) => {
+      void originalConfirm(title, message);
+      return new Promise<boolean>(() => undefined);
+    };
+    await host.emit('session_start', { reason: 'startup' }, ctx);
+    await time.flush();
+    await writeBurst(host, ctx, 3);
+    await time.advance(120_000);
+    await time.flush();
+
+    expect(ctx.ui.confirms).toHaveLength(1);
+    expect(registerPuts(requests)).toHaveLength(0);
+    expect(codeSyncPaths(requests)).toHaveLength(0);
+    await host.emit('session_shutdown', { reason: 'quit' }, ctx);
+    await time.flush();
+  });
+
+  it('arms no sync when the registration failed', async () => {
+    const root = gitRepo();
+    const { host, ctx, time, requests } = setup({
+      root,
+      confirmAnswer: true,
+      registerFailures: 10,
+    });
+    await host.emit('session_start', { reason: 'startup' }, ctx);
+    await time.flush();
+    await writeBurst(host, ctx, 3);
+    await time.advance(120_000);
+    await time.flush();
+
+    expect(readRootStateFile().roots?.[root]).toBe('pending');
+    expect(codeSyncPaths(requests)).toHaveLength(0);
+    expect(host.handlerErrors).toEqual([]);
+    await host.emit('session_shutdown', { reason: 'quit' }, ctx);
+    await time.flush();
+  });
+
+  it('retries a timed-out registration PUT on a later session without asking again', async () => {
+    const root = gitRepo();
+    const time = new FakeTime();
+    let hang = true;
+    const { fetchImpl, requests } = createFetch((request) => {
+      const path = request.url.pathname;
+      if (path === '/health') return jsonResponse(mnemoraHealth);
+      if (path === '/ready') return jsonResponse(sampleReady);
+      if (path === '/v1/advisor/verdicts') return jsonResponse(emptyVerdicts());
+      if (path === '/v1/memory/proposals') return jsonResponse({ proposals: [] });
+      if (path === '/v1/capture/events') return jsonResponse(sampleCaptureResponse);
+      if (path === '/v1/projects/proj/code' && request.method === 'PUT') {
+        if (hang) return new Promise<Response>(() => undefined);
+        return jsonResponse(projectRegistration(root));
+      }
+      if (path === '/v1/projects/proj/code/status') {
+        return jsonResponse(codeStatus(root, 'SYNCED'));
+      }
+      if (path === '/v1/projects/proj/code/sync') return jsonResponse(runResponse());
+      return jsonResponse({ detail: 'not found' }, 404);
+    });
+    const install = () => {
+      const host = new FakeHost();
+      installExtension(host, {
+        env: {
+          MNEMORA_PROJECT_ID: 'proj',
+          MNEMORA_AUTOSTART: '0',
+          MNEMORA_REQUEST_TIMEOUT_MS: '200',
+          MNEMORA_AUTO_INDEX_DEBOUNCE_SECONDS: '1',
+          MNEMORA_AUTO_INDEX_MIN_INTERVAL_SECONDS: '1',
+        },
+        cwd: root,
+        clock: time,
+        timer: time,
+        fetch: fetchImpl,
+      });
+      const ctx = new FakeContext({ cwd: root, sessionId: 'sess-timeout' });
+      ctx.ui.answer = true;
+      return { host, ctx };
+    };
+
+    const first = install();
+    await first.host.emit('session_start', { reason: 'startup' }, first.ctx);
+    await time.flush();
+    // The PUT never answers; the client timeout expires and the root stays pending.
+    await time.advance(1_000);
+    await time.flush();
+    expect(registerPuts(requests)).toHaveLength(1);
+    expect(readRootStateFile().roots?.[root]).toBe('pending');
+    expect(codeSyncPaths(requests)).toHaveLength(0);
+    await first.host.emit('session_shutdown', { reason: 'quit' }, first.ctx);
+    await time.flush();
+
+    hang = false;
+    const second = install();
+    await second.host.emit('session_start', { reason: 'startup' }, second.ctx);
+    await time.flush();
+    await time.advance(1_000);
+    await time.flush();
+    expect(second.ctx.ui.confirms).toHaveLength(0);
+    expect(registerPuts(requests)).toHaveLength(2);
+    expect(readRootStateFile().roots?.[root]).toBe('allowed');
+    expect(codeSyncPaths(requests)).toHaveLength(1);
+    await second.host.emit('session_shutdown', { reason: 'quit' }, second.ctx);
+    await time.flush();
+  });
+});
+
+describe('background sync request budget (S8, S11)', () => {
+  it('pins the 30 s sync request cap even when the configured timeout is larger', async () => {
+    expect(CODE_SYNC_TIMEOUT_CAP_MS).toBe(30_000);
+    const root = gitRepo();
+    const time = new FakeTime();
+    const statePath = join(tempDir(), 'code-roots.json');
+    writeFileSync(
+      statePath,
+      `${JSON.stringify({ version: 1, roots: { [root]: 'allowed' } })}\n`,
+      'utf8',
+    );
+    const base = loadConfig(
+      {
+        MNEMORA_PROJECT_ID: 'proj',
+        MNEMORA_AUTO_INDEX_DEBOUNCE_SECONDS: '1',
+        MNEMORA_AUTO_INDEX_MIN_INTERVAL_SECONDS: '1',
+      },
+      root,
+    );
+    const config = {
+      ...base,
+      limits: { ...base.limits, requestTimeoutMs: 120_000 },
+    };
+    const signals: (AbortSignal | undefined)[] = [];
+    const client: CodeIndexClient = {
+      codeRegisterProject: () =>
+        Promise.resolve({ ok: true, value: { project_id: 'proj', canonical_root: root } }),
+      codeStatus: (): Promise<Result<CodeProjectStatus>> =>
+        Promise.resolve({
+          ok: true,
+          value: codeStatus(root, 'SYNCED') as unknown as CodeProjectStatus,
+        }),
+      codeSync: (options?: RequestOptions): Promise<Result<CodeSyncResult>> => {
+        signals.push(options?.signal);
+        return new Promise<Result<CodeSyncResult>>(() => undefined);
+      },
+    };
+    const controller = createCodeIndexController({
+      config,
+      client,
+      clock: time,
+      timer: time,
+      env: process.env,
+      cwd: root,
+      resolveRepoRoot: () => root,
+      statePath,
+    });
+    const ctx = new FakeContext({ cwd: root, sessionId: 'sess-cap' });
+    controller.onSessionStart(ctx);
+    await time.flush();
+    controller.onFileChanged();
+    await time.advance(1_000);
+    await time.flush();
+
+    expect(signals).toHaveLength(1);
+    const signal = signals[0];
+    expect(signal).toBeDefined();
+    expect(signal?.aborted).toBe(false);
+    // The request started at t = 1 s; the cap expires 30 s later.
+    await time.advance(CODE_SYNC_TIMEOUT_CAP_MS - 1);
+    await time.flush();
+    expect(signal?.aborted).toBe(false);
+    await time.advance(1);
+    await time.flush();
+    expect(signal?.aborted).toBe(true);
+    expect(controller.pendingSync()).toBe(false);
+    controller.onShutdown();
+  });
+});
+
 describe('debounced background incremental sync from FILE_CHANGED', () => {
   it('debounces a burst of file changes into one sync after the quiet period', async () => {
     const root = gitRepo();
@@ -441,6 +848,9 @@ describe('debounced background incremental sync from FILE_CHANGED', () => {
       if (path === '/v1/advisor/verdicts') return jsonResponse(emptyVerdicts());
       if (path === '/v1/memory/proposals') return jsonResponse({ proposals: [] });
       if (path === '/v1/capture/events') return jsonResponse(sampleCaptureResponse);
+      if (path === '/v1/projects/proj/code' && request.method === 'PUT') {
+        return jsonResponse(projectRegistration(root));
+      }
       if (path === '/v1/projects/proj/code/status') {
         return jsonResponse(codeStatus(root, 'SYNCED'));
       }
@@ -500,6 +910,9 @@ describe('debounced background incremental sync from FILE_CHANGED', () => {
       if (path === '/v1/advisor/verdicts') return jsonResponse(emptyVerdicts());
       if (path === '/v1/memory/proposals') return jsonResponse({ proposals: [] });
       if (path === '/v1/capture/events') return jsonResponse(sampleCaptureResponse);
+      if (path === '/v1/projects/proj/code' && request.method === 'PUT') {
+        return jsonResponse(projectRegistration(root));
+      }
       if (path === '/v1/projects/proj/code/status') {
         return jsonResponse(codeStatus(root, 'SYNCED'));
       }
