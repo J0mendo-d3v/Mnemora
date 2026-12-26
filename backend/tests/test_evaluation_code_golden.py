@@ -37,14 +37,14 @@ METRIC_KEYS = tuple([f"recall@{k}" for k in RECALL_KS] + [f"hit@{k}" for k in HI
 BASELINE_METRICS: dict[str, dict[str, dict[str, float]]] = {
     "search": {
         "symbols": {
-            "recall@1": 0.7667,
-            "recall@3": 0.95,
+            "recall@1": 0.8056,
+            "recall@3": 0.9583,
             "recall@5": 1.0,
-            "hit@1": 0.9,
+            "hit@1": 0.9167,
             "hit@3": 1.0,
         },
         "files": {
-            "recall@1": 0.925,
+            "recall@1": 0.9375,
             "recall@3": 1.0,
             "recall@5": 1.0,
             "hit@1": 1.0,
@@ -53,14 +53,14 @@ BASELINE_METRICS: dict[str, dict[str, dict[str, float]]] = {
     },
     "explore": {
         "symbols": {
-            "recall@1": 0.7667,
-            "recall@3": 0.95,
+            "recall@1": 0.8056,
+            "recall@3": 0.9583,
             "recall@5": 1.0,
-            "hit@1": 0.9,
+            "hit@1": 0.9167,
             "hit@3": 1.0,
         },
         "files": {
-            "recall@1": 0.925,
+            "recall@1": 0.9375,
             "recall@3": 1.0,
             "recall@5": 1.0,
             "hit@1": 1.0,
@@ -69,14 +69,14 @@ BASELINE_METRICS: dict[str, dict[str, dict[str, float]]] = {
     },
     "guide": {
         "symbols": {
-            "recall@1": 0.7667,
-            "recall@3": 0.95,
-            "recall@5": 0.95,
-            "hit@1": 0.9,
+            "recall@1": 0.8056,
+            "recall@3": 0.9583,
+            "recall@5": 0.9583,
+            "hit@1": 0.9167,
             "hit@3": 1.0,
         },
         "files": {
-            "recall@1": 0.925,
+            "recall@1": 0.9375,
             "recall@3": 1.0,
             "recall@5": 1.0,
             "hit@1": 1.0,
@@ -92,34 +92,34 @@ EXPECTED_DELTAS: dict[str, dict[str, dict[str, dict[str, float]]]] = {
     "name_order_only": {
         "search": {
             "symbols": {
-                "recall@1": -0.075,
-                "recall@3": -0.025,
-                "hit@1": -0.1,
+                "recall@1": -0.1042,
+                "recall@3": -0.0208,
+                "hit@1": -0.125,
             },
-            "files": {"recall@1": -0.05, "hit@1": -0.05},
+            "files": {"recall@1": -0.0417, "hit@1": -0.0417},
         },
         "explore": {
             "symbols": {
-                "recall@1": -0.075,
-                "recall@3": -0.025,
-                "hit@1": -0.1,
+                "recall@1": -0.0209,
+                "recall@3": -0.0208,
+                "hit@1": -0.0417,
             },
-            "files": {"recall@1": -0.05, "hit@1": -0.05},
+            "files": {"recall@1": -0.0417, "hit@1": -0.0417},
         },
         "guide": {
             "symbols": {
-                "recall@1": -0.075,
-                "recall@3": -0.025,
-                "recall@5": -0.025,
-                "hit@1": -0.1,
+                "recall@1": -0.1042,
+                "recall@3": -0.0208,
+                "recall@5": -0.0208,
+                "hit@1": -0.125,
             },
-            "files": {"recall@1": -0.05, "hit@1": -0.05},
+            "files": {"recall@1": -0.0417, "hit@1": -0.0417},
         },
     },
     "tight_budget": {
         "guide": {
-            "symbols": {"recall@3": -0.0583, "recall@5": -0.0583},
-            "files": {"recall@3": -0.05, "recall@5": -0.05},
+            "symbols": {"recall@3": -0.0486, "recall@5": -0.0486},
+            "files": {"recall@3": -0.0417, "recall@5": -0.0417},
         }
     },
 }
@@ -127,7 +127,12 @@ EXPECTED_CHANGED_QUERIES: dict[str, list[str]] = {
     "full": [],
     "without_cochange": [],
     "without_verified_tests": [],
-    "name_order_only": ["order-module", "customer-model", "spend-reporter-camel"],
+    "name_order_only": [
+        "order-module",
+        "customer-model",
+        "spend-reporter-camel",
+        "spend-reporter-backticked",
+    ],
     "tight_budget": ["place-order-flow", "render-invoice"],
 }
 
@@ -159,7 +164,7 @@ def test_loader_reads_the_committed_golden_set_and_verifies_the_manifest() -> No
     golden = load_golden_set()
     manifest_bytes = (GOLDEN_ROOT / "manifest.json").read_bytes()
     assert golden.manifest_sha256 == hashlib.sha256(manifest_bytes).hexdigest()
-    assert len(golden.queries) == 20
+    assert len(golden.queries) == 24
     assert len(golden.files) == 15
     declared = {path for path, _sha in golden.files}
     assert "app/models.py" in declared
@@ -338,7 +343,7 @@ def test_each_query_reports_its_baseline_rankings_and_changed_surfaces(
     scored: dict[str, Any],
 ) -> None:
     queries = {entry["id"]: entry for entry in scored["queries"]}
-    assert len(queries) == 20
+    assert len(queries) == 24
     place_order = queries["place-order-flow"]
     assert place_order["query"] == "place order"
     assert place_order["baseline"]["guide"]["ranked_symbols"] == [
@@ -362,6 +367,20 @@ def test_each_query_reports_its_baseline_rankings_and_changed_surfaces(
     assert queries["order-module"]["variants"]["without_cochange"]["changed_surfaces"] == []
 
 
+def test_symbol_named_golden_queries_anchor_first_in_explore(scored: dict[str, Any]) -> None:
+    queries = {entry["id"]: entry for entry in scored["queries"]}
+    expected = {
+        "spend-reporter-backticked": "src/spend.SpendReporter",
+        "order-service-place-dotted": "app.orders.OrderService.place_order",
+        "build-user-snake": "app.models.build_user",
+        "run-billing-qualified": "src/index.runBilling",
+    }
+    for query_id, qualified_name in expected.items():
+        ranked = queries[query_id]["baseline"]["explore"]["ranked_symbols"]
+        assert ranked[0] == qualified_name, query_id
+        assert queries[query_id]["baseline"]["explore"]["metrics"]["symbols"]["recall@1"] == 1.0
+
+
 def test_report_document_is_deterministic_and_keeps_the_timestamp_out_of_compared_fields(
     scored: dict[str, Any],
 ) -> None:
@@ -378,7 +397,7 @@ def test_report_document_is_deterministic_and_keeps_the_timestamp_out_of_compare
     assert "generated_at" not in compared
     assert first["schema_version"] == 1
     assert first["command"] == "python -m mnemora.evaluation code-golden"
-    assert first["golden_set"]["queries"] == 20
+    assert first["golden_set"]["queries"] == 24
     assert first["golden_set"]["fixture_files"] == 15
     assert first["golden_set"]["manifest_verified"] is True
     assert first["scoring"]["recall_ks"] == list(RECALL_KS)
@@ -403,7 +422,7 @@ def test_report_json_and_markdown_carry_the_baseline_and_the_ablations(
     assert "# Code golden-query evaluation report" in markdown
     assert "## Baseline metrics" in markdown
     assert "## Ablation variants" in markdown
-    assert "| `guide` | `symbols` | 0.7667 | 0.9500 | 0.9500 | 0.9000 | 1.0000 |" in markdown
+    assert "| `guide` | `symbols` | 0.8056 | 0.9583 | 0.9583 | 0.9167 | 1.0000 |" in markdown
     for label in EXPECTED_DELTAS:
         assert f"`{label}`" in markdown
     assert "place-order-flow" in markdown
@@ -503,7 +522,7 @@ def test_cli_code_golden_writes_the_report_and_prints_a_summary(
     summary = json.loads(captured.out)
     assert summary["baseline"]["variant"] == BASELINE_VARIANT
     assert summary["baseline"]["metrics"] == BASELINE_METRICS
-    assert summary["golden_set"]["queries"] == 20
+    assert summary["golden_set"]["queries"] == 24
     assert summary["golden_set"]["manifest_verified"] is True
     assert [entry["label"] for entry in summary["variants"]] == [
         "full",
@@ -520,7 +539,7 @@ def test_cli_code_golden_writes_the_report_and_prints_a_summary(
     assert markdown_path.is_file()
     payload = json.loads(json_path.read_text(encoding="utf-8"))
     assert payload["baseline"]["metrics"] == BASELINE_METRICS
-    assert len(payload["queries"]) == 20
+    assert len(payload["queries"]) == 24
     assert str(Path.home()) not in json_path.read_text(encoding="utf-8")
 
 
@@ -584,6 +603,10 @@ def test_existing_queries_keep_legacy_recall_gates(scored: dict[str, Any]) -> No
         "spend-reporter-camel",
         "record-spend-words",
         "record-spend-snake",
+        "spend-reporter-backticked",
+        "order-service-place-dotted",
+        "build-user-snake",
+        "run-billing-qualified",
     }
     existing = [entry for entry in scored["queries"] if entry["id"] not in new_ids]
     assert len(existing) == 15

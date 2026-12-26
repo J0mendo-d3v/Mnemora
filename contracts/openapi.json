@@ -1399,6 +1399,14 @@
             "title": "Truncated",
             "type": "boolean"
           },
+          "truncated_anchor_call_paths": {
+            "title": "Truncated Anchor Call Paths",
+            "type": "boolean"
+          },
+          "truncated_anchors": {
+            "title": "Truncated Anchors",
+            "type": "boolean"
+          },
           "truncated_call_paths": {
             "title": "Truncated Call Paths",
             "type": "boolean"
@@ -1451,6 +1459,10 @@
             "title": "Truncated Summary",
             "type": "boolean"
           },
+          "truncated_unresolved_callers": {
+            "title": "Truncated Unresolved Callers",
+            "type": "boolean"
+          },
           "truncated_unresolved_refs": {
             "title": "Truncated Unresolved Refs",
             "type": "boolean"
@@ -1498,6 +1510,9 @@
           "truncated_snippets",
           "truncated_chars",
           "truncated_call_paths",
+          "truncated_anchors",
+          "truncated_anchor_call_paths",
+          "truncated_unresolved_callers",
           "truncated_relevant_symbols",
           "truncated_relations",
           "truncated_dependencies",
@@ -1612,6 +1627,38 @@
       "CodeExploreResponseModel": {
         "description": "Structured `code.explore` response (S11).",
         "properties": {
+          "anchor_call_paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CodeCallPathModel"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor Call Paths"
+          },
+          "anchor_path_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor Path Status"
+          },
+          "anchors": {
+            "items": {
+              "$ref": "#/components/schemas/CodeSymbolModel"
+            },
+            "title": "Anchors",
+            "type": "array"
+          },
           "call_paths": {
             "items": {
               "$ref": "#/components/schemas/CodeCallPathModel"
@@ -1670,6 +1717,13 @@
           "summary": {
             "title": "Summary",
             "type": "string"
+          },
+          "unresolved_callers": {
+            "items": {
+              "$ref": "#/components/schemas/CodeUnresolvedModel"
+            },
+            "title": "Unresolved Callers",
+            "type": "array"
           },
           "unresolved_refs": {
             "items": {

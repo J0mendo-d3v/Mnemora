@@ -52,6 +52,8 @@ GUIDE_MAX_ITEMS = 3
 MAX_GUIDE_INTENT_CHARS = 512
 GUIDE_PARTIAL_BUDGET = "budget_exhausted"
 GUIDE_PARTIAL_ITEM_LIMIT = "item_limit"
+ANCHOR_PATH_FOUND = "found"
+ANCHOR_PATH_NO_DEFINITIVE_PATH = "no_definitive_path"
 
 
 class CodeQueryValidationError(ValueError):
@@ -426,6 +428,9 @@ class CodeExploreContextLimits:
     truncated_snippets: bool
     truncated_chars: bool
     truncated_call_paths: bool
+    truncated_anchors: bool
+    truncated_anchor_call_paths: bool
+    truncated_unresolved_callers: bool
     truncated_relevant_symbols: bool
     truncated_relations: bool
     truncated_dependencies: bool
@@ -459,6 +464,10 @@ class CodeExploreResponse:
     evidence: tuple[CodeEvidence, ...]
     freshness: CodeFreshnessInfo
     context_limits: CodeExploreContextLimits
+    anchors: tuple[CodeSymbolView, ...] = ()
+    anchor_path_status: str | None = None
+    anchor_call_paths: tuple[CodeCallPath, ...] | None = None
+    unresolved_callers: tuple[CodeUnresolvedView, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

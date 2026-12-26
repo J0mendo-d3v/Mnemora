@@ -7,6 +7,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from typing import Any
 
+from mnemora.code_intel.explore_anchors import (
+    build_anchor_call_paths,
+    extract_query_names,
+    resolve_anchor_symbols,
+)
 from mnemora.code_intel.extraction import SourceSpan
 from mnemora.code_intel.freshness import STALE, FreshnessService
 from mnemora.code_intel.kinds import EdgeKind, SymbolKind
@@ -14,11 +19,15 @@ from mnemora.code_intel.paths import validate_relative_path
 from mnemora.code_intel.queries import (
     IMPACT_ASSUMPTIONS,
     IMPACT_EDGE_KINDS,
+    caller_target_suffixes,
+    caller_unresolved_views,
     collect_unresolved,
     symbol_view,
     traverse_graph,
 )
 from mnemora.code_intel.query_ports import (
+    ANCHOR_PATH_FOUND,
+    ANCHOR_PATH_NO_DEFINITIVE_PATH,
     DEFAULT_MAX_BYTES,
     DEFAULT_MAX_CHARS,
     DEFAULT_MAX_DEPTH,
@@ -83,6 +92,9 @@ _BUDGET_FLAG_NAMES = (
     "truncated_snippets",
     "truncated_chars",
     "truncated_call_paths",
+    "truncated_anchors",
+    "truncated_anchor_call_paths",
+    "truncated_unresolved_callers",
     "truncated_relevant_symbols",
     "truncated_relations",
     "truncated_dependencies",
@@ -101,6 +113,9 @@ _DROP_BLOCK_ORDER = (
     "unresolved_refs",
     "relations",
     "relevant_symbols",
+    "anchors",
+    "anchor_call_paths",
+    "unresolved_callers",
 )
 _BLOCK_KEYS: dict[str, tuple[str, ...]] = {
     "evidence": ("evidence",),
@@ -117,6 +132,9 @@ _BLOCK_KEYS: dict[str, tuple[str, ...]] = {
     "unresolved_refs": ("unresolved",),
     "relations": ("relations",),
     "relevant_symbols": ("relevant",),
+    "anchors": ("anchors",),
+    "anchor_call_paths": ("anchor_call_paths",),
+    "unresolved_callers": ("unresolved_callers",),
 }
 _BLOCK_FLAGS: dict[str, str] = {
     "evidence": "truncated_evidence",
@@ -127,6 +145,9 @@ _BLOCK_FLAGS: dict[str, str] = {
     "unresolved_refs": "truncated_unresolved_refs",
     "relations": "truncated_relations",
     "relevant_symbols": "truncated_relevant_symbols",
+    "anchors": "truncated_anchors",
+    "anchor_call_paths": "truncated_anchor_call_paths",
+    "unresolved_callers": "truncated_unresolved_callers",
 }
 
 
@@ -331,6 +352,20 @@ def _json_len(value: Any) -> int:
     return len(json.dumps(value, default=str, separators=(",", ":")).encode("utf-8"))
 
 
+def _explore_payload(response: CodeExploreResponse) -> dict[str, Any]:
+    """Serialize shape matching the additive fields omitted when absent."""
+    payload: dict[str, Any] = asdict(response)
+    if not payload["anchors"]:
+        payload.pop("anchors", None)
+    if payload["anchor_path_status"] is None:
+        payload.pop("anchor_path_status", None)
+    if payload["anchor_call_paths"] is None:
+        payload.pop("anchor_call_paths", None)
+    if not payload["unresolved_callers"]:
+        payload.pop("unresolved_callers", None)
+    return payload
+
+
 def _object_json_size(parts: Sequence[tuple[str, int]]) -> int:
     return 2 + sum(_json_len(key) + 1 + size for key, size in parts) + max(0, len(parts) - 1)
 
@@ -416,6 +451,9 @@ def _apply_response_budget(
         "relevant": list(response.relevant_symbols),
         "relations": list(response.relations),
         "call_paths": list(response.call_paths),
+        "anchors": list(response.anchors),
+        "anchor_call_paths": list(response.anchor_call_paths or ()),
+        "unresolved_callers": list(response.unresolved_callers),
         "dependencies": list(response.dependencies),
         "snippets": list(response.snippets),
         "impact_roots": list(response.impact.roots),
@@ -430,6 +468,7 @@ def _apply_response_budget(
     limits_template = response.context_limits
     impact_template = response.impact
     fresh_current = response.freshness
+    anchor_status = response.anchor_path_status
     flags = {name: bool(getattr(limits_template, name)) for name in _BUDGET_FLAG_NAMES}
     budget_changed = False
     summary_cap: int | None = None
@@ -442,6 +481,12 @@ def _apply_response_budget(
             return not values["relations"]
         if name == "call_paths":
             return not values["call_paths"]
+        if name == "anchors":
+            return not values["anchors"]
+        if name == "anchor_call_paths":
+            return not values["anchor_call_paths"]
+        if name == "unresolved_callers":
+            return not values["unresolved_callers"]
         if name == "dependencies":
             return not values["dependencies"]
         if name == "snippets":
@@ -568,6 +613,13 @@ def _apply_response_budget(
             ("freshness", _json_len(asdict(fresh_current))),
             ("context_limits", _json_len(asdict(limits_zero))),
         ]
+        if values["anchors"]:
+            parts.append(("anchors", list_size(values["anchors"])))
+        if anchor_status is not None:
+            parts.append(("anchor_path_status", _json_len(anchor_status)))
+            parts.append(("anchor_call_paths", list_size(values["anchor_call_paths"])))
+        if values["unresolved_callers"]:
+            parts.append(("unresolved_callers", list_size(values["unresolved_callers"])))
         base = _object_json_size(parts)
         size = base
         while True:
@@ -637,12 +689,15 @@ def _apply_response_budget(
 
     refresh_evidence()
     shrink_category("relevant", "truncated_relevant_symbols")
+    shrink_category("anchors", "truncated_anchors")
     shrink_category("call_paths", "truncated_call_paths")
+    shrink_category("anchor_call_paths", "truncated_anchor_call_paths")
     shrink_category("dependencies", "truncated_dependencies")
     shrink_category("relations", "truncated_relations", refresh=True)
     shrink_category("impact_transitive", "truncated_impact")
     shrink_category("impact_direct", "truncated_impact")
     shrink_category("impact_relations", "truncated_impact", refresh=True)
+    shrink_category("unresolved_callers", "truncated_unresolved_callers")
     shrink_category("unresolved", "truncated_unresolved_refs")
     shrink_category("evidence", "truncated_evidence")
 
@@ -718,13 +773,19 @@ def _apply_response_budget(
         evidence=tuple(content["evidence"]),
         freshness=fresh_current,
         context_limits=limits,
+        anchors=tuple(content["anchors"]),
+        anchor_path_status=anchor_status,
+        anchor_call_paths=(
+            tuple(content["anchor_call_paths"]) if anchor_status is not None else None
+        ),
+        unresolved_callers=tuple(content["unresolved_callers"]),
     )
-    actual_size = _json_len(asdict(final))
+    actual_size = _json_len(_explore_payload(final))
     if actual_size != limits.response_bytes:
         response_bytes = actual_size
         for _ in range(2):
             updated = replace(final, context_limits=replace(limits, response_bytes=response_bytes))
-            recalculated = _json_len(asdict(updated))
+            recalculated = _json_len(_explore_payload(updated))
             if recalculated == response_bytes:
                 return updated
             response_bytes = recalculated
@@ -808,6 +869,16 @@ class CodeExploreService:
                 for symbol in symbols:
                     add_entry(symbol, score=None, focus=True)
 
+        anchor_resolution = resolve_anchor_symbols(
+            self._read_port,
+            tenant_id=project.tenant_id,
+            project_id=project.project_id,
+            names=extract_query_names(cleaned),
+        )
+        anchored_symbols = anchor_resolution.symbols
+        for symbol in anchored_symbols:
+            add_entry(symbol, score=None, focus=False)
+
         for hit in ranked_search_hits(
             self._read_port,
             query=cleaned,
@@ -816,7 +887,21 @@ class CodeExploreService:
         ):
             add_entry(hit.symbol, score=hit.score, focus=False)
 
-        seed_symbols = [entry.symbol for entry in entries[:_SEED_LIMIT]]
+        seed_symbols: list[QuerySymbol] = []
+        seed_seen: set[str] = set()
+        for symbol in anchored_symbols:
+            if symbol.id in seed_seen:
+                continue
+            seed_seen.add(symbol.id)
+            seed_symbols.append(symbol)
+        seed_cap = max(_SEED_LIMIT, len(seed_symbols))
+        for entry in entries:
+            if len(seed_symbols) >= seed_cap:
+                break
+            if entry.symbol.id in seed_seen:
+                continue
+            seed_seen.add(entry.symbol.id)
+            seed_symbols.append(entry.symbol)
         for seed in list(seed_symbols):
             module = self._read_port.get_module_for_file(
                 seed.file_path,
@@ -840,6 +925,12 @@ class CodeExploreService:
         call_paths, call_paths_truncated = _build_call_paths(
             graph.relations,
             seed_symbols,
+            node_lookup,
+            max_depth=query.max_depth,
+        )
+        anchor_call_paths, anchor_call_paths_truncated = build_anchor_call_paths(
+            anchored_symbols,
+            graph.relations,
             node_lookup,
             max_depth=query.max_depth,
         )
@@ -872,15 +963,24 @@ class CodeExploreService:
         target_names = tuple(
             sorted({symbol.name for symbol in seed_symbols if symbol.kind is not SymbolKind.MODULE})
         )
+        anchor_suffixes = tuple(
+            sorted(
+                {suffix for symbol in anchored_symbols for suffix in caller_target_suffixes(symbol)}
+            )
+        )
         unresolved_outcome = collect_unresolved(
             self._read_port,
             project,
             node_ids=node_ids,
             target_names=target_names,
+            target_suffixes=anchor_suffixes,
             limit=query.unresolved_limit,
         )
         unresolved_all = unresolved_outcome.references
         unresolved = unresolved_all
+        unresolved_callers = (
+            caller_unresolved_views(unresolved_outcome, anchor_suffixes) if anchored_symbols else ()
+        )
         truncated_unresolved_refs = unresolved_outcome.truncated
         impact_dynamic = sum(
             1 for item in unresolved_all if item.confidence.value == "UNSUPPORTED_DYNAMIC"
@@ -948,6 +1048,8 @@ class CodeExploreService:
                     truncated_snippets,
                     truncated_chars,
                     call_paths_truncated,
+                    anchor_resolution.truncated,
+                    anchor_call_paths_truncated,
                     truncated_relevant_symbols,
                     truncated_dependencies,
                     truncated_unresolved_refs,
@@ -959,6 +1061,9 @@ class CodeExploreService:
             truncated_snippets=truncated_snippets,
             truncated_chars=truncated_chars,
             truncated_call_paths=call_paths_truncated,
+            truncated_anchors=anchor_resolution.truncated,
+            truncated_anchor_call_paths=anchor_call_paths_truncated,
+            truncated_unresolved_callers=False,
             truncated_relevant_symbols=truncated_relevant_symbols,
             truncated_relations=False,
             truncated_dependencies=truncated_dependencies,
@@ -988,6 +1093,14 @@ class CodeExploreService:
             evidence=evidence,
             freshness=fresh,
             context_limits=context_limits,
+            anchors=tuple(symbol_view(symbol) for symbol in anchored_symbols),
+            anchor_path_status=(
+                None
+                if not anchored_symbols
+                else (ANCHOR_PATH_FOUND if anchor_call_paths else ANCHOR_PATH_NO_DEFINITIVE_PATH)
+            ),
+            anchor_call_paths=anchor_call_paths if anchored_symbols else None,
+            unresolved_callers=unresolved_callers,
         )
         return _apply_response_budget(
             response,

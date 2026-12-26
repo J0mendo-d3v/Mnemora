@@ -456,6 +456,11 @@ def _caller_target_suffixes(symbol: QuerySymbol) -> tuple[str, ...]:
     return ()
 
 
+def caller_target_suffixes(symbol: QuerySymbol) -> tuple[str, ...]:
+    """Public caller-side unresolved suffix rule shared by callers, impact and explore."""
+    return _caller_target_suffixes(symbol)
+
+
 def _caller_unresolved_views(
     outcome: UnresolvedOutcome, suffixes: Sequence[str]
 ) -> tuple[CodeUnresolvedView, ...]:
@@ -466,6 +471,13 @@ def _caller_unresolved_views(
         for reference in outcome.references
         if any(reference.name.endswith(suffix) for suffix in suffixes)
     )
+
+
+def caller_unresolved_views(
+    outcome: UnresolvedOutcome, suffixes: Sequence[str]
+) -> tuple[CodeUnresolvedView, ...]:
+    """Public G1 caller-side unresolved filter shared by explore anchoring."""
+    return _caller_unresolved_views(outcome, suffixes)
 
 
 def resolve_symbol(

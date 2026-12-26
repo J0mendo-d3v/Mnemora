@@ -516,6 +516,9 @@ class CodeExploreContextLimitsModel(CodeModel):
     truncated_snippets: bool
     truncated_chars: bool
     truncated_call_paths: bool
+    truncated_anchors: bool
+    truncated_anchor_call_paths: bool
+    truncated_unresolved_callers: bool
     truncated_relevant_symbols: bool
     truncated_relations: bool
     truncated_dependencies: bool
@@ -542,6 +545,14 @@ class CodeExploreResponseModel(CodeModel):
     relations: list[CodeEdgeModel]
     call_paths: list[CodeCallPathModel]
     dependencies: list[CodeEdgeModel]
+    anchors: list[CodeSymbolModel] = Field(default_factory=list, exclude_if=lambda value: not value)
+    anchor_path_status: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    anchor_call_paths: list[CodeCallPathModel] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    unresolved_callers: list[CodeUnresolvedModel] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     snippets: list[CodeSnippetModel]
     impact: CodeImpactSummaryModel
     unresolved_refs: list[CodeUnresolvedModel]
