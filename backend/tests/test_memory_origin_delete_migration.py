@@ -83,9 +83,9 @@ def test_memory_origin_delete_migration_proves_on_populated_v17_database(tmp_pat
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 24
-        assert state.latest_version == 24
-        assert state.latest_name == "code_extractor_version"
+        assert state.applied_count == 25
+        assert state.latest_version == 25
+        assert state.latest_name == "code_symbol_segments"
         assert [tuple(row) for row in connection.execute("PRAGMA integrity_check")] == [("ok",)]
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         row = connection.execute(
@@ -143,6 +143,6 @@ def test_memory_origin_delete_migration_proves_on_populated_v17_database(tmp_pat
         connection.execute(insert_sql, ("record-1", "key-1", "{}", NOW))
         with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
             connection.execute(insert_sql, ("record-2", "key-1", "{}", NOW))
-        assert apply_migrations(connection).latest_version == 24
+        assert apply_migrations(connection).latest_version == 25
     finally:
         connection.close()

@@ -25,15 +25,25 @@ from mnemora.code_intel.query_ports import (
     QueryUnresolvedResult,
 )
 from mnemora.code_intel.registration import RegisteredProject
+from mnemora.code_intel.search_ranking import (
+    MAX_SEARCH_CANDIDATES,
+    query_segment_match,
+    query_segments,
+    rank_score,
+)
 from mnemora.infra.sqlite.code_projects import SqliteCodeProjectRepository
 from mnemora.infra.sqlite.error_translation import translate_storage_errors
 from mnemora.infra.sqlite.repository import Repository
 from mnemora.retrieval.query import sanitize_query
 
-_SYMBOL_SELECT = """
-SELECT s.id, s.tenant_id, s.project_id, s.kind, s.name, s.qualified_name,
-       s.file_path, f.language AS language, s.start_line, s.start_column,
-       s.end_line, s.end_column, s.signature, s.exported, s.parent_symbol_id
+_SYMBOL_FIELDS = """
+s.id, s.tenant_id, s.project_id, s.kind, s.name, s.qualified_name,
+s.file_path, f.language AS language, s.start_line, s.start_column,
+s.end_line, s.end_column, s.signature, s.exported, s.parent_symbol_id
+"""
+
+_SYMBOL_SELECT = f"""
+SELECT {_SYMBOL_FIELDS}
 FROM code_symbols s
 JOIN code_files f
   ON f.tenant_id = s.tenant_id
@@ -111,6 +121,27 @@ def _edge_from_row(row: sqlite3.Row) -> QueryEdge:
     )
 
 
+def _search_filters(
+    kinds: Sequence[SymbolKind],
+    language: Language | None,
+    path_prefix: str | None,
+) -> tuple[list[str], list[object]]:
+    clauses: list[str] = []
+    params: list[object] = []
+    bare_kinds = sorted({kind.value for kind in kinds})
+    if bare_kinds:
+        placeholders = ", ".join("?" for _ in bare_kinds)
+        clauses.append(f"s.kind IN ({placeholders})")
+        params.extend(bare_kinds)
+    if language is not None:
+        clauses.append("f.language = ?")
+        params.append(language.value)
+    if path_prefix is not None:
+        clauses.append("s.file_path LIKE ? ESCAPE '\\'")
+        params.append(f"{_escape_like(path_prefix)}%")
+    return clauses, params
+
+
 def load_registered_project(
     connection: sqlite3.Connection, tenant_id: str, project_id: str
 ) -> RegisteredProject | None:
@@ -138,6 +169,7 @@ class SqliteCodeQueryReadPort(Repository):
         "code_unresolved_candidates",
         "code_files",
         "code_symbol_fts",
+        "code_symbol_segment_fts",
     )
 
     def search_symbols(
@@ -156,52 +188,143 @@ class SqliteCodeQueryReadPort(Repository):
             raise ValueError("limit must be positive")
         if offset < 0:
             raise ValueError("offset must be non-negative")
-        match = sanitize_query(query)
-        if not match:
+        cleaned = query.strip()
+        segments = query_segments(cleaned)
+        segment_match = query_segment_match(segments) if segments else ""
+        legacy_match = sanitize_query(cleaned)
+        if not segment_match and not legacy_match:
             return ()
-        clauses = [
-            "code_symbol_fts.tenant_id = ?",
-            "code_symbol_fts.project_id = ?",
-        ]
-        params: list[object] = [match, tenant_id, project_id]
-        bare_kinds = sorted({kind.value for kind in kinds})
-        if bare_kinds:
-            placeholders = ", ".join("?" for _ in bare_kinds)
-            clauses.append(f"s.kind IN ({placeholders})")
-            params.extend(bare_kinds)
-        if language is not None:
-            clauses.append("f.language = ?")
-            params.append(language.value)
-        if path_prefix is not None:
-            clauses.append("s.file_path LIKE ? ESCAPE '\\'")
-            params.append(f"{_escape_like(path_prefix)}%")
-        params.extend((limit, offset))
-        sql = f"""
-            SELECT s.id, s.tenant_id, s.project_id, s.kind, s.name,
-                   s.qualified_name, s.file_path, f.language AS language,
-                   s.start_line, s.start_column, s.end_line, s.end_column,
-                   s.signature, s.exported, s.parent_symbol_id,
-                   -bm25(code_symbol_fts) AS score
-            FROM code_symbol_fts
-            JOIN code_symbols s
-              ON s.rowid = code_symbol_fts.rowid
-             AND s.id = code_symbol_fts.symbol_id
-             AND s.tenant_id = code_symbol_fts.tenant_id
-             AND s.project_id = code_symbol_fts.project_id
-            JOIN code_files f
-              ON f.tenant_id = s.tenant_id
-             AND f.project_id = s.project_id
-             AND f.relative_path = s.file_path
-            WHERE code_symbol_fts MATCH ?
-              AND {" AND ".join(clauses)}
-            ORDER BY bm25(code_symbol_fts), s.id
-            LIMIT ? OFFSET ?
-        """
+        filter_clauses, filter_params = _search_filters(kinds, language, path_prefix)
+        filters_sql = "".join(f" AND {clause}" for clause in filter_clauses)
+        candidates: dict[str, tuple[QuerySymbol, float, float]] = {}
+
+        def merge_rows(rows: Sequence[sqlite3.Row], *, segment: bool) -> None:
+            for row in rows:
+                symbol = _symbol_from_row(row)
+                bm25_score = max(float(row["bm25"]), 0.0)
+                existing = candidates.get(symbol.id)
+                if existing is None:
+                    candidates[symbol.id] = (
+                        symbol,
+                        bm25_score if segment else 0.0,
+                        0.0 if segment else bm25_score,
+                    )
+                    continue
+                old_symbol, segment_score, legacy_score = existing
+                if segment:
+                    segment_score = max(segment_score, bm25_score)
+                else:
+                    legacy_score = max(legacy_score, bm25_score)
+                candidates[symbol.id] = (old_symbol, segment_score, legacy_score)
+
         with translate_storage_errors():
-            rows = self.connection.execute(sql, params).fetchall()
-        return tuple(
-            QuerySearchHit(symbol=_symbol_from_row(row), score=float(row["score"])) for row in rows
-        )
+            exact_rows = self.connection.execute(
+                f"""
+                SELECT {_SYMBOL_FIELDS}, 0.0 AS bm25
+                FROM code_symbols s
+                JOIN code_files f
+                  ON f.tenant_id = s.tenant_id
+                 AND f.project_id = s.project_id
+                 AND f.relative_path = s.file_path
+                JOIN code_symbol_segment_fts_content seg
+                  ON seg.id = s.rowid
+                 AND seg.c0 = s.id
+                WHERE s.tenant_id = ? AND s.project_id = ?
+                  AND (lower(s.name) = lower(?) OR lower(s.qualified_name) = lower(?))
+                  {filters_sql}
+                ORDER BY s.qualified_name, s.id
+                LIMIT ?
+                """,
+                (
+                    tenant_id,
+                    project_id,
+                    cleaned,
+                    cleaned,
+                    *filter_params,
+                    MAX_SEARCH_CANDIDATES,
+                ),
+            ).fetchall()
+            merge_rows(exact_rows, segment=False)
+
+            if segment_match:
+                segment_rows = self.connection.execute(
+                    f"""
+                    SELECT {_SYMBOL_FIELDS},
+                           -bm25(code_symbol_segment_fts) AS bm25
+                    FROM code_symbol_segment_fts
+                    JOIN code_symbols s
+                      ON s.rowid = code_symbol_segment_fts.rowid
+                     AND s.id = code_symbol_segment_fts.symbol_id
+                     AND s.tenant_id = code_symbol_segment_fts.tenant_id
+                     AND s.project_id = code_symbol_segment_fts.project_id
+                    JOIN code_files f
+                      ON f.tenant_id = s.tenant_id
+                     AND f.project_id = s.project_id
+                     AND f.relative_path = s.file_path
+                    WHERE code_symbol_segment_fts MATCH ?
+                      AND code_symbol_segment_fts.tenant_id = ?
+                      AND code_symbol_segment_fts.project_id = ?
+                      {filters_sql}
+                    ORDER BY bm25(code_symbol_segment_fts), s.qualified_name, s.id
+                    LIMIT ?
+                    """,
+                    (
+                        segment_match,
+                        tenant_id,
+                        project_id,
+                        *filter_params,
+                        MAX_SEARCH_CANDIDATES,
+                    ),
+                ).fetchall()
+                merge_rows(segment_rows, segment=True)
+
+            if legacy_match:
+                legacy_rows = self.connection.execute(
+                    f"""
+                    SELECT {_SYMBOL_FIELDS},
+                           -bm25(code_symbol_fts) AS bm25
+                    FROM code_symbol_fts
+                    JOIN code_symbols s
+                      ON s.rowid = code_symbol_fts.rowid
+                     AND s.id = code_symbol_fts.symbol_id
+                     AND s.tenant_id = code_symbol_fts.tenant_id
+                     AND s.project_id = code_symbol_fts.project_id
+                    JOIN code_files f
+                      ON f.tenant_id = s.tenant_id
+                     AND f.project_id = s.project_id
+                     AND f.relative_path = s.file_path
+                    WHERE code_symbol_fts MATCH ?
+                      AND code_symbol_fts.tenant_id = ?
+                      AND code_symbol_fts.project_id = ?
+                      {filters_sql}
+                    ORDER BY bm25(code_symbol_fts), s.qualified_name, s.id
+                    LIMIT ?
+                    """,
+                    (
+                        legacy_match,
+                        tenant_id,
+                        project_id,
+                        *filter_params,
+                        MAX_SEARCH_CANDIDATES,
+                    ),
+                ).fetchall()
+                merge_rows(legacy_rows, segment=False)
+
+        scored: list[tuple[QuerySymbol, float, str, str]] = []
+        for symbol, segment_score, legacy_score in candidates.values():
+            score = rank_score(
+                query=cleaned,
+                name=symbol.name,
+                qualified_name=symbol.qualified_name,
+                file_path=symbol.file_path,
+                kind=symbol.kind.value,
+                segment_bm25=segment_score,
+                legacy_bm25=legacy_score,
+            )
+            scored.append((symbol, score, symbol.qualified_name, symbol.id))
+        scored.sort(key=lambda item: (-item[1], item[2], item[3]))
+        page = scored[offset : offset + limit]
+        return tuple(QuerySearchHit(symbol=symbol, score=score) for symbol, score, _, _ in page)
 
     def get_symbol(self, symbol_id: str, *, tenant_id: str, project_id: str) -> QuerySymbol | None:
         with translate_storage_errors():

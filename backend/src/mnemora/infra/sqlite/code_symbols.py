@@ -9,6 +9,7 @@ from typing import ClassVar
 import structlog
 
 from mnemora.code_intel.extraction import ExtractedSymbol
+from mnemora.code_intel.identifier_segments import symbol_segment_text
 from mnemora.code_intel.ids import symbol_id as compute_symbol_id
 from mnemora.code_intel.kinds import SymbolKind
 from mnemora.code_intel.resolution import ResolvedEdge, UnresolvedReference
@@ -42,6 +43,21 @@ INSERT INTO code_symbol_fts (
     rowid, symbol_id, tenant_id, project_id, name,
     qualified_name, signature, docstring, path
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
+_SEGMENT_FTS_SHADOW_INDEX = "idx_code_symbol_segment_fts_content_symbol_id"
+_SEGMENT_FTS_CREATE_SQL = """
+CREATE VIRTUAL TABLE code_symbol_segment_fts USING fts5(
+    symbol_id UNINDEXED,
+    tenant_id UNINDEXED,
+    project_id UNINDEXED,
+    segments,
+    tokenize = 'unicode61 remove_diacritics 2'
+)
+"""
+_SEGMENT_FTS_INSERT_SQL = """
+INSERT INTO code_symbol_segment_fts (
+    rowid, symbol_id, tenant_id, project_id, segments
+) VALUES (?, ?, ?, ?, ?)
 """
 
 _SYMBOL_COLUMNS = (
@@ -343,6 +359,102 @@ def _ensure_fts_shadow_index(connection: sqlite3.Connection) -> None:
     )
 
 
+def _ensure_segment_fts_storage(connection: sqlite3.Connection) -> bool:
+    """Create the segment FTS table when missing; return True when created."""
+    tables, _indexes = _fts_objects(connection)
+    created = False
+    if "code_symbol_segment_fts" not in tables or "code_symbol_segment_fts_content" not in tables:
+        connection.execute("DROP TABLE IF EXISTS code_symbol_segment_fts")
+        connection.execute(_SEGMENT_FTS_CREATE_SQL)
+        created = True
+    connection.execute(
+        f"CREATE INDEX IF NOT EXISTS {_SEGMENT_FTS_SHADOW_INDEX}"
+        " ON code_symbol_segment_fts_content (c0)"
+    )
+    return created
+
+
+def _repopulate_segment_rows(
+    connection: sqlite3.Connection,
+    *,
+    tenant_id: str | None = None,
+    project_id: str | None = None,
+) -> int:
+    """Insert segment rows from `code_symbols` for one scope or every scope."""
+    if (tenant_id is None) != (project_id is None):
+        raise ValueError("tenant_id and project_id must be provided together")
+    if tenant_id is not None and project_id is not None:
+        clause = "WHERE tenant_id = ? AND project_id = ?"
+        parameters: tuple[object, ...] = (tenant_id, project_id)
+    else:
+        clause = ""
+        parameters = ()
+    rows = connection.execute(
+        f"""
+        SELECT rowid, id, tenant_id, project_id, name, qualified_name,
+               signature, docstring
+        FROM code_symbols
+        {clause}
+        ORDER BY rowid
+        """,
+        parameters,
+    ).fetchall()
+    inserted = 0
+    for row in rows:
+        name = str(row["name"])
+        qualified_name = str(row["qualified_name"])
+        signature = None if row["signature"] is None else str(row["signature"])
+        docstring = None if row["docstring"] is None else str(row["docstring"])
+        if _fts_redacted_values(name, qualified_name, signature, docstring):
+            continue
+        connection.execute(
+            _SEGMENT_FTS_INSERT_SQL,
+            (
+                int(row["rowid"]),
+                str(row["id"]),
+                str(row["tenant_id"]),
+                str(row["project_id"]),
+                symbol_segment_text(name, qualified_name),
+            ),
+        )
+        inserted += 1
+    return inserted
+
+
+def _replace_project_segment_rows(
+    connection: sqlite3.Connection,
+    rows: Sequence[sqlite3.Row],
+    *,
+    tenant_id: str,
+    project_id: str,
+) -> None:
+    """Replace one project's segment rows from its stored `code_symbols` rows."""
+    if _ensure_segment_fts_storage(connection):
+        _repopulate_segment_rows(connection)
+        return
+    connection.execute(
+        "DELETE FROM code_symbol_segment_fts WHERE tenant_id = ? AND project_id = ?",
+        (tenant_id, project_id),
+    )
+    for row in rows:
+        name = str(row["name"])
+        qualified_name = str(row["qualified_name"])
+        signature = None if row["signature"] is None else str(row["signature"])
+        docstring = None if row["docstring"] is None else str(row["docstring"])
+        if _fts_redacted_values(name, qualified_name, signature, docstring):
+            continue
+        connection.execute(
+            _SEGMENT_FTS_INSERT_SQL,
+            (
+                int(row["rowid"]),
+                str(row["id"]),
+                tenant_id,
+                project_id,
+                symbol_segment_text(name, qualified_name),
+            ),
+        )
+
+
 def _shadow_repair_failed(connection: object) -> bool:
     key = id(connection)
     entry = _FTS_SHADOW_REPAIR_FAILED.get(key)
@@ -369,6 +481,7 @@ class SqliteCodeSymbolRepository(Repository):
         "code_unresolved_refs",
         "code_unresolved_candidates",
         "code_symbol_fts",
+        "code_symbol_segment_fts",
     )
 
     def replace_file_derived(
@@ -438,6 +551,8 @@ class SqliteCodeSymbolRepository(Repository):
                     lookup="code_symbols_rebuild",
                 )
                 _, indexes = _fts_objects(self.connection)
+            if _ensure_segment_fts_storage(self.connection):
+                _repopulate_segment_rows(self.connection)
             shadow_index_available = _FTS_SHADOW_INDEX in indexes
             if not shadow_index_available and not _shadow_repair_failed(self.connection):
                 try:
@@ -471,6 +586,13 @@ class SqliteCodeSymbolRepository(Repository):
                 self.connection.execute(
                     """
                     DELETE FROM code_symbol_fts
+                    WHERE rowid = ? AND symbol_id = ?
+                    """,
+                    (rowid_value, identifier),
+                )
+                self.connection.execute(
+                    """
+                    DELETE FROM code_symbol_segment_fts
                     WHERE rowid = ? AND symbol_id = ?
                     """,
                     (rowid_value, identifier),
@@ -619,6 +741,28 @@ class SqliteCodeSymbolRepository(Repository):
                     stale_rowids.update(int(row["rowid"]) for row in stale_rows)
                     continue
                 stale_rowids.update(int(row["id"]) for row in stale_rows)
+            stale_segment_rowids: set[int] = set()
+            for offset in range(0, len(live_ids), chunk_size):
+                chunk = live_ids[offset : offset + chunk_size]
+                placeholders = ", ".join("?" for _ in chunk)
+                try:
+                    segment_rows = self.connection.execute(
+                        f"""
+                        SELECT id FROM code_symbol_segment_fts_content
+                        WHERE c0 IN ({placeholders})
+                        """,
+                        chunk,
+                    ).fetchall()
+                    stale_segment_rowids.update(int(row["id"]) for row in segment_rows)
+                except sqlite3.OperationalError:
+                    segment_rows = self.connection.execute(
+                        f"""
+                        SELECT rowid FROM code_symbol_segment_fts
+                        WHERE symbol_id IN ({placeholders})
+                        """,
+                        chunk,
+                    ).fetchall()
+                    stale_segment_rowids.update(int(row["rowid"]) for row in segment_rows)
             fts_rowids_to_replace = {
                 rowid_by_id[identifier] for identifier in live_ids
             } | stale_rowids
@@ -626,6 +770,17 @@ class SqliteCodeSymbolRepository(Repository):
                 self.connection.execute(
                     """
                     DELETE FROM code_symbol_fts
+                    WHERE rowid = ?
+                    """,
+                    (rowid_value,),
+                )
+            segment_rowids_to_replace = {
+                rowid_by_id[identifier] for identifier in live_ids
+            } | stale_segment_rowids
+            for rowid_value in sorted(segment_rowids_to_replace):
+                self.connection.execute(
+                    """
+                    DELETE FROM code_symbol_segment_fts
                     WHERE rowid = ?
                     """,
                     (rowid_value,),
@@ -647,6 +802,16 @@ class SqliteCodeSymbolRepository(Repository):
                         symbol.signature,
                         symbol.docstring,
                         relative_path,
+                    ),
+                )
+                self.connection.execute(
+                    _SEGMENT_FTS_INSERT_SQL,
+                    (
+                        rowid_by_id[identifier],
+                        identifier,
+                        tenant_id,
+                        project_id,
+                        symbol_segment_text(symbol.name, symbol.qualified_name),
                     ),
                 )
                 fts_rows += 1
@@ -770,6 +935,12 @@ class SqliteCodeSymbolRepository(Repository):
                     )
                     fts_rows += 1
                 _ensure_fts_shadow_index(self.connection)
+            _replace_project_segment_rows(
+                self.connection,
+                rows,
+                tenant_id=tenant_id,
+                project_id=project_id,
+            )
         return SymbolFtsRebuildCounts(
             symbols=len(rows), fts_rows=fts_rows, fts_redacted=fts_redacted
         )

@@ -100,6 +100,36 @@
       "query": "order test",
       "expected_files": ["tests/test_orders.py"],
       "expected_symbols": ["tests.test_orders.test_place_order_builds_a_user"]
+    },
+    {
+      "id": "spend-reporter-words",
+      "query": "spend reporter",
+      "expected_files": ["src/spend.ts"],
+      "expected_symbols": ["src/spend.SpendReporter"]
+    },
+    {
+      "id": "spend-reporter-snake",
+      "query": "spend_reporter",
+      "expected_files": ["src/spend.ts"],
+      "expected_symbols": ["src/spend.SpendReporter"]
+    },
+    {
+      "id": "spend-reporter-camel",
+      "query": "spendReporter",
+      "expected_files": ["src/spend.ts"],
+      "expected_symbols": ["src/spend.SpendReporter"]
+    },
+    {
+      "id": "record-spend-words",
+      "query": "record spend",
+      "expected_files": ["src/spend.ts"],
+      "expected_symbols": ["src/spend.recordSpend"]
+    },
+    {
+      "id": "record-spend-snake",
+      "query": "record_spend",
+      "expected_files": ["src/spend.ts"],
+      "expected_symbols": ["src/spend.recordSpend"]
     }
   ]
 }

@@ -80,6 +80,12 @@ def _snapshot(
             WHERE tenant_id = ? AND project_id = ?
             ORDER BY symbol_id
         """,
+        "segments": """
+            SELECT symbol_id, tenant_id, project_id, segments
+            FROM code_symbol_segment_fts
+            WHERE tenant_id = ? AND project_id = ?
+            ORDER BY symbol_id
+        """,
     }
     return {
         name: [tuple(row) for row in connection.execute(sql, (tenant_id, project_id)).fetchall()]

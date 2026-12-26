@@ -40,11 +40,14 @@ differs, a missing fixture file, an unlisted file, a symlink inside the fixture,
 a manifest path that leaves the fixture, a query naming a file that is not in
 the manifest, and duplicated query ids. Nothing in the fixture is executed.
 
-The 15 retrieval queries cover both languages and three kinds of intent: a
+The 20 retrieval queries cover both languages and three kinds of intent: a
 symbol name (`place_order`, `formatReport`, `charge`), a natural-language phrase
-(`place order`, `render invoice`, `entry point`, `order test`) and a module
-(`orders`, `billing`, `customer`). Each query declares its `expected_files` and
-`expected_symbols`; the scorer never rewrites them.
+(`place order`, `render invoice`, `entry point`, `order test`), a module
+(`orders`, `billing`, `customer`) and the C2 identifier-segment cases
+(`spend reporter`, `spend_reporter`, `spendReporter`, `record spend`,
+`record_spend`), which pin that `SpendReporter` and `recordSpend` rank first
+under multi-word and separator/case variants. Each query declares its
+`expected_files` and `expected_symbols`; the scorer never rewrites them.
 
 Alongside retrieval, the evaluation module (`mnemora.evaluation.code_golden`)
 pins nine relation golden queries for callers and callees over fixture symbols
@@ -82,7 +85,7 @@ file or symbol never counts twice:
 - `hit@1` and `hit@3`: `1.0` when at least one expected label is in the top `k`,
   otherwise `0.0`.
 
-Values are averaged over the 15 queries and rounded to four decimals. Ranking
+Values are averaged over the 20 queries and rounded to four decimals. Ranking
 order is the shipped deterministic order, so identical code produces identical
 numbers. The report records `generated_at`, but every compared field (golden set
 summary, scoring parameters, baseline metrics, variant deltas, per-query
@@ -138,38 +141,49 @@ timeout 300 .venv/bin/python -m mnemora.evaluation code-golden --out /tmp/mnemor
 
 ## Measured baseline
 
-Run on this environment (lexical BM25 code retrieval, 15 queries over 15 fixture
-files, manifest sha256
+Run on this environment (segment-tiered lexical retrieval, 20 queries over 15
+fixture files, manifest sha256
 `e46714b11349b9fc9c5b9209c4963ae722ef54fe1398cd3c6ec7b10a9ff1b121`):
 
 | Surface   | Unit      | `recall@1` | `recall@3` | `recall@5` | `hit@1` | `hit@3` |
 | --------- | --------- | ---------: | ---------: | ---------: | ------: | ------: |
-| `search`  | `symbols` |     0.6889 |     0.9000 |     0.9333 |  0.8667 |  1.0000 |
-| `search`  | `files`   |     0.8333 |     1.0000 |     1.0000 |  0.9333 |  1.0000 |
-| `explore` | `symbols` |     0.6889 |     0.9000 |     0.9333 |  0.8667 |  1.0000 |
-| `explore` | `files`   |     0.8333 |     1.0000 |     1.0000 |  0.9333 |  1.0000 |
-| `guide`   | `symbols` |     0.6889 |     0.9000 |     0.9000 |  0.8667 |  1.0000 |
-| `guide`   | `files`   |     0.8333 |     1.0000 |     1.0000 |  0.9333 |  1.0000 |
+| `search`  | `symbols` |     0.7667 |     0.9500 |     1.0000 |  0.9000 |  1.0000 |
+| `search`  | `files`   |     0.9250 |     1.0000 |     1.0000 |  1.0000 |  1.0000 |
+| `explore` | `symbols` |     0.7667 |     0.9500 |     1.0000 |  0.9000 |  1.0000 |
+| `explore` | `files`   |     0.9250 |     1.0000 |     1.0000 |  1.0000 |  1.0000 |
+| `guide`   | `symbols` |     0.7667 |     0.9500 |     0.9500 |  0.9000 |  1.0000 |
+| `guide`   | `files`   |     0.9250 |     1.0000 |     1.0000 |  1.0000 |  1.0000 |
 
-The compact guide matches search and explore on `recall@3`/`recall@5` here. It
-renders at most three items, and the evidence token is optional detail: when the
-byte budget fits an item head but not its `evidence: <token>` line, the item is
-kept and only the token is omitted. Before that rule the token line was part of
-the reserved unit, so a budget cut could drop a whole further result; dropping
-only the token is what closed the gap. The guide still adds no ranking of its
-own.
+The five C2 segment queries (`spend reporter`, `spend_reporter`,
+`spendReporter`, `record spend`, `record_spend`) score `recall@1 = 1.0` and
+`recall@5 = 1.0` on symbols and files on `search`, `explore` and `guide`.
+On the 15 pre-C2 queries, `recall@1` on symbols is `0.6889` (equal to the
+pre-C2 gate value) and `recall@5` is `1.0` on `search` and `explore`
+(previously `0.9333`) and `0.9333` on `guide` (previously `0.9000`), so
+`recall@5` does not regress on any existing query. The `const` query ranks its
+signature match (`src/models.DEFAULT_LIMIT`) first because segment-prefix
+matching requires whole leading segments, and `order test` ranks the test
+function first because leading query segments match whole tokens rather than
+incidental module/path tokens. The compact guide matches search and explore on
+`recall@3`/`recall@5` here. It renders at most three items, and the evidence
+token is optional detail: when the byte budget fits an item head but not its
+`evidence: <token>` line, the item is kept and only the token is omitted.
+Before that rule the token line was part of the reserved unit, so a budget cut
+could drop a whole further result; dropping only the token is what closed the
+gap. The guide still adds no ranking of its own.
 
 Measured ablation deltas against that baseline (only non-zero entries shown):
 
-| Variant           | Surface.unit      | Deltas                                 | Changed queries                      |
-| ----------------- | ----------------- | -------------------------------------- | ------------------------------------ |
-| `name_order_only` | `search.symbols`  | `recall@5` +0.0667                     | `order-module`, `billing-module`     |
-| `name_order_only` | `search.files`    | `recall@1` +0.0667, `hit@1` +0.0667    | `order-module`, `billing-module`     |
-| `name_order_only` | `explore.symbols` | `recall@5` +0.0667                     | `order-module`, `billing-module`     |
-| `name_order_only` | `explore.files`   | `recall@1` +0.0667, `hit@1` +0.0667    | `order-module`, `billing-module`     |
-| `name_order_only` | `guide.files`     | `recall@1` +0.0667, `hit@1` +0.0667    | `order-module`, `billing-module`     |
-| `tight_budget`    | `guide.symbols`   | `recall@3` -0.0778, `recall@5` -0.0778 | `place-order-flow`, `render-invoice` |
-| `tight_budget`    | `guide.files`     | `recall@3` -0.0667, `recall@5` -0.0667 | `place-order-flow`, `render-invoice` |
+| Variant           | Surface.unit      | Deltas                                                                      | Changed queries                                          |
+| ----------------- | ----------------- | --------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `name_order_only` | `search.symbols`  | `recall@1` -0.0750, `recall@3` -0.0250, `hit@1` -0.1000                     | `order-module`, `customer-model`, `spend-reporter-camel` |
+| `name_order_only` | `search.files`    | `recall@1` -0.0500, `hit@1` -0.0500                                         | `order-module`, `customer-model`, `spend-reporter-camel` |
+| `name_order_only` | `explore.symbols` | `recall@1` -0.0750, `recall@3` -0.0250, `hit@1` -0.1000                     | `order-module`, `customer-model`, `spend-reporter-camel` |
+| `name_order_only` | `explore.files`   | `recall@1` -0.0500, `hit@1` -0.0500                                         | `order-module`, `customer-model`, `spend-reporter-camel` |
+| `name_order_only` | `guide.symbols`   | `recall@1` -0.0750, `recall@3` -0.0250, `recall@5` -0.0250, `hit@1` -0.1000 | `order-module`, `customer-model`, `spend-reporter-camel` |
+| `name_order_only` | `guide.files`     | `recall@1` -0.0500, `hit@1` -0.0500                                         | `order-module`, `customer-model`, `spend-reporter-camel` |
+| `tight_budget`    | `guide.symbols`   | `recall@3` -0.0583, `recall@5` -0.0583                                      | `place-order-flow`, `render-invoice`                     |
+| `tight_budget`    | `guide.files`     | `recall@3` -0.0500, `recall@5` -0.0500                                      | `place-order-flow`, `render-invoice`                     |
 
 `without_cochange` and `without_verified_tests` have no non-zero delta and no
 changed query on this fixture: the guide's baseline rows are already the same
@@ -177,12 +191,11 @@ with either signal switched off.
 
 Readings:
 
-- On the two module-name queries (`orders`, `billing`) the shipped BM25 order
-  costs recall: flattening it to the name order puts both expected symbols of
-  each query in the top 5 (`recall@5` +0.0667 averaged over the set on `search`,
-  `explore` and `guide` symbols) and ranks `app/orders.py` ahead of its test file
-  (`recall@1` and `hit@1` +0.0667 on the file unit). The variant reports that
-  signal instead of asserting the current order is optimal.
+- The segment tiers are measurable: flattening the shipped composite score to
+  qualified-name order (`name_order_only`) costs recall on `order-module`,
+  `customer-model` and the new `spend-reporter-camel` case-variant query on
+  search, explore and guide, including `recall@5` on guide symbols. The variant
+  reports that signal instead of asserting the shipped order is optimal.
 - `without_cochange` and `without_verified_tests` measure no change on this
   fixture at the default 1200-byte budget. That is a limit of this fixture, not
   proof that the co-change hint or the verified-test mapping is useless: the

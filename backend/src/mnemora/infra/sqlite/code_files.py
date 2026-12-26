@@ -49,6 +49,7 @@ class SqliteCodeFileRepository(Repository):
         "code_files",
         "code_symbols",
         "code_symbol_fts",
+        "code_symbol_segment_fts",
     )
 
     def save_file(self, record: CodeFileRecord) -> None:
@@ -181,6 +182,13 @@ class SqliteCodeFileRepository(Repository):
                 self.connection.execute(
                     """
                     DELETE FROM code_symbol_fts
+                    WHERE rowid = ? AND symbol_id = ?
+                    """,
+                    (int(row["rowid"]), str(row["id"])),
+                )
+                self.connection.execute(
+                    """
+                    DELETE FROM code_symbol_segment_fts
                     WHERE rowid = ? AND symbol_id = ?
                     """,
                     (int(row["rowid"]), str(row["id"])),

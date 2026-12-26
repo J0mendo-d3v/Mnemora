@@ -36,6 +36,7 @@ INDEX_TABLES = (
     "code_unresolved_refs",
     "code_unresolved_candidates",
     "code_symbol_fts",
+    "code_symbol_segment_fts",
 )
 
 
