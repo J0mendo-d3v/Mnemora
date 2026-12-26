@@ -16,8 +16,8 @@ Goal: the symbol graph must be reliable; today `callers` of a method returns no 
 
 ## Tasks
 
-- [ ] G1 (S2, S3, S4, S6, S7) backend: fix the fallthrough in `_resolve_member_call` (`backend/src/mnemora/infra/codeintel/typescript_resolver.py`), surface caller-side unresolved references in `callers` and `impact` (`code_intel/queries.py`, `infra/sqlite/code_queries.py`), extract nested function declarations (`typescript_extractor.py`), resolve `this.field.method()` through the field's declared type, golden queries for callers and callees; Risk: item 6 (and item 3 for the additive fields of the callers response); route: gentle-ai-worker
-- [ ] G2 (S5, S7) adapter: search-first fallback for a bare name in the code tool; Risk: item 6; route: gentle-ai-worker; after G1
+- [x] G1 DONE 02900db (assess medium, review not due; spot check on 47 tests, formats and contracts, worker suite 416 green) (S2, S3, S4, S6, S7) backend: fix the fallthrough in `_resolve_member_call` (`backend/src/mnemora/infra/codeintel/typescript_resolver.py`), surface caller-side unresolved references in `callers` and `impact` (`code_intel/queries.py`, `infra/sqlite/code_queries.py`), extract nested function declarations (`typescript_extractor.py`), resolve `this.field.method()` through the field's declared type, golden queries for callers and callees; Risk: item 6 (and item 3 for the additive fields of the callers response); route: gentle-ai-worker
+- [x] G2 DONE (assess medium, review not due; adapter suite 570 green) (S5, S7) adapter: search-first fallback for a bare name in the code tool; Risk: item 6; route: gentle-ai-worker; after G1
 - [ ] G3 verify on a real index: re-index the repository after the fixes and repeat the diagnosis probes (callers of `SpendReporter.report` show the two call sites)
 
 ## Log
