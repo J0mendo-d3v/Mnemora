@@ -85,6 +85,7 @@ def build_code_golden_report(
         },
         "variants": list(scored["variants"]),
         "queries": list(scored["queries"]),
+        "relations": list(scored.get("relations", [])),
         "notes": list(_NOTES),
     }
 
@@ -198,6 +199,26 @@ def render_code_golden_markdown(document: Mapping[str, Any]) -> str:
             f"{', '.join(f'`{path}`' for path in query['expected_files'])} | "
             f"{', '.join(f'`{symbol}`' for symbol in query['expected_symbols'])} | "
             f"{', '.join(f'`{surface}`' for surface in changed_surfaces) or 'none'} |"
+        )
+    lines.extend(
+        [
+            "",
+            "## Relation golden queries",
+            "",
+            "Callers and callees over pinned fixture symbols; a query passes when the "
+            "observed related qualified names match the expected set exactly.",
+            "",
+            "| Query | Relation | Symbol | Expected symbols | Observed symbols | Passed |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ]
+    )
+    for relation in document.get("relations", []):
+        lines.append(
+            f"| `{relation['id']}` | `{relation['relation']}` | "
+            f"`{relation['qualified_name']}` | "
+            f"{', '.join(f'`{symbol}`' for symbol in relation['expected_symbols'])} | "
+            f"{', '.join(f'`{symbol}`' for symbol in relation['observed_symbols']) or 'none'} | "
+            f"`{str(relation['passed']).lower()}` |"
         )
     lines.extend(["", "## Notes", ""])
     for note in document["notes"]:

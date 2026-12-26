@@ -106,6 +106,16 @@ class GoldenQuery:
 
 
 @dataclass(frozen=True, slots=True)
+class RelationGoldenQuery:
+    """One golden callers/callees query over a pinned fixture symbol."""
+
+    id: str
+    relation: str
+    qualified_name: str
+    expected_symbols: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class GoldenSet:
     """A verified golden set: manifest digest, fixture files and queries."""
 
@@ -186,6 +196,72 @@ VARIANTS: tuple[VariantSpec, ...] = (
         verified_tests=True,
         name_order=False,
         guide_max_bytes=TIGHT_GUIDE_MAX_BYTES,
+    ),
+)
+
+
+RELATION_QUERIES: tuple[RelationGoldenQuery, ...] = (
+    RelationGoldenQuery(
+        id="callers-render-invoice",
+        relation="callers",
+        qualified_name="app.invoices.render_invoice",
+        expected_symbols=(
+            "app.invoices.InvoiceService.issue",
+            "app.main.main",
+            "tests.test_invoices.test_render_invoice_names_the_user",
+        ),
+    ),
+    RelationGoldenQuery(
+        id="callees-main",
+        relation="callees",
+        qualified_name="app.main.main",
+        expected_symbols=(
+            "app.invoices.render_invoice",
+            "app.orders.place_order",
+        ),
+    ),
+    RelationGoldenQuery(
+        id="callers-build-user",
+        relation="callers",
+        qualified_name="app.models.build_user",
+        expected_symbols=(
+            "app.invoices.render_invoice",
+            "app.orders.OrderService.place_order",
+        ),
+    ),
+    RelationGoldenQuery(
+        id="callers-format-report",
+        relation="callers",
+        qualified_name="src/reports.formatReport",
+        expected_symbols=(
+            "src/index.runBilling",
+            "src/reports.ReportService.publish",
+            "tests/reports.test.testFormatReport",
+        ),
+    ),
+    RelationGoldenQuery(
+        id="callees-run-billing",
+        relation="callees",
+        qualified_name="src/index.runBilling",
+        expected_symbols=(
+            "src/billing.chargeCustomer",
+            "src/reports.formatReport",
+        ),
+    ),
+    RelationGoldenQuery(
+        id="callers-charge-customer",
+        relation="callers",
+        qualified_name="src/billing.chargeCustomer",
+        expected_symbols=(
+            "src/index.runBilling",
+            "tests/billing.test.testChargeCustomer",
+        ),
+    ),
+    RelationGoldenQuery(
+        id="callees-report-publish",
+        relation="callees",
+        qualified_name="src/reports.ReportService.publish",
+        expected_symbols=("src/reports.formatReport",),
     ),
 )
 
@@ -525,6 +601,7 @@ class _ReadPortProxy:
         source_symbol_ids: Sequence[str] = (),
         candidate_symbol_ids: Sequence[str] = (),
         target_names: Sequence[str] = (),
+        target_suffixes: Sequence[str] = (),
         limit: int = 100,
     ) -> QueryUnresolvedResult:
         return self._inner.unresolved_refs(
@@ -533,6 +610,7 @@ class _ReadPortProxy:
             source_symbol_ids=source_symbol_ids,
             candidate_symbol_ids=candidate_symbol_ids,
             target_names=target_names,
+            target_suffixes=target_suffixes,
             limit=limit,
         )
 
@@ -725,6 +803,44 @@ def _run_variant(
     return per_query
 
 
+def _run_relation_queries(
+    query_service: CodeQueryService,
+    project: RegisteredProject,
+) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    for query in RELATION_QUERIES:
+        if query.relation == "callers":
+            response = query_service.callers(
+                project, qualified_name=query.qualified_name, max_depth=1
+            )
+            observed = (
+                ()
+                if response is None
+                else tuple(sorted({edge.source_qualified_name for edge in response.relations}))
+            )
+        else:
+            response = query_service.callees(
+                project, qualified_name=query.qualified_name, max_depth=1
+            )
+            observed = (
+                ()
+                if response is None
+                else tuple(sorted({edge.target_qualified_name for edge in response.relations}))
+            )
+        expected = tuple(sorted(query.expected_symbols))
+        results.append(
+            {
+                "id": query.id,
+                "relation": query.relation,
+                "qualified_name": query.qualified_name,
+                "expected_symbols": list(expected),
+                "observed_symbols": list(observed),
+                "passed": observed == expected,
+            }
+        )
+    return results
+
+
 def evaluate_code_golden(golden_root: Path | None = None) -> dict[str, Any]:
     """Score the committed golden set for every ranking variant, deterministically."""
     golden = load_golden_set(golden_root)
@@ -746,6 +862,10 @@ def evaluate_code_golden(golden_root: Path | None = None) -> dict[str, Any]:
                 root=project_root,
                 clock=clock,
                 languages=_FIXTURE_LANGUAGES,
+            )
+            relation_results = _run_relation_queries(
+                CodeQueryService(read_port=stack.read_port, freshness=stack.freshness),
+                project,
             )
             variant_results: dict[str, list[dict[str, Any]]] = {}
             for spec in VARIANTS:
@@ -854,6 +974,7 @@ def evaluate_code_golden(golden_root: Path | None = None) -> dict[str, Any]:
         "baseline": {"variant": BASELINE_VARIANT, "metrics": baseline_metrics},
         "variants": variant_documents,
         "queries": query_documents,
+        "relations": relation_results,
     }
 
 
@@ -865,6 +986,7 @@ __all__ = [
     "MANIFEST_FILENAME",
     "QUERIES_FILENAME",
     "RECALL_KS",
+    "RELATION_QUERIES",
     "SCHEMA_VERSION",
     "SURFACES",
     "TOP_K",
@@ -873,6 +995,7 @@ __all__ = [
     "GoldenQuery",
     "GoldenSet",
     "GoldenSetError",
+    "RelationGoldenQuery",
     "VariantSpec",
     "evaluate_code_golden",
     "load_golden_set",

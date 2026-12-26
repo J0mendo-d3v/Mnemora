@@ -409,18 +409,21 @@ def collect_unresolved(
     *,
     node_ids: Sequence[str],
     target_names: Sequence[str] = (),
+    target_suffixes: Sequence[str] = (),
     limit: int = DEFAULT_UNRESOLVED_LIMIT,
 ) -> UnresolvedOutcome:
     """Fetch relevant non-definitive references in deterministic order."""
     validate_unresolved_limit(limit)
     unique_ids = tuple(sorted(set(node_ids)))
     unique_names = tuple(sorted(set(target_names)))
+    unique_suffixes = tuple(sorted(set(target_suffixes)))
     result = read_port.unresolved_refs(
         tenant_id=project.tenant_id,
         project_id=project.project_id,
         source_symbol_ids=unique_ids,
         candidate_symbol_ids=unique_ids,
         target_names=unique_names,
+        target_suffixes=unique_suffixes,
         limit=limit,
     )
     views = [_unresolved_view(reference) for reference in result.references]
@@ -443,6 +446,24 @@ def collect_unresolved(
         references=bounded,
         total=result.total,
         truncated=result.total > len(bounded),
+    )
+
+
+def _caller_target_suffixes(symbol: QuerySymbol) -> tuple[str, ...]:
+    if symbol.kind is SymbolKind.METHOD:
+        return (f".{symbol.name}",)
+    return ()
+
+
+def _caller_unresolved_views(
+    outcome: UnresolvedOutcome, suffixes: Sequence[str]
+) -> tuple[CodeUnresolvedView, ...]:
+    if not suffixes:
+        return ()
+    return tuple(
+        reference
+        for reference in outcome.references
+        if any(reference.name.endswith(suffix) for suffix in suffixes)
     )
 
 
@@ -591,6 +612,7 @@ class CodeQueryService:
         max_nodes: int = DEFAULT_MAX_NODES,
         max_edges: int = DEFAULT_MAX_EDGES,
         unresolved_limit: int = DEFAULT_UNRESOLVED_LIMIT,
+        target_suffixes: Sequence[str] = (),
     ) -> CodeGraphResponse:
         validate_traversal_bounds(max_depth=max_depth, max_nodes=max_nodes, max_edges=max_edges)
         validate_unresolved_limit(unresolved_limit)
@@ -610,6 +632,7 @@ class CodeQueryService:
             project,
             node_ids=tuple(node.symbol.id for node in outcome.nodes),
             target_names=(root.name, root.qualified_name),
+            target_suffixes=target_suffixes,
             limit=unresolved_limit,
         )
         return CodeGraphResponse(
@@ -632,6 +655,7 @@ class CodeQueryService:
             returned_edges=len(outcome.relations),
             reached_depth=outcome.reached_depth,
             freshness=self._freshness_info(project),
+            unresolved_callers=_caller_unresolved_views(unresolved, target_suffixes),
         )
 
     def callers(
@@ -663,6 +687,7 @@ class CodeQueryService:
             max_nodes=max_nodes,
             max_edges=max_edges,
             unresolved_limit=unresolved_limit,
+            target_suffixes=_caller_target_suffixes(raw),
         )
 
     def callees(
@@ -866,11 +891,13 @@ class CodeQueryService:
             max_nodes=max_nodes,
             max_edges=max_edges,
         )
+        target_suffixes = _caller_target_suffixes(raw)
         unresolved = collect_unresolved(
             self._read_port,
             project,
             node_ids=tuple(node.symbol.id for node in outcome.nodes),
             target_names=(raw.name, raw.qualified_name),
+            target_suffixes=target_suffixes,
             limit=unresolved_limit,
         )
         assumptions = list(IMPACT_ASSUMPTIONS)
@@ -907,4 +934,5 @@ class CodeQueryService:
             co_changed=self._co_change(project, raw.file_path),
             related_tests=related_tests_for(self._read_port, project, raw),
             duplicate_helpers=duplicate_helpers_for(self._read_port, project, raw),
+            unresolved_callers=_caller_unresolved_views(unresolved, target_suffixes),
         )

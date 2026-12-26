@@ -307,6 +307,7 @@ class CodeGraphResponse:
     returned_edges: int
     reached_depth: int
     freshness: CodeFreshnessInfo
+    unresolved_callers: tuple[CodeUnresolvedView, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,6 +336,7 @@ class CodeImpactResponse:
     co_changed: CoChangeEvidence = field(default_factory=CoChangeEvidence)
     related_tests: tuple[CodeRelatedTest, ...] = ()
     duplicate_helpers: tuple[DuplicateHelper, ...] = ()
+    unresolved_callers: tuple[CodeUnresolvedView, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -572,6 +574,7 @@ class CodeQueryReadPort(Protocol):
         source_symbol_ids: Sequence[str] = (),
         candidate_symbol_ids: Sequence[str] = (),
         target_names: Sequence[str] = (),
+        target_suffixes: Sequence[str] = (),
         limit: int = DEFAULT_UNRESOLVED_LIMIT,
     ) -> QueryUnresolvedResult: ...
 

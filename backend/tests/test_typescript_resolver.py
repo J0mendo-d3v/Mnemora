@@ -390,3 +390,81 @@ def test_tsx_component_extracts_and_resolves_calls_from_jsx_expressions() -> Non
     ]
     assert SymbolKind.MODULE in widget_symbols
     assert SymbolKind.FUNCTION in widget_symbols
+
+
+def test_local_class_static_member_call_adds_edge_without_unresolved() -> None:
+    extractions, result, _ = _resolve_sources(
+        {
+            "src/probe.ts": (
+                b"export class ProbeMath {\n"
+                b"  static add(a: number, b: number): number {\n"
+                b"    return a + b;\n"
+                b"  }\n"
+                b"}\n"
+                b"export class ProbeUser {\n"
+                b"  run(): number {\n"
+                b"    return ProbeMath.add(1, 2);\n"
+                b"  }\n"
+                b"}\n"
+            ),
+        }
+    )
+    edges, unresolved = _resolved_names(extractions, result)
+    assert (
+        "CALLS",
+        "src/probe.ProbeUser.run",
+        "src/probe.ProbeMath.add",
+        "RESOLVED_EXACT",
+    ) in edges
+    assert unresolved == set()
+
+
+def test_this_field_method_call_resolves_through_declared_field_type() -> None:
+    extractions, result, _ = _resolve_sources(
+        {
+            "src/spend.ts": (
+                b"export class SpendReporter {\n"
+                b"  report(): void {}\n"
+                b"}\n"
+                b"export class Service {\n"
+                b"  private reporter: SpendReporter;\n"
+                b"  constructor(private readonly secondary: SpendReporter) {}\n"
+                b"  run(): void {\n"
+                b"    this.reporter.report();\n"
+                b"  }\n"
+                b"  runSecondary(): void {\n"
+                b"    this.secondary.report();\n"
+                b"  }\n"
+                b"}\n"
+                b"export class UnresolvedService {\n"
+                b"  run(): void {\n"
+                b"    this.missing.report();\n"
+                b"  }\n"
+                b"}\n"
+            ),
+        }
+    )
+    edges, unresolved = _resolved_names(extractions, result)
+    assert (
+        "CALLS",
+        "src/spend.Service.run",
+        "src/spend.SpendReporter.report",
+        "RESOLVED_EXACT",
+    ) in edges
+    assert (
+        "CALLS",
+        "src/spend.Service.runSecondary",
+        "src/spend.SpendReporter.report",
+        "RESOLVED_EXACT",
+    ) in edges
+    assert (
+        "CALLS",
+        "src/spend.UnresolvedService.run",
+        "this.missing.report",
+        "UNRESOLVED",
+        "no_definition",
+        (),
+    ) in unresolved
+    assert not any(
+        edge[0] == "CALLS" and edge[1] == "src/spend.UnresolvedService.run" for edge in edges
+    )

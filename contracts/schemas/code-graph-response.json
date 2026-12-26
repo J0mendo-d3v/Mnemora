@@ -700,6 +700,13 @@
       "title": "Truncated Nodes",
       "type": "boolean"
     },
+    "unresolved_callers": {
+      "items": {
+        "$ref": "#/$defs/CodeUnresolvedModel"
+      },
+      "title": "Unresolved Callers",
+      "type": "array"
+    },
     "unresolved_limit": {
       "title": "Unresolved Limit",
       "type": "integer"

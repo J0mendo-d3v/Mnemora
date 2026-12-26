@@ -540,3 +540,22 @@ def test_existing_subcommands_still_parse_with_the_code_golden_subcommand_added(
         cli.main(["run", "--force-baseline"])
     with pytest.raises(SystemExit):
         parser.parse_args(["run", "--check", "--update-baseline"])
+
+
+def test_relation_golden_queries_pin_callers_and_callees(scored: dict[str, Any]) -> None:
+    relations = scored["relations"]
+    assert {item["relation"] for item in relations} == {"callers", "callees"}
+    assert all(item["passed"] is True for item in relations), relations
+    by_id = {item["id"]: item for item in relations}
+    assert (
+        "app.invoices.InvoiceService.issue" in by_id["callers-render-invoice"]["expected_symbols"]
+    )
+    assert "app.orders.place_order" in by_id["callees-main"]["expected_symbols"]
+
+
+def test_report_carries_relation_golden_queries(scored: dict[str, Any]) -> None:
+    document = build_code_golden_report(scored, generated_at="2026-02-03T12:00:00+00:00")
+    assert document["relations"] == scored["relations"]
+    markdown = render_code_golden_markdown(document)
+    assert "Relation golden queries" in markdown
+    assert "callers-render-invoice" in markdown

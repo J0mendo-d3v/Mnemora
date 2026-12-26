@@ -64,9 +64,12 @@ embedding and audit data and must never be removed without a backup.
 Implemented node kinds produced by extractors: `module`, `class`, `interface`
 (Python `Protocol`), `function`, `method`, `property`, `variable`, `constant`,
 `type_alias` and `enum`. Every successfully parsed file has one `module` symbol at
-line 1; `parent_symbol_id` records lexical containment. `parameter` nodes are not
-produced in V1, and `project`/`file` are reserved structural kinds in the schema
-that extractors do not emit.
+line 1; `parent_symbol_id` records lexical containment. TypeScript nested
+function declarations are extracted as `function` symbols parented under the
+enclosing function (for example
+`...createCodeIndexController.registerRoot`), so search finds them. `parameter`
+nodes are not produced in V1, and `project`/`file` are reserved structural kinds in
+the schema that extractors do not emit.
 
 Implemented persisted edge kinds: `IMPORTS`, `EXPORTS`, `CALLS`, `REFERENCES`,
 `EXTENDS` and `IMPLEMENTS`. `CONTAINS` is schema-allowed and queryable but V1
@@ -83,6 +86,14 @@ Confidence values:
   `code_unresolved_refs` with a reason code and optional sorted candidates. They
   are returned separately from relations and never traversed as edges. Each edge
   keeps its syntactic evidence source, reference span and resolution strategy.
+
+TypeScript member calls resolve only statically: a call to a method of a class
+defined in the same file (`LocalClass.method()`) produces a `CALLS` edge instead
+of an unresolved reference, and `this.<field>.<method>()` resolves through the
+field's declared type when the type is known from a class property annotation or
+a constructor parameter property. When the field or its type cannot be resolved
+the call stays unresolved (visible through the caller-side unresolved references
+below); no name-only `CALLS` edge is ever created.
 
 ## Spans and columns
 
@@ -353,7 +364,12 @@ Unresolved-reference collection is bounded per response with `unresolved_limit`
 with a SQL-level deterministic `ORDER BY` + `LIMIT`, and every symbol, graph,
 impact and explore response reports `unresolved_limit`, `unresolved_total` and
 `unresolved_truncated` (in `context_limits` for explore), where the total is the
-full match count before the limit. Explore honors the requested
+full match count before the limit. For a method target, `callers` and `impact`
+also include the caller-side unresolved references whose target ends in
+`.<method>` (for example `deps.spend.report` for `SpendReporter.report`) in
+`unresolved_refs` and in the additive `unresolved_callers` field; the field is
+omitted when empty, so the existing response shape is unchanged for queries with
+no such reference and an empty caller result is never silent. Explore honors the requested
 `unresolved_limit` end to end (default `100`, hard max `500`) without a second
 fixed slice. Its `context_limits` reports `unresolved_effective_limit` as the
 number of unresolved refs the response was allowed to carry: the requested

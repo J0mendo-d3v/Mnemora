@@ -2036,6 +2036,8 @@ export interface components {
       truncated_edges: boolean;
       /** Truncated Nodes */
       truncated_nodes: boolean;
+      /** Unresolved Callers */
+      unresolved_callers?: components['schemas']['CodeUnresolvedModel'][];
       /** Unresolved Limit */
       unresolved_limit: number;
       /** Unresolved Refs */
@@ -2157,6 +2159,8 @@ export interface components {
       truncated_edges: boolean;
       /** Truncated Nodes */
       truncated_nodes: boolean;
+      /** Unresolved Callers */
+      unresolved_callers?: components['schemas']['CodeUnresolvedModel'][];
       /** Unresolved Limit */
       unresolved_limit: number;
       /** Unresolved Refs */

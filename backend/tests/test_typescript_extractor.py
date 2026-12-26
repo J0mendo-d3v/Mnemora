@@ -173,3 +173,26 @@ export function Widget(props: Props) {
     assert result.errors == ()
     assert [ref for ref in result.references if ref.kind is ReferenceKind.REFERENCES] == []
     assert result.language is Language.TSX
+
+
+def test_nested_function_declarations_are_extracted_under_enclosing_function() -> None:
+    source = b"""\
+export function createCodeIndexController(deps: Deps): Controller {
+  async function registerRoot(root: string): Promise<boolean> {
+    return deps.register(root);
+  }
+  const retryPending = async (root: string): Promise<void> => {
+    await registerRoot(root);
+  };
+  return { retryPending };
+}
+"""
+    result = TypeScriptExtractor().extract(source, "src/index.ts")
+    by_qualified = {symbol.qualified_name: symbol for symbol in result.symbols}
+    assert "src/index.createCodeIndexController.registerRoot" in by_qualified
+    register = by_qualified["src/index.createCodeIndexController.registerRoot"]
+    assert register.kind is SymbolKind.FUNCTION
+    parent = next(symbol for symbol in result.symbols if symbol.local_key == register.parent_key)
+    assert parent.qualified_name == "src/index.createCodeIndexController"
+    assert register.span.start_line == 2
+    assert result.errors == ()
