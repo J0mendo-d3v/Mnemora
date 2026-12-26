@@ -144,6 +144,134 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/audit/process/findings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Findings
+     * @description List findings of one project with optional status and rule filters.
+     */
+    get: operations['list_findings_v1_audit_process_findings_get'];
+    put?: never;
+    /**
+     * Record Finding
+     * @description Record one finding idempotently by its stable key.
+     */
+    post: operations['record_finding_v1_audit_process_findings_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/audit/process/findings/{finding_id}/transition': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Transition Finding
+     * @description Apply one lifecycle transition to a finding (waives and disproves included).
+     */
+    post: operations['transition_finding_v1_audit_process_findings__finding_id__transition_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/audit/process/pending': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Pending Due
+     * @description List pending register items due for display plus the digest list.
+     */
+    get: operations['list_pending_due_v1_audit_process_pending_get'];
+    put?: never;
+    /**
+     * Add Pending Item
+     * @description Add one pending register item idempotently by its key.
+     */
+    post: operations['add_pending_item_v1_audit_process_pending_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/audit/process/pending/{pending_id}/close': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Close Pending Item
+     * @description Close one pending item citing the commit or record that closes it.
+     */
+    post: operations['close_pending_item_v1_audit_process_pending__pending_id__close_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/audit/process/pending/{pending_id}/waive': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Waive Pending Item
+     * @description Waive one pending item by a person, with a reason.
+     */
+    post: operations['waive_pending_item_v1_audit_process_pending__pending_id__waive_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/audit/process/stats': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Rule Stats
+     * @description Return the per-rule measurement counts of one project (S13).
+     */
+    get: operations['get_rule_stats_v1_audit_process_stats_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/capture/events': {
     parameters: {
       query?: never;
@@ -1234,6 +1362,39 @@ export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
     /**
+     * ActorKind
+     * @description Who set a lifecycle status.
+     *
+     *     ``MODEL`` exists so the transition rules can reject it with a typed error;
+     *     it is never stored in the append-only lifecycle events table.
+     * @enum {string}
+     */
+    ActorKind: 'orchestrator' | 'check' | 'person' | 'model';
+    /**
+     * AddPendingRequest
+     * @description Request body for `POST /v1/audit/process/pending`.
+     */
+    AddPendingRequest: {
+      /** Key */
+      key: string;
+      /** Project Id */
+      project_id: string;
+      source: components['schemas']['PendingSource'];
+      /** Tenant Id */
+      tenant_id?: string | null;
+      /** Title */
+      title: string;
+    };
+    /**
+     * AddPendingResponse
+     * @description Response body for `POST /v1/audit/process/pending`.
+     */
+    AddPendingResponse: {
+      /** Created */
+      created: boolean;
+      item: components['schemas']['PendingItemResponse'];
+    };
+    /**
      * AdvisorAlternativeRequest
      * @description One caller-supplied alternative in an advisor evaluation request.
      */
@@ -1639,6 +1800,18 @@ export interface components {
       label: string;
       /** Locator */
       locator: string | null;
+    };
+    /**
+     * ClosePendingRequest
+     * @description Request body for `POST /v1/audit/process/pending/{id}/close`.
+     */
+    ClosePendingRequest: {
+      /** Closure Ref */
+      closure_ref: string;
+      /** Project Id */
+      project_id: string;
+      /** Tenant Id */
+      tenant_id?: string | null;
     };
     /**
      * CodeCallPathModel
@@ -3331,11 +3504,125 @@ export interface components {
       truncated_sections: components['schemas']['ContextItemKind'][];
     };
     /**
+     * EvidenceKind
+     * @description Kind of evidence reference a finding rests on (S2).
+     * @enum {string}
+     */
+    EvidenceKind:
+      | 'file'
+      | 'commit'
+      | 'task'
+      | 'specification'
+      | 'test'
+      | 'probe'
+      | 'review'
+      | 'migration'
+      | 'record'
+      | 'event';
+    /**
+     * EvidenceRefModel
+     * @description Bounded evidence reference of one finding.
+     */
+    EvidenceRefModel: {
+      kind: components['schemas']['EvidenceKind'];
+      /** Ref */
+      ref: string;
+    };
+    /**
      * FeedbackOutcome
      * @description Outcome signal recorded for one memory and session (S10).
      * @enum {string}
      */
     FeedbackOutcome: 'useful' | 'dead_end' | 'corrected';
+    /**
+     * FindingClass
+     * @description Finding class; the first three are protected (S12, S19).
+     * @enum {string}
+     */
+    FindingClass:
+      | 'security'
+      | 'unverified_claim'
+      | 'pending_item'
+      | 'process'
+      | 'coverage'
+      | 'traceability'
+      | 'other';
+    /**
+     * FindingConfidence
+     * @description Closed confidence enum; numeric scores are never used (S2, S15).
+     * @enum {string}
+     */
+    FindingConfidence: 'high' | 'medium' | 'low';
+    /**
+     * FindingListResponse
+     * @description Response body for `GET /v1/audit/process/findings`.
+     */
+    FindingListResponse: {
+      /** Findings */
+      findings: components['schemas']['FindingResponse'][];
+      /** Project Id */
+      project_id: string;
+      /** Total */
+      total: number;
+      /** Truncated */
+      truncated: boolean;
+    };
+    /**
+     * FindingResponse
+     * @description One finding with its lifecycle and evidence references.
+     */
+    FindingResponse: {
+      confidence: components['schemas']['FindingConfidence'];
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Evidence Refs */
+      evidence_refs: components['schemas']['EvidenceRefModel'][];
+      /** Expires At */
+      expires_at: string | null;
+      finding_class: components['schemas']['FindingClass'];
+      /** Finding Id */
+      finding_id: string;
+      /** Last Shown At */
+      last_shown_at: string | null;
+      /** Location */
+      location: string;
+      /** Project Id */
+      project_id: string;
+      /** Repeat Count */
+      repeat_count: number;
+      /** Reverted */
+      reverted: boolean;
+      /** Rule Id */
+      rule_id: string;
+      severity: components['schemas']['FindingSeverity'];
+      /** Shown Count */
+      shown_count: number;
+      /** Specification Ids */
+      specification_ids: string[];
+      /** Stable Key */
+      stable_key: string;
+      status: components['schemas']['FindingStatus'];
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+    };
+    /**
+     * FindingSeverity
+     * @description Severity of one process finding (S19).
+     * @enum {string}
+     */
+    FindingSeverity: 'blocker' | 'major' | 'minor';
+    /**
+     * FindingStatus
+     * @description Lifecycle status of a finding (S19).
+     * @enum {string}
+     */
+    FindingStatus: 'open' | 'acknowledged' | 'corrected' | 'waived' | 'disproven' | 'expired';
     /**
      * FirstTurnSignalResponse
      * @description Counts only: pending proposals and approved memories with changed anchors.
@@ -3402,6 +3689,27 @@ export interface components {
      * @enum {string}
      */
     Language: 'python' | 'typescript' | 'tsx' | 'javascript' | 'jsx';
+    /**
+     * LifecycleEventResponse
+     * @description One appended lifecycle event row.
+     */
+    LifecycleEventResponse: {
+      /** Actor Kind */
+      actor_kind: string;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Evidence Ref */
+      evidence_ref: string | null;
+      /** Finding Id */
+      finding_id: string;
+      from_status: components['schemas']['FindingStatus'];
+      /** Reason */
+      reason: string;
+      to_status: components['schemas']['FindingStatus'];
+    };
     /**
      * MemoryApprovalRequest
      * @description Request body recording explicit consent for destructive deletion.
@@ -3935,6 +4243,63 @@ export interface components {
       status: 'not_ready';
     };
     /**
+     * PendingDueResponse
+     * @description Response body for `GET /v1/audit/process/pending`.
+     */
+    PendingDueResponse: {
+      /** Digest */
+      digest: components['schemas']['PendingItemResponse'][];
+      /** Due */
+      due: components['schemas']['PendingItemResponse'][];
+      /** Project Id */
+      project_id: string;
+      /** Truncated */
+      truncated: boolean;
+    };
+    /**
+     * PendingItemResponse
+     * @description One pending register item with its backoff and closure state.
+     */
+    PendingItemResponse: {
+      /** Backoff Stage */
+      backoff_stage: number;
+      /** Closed At */
+      closed_at: string | null;
+      /** Closure Ref */
+      closure_ref: string | null;
+      /** Key */
+      key: string;
+      /** Last Shown At */
+      last_shown_at: string | null;
+      /**
+       * Opened At
+       * Format: date-time
+       */
+      opened_at: string;
+      /** Pending Id */
+      pending_id: string;
+      /** Project Id */
+      project_id: string;
+      source: components['schemas']['PendingSource'];
+      /** Title */
+      title: string;
+      /** Waived By */
+      waived_by: string | null;
+      /** Waiver Reason */
+      waiver_reason: string | null;
+    };
+    /**
+     * PendingSource
+     * @description Origin of one pending register item (S9).
+     * @enum {string}
+     */
+    PendingSource:
+      | 'advisory'
+      | 'deferred_hardening'
+      | 'unapplied_migration'
+      | 'needed_restart'
+      | 'open_question';
+    /**
      * ProfileResponse
      * @description Effective project profile plus whether a stored row exists.
      */
@@ -4187,6 +4552,43 @@ export interface components {
       status: 'ready';
     };
     /**
+     * RecordFindingRequest
+     * @description Request body for `POST /v1/audit/process/findings`.
+     */
+    RecordFindingRequest: {
+      confidence: components['schemas']['FindingConfidence'];
+      /** Evidence Refs */
+      evidence_refs: components['schemas']['EvidenceRefModel'][];
+      /** Expires At */
+      expires_at?: string | null;
+      finding_class: components['schemas']['FindingClass'];
+      /** Location */
+      location: string;
+      /** Project Id */
+      project_id: string;
+      /** Rule Id */
+      rule_id: string;
+      severity: components['schemas']['FindingSeverity'];
+      /** Specification Ids */
+      specification_ids?: string[];
+      /** Tenant Id */
+      tenant_id?: string | null;
+    };
+    /**
+     * RecordFindingResponse
+     * @description Response body for `POST /v1/audit/process/findings`.
+     */
+    RecordFindingResponse: {
+      /** Created */
+      created: boolean;
+      /** Duplicate */
+      duplicate: boolean;
+      escalation?: components['schemas']['FindingResponse'] | null;
+      finding: components['schemas']['FindingResponse'];
+      /** Reverted */
+      reverted: boolean;
+    };
+    /**
      * ReferenceKind
      * @description Reference kinds emitted by extractors and consumed by resolvers (S6).
      * @enum {string}
@@ -4351,6 +4753,32 @@ export interface components {
        */
       k: number;
       weights?: components['schemas']['ChannelWeights'];
+    };
+    /**
+     * RuleStatResponse
+     * @description Per-rule measurement counts of the S13 ledger.
+     */
+    RuleStatResponse: {
+      /** Acknowledged */
+      acknowledged: number;
+      /** Later Disproven */
+      later_disproven: number;
+      /** Rule Id */
+      rule_id: string;
+      /** Shown */
+      shown: number;
+      /** Waived */
+      waived: number;
+    };
+    /**
+     * RuleStatsResponse
+     * @description Response body for `GET /v1/audit/process/stats`.
+     */
+    RuleStatsResponse: {
+      /** Project Id */
+      project_id: string;
+      /** Rules */
+      rules: components['schemas']['RuleStatResponse'][];
     };
     /**
      * SessionIndexItem
@@ -4813,6 +5241,33 @@ export interface components {
       window_end: string;
     };
     /**
+     * TransitionFindingRequest
+     * @description Request body for `POST /v1/audit/process/findings/{id}/transition`.
+     */
+    TransitionFindingRequest: {
+      actor_kind: components['schemas']['ActorKind'];
+      /** Evidence Ref */
+      evidence_ref?: string | null;
+      /** Project Id */
+      project_id: string;
+      /**
+       * Reason
+       * @default
+       */
+      reason: string;
+      status: components['schemas']['FindingStatus'];
+      /** Tenant Id */
+      tenant_id?: string | null;
+    };
+    /**
+     * TransitionFindingResponse
+     * @description Response body for a finding transition.
+     */
+    TransitionFindingResponse: {
+      event: components['schemas']['LifecycleEventResponse'];
+      finding: components['schemas']['FindingResponse'];
+    };
+    /**
      * UnavailableChannelModel
      * @description One retrieval channel that did not run and why.
      */
@@ -4897,6 +5352,20 @@ export interface components {
      * @enum {string}
      */
     VerdictStatus: 'PROPOSED' | 'ACCEPTED' | 'REJECTED' | 'SUPERSEDED';
+    /**
+     * WaivePendingRequest
+     * @description Request body for `POST /v1/audit/process/pending/{id}/waive`.
+     */
+    WaivePendingRequest: {
+      /** Project Id */
+      project_id: string;
+      /** Tenant Id */
+      tenant_id?: string | null;
+      /** Waived By */
+      waived_by: string;
+      /** Waiver Reason */
+      waiver_reason: string;
+    };
     /**
      * Confidence
      * @description Advisor confidence levels; VERIFIED is impossible for the Advisor (D5).
@@ -5337,6 +5806,762 @@ export interface operations {
         };
       };
       /** @description Invalid input or domain rule */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  list_findings_v1_audit_process_findings_get: {
+    parameters: {
+      query: {
+        project_id: string;
+        status?: components['schemas']['FindingStatus'] | null;
+        rule_id?: string | null;
+        severity?: components['schemas']['FindingSeverity'] | null;
+        finding_class?: components['schemas']['FindingClass'] | null;
+        finding_id?: string | null;
+        limit?: number;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FindingListResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Finding or pending item not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Illegal lifecycle transition or item already settled */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid audit input or bound exceeded */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  record_finding_v1_audit_process_findings_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RecordFindingRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RecordFindingResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Finding or pending item not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Illegal lifecycle transition or item already settled */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid audit input or bound exceeded */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  transition_finding_v1_audit_process_findings__finding_id__transition_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        finding_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['TransitionFindingRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['TransitionFindingResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Finding or pending item not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Illegal lifecycle transition or item already settled */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid audit input or bound exceeded */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  list_pending_due_v1_audit_process_pending_get: {
+    parameters: {
+      query: {
+        project_id: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PendingDueResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Finding or pending item not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Illegal lifecycle transition or item already settled */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid audit input or bound exceeded */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  add_pending_item_v1_audit_process_pending_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AddPendingRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AddPendingResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Finding or pending item not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Illegal lifecycle transition or item already settled */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid audit input or bound exceeded */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  close_pending_item_v1_audit_process_pending__pending_id__close_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        pending_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ClosePendingRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PendingItemResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Finding or pending item not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Illegal lifecycle transition or item already settled */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid audit input or bound exceeded */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  waive_pending_item_v1_audit_process_pending__pending_id__waive_post: {
+    parameters: {
+      query?: {
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path: {
+        pending_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['WaivePendingRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PendingItemResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Finding or pending item not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Illegal lifecycle transition or item already settled */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid audit input or bound exceeded */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_rule_stats_v1_audit_process_stats_get: {
+    parameters: {
+      query: {
+        project_id: string;
+        rule_id?: string | null;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RuleStatsResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Finding or pending item not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Illegal lifecycle transition or item already settled */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid audit input or bound exceeded */
       422: {
         headers: {
           [name: string]: unknown;

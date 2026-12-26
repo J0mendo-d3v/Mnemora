@@ -1,0 +1,62 @@
+{
+  "$defs": {
+    "PendingSource": {
+      "description": "Origin of one pending register item (S9).",
+      "enum": [
+        "advisory",
+        "deferred_hardening",
+        "unapplied_migration",
+        "needed_restart",
+        "open_question"
+      ],
+      "title": "PendingSource",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Request body for `POST /v1/audit/process/pending`.",
+  "properties": {
+    "key": {
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9._:/#@-]{1,256}$",
+      "title": "Key",
+      "type": "string"
+    },
+    "project_id": {
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "title": "Project Id",
+      "type": "string"
+    },
+    "source": {
+      "$ref": "#/$defs/PendingSource"
+    },
+    "tenant_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Tenant Id"
+    },
+    "title": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project_id",
+    "key",
+    "title",
+    "source"
+  ],
+  "title": "AddPendingRequest",
+  "type": "object"
+}

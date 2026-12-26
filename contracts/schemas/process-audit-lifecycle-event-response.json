@@ -1,0 +1,65 @@
+{
+  "$defs": {
+    "FindingStatus": {
+      "description": "Lifecycle status of a finding (S19).",
+      "enum": [
+        "open",
+        "acknowledged",
+        "corrected",
+        "waived",
+        "disproven",
+        "expired"
+      ],
+      "title": "FindingStatus",
+      "type": "string"
+    }
+  },
+  "description": "One appended lifecycle event row.",
+  "properties": {
+    "actor_kind": {
+      "title": "Actor Kind",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "evidence_ref": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Evidence Ref"
+    },
+    "finding_id": {
+      "title": "Finding Id",
+      "type": "string"
+    },
+    "from_status": {
+      "$ref": "#/$defs/FindingStatus"
+    },
+    "reason": {
+      "title": "Reason",
+      "type": "string"
+    },
+    "to_status": {
+      "$ref": "#/$defs/FindingStatus"
+    }
+  },
+  "required": [
+    "finding_id",
+    "from_status",
+    "to_status",
+    "actor_kind",
+    "reason",
+    "evidence_ref",
+    "created_at"
+  ],
+  "title": "LifecycleEventResponse",
+  "type": "object"
+}

@@ -1,0 +1,84 @@
+{
+  "$defs": {
+    "ActorKind": {
+      "description": "Who set a lifecycle status.\n\n``MODEL`` exists so the transition rules can reject it with a typed error;\nit is never stored in the append-only lifecycle events table.",
+      "enum": [
+        "orchestrator",
+        "check",
+        "person",
+        "model"
+      ],
+      "title": "ActorKind",
+      "type": "string"
+    },
+    "FindingStatus": {
+      "description": "Lifecycle status of a finding (S19).",
+      "enum": [
+        "open",
+        "acknowledged",
+        "corrected",
+        "waived",
+        "disproven",
+        "expired"
+      ],
+      "title": "FindingStatus",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Request body for `POST /v1/audit/process/findings/{id}/transition`.",
+  "properties": {
+    "actor_kind": {
+      "$ref": "#/$defs/ActorKind"
+    },
+    "evidence_ref": {
+      "anyOf": [
+        {
+          "maxLength": 256,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:/#@-]{1,256}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Evidence Ref"
+    },
+    "project_id": {
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "title": "Project Id",
+      "type": "string"
+    },
+    "reason": {
+      "default": "",
+      "maxLength": 500,
+      "title": "Reason",
+      "type": "string"
+    },
+    "status": {
+      "$ref": "#/$defs/FindingStatus"
+    },
+    "tenant_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Tenant Id"
+    }
+  },
+  "required": [
+    "project_id",
+    "status",
+    "actor_kind"
+  ],
+  "title": "TransitionFindingRequest",
+  "type": "object"
+}

@@ -1,0 +1,158 @@
+{
+  "$defs": {
+    "EvidenceKind": {
+      "description": "Kind of evidence reference a finding rests on (S2).",
+      "enum": [
+        "file",
+        "commit",
+        "task",
+        "specification",
+        "test",
+        "probe",
+        "review",
+        "migration",
+        "record",
+        "event"
+      ],
+      "title": "EvidenceKind",
+      "type": "string"
+    },
+    "EvidenceRefModel": {
+      "description": "Bounded evidence reference of one finding.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/EvidenceKind"
+        },
+        "ref": {
+          "pattern": "^[A-Za-z0-9._:/#@-]{1,256}$",
+          "title": "Ref",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "ref"
+      ],
+      "title": "EvidenceRefModel",
+      "type": "object"
+    },
+    "FindingClass": {
+      "description": "Finding class; the first three are protected (S12, S19).",
+      "enum": [
+        "security",
+        "unverified_claim",
+        "pending_item",
+        "process",
+        "coverage",
+        "traceability",
+        "other"
+      ],
+      "title": "FindingClass",
+      "type": "string"
+    },
+    "FindingConfidence": {
+      "description": "Closed confidence enum; numeric scores are never used (S2, S15).",
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "title": "FindingConfidence",
+      "type": "string"
+    },
+    "FindingSeverity": {
+      "description": "Severity of one process finding (S19).",
+      "enum": [
+        "blocker",
+        "major",
+        "minor"
+      ],
+      "title": "FindingSeverity",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Request body for `POST /v1/audit/process/findings`.",
+  "properties": {
+    "confidence": {
+      "$ref": "#/$defs/FindingConfidence"
+    },
+    "evidence_refs": {
+      "items": {
+        "$ref": "#/$defs/EvidenceRefModel"
+      },
+      "maxItems": 8,
+      "minItems": 1,
+      "title": "Evidence Refs",
+      "type": "array"
+    },
+    "expires_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expires At"
+    },
+    "finding_class": {
+      "$ref": "#/$defs/FindingClass"
+    },
+    "location": {
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9._:/#@-]{1,240}$",
+      "title": "Location",
+      "type": "string"
+    },
+    "project_id": {
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "title": "Project Id",
+      "type": "string"
+    },
+    "rule_id": {
+      "minLength": 1,
+      "pattern": "^[a-z0-9][a-z0-9._:-]{0,47}$",
+      "title": "Rule Id",
+      "type": "string"
+    },
+    "severity": {
+      "$ref": "#/$defs/FindingSeverity"
+    },
+    "specification_ids": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 16,
+      "title": "Specification Ids",
+      "type": "array"
+    },
+    "tenant_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Tenant Id"
+    }
+  },
+  "required": [
+    "project_id",
+    "rule_id",
+    "location",
+    "severity",
+    "confidence",
+    "finding_class",
+    "evidence_refs"
+  ],
+  "title": "RecordFindingRequest",
+  "type": "object"
+}
