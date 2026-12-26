@@ -263,6 +263,18 @@ RELATION_QUERIES: tuple[RelationGoldenQuery, ...] = (
         qualified_name="src/reports.ReportService.publish",
         expected_symbols=("src/reports.formatReport",),
     ),
+    RelationGoldenQuery(
+        id="callers-spend-report",
+        relation="callers",
+        qualified_name="src/spend.SpendReporter.report",
+        expected_symbols=("src/spend.recordSpend",),
+    ),
+    RelationGoldenQuery(
+        id="callees-record-spend",
+        relation="callees",
+        qualified_name="src/spend.recordSpend",
+        expected_symbols=("src/spend.SpendReporter.report",),
+    ),
 )
 
 

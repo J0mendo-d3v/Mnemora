@@ -468,3 +468,144 @@ def test_this_field_method_call_resolves_through_declared_field_type() -> None:
     assert not any(
         edge[0] == "CALLS" and edge[1] == "src/spend.UnresolvedService.run" for edge in edges
     )
+
+
+def test_parameter_field_method_call_resolves_through_optional_interface_field() -> None:
+    extractions, result, _ = _resolve_sources(
+        {
+            "src/spend.ts": (
+                b"export class SpendReporter {\n"
+                b"  report(): void {}\n"
+                b"}\n"
+                b"export interface SessionIndexDeps {\n"
+                b"  readonly spend?: SpendReporter | undefined;\n"
+                b"}\n"
+            ),
+            "src/session-index.ts": (
+                b"import { SessionIndexDeps } from './spend';\n"
+                b"export function createSessionIndex(deps: SessionIndexDeps): () => void {\n"
+                b"  function recordInjection(): void {\n"
+                b"    deps.spend?.report();\n"
+                b"  }\n"
+                b"  return recordInjection;\n"
+                b"}\n"
+            ),
+        }
+    )
+    edges, unresolved = _resolved_names(extractions, result)
+    assert (
+        "CALLS",
+        "src/session-index.createSessionIndex.recordInjection",
+        "src/spend.SpendReporter.report",
+        "RESOLVED_EXACT",
+    ) in edges
+    assert unresolved == set()
+
+
+def test_parameter_field_method_call_resolves_alias_class_and_same_file_types() -> None:
+    extractions, result, _ = _resolve_sources(
+        {
+            "src/deps.ts": (
+                b"export class Reporter {\n"
+                b"  report(): void {}\n"
+                b"}\n"
+                b"export type AliasDeps = {\n"
+                b"  readonly reporter?: Reporter;\n"
+                b"};\n"
+                b"export class ClassDeps {\n"
+                b"  readonly reporter: Reporter | undefined;\n"
+                b"}\n"
+            ),
+            "src/use.ts": (
+                b"import { AliasDeps, ClassDeps } from './deps';\n"
+                b"export interface LocalDeps {\n"
+                b"  reporter?: LocalReporter;\n"
+                b"}\n"
+                b"export class LocalReporter {\n"
+                b"  report(): void {}\n"
+                b"}\n"
+                b"export function useAlias(deps: AliasDeps): void {\n"
+                b"  deps.reporter?.report();\n"
+                b"}\n"
+                b"export function useClass(deps: ClassDeps): void {\n"
+                b"  deps.reporter?.report();\n"
+                b"}\n"
+                b"export function useLocal(deps: LocalDeps): void {\n"
+                b"  deps.reporter.report();\n"
+                b"}\n"
+            ),
+        }
+    )
+    edges, unresolved = _resolved_names(extractions, result)
+    assert (
+        "CALLS",
+        "src/use.useAlias",
+        "src/deps.Reporter.report",
+        "RESOLVED_EXACT",
+    ) in edges
+    assert (
+        "CALLS",
+        "src/use.useClass",
+        "src/deps.Reporter.report",
+        "RESOLVED_EXACT",
+    ) in edges
+    assert (
+        "CALLS",
+        "src/use.useLocal",
+        "src/use.LocalReporter.report",
+        "RESOLVED_EXACT",
+    ) in edges
+    assert unresolved == set()
+
+
+def test_parameter_field_method_call_unknowns_stay_unresolved_without_name_only_edge() -> None:
+    extractions, result, _ = _resolve_sources(
+        {
+            "src/unresolved.ts": (
+                b"export class SpendReporter {\n"
+                b"  report(): void {}\n"
+                b"}\n"
+                b"export class OtherReporter {\n"
+                b"  ghost(): void {}\n"
+                b"}\n"
+                b"export interface Deps {\n"
+                b"  spend?: SpendReporter;\n"
+                b"}\n"
+                b"export function unknownParam(deps: MissingDeps): void {\n"
+                b"  deps.spend.report();\n"
+                b"}\n"
+                b"export function unknownField(deps: Deps): void {\n"
+                b"  deps.unknown.report();\n"
+                b"}\n"
+                b"export function unknownMember(deps: Deps): void {\n"
+                b"  deps.spend.ghost();\n"
+                b"}\n"
+            ),
+        }
+    )
+    edges, unresolved = _resolved_names(extractions, result)
+    assert (
+        "CALLS",
+        "src/unresolved.unknownParam",
+        "deps.spend.report",
+        "UNRESOLVED",
+        "no_definition",
+        (),
+    ) in unresolved
+    assert (
+        "CALLS",
+        "src/unresolved.unknownField",
+        "deps.unknown.report",
+        "UNRESOLVED",
+        "no_definition",
+        (),
+    ) in unresolved
+    assert (
+        "CALLS",
+        "src/unresolved.unknownMember",
+        "deps.spend.ghost",
+        "UNRESOLVED",
+        "no_definition",
+        (),
+    ) in unresolved
+    assert not any(edge[0] == "CALLS" for edge in edges)

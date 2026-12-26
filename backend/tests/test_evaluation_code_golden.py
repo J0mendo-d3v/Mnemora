@@ -148,10 +148,11 @@ def test_loader_reads_the_committed_golden_set_and_verifies_the_manifest() -> No
     manifest_bytes = (GOLDEN_ROOT / "manifest.json").read_bytes()
     assert golden.manifest_sha256 == hashlib.sha256(manifest_bytes).hexdigest()
     assert len(golden.queries) == 15
-    assert len(golden.files) == 14
+    assert len(golden.files) == 15
     declared = {path for path, _sha in golden.files}
     assert "app/models.py" in declared
     assert "src/billing.ts" in declared
+    assert "src/spend.ts" in declared
     assert "tests/test_orders.py" in declared
     for query in golden.queries:
         assert query.id
@@ -366,7 +367,7 @@ def test_report_document_is_deterministic_and_keeps_the_timestamp_out_of_compare
     assert first["schema_version"] == 1
     assert first["command"] == "python -m mnemora.evaluation code-golden"
     assert first["golden_set"]["queries"] == 15
-    assert first["golden_set"]["fixture_files"] == 14
+    assert first["golden_set"]["fixture_files"] == 15
     assert first["golden_set"]["manifest_verified"] is True
     assert first["scoring"]["recall_ks"] == list(RECALL_KS)
     assert first["scoring"]["hit_ks"] == list(HIT_KS)
@@ -551,6 +552,10 @@ def test_relation_golden_queries_pin_callers_and_callees(scored: dict[str, Any])
         "app.invoices.InvoiceService.issue" in by_id["callers-render-invoice"]["expected_symbols"]
     )
     assert "app.orders.place_order" in by_id["callees-main"]["expected_symbols"]
+    assert by_id["callers-spend-report"]["expected_symbols"] == ["src/spend.recordSpend"]
+    assert by_id["callers-spend-report"]["observed_symbols"] == ["src/spend.recordSpend"]
+    assert by_id["callees-record-spend"]["expected_symbols"] == ["src/spend.SpendReporter.report"]
+    assert by_id["callees-record-spend"]["observed_symbols"] == ["src/spend.SpendReporter.report"]
 
 
 def test_report_carries_relation_golden_queries(scored: dict[str, Any]) -> None:

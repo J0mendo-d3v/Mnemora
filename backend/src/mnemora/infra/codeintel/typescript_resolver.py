@@ -88,11 +88,165 @@ KNOWN_GLOBALS = frozenset(
 )
 
 _TYPE_NAME_PATTERN = r"[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*"
-_FIELD_TYPE_RE = re.compile(r":\s*(" + _TYPE_NAME_PATTERN + r")")
+_UNION_TYPE_PATTERN = (
+    _TYPE_NAME_PATTERN + r"(?:\s*\|\s*(?:" + _TYPE_NAME_PATTERN + r"|undefined|null))*"
+)
 _PARAM_PROPERTY_RE = re.compile(
     r"(?:\b(?:public|private|protected|readonly|override)\b\s*)+"
-    r"([A-Za-z_$][A-Za-z0-9_$]*)\s*\??\s*:\s*(" + _TYPE_NAME_PATTERN + r")"
+    r"([A-Za-z_$][A-Za-z0-9_$]*)\s*\??\s*:\s*(" + _UNION_TYPE_PATTERN + r")"
 )
+_PARAMETER_MODIFIER_RE = re.compile(r"^(?:(?:public|private|protected|readonly|override)\s+)+")
+_PARAMETER_NAME_RE = re.compile(
+    r"^([A-Za-z_$][A-Za-z0-9_$]*)\s*\??\s*(?::\s*(.*)|=.*|$)", re.DOTALL
+)
+
+
+def _normalize_declared_type(raw: str) -> str | None:
+    names: list[str] = []
+    for part in raw.split("|"):
+        candidate = part.strip()
+        if not candidate or candidate in ("undefined", "null"):
+            continue
+        if re.fullmatch(_TYPE_NAME_PATTERN, candidate) is None:
+            return None
+        names.append(candidate)
+    if len(names) != 1:
+        return None
+    return names[0]
+
+
+def _declared_type_for_name(signature: str, name: str) -> str | None:
+    pattern = re.compile(
+        r"(?<![\w$])" + re.escape(name) + r"\s*\??\s*:\s*(" + _UNION_TYPE_PATTERN + r")"
+    )
+    match = pattern.search(signature)
+    if match is None:
+        return None
+    return _normalize_declared_type(match.group(1))
+
+
+def _formal_parameters(signature: str) -> str | None:
+    start = signature.find("(")
+    if start == -1:
+        return None
+    depth = 0
+    quote: str | None = None
+    index = start
+    while index < len(signature):
+        character = signature[index]
+        if quote is not None:
+            if character == "\\":
+                index += 2
+                continue
+            if character == quote:
+                quote = None
+        elif character in "'\"`":
+            quote = character
+        elif character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth == 0:
+                return signature[start + 1 : index]
+        index += 1
+    return None
+
+
+def _split_top_level_parameters(text: str) -> list[str]:
+    parts: list[str] = []
+    current: list[str] = []
+    paren = bracket = brace = angle = 0
+    quote: str | None = None
+    index = 0
+    while index < len(text):
+        character = text[index]
+        if quote is not None:
+            current.append(character)
+            if character == "\\" and index + 1 < len(text):
+                current.append(text[index + 1])
+                index += 2
+                continue
+            if character == quote:
+                quote = None
+            index += 1
+            continue
+        if character in "'\"`":
+            quote = character
+            current.append(character)
+            index += 1
+            continue
+        if character == "," and paren == bracket == brace == angle == 0:
+            parts.append("".join(current))
+            current = []
+            index += 1
+            continue
+        if character == "(":
+            paren += 1
+        elif character == ")":
+            paren = max(0, paren - 1)
+        elif character == "[":
+            bracket += 1
+        elif character == "]":
+            bracket = max(0, bracket - 1)
+        elif character == "{":
+            brace += 1
+        elif character == "}":
+            brace = max(0, brace - 1)
+        elif character == "<":
+            angle += 1
+        elif character == ">" and angle > 0:
+            angle -= 1
+        current.append(character)
+        index += 1
+    parts.append("".join(current))
+    return parts
+
+
+def _strip_type_default(text: str) -> str:
+    depth = 0
+    quote: str | None = None
+    index = 0
+    while index < len(text):
+        character = text[index]
+        if quote is not None:
+            if character == "\\":
+                index += 2
+                continue
+            if character == quote:
+                quote = None
+        elif character in "'\"`":
+            quote = character
+        elif character in "([{<":
+            depth += 1
+        elif character in ")]}>" and depth > 0:
+            depth -= 1
+        elif character == "=" and depth == 0:
+            if index + 1 < len(text) and text[index + 1] == ">":
+                index += 1
+                continue
+            return text[:index]
+        index += 1
+    return text
+
+
+def _parameter_annotation(signature: str, name: str) -> tuple[bool, str | None]:
+    parameters = _formal_parameters(signature)
+    if parameters is None:
+        return False, None
+    for raw in _split_top_level_parameters(parameters):
+        segment = raw.strip()
+        while segment.startswith("..."):
+            segment = segment[3:].lstrip()
+        segment = _PARAMETER_MODIFIER_RE.sub("", segment)
+        match = _PARAMETER_NAME_RE.match(segment)
+        if match is None or match.group(1) != name:
+            continue
+        type_text = match.group(2)
+        if type_text is None:
+            return True, None
+        return True, _normalize_declared_type(_strip_type_default(type_text))
+    return False, None
+
 
 _VALUE_KIND_ORDER: dict[SymbolKind, int] = {
     SymbolKind.CLASS: 0,
@@ -1055,16 +1209,18 @@ class _Resolver:
         for field_id in self.class_members.get(class_id, {}).get(field_name, []):
             info = self.symbols_by_id.get(field_id)
             if info is not None and info.kind is SymbolKind.PROPERTY and info.signature:
-                match = _FIELD_TYPE_RE.search(info.signature)
-                if match is not None:
-                    return match.group(1)
+                type_name = _declared_type_for_name(info.signature, field_name)
+                if type_name is not None:
+                    return type_name
         for constructor_id in self.class_members.get(class_id, {}).get("constructor", []):
             info = self.symbols_by_id.get(constructor_id)
             if info is None or not info.signature:
                 continue
             for match in _PARAM_PROPERTY_RE.finditer(info.signature):
                 if match.group(1) == field_name:
-                    return match.group(2)
+                    type_name = _normalize_declared_type(match.group(2))
+                    if type_name is not None:
+                        return type_name
         next_visited = visited | {class_id}
         for base_id in self.class_bases.get(class_id, []):
             found = self._field_declared_type(base_id, field_name, next_visited)
@@ -1184,6 +1340,120 @@ class _Resolver:
             ref,
         )
 
+    def _parameter_type_name(self, source_id: str, name: str) -> tuple[bool, str | None]:
+        current_id: str | None = source_id
+        visited: set[str] = set()
+        while current_id is not None and current_id not in visited:
+            visited.add(current_id)
+            info = self.symbols_by_id.get(current_id)
+            if info is None:
+                break
+            if info.signature:
+                found, type_name = _parameter_annotation(info.signature, name)
+                if found:
+                    return True, type_name
+            current_id = info.parent_id
+        return False, None
+
+    def _member_declared_type(self, type_info: _SymbolInfo, field_name: str) -> str | None:
+        if type_info.kind in (SymbolKind.CLASS, SymbolKind.INTERFACE, SymbolKind.ENUM):
+            return self._field_declared_type(type_info.symbol_id, field_name)
+        if type_info.kind is SymbolKind.TYPE_ALIAS and type_info.signature:
+            return _declared_type_for_name(type_info.signature, field_name)
+        return None
+
+    def _resolve_parameter_field_member_call(
+        self,
+        path: str,
+        source_id: str,
+        ref: ExtractedReference,
+        parameter_type_name: str | None,
+        field_name: str,
+        method_name: str,
+    ) -> None:
+        strategy = ResolutionStrategy.MEMBER_LOOKUP
+
+        def unresolved(candidates: tuple[str, ...] = ()) -> None:
+            if candidates:
+                self._add_unresolved(
+                    ReferenceKind.CALLS,
+                    source_id,
+                    ref.target,
+                    ResolutionConfidence.AMBIGUOUS,
+                    UnresolvedReason.MULTIPLE_CANDIDATES,
+                    strategy,
+                    ref,
+                    candidates,
+                )
+            else:
+                self._add_unresolved(
+                    ReferenceKind.CALLS,
+                    source_id,
+                    ref.target,
+                    ResolutionConfidence.UNRESOLVED,
+                    UnresolvedReason.NO_DEFINITION,
+                    strategy,
+                    ref,
+                )
+
+        if not parameter_type_name:
+            unresolved()
+            return
+        parameter_outcome = self._resolve_name_target(path, parameter_type_name)
+        if parameter_outcome.status == "ambiguous" and len(parameter_outcome.symbol_ids) >= 2:
+            unresolved(parameter_outcome.symbol_ids)
+            return
+        if parameter_outcome.status != "bound" or len(parameter_outcome.symbol_ids) != 1:
+            unresolved()
+            return
+        type_info = self.symbols_by_id.get(parameter_outcome.symbol_ids[0])
+        if type_info is None or type_info.kind not in (
+            SymbolKind.CLASS,
+            SymbolKind.INTERFACE,
+            SymbolKind.TYPE_ALIAS,
+        ):
+            unresolved()
+            return
+        field_type_name = self._member_declared_type(type_info, field_name)
+        if not field_type_name:
+            unresolved()
+            return
+        field_outcome = self._resolve_name_target(type_info.relative_path, field_type_name)
+        if field_outcome.status == "ambiguous" and len(field_outcome.symbol_ids) >= 2:
+            unresolved(field_outcome.symbol_ids)
+            return
+        if field_outcome.status != "bound" or len(field_outcome.symbol_ids) != 1:
+            unresolved()
+            return
+        field_type_info = self.symbols_by_id.get(field_outcome.symbol_ids[0])
+        if field_type_info is None or field_type_info.kind not in (
+            SymbolKind.CLASS,
+            SymbolKind.INTERFACE,
+            SymbolKind.ENUM,
+        ):
+            unresolved()
+            return
+        member_ids, inherited = self._lookup_member(field_type_info.symbol_id, method_name)
+        if len(member_ids) == 1:
+            confidence = (
+                ResolutionConfidence.RESOLVED_STATIC
+                if inherited or parameter_outcome.indirect or field_outcome.indirect
+                else ResolutionConfidence.RESOLVED_EXACT
+            )
+            self._add_edge(
+                EdgeKind.CALLS,
+                source_id,
+                member_ids[0],
+                confidence,
+                strategy,
+                ref,
+            )
+            return
+        if len(member_ids) > 1:
+            unresolved(tuple(member_ids))
+            return
+        unresolved()
+
     def _enclosing_class(self, source_id: str) -> str | None:
         info = self.symbols_by_id.get(source_id)
         if info is None or info.parent_id is None:
@@ -1251,6 +1521,13 @@ class _Resolver:
         if root == "this" and len(rest) == 2:
             self._resolve_this_field_member_call(path, source_id, ref, rest[0], rest[1])
             return
+        if root not in ("this", "super") and len(rest) == 2:
+            found, parameter_type = self._parameter_type_name(source_id, root)
+            if found:
+                self._resolve_parameter_field_member_call(
+                    path, source_id, ref, parameter_type, rest[0], rest[1]
+                )
+                return
         if root in ("this", "super") and len(rest) == 1:
             class_id = self._enclosing_class(source_id)
             if class_id is not None:

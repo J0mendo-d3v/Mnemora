@@ -1634,7 +1634,7 @@ def _mask_ambiguous_import_types(source: bytes) -> bytes:
 class TypeScriptExtractor:
     """`LanguageExtractor` adapter for TypeScript, TSX, JavaScript and JSX."""
 
-    VERSION = "2"
+    VERSION = "3"
 
     def extract(self, source: bytes, relative_path: str) -> ExtractionResult:
         language = language_for_path(relative_path)
