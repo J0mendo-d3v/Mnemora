@@ -26,7 +26,7 @@ Goal: the graph already holds more than the agent sees; make it answer in few ca
 
 ## Tasks
 
-- [ ] C1 (S2, S10) adapter: render the full explore payload, expose guide and evidence, field-parity test between backend response and rendering; Risk: item 6; route: gentle-ai-worker; stage A; size M
+- [x] C1 DONE 1f5fcb0 (adapter suite 596 green, compact explore 938 bytes on the rich fixture versus 3444 verbose and 155 symbol-only, 4096-byte budget; assess medium, review not due) (S2, S10) adapter: render the full explore payload, expose guide and evidence, field-parity test between backend response and rendering; Risk: item 6; route: gentle-ai-worker; stage A; size M
 - [ ] C2 (S3, S10) backend: identifier-segment index (migration, additive), exact and prefix tiers, path weighting, golden recall metrics; Risk: item 1 (migration) and 6; native review; stage A; size M
 - [ ] C3 (S4, S10) backend: named-symbol anchoring and call paths among anchors in explore; Risk: item 6 and 3 (additive fields); stage B; size L; after C2
 - [ ] C4 (S5, S10) backend and adapter: complete bodies, session de-duplication of returned ranges, truncation notes; Risk: item 6 and 2 (source text leaving the index: redaction must hold); native review; stage B; size L; after C3 and C1
