@@ -59,6 +59,7 @@ from mnemora.code_intel.query_ports import (
     freshness_info,
 )
 from mnemora.code_intel.registration import RegisteredProject
+from mnemora.code_intel.search_ranking import MAX_SEARCH_QUERY_CHARS
 from mnemora.memory.errors import MemoryStorageUnavailableError
 
 logger = structlog.get_logger("mnemora.api.routers.code")
@@ -308,7 +309,7 @@ def get_code_status(
 def search_code_symbols(
     project_id: Annotated[str, Path(min_length=1)],
     services: CodeServicesDep,
-    q: Annotated[str, Query(min_length=1, max_length=256)],
+    q: Annotated[str, Query(min_length=1, max_length=MAX_SEARCH_QUERY_CHARS)],
     tenant_id: EffectiveTenant,
     kind: Annotated[list[SymbolKind] | None, Query()] = None,
     language: Language | None = None,

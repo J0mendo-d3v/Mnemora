@@ -24,6 +24,7 @@ CODE_TABLES = (
     "code_unresolved_candidates",
     "code_index_runs",
     "code_symbol_fts",
+    "code_symbol_segment_fts",
 )
 
 

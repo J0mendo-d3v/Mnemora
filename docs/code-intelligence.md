@@ -12,8 +12,9 @@ only code-intelligence mechanisms, and vector similarity never produces edges.
 
 - Domain (`backend/src/mnemora/code_intel/`): `kinds`, `ids`, `extraction`,
   `resolution`, `ports`, `index_ports`, `registration`, `filesystem`, `discovery`,
-  `freshness`, `indexer`, `query_ports`, `queries` and `explore`. It never imports
-  SQLite, Tree-sitter or FastAPI (`tests/test_architecture.py` enforces this).
+  `freshness`, `indexer`, `query_ports`, `queries`, `explore`, `identifier_segments`
+  and `search_ranking`. It never imports SQLite, Tree-sitter or FastAPI
+  (`tests/test_architecture.py` enforces this).
 - Extractors and resolvers (`backend/src/mnemora/infra/codeintel/`): Tree-sitter
   grammars are pinned base dependencies loaded lazily from the installed wheels
   (nothing is downloaded at index time). `registry.py` maps each language to its
@@ -21,7 +22,8 @@ only code-intelligence mechanisms, and vector similarity never produces edges.
 - SQLite adapters (`backend/src/mnemora/infra/sqlite/code_*.py`): migration 0009
   owns `code_projects`, `code_files`, `code_symbols`, `code_edges`,
   `code_unresolved_refs`, `code_unresolved_candidates`, `code_index_runs` and
-  `code_symbol_fts`. Only metadata, spans, hashes and derived relations are stored
+  `code_symbol_fts`; migration 0025 adds the companion `code_symbol_segment_fts`
+  segment index. Only metadata, spans, hashes and derived relations are stored
   — never file content.
 - HTTP (`backend/src/mnemora/api/`): `routers/code.py`, `code_schemas.py` and the
   per-request `CodeServices` wiring in `dependencies.py`. Endpoints validate and
@@ -52,6 +54,19 @@ string for pre-0024 rows), so the next incremental sync re-extracts exactly the
 files whose stored version differs from the current one and a fixed extractor
 reaches files that are already indexed. The column stores only the version
 key, never file content.
+
+Migration `0025_code_symbol_segments.sql` adds the additive C2/S3 segment index:
+a companion FTS5 table `code_symbol_segment_fts` (`symbol_id`, `tenant_id`,
+`project_id` UNINDEXED plus the indexed `segments` text) mirrored by rowid to
+`code_symbols`, with a shadow-table `symbol_id` index matching
+`idx_code_symbol_fts_content_symbol_id`. It does not alter any existing table.
+The migration's backfill step derives the bounded lower-cased segments from the
+`name` and `qualified_name` of every existing `code_symbols` row (skipping
+secret-like rows exactly like the symbol FTS) inside the migration transaction,
+so an existing database is searchable through the segment tiers immediately and
+no stored symbol, file or edge is rewritten. Every later per-file replacement
+updates both FTS tables in one savepoint, and `rebuild_symbol_fts(tenant,
+project)` rebuilds the segment rows from `code_symbols`.
 
 The checksum-drift error names the drifted migration and explains that the recorded
 checksum differs from the packaged file. Recovery is to restore the build or commit
@@ -435,6 +450,58 @@ Property-style tests cover budgets from 4096 bytes to 256 KiB on both corpora an
 a dense synthetic project. Graph query endpoints still use the D10 traversal
 bounds. Results are deterministic for the same index state.
 
+## Identifier-segment symbol search (S3, C2)
+
+`GET .../code/search` and every internal caller of `search_symbols`
+(`explore`, `guide`, `related_tests`) rank symbols through the segment index
+before BM25. The pure domain helper `code_intel/identifier_segments.py` splits
+identifiers deterministically into lower-cased segments: camelCase and
+PascalCase boundaries, acronym runs (`HTTPServer` -> `http`, `server`), digits
+(`sha256sum` -> `sha`, `256`, `sum`), and `snake_case`/`kebab-case`/whitespace
+separators. The same helper segments the query, so `registerRoot`,
+`register_root` and `register root` all produce the same segment sequence and
+find the same symbol, and `spend reporter` finds `SpendReporter`.
+
+Ranking tiers sit strictly ahead of BM25 (`code_intel/search_ranking.py`):
+
+1. exact qualified-name or exact name match (case-insensitive);
+2. exact segment-sequence match against the symbol name or qualified name
+   (`spend reporter` matches `SpendReporter`);
+3. segment-aware prefix match (`register` matches `registerRoot`, and a
+   multi-segment query may finish with a partial final segment such as
+   `formatR` matching `formatReport`; a single lowercase segment must match a
+   whole segment, so `const` does not prefix-match `constructor`);
+4. BM25 over the symbol's segment index, with the legacy symbol FTS score as
+   fallback for matches in signatures, docstrings and paths (for example
+   `const` or `entry point`).
+
+Query segment matching also requires every leading query segment (all but the
+final one) to match a whole indexed segment, and only the final segment may use
+a prefix, so multi-word queries such as `order test` do not match incidental
+longer module/path tokens like `orders`. Within a tier, definitions (`class`,
+`interface`, `function`, `method`, `property`, `variable`, `constant`,
+`type_alias`, `enum`) add a fixed kind bonus over `module`/`file`/`project`
+symbols, so an exact name match ranks a definition above a module or file
+symbol of the same name; deterministic qualified-name/id tie-breaks still
+resolve the remaining ties.
+
+Generated, test and fixture paths (directory names `test`, `tests`,
+`__tests__`, `fixture`, `fixtures`, `__fixtures__`, `testdata`, `generated`,
+`__generated__`, `gen`, or file-name tokens `test`, `tests`, `spec`, `fixture`,
+`fixtures`, `generated`, `min`) carry half weight inside their tier but are
+never hidden or filtered out. Within equal tier, path weight and normalized
+BM25, results break ties deterministically by qualified name and symbol id.
+The search candidate source is bounded (`MAX_SEARCH_CANDIDATES = 500` ranked
+candidates); the query is limited to `MAX_SEARCH_QUERY_CHARS = 256`
+characters (the HTTP route and the service both reject longer input with
+`422`/`CodeQueryValidationError`), a single symbol indexes at most
+`MAX_SEGMENTS_PER_SYMBOL = 32` segments of at most `MAX_SEGMENT_CHARS = 64`
+characters, and a query contributes at most `MAX_QUERY_SEGMENTS = 32`
+segments. The search response shape is unchanged; the existing `score` carries
+the composite ranking score. Candidates still require all query tokens (AND
+semantics) and keep the existing `kind`, `language`, `path_prefix`, `limit` and
+`offset` filters.
+
 ## Co-change evidence (S2)
 
 `GET .../code/impact` carries an additional, optional `co_changed` block: a
@@ -716,24 +783,24 @@ All endpoints are under `/v1/projects/{project_id}/code` and take an optional
 graph and impact endpoints accept `unresolved_limit` (default `100`, hard max `500`),
 and `explore` accepts it in its body. Errors use `{"detail": "..."}`.
 
-| Method | Path                             | Purpose                                                                                     | Success |
-| ------ | -------------------------------- | ------------------------------------------------------------------------------------------- | ------: |
-| PUT    | `/v1/projects/{project_id}/code` | Register/update authorized root (`root`, optional `languages`, `extra_ignores`)             |     200 |
-| POST   | `.../code/index`                 | Full synchronous rebuild                                                                    |     200 |
-| POST   | `.../code/sync`                  | Incremental synchronous sync                                                                |     200 |
-| GET    | `.../code/status`                | Freshness block plus last run                                                               |     200 |
-| GET    | `.../code/search`                | FTS5/BM25 search (`q`, repeated `kind`, `language`, `path_prefix`, `limit` 1–100, `offset`) |     200 |
-| GET    | `.../code/symbol`                | Definition by `symbol_id` or `qualified_name`                                               |     200 |
-| GET    | `.../code/callers`               | Bounded incoming `CALLS`                                                                    |     200 |
-| GET    | `.../code/callees`               | Bounded outgoing `CALLS`                                                                    |     200 |
-| GET    | `.../code/dependencies`          | Bounded module `IMPORTS`/`EXPORTS` (`direction`)                                            |     200 |
-| GET    | `.../code/inheritance`           | Bounded `EXTENDS` (`direction` both/outgoing/incoming)                                      |     200 |
-| GET    | `.../code/implementations`       | Bounded `IMPLEMENTS` (`direction`)                                                          |     200 |
-| GET    | `.../code/neighborhood`          | Bounded all definitive edges (`direction`)                                                  |     200 |
-| GET    | `.../code/impact`                | Bounded impact plus assumptions, co-change and related tests                                |     200 |
-| POST   | `.../code/explore`               | Structured bounded context package                                                          |     200 |
-| POST   | `.../code/guide`                 | Compact budgeted code guide for agents                                                      |     200 |
-| POST   | `.../code/evidence/validate`     | Revalidate a portable evidence token                                                        |     200 |
+| Method | Path                             | Purpose                                                                                                          | Success |
+| ------ | -------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------: |
+| PUT    | `/v1/projects/{project_id}/code` | Register/update authorized root (`root`, optional `languages`, `extra_ignores`)                                  |     200 |
+| POST   | `.../code/index`                 | Full synchronous rebuild                                                                                         |     200 |
+| POST   | `.../code/sync`                  | Incremental synchronous sync                                                                                     |     200 |
+| GET    | `.../code/status`                | Freshness block plus last run                                                                                    |     200 |
+| GET    | `.../code/search`                | Segment-tiered FTS5/BM25 search (`q` ≤ 256, repeated `kind`, `language`, `path_prefix`, `limit` 1–100, `offset`) |     200 |
+| GET    | `.../code/symbol`                | Definition by `symbol_id` or `qualified_name`                                                                    |     200 |
+| GET    | `.../code/callers`               | Bounded incoming `CALLS`                                                                                         |     200 |
+| GET    | `.../code/callees`               | Bounded outgoing `CALLS`                                                                                         |     200 |
+| GET    | `.../code/dependencies`          | Bounded module `IMPORTS`/`EXPORTS` (`direction`)                                                                 |     200 |
+| GET    | `.../code/inheritance`           | Bounded `EXTENDS` (`direction` both/outgoing/incoming)                                                           |     200 |
+| GET    | `.../code/implementations`       | Bounded `IMPLEMENTS` (`direction`)                                                                               |     200 |
+| GET    | `.../code/neighborhood`          | Bounded all definitive edges (`direction`)                                                                       |     200 |
+| GET    | `.../code/impact`                | Bounded impact plus assumptions, co-change and related tests                                                     |     200 |
+| POST   | `.../code/explore`               | Structured bounded context package                                                                               |     200 |
+| POST   | `.../code/guide`                 | Compact budgeted code guide for agents                                                                           |     200 |
+| POST   | `.../code/evidence/validate`     | Revalidate a portable evidence token                                                                             |     200 |
 
 Error codes:
 
@@ -783,6 +850,11 @@ curl -X POST "http://127.0.0.1:8000/v1/projects/demo/code/guide" \
 
 ## Behavior notes
 
+- The symbol segment FTS table (`code_symbol_segment_fts`) mirrors the
+  rowid/id/scope mapping and redaction of `code_symbol_fts`, is maintained in
+  the same per-file savepoint, and is rebuilt from `code_symbols` by
+  `rebuild_symbol_fts`. Missing segment storage is recreated and repopulated
+  from `code_symbols` the same way as the symbol FTS storage.
 - FTS5 search storage is shared across tenants/projects. When `code_symbol_fts`
   or its content shadow table is missing, a per-file replace recreates the
   storage and repopulates every tenant/project so no other project loses its
@@ -819,8 +891,8 @@ curl -X POST "http://127.0.0.1:8000/v1/projects/demo/code/guide" \
   `AMBIGUOUS`. Tree-sitter is not a type checker.
 - `CONTAINS`, `TYPE_OF`, `RETURNS`, `INSTANTIATES`, `OVERRIDES` and `parameter`
   nodes are not produced in V1 (D3).
-- Code embeddings are postponed (S15, ADR-015); search is FTS5/BM25 plus graph
-  relations only.
+- Code embeddings are postponed (S15, ADR-015); search is segment-tiered
+  FTS5/BM25 plus graph relations only.
 - Pinned grammar limitation handled by retry: `tree-sitter-typescript` 0.23.2
   misparses a valid generic call whose type argument contains a `typeof import()`
   type query with a string literal, for example

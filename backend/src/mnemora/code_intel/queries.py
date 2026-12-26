@@ -43,6 +43,7 @@ from mnemora.code_intel.query_ports import (
 )
 from mnemora.code_intel.registration import RegisteredProject
 from mnemora.code_intel.related_tests import related_tests_for
+from mnemora.code_intel.search_ranking import MAX_SEARCH_QUERY_CHARS
 from mnemora.ingestion.sanitization import contains_secret_like
 
 Direction = Literal["outgoing", "incoming", "both"]
@@ -533,6 +534,10 @@ class CodeQueryService:
         cleaned = query.strip()
         if not cleaned:
             raise CodeQueryValidationError("query must not be blank")
+        if len(cleaned) > MAX_SEARCH_QUERY_CHARS:
+            raise CodeQueryValidationError(
+                f"query must be at most {MAX_SEARCH_QUERY_CHARS} characters"
+            )
         if limit < 1 or limit > 100:
             raise CodeQueryValidationError("limit must be between 1 and 100")
         if offset < 0:

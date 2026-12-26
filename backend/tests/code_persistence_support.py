@@ -33,6 +33,7 @@ CODE_TABLES = (
     "code_unresolved_candidates",
     "code_index_runs",
     "code_symbol_fts",
+    "code_symbol_segment_fts",
 )
 
 NOW = "2026-02-03T00:00:00+00:00"

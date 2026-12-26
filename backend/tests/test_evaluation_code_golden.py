@@ -37,54 +37,53 @@ METRIC_KEYS = tuple([f"recall@{k}" for k in RECALL_KS] + [f"hit@{k}" for k in HI
 BASELINE_METRICS: dict[str, dict[str, dict[str, float]]] = {
     "search": {
         "symbols": {
-            "recall@1": 0.6889,
-            "recall@3": 0.9,
-            "recall@5": 0.9333,
-            "hit@1": 0.8667,
+            "recall@1": 0.7667,
+            "recall@3": 0.95,
+            "recall@5": 1.0,
+            "hit@1": 0.9,
             "hit@3": 1.0,
         },
         "files": {
-            "recall@1": 0.8333,
+            "recall@1": 0.925,
             "recall@3": 1.0,
             "recall@5": 1.0,
-            "hit@1": 0.9333,
+            "hit@1": 1.0,
             "hit@3": 1.0,
         },
     },
     "explore": {
         "symbols": {
-            "recall@1": 0.6889,
-            "recall@3": 0.9,
-            "recall@5": 0.9333,
-            "hit@1": 0.8667,
+            "recall@1": 0.7667,
+            "recall@3": 0.95,
+            "recall@5": 1.0,
+            "hit@1": 0.9,
             "hit@3": 1.0,
         },
         "files": {
-            "recall@1": 0.8333,
+            "recall@1": 0.925,
             "recall@3": 1.0,
             "recall@5": 1.0,
-            "hit@1": 0.9333,
+            "hit@1": 1.0,
             "hit@3": 1.0,
         },
     },
     "guide": {
         "symbols": {
-            "recall@1": 0.6889,
-            "recall@3": 0.9,
-            "recall@5": 0.9,
-            "hit@1": 0.8667,
+            "recall@1": 0.7667,
+            "recall@3": 0.95,
+            "recall@5": 0.95,
+            "hit@1": 0.9,
             "hit@3": 1.0,
         },
         "files": {
-            "recall@1": 0.8333,
+            "recall@1": 0.925,
             "recall@3": 1.0,
             "recall@5": 1.0,
-            "hit@1": 0.9333,
+            "hit@1": 1.0,
             "hit@3": 1.0,
         },
     },
 }
-
 # Per-variant deltas against the `full` baseline: only the non-zero entries.
 EXPECTED_DELTAS: dict[str, dict[str, dict[str, dict[str, float]]]] = {
     "full": {},
@@ -92,30 +91,43 @@ EXPECTED_DELTAS: dict[str, dict[str, dict[str, dict[str, float]]]] = {
     "without_verified_tests": {},
     "name_order_only": {
         "search": {
-            "symbols": {"recall@5": 0.0667},
-            "files": {"recall@1": 0.0667, "hit@1": 0.0667},
+            "symbols": {
+                "recall@1": -0.075,
+                "recall@3": -0.025,
+                "hit@1": -0.1,
+            },
+            "files": {"recall@1": -0.05, "hit@1": -0.05},
         },
         "explore": {
-            "symbols": {"recall@5": 0.0667},
-            "files": {"recall@1": 0.0667, "hit@1": 0.0667},
+            "symbols": {
+                "recall@1": -0.075,
+                "recall@3": -0.025,
+                "hit@1": -0.1,
+            },
+            "files": {"recall@1": -0.05, "hit@1": -0.05},
         },
         "guide": {
-            "files": {"recall@1": 0.0667, "hit@1": 0.0667},
+            "symbols": {
+                "recall@1": -0.075,
+                "recall@3": -0.025,
+                "recall@5": -0.025,
+                "hit@1": -0.1,
+            },
+            "files": {"recall@1": -0.05, "hit@1": -0.05},
         },
     },
     "tight_budget": {
         "guide": {
-            "symbols": {"recall@3": -0.0778, "recall@5": -0.0778},
-            "files": {"recall@3": -0.0667, "recall@5": -0.0667},
+            "symbols": {"recall@3": -0.0583, "recall@5": -0.0583},
+            "files": {"recall@3": -0.05, "recall@5": -0.05},
         }
     },
 }
-
 EXPECTED_CHANGED_QUERIES: dict[str, list[str]] = {
     "full": [],
     "without_cochange": [],
     "without_verified_tests": [],
-    "name_order_only": ["order-module", "billing-module"],
+    "name_order_only": ["order-module", "customer-model", "spend-reporter-camel"],
     "tight_budget": ["place-order-flow", "render-invoice"],
 }
 
@@ -147,7 +159,7 @@ def test_loader_reads_the_committed_golden_set_and_verifies_the_manifest() -> No
     golden = load_golden_set()
     manifest_bytes = (GOLDEN_ROOT / "manifest.json").read_bytes()
     assert golden.manifest_sha256 == hashlib.sha256(manifest_bytes).hexdigest()
-    assert len(golden.queries) == 15
+    assert len(golden.queries) == 20
     assert len(golden.files) == 15
     declared = {path for path, _sha in golden.files}
     assert "app/models.py" in declared
@@ -326,7 +338,7 @@ def test_each_query_reports_its_baseline_rankings_and_changed_surfaces(
     scored: dict[str, Any],
 ) -> None:
     queries = {entry["id"]: entry for entry in scored["queries"]}
-    assert len(queries) == 15
+    assert len(queries) == 20
     place_order = queries["place-order-flow"]
     assert place_order["query"] == "place order"
     assert place_order["baseline"]["guide"]["ranked_symbols"] == [
@@ -366,7 +378,7 @@ def test_report_document_is_deterministic_and_keeps_the_timestamp_out_of_compare
     assert "generated_at" not in compared
     assert first["schema_version"] == 1
     assert first["command"] == "python -m mnemora.evaluation code-golden"
-    assert first["golden_set"]["queries"] == 15
+    assert first["golden_set"]["queries"] == 20
     assert first["golden_set"]["fixture_files"] == 15
     assert first["golden_set"]["manifest_verified"] is True
     assert first["scoring"]["recall_ks"] == list(RECALL_KS)
@@ -391,7 +403,7 @@ def test_report_json_and_markdown_carry_the_baseline_and_the_ablations(
     assert "# Code golden-query evaluation report" in markdown
     assert "## Baseline metrics" in markdown
     assert "## Ablation variants" in markdown
-    assert "| `guide` | `symbols` | 0.6889 | 0.9000 | 0.9000 | 0.8667 | 1.0000 |" in markdown
+    assert "| `guide` | `symbols` | 0.7667 | 0.9500 | 0.9500 | 0.9000 | 1.0000 |" in markdown
     for label in EXPECTED_DELTAS:
         assert f"`{label}`" in markdown
     assert "place-order-flow" in markdown
@@ -491,7 +503,7 @@ def test_cli_code_golden_writes_the_report_and_prints_a_summary(
     summary = json.loads(captured.out)
     assert summary["baseline"]["variant"] == BASELINE_VARIANT
     assert summary["baseline"]["metrics"] == BASELINE_METRICS
-    assert summary["golden_set"]["queries"] == 15
+    assert summary["golden_set"]["queries"] == 20
     assert summary["golden_set"]["manifest_verified"] is True
     assert [entry["label"] for entry in summary["variants"]] == [
         "full",
@@ -508,7 +520,7 @@ def test_cli_code_golden_writes_the_report_and_prints_a_summary(
     assert markdown_path.is_file()
     payload = json.loads(json_path.read_text(encoding="utf-8"))
     assert payload["baseline"]["metrics"] == BASELINE_METRICS
-    assert len(payload["queries"]) == 15
+    assert len(payload["queries"]) == 20
     assert str(Path.home()) not in json_path.read_text(encoding="utf-8")
 
 
@@ -541,6 +553,60 @@ def test_existing_subcommands_still_parse_with_the_code_golden_subcommand_added(
         cli.main(["run", "--force-baseline"])
     with pytest.raises(SystemExit):
         parser.parse_args(["run", "--check", "--update-baseline"])
+
+
+def test_spend_reporter_multi_word_and_case_variant_queries_pin_top_rank(
+    scored: dict[str, Any],
+) -> None:
+    queries = {entry["id"]: entry for entry in scored["queries"]}
+    pinned = {
+        "spend-reporter-words": ("spend reporter", "src/spend.SpendReporter"),
+        "spend-reporter-snake": ("spend_reporter", "src/spend.SpendReporter"),
+        "spend-reporter-camel": ("spendReporter", "src/spend.SpendReporter"),
+        "record-spend-words": ("record spend", "src/spend.recordSpend"),
+        "record-spend-snake": ("record_spend", "src/spend.recordSpend"),
+    }
+    for query_id, (text, expected_symbol) in pinned.items():
+        entry = queries[query_id]
+        assert entry["query"] == text
+        assert entry["expected_symbols"] == [expected_symbol]
+        for surface in SURFACES:
+            baseline = entry["baseline"][surface]
+            assert baseline["ranked_symbols"][0] == expected_symbol, (query_id, surface)
+            assert baseline["metrics"]["symbols"]["recall@1"] == 1.0
+            assert baseline["metrics"]["symbols"]["recall@5"] == 1.0
+
+
+def test_existing_queries_keep_legacy_recall_gates(scored: dict[str, Any]) -> None:
+    new_ids = {
+        "spend-reporter-words",
+        "spend-reporter-snake",
+        "spend-reporter-camel",
+        "record-spend-words",
+        "record-spend-snake",
+    }
+    existing = [entry for entry in scored["queries"] if entry["id"] not in new_ids]
+    assert len(existing) == 15
+    legacy_recall1 = {"search": 0.6889, "explore": 0.6889, "guide": 0.6889}
+    legacy_recall5 = {"search": 0.9333, "explore": 0.9333, "guide": 0.9}
+    for surface in ("search", "explore", "guide"):
+        symbols = [entry["baseline"][surface]["metrics"]["symbols"] for entry in existing]
+        files = [entry["baseline"][surface]["metrics"]["files"] for entry in existing]
+        assert (
+            round(sum(item["recall@1"] for item in symbols) / len(symbols), 4)
+            >= legacy_recall1[surface]
+        )
+        assert (
+            round(sum(item["recall@5"] for item in symbols) / len(symbols), 4)
+            >= legacy_recall5[surface]
+        )
+        assert all(item["recall@5"] == 1.0 for item in files)
+    for surface in ("search", "explore"):
+        for entry in existing:
+            assert entry["baseline"][surface]["metrics"]["symbols"]["recall@5"] == 1.0, (
+                entry["id"],
+                surface,
+            )
 
 
 def test_relation_golden_queries_pin_callers_and_callees(scored: dict[str, Any]) -> None:

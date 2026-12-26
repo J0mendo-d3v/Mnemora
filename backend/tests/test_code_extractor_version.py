@@ -22,8 +22,8 @@ from mnemora.infra.codeintel.registry import DefaultCodeLanguageRegistry
 from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.migrations import MIGRATIONS_DIR, apply_migrations
 
-LATEST_VERSION = 24
-LATEST_NAME = "code_extractor_version"
+LATEST_VERSION = 25
+LATEST_NAME = "code_symbol_segments"
 
 
 class _VersionedExtractor:
@@ -67,7 +67,7 @@ def _pre_0024_dir(tmp_path: Path) -> Path:
     base_dir = tmp_path / "pre-0024-migrations"
     base_dir.mkdir()
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
-        if path.name.startswith("0024"):
+        if path.name.startswith(("0024", "0025")):
             continue
         shutil.copyfile(path, base_dir / path.name)
     return base_dir

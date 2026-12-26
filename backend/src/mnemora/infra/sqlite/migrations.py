@@ -8,8 +8,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from mnemora.code_intel.identifier_segments import symbol_segment_text
 from mnemora.embeddings.normalization import embedding_content_hash
 from mnemora.infra.sqlite.connection import connect, transaction
+from mnemora.ingestion.sanitization import contains_secret_like
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 _FILENAME_PATTERN = re.compile(r"^(\d{4,})_([a-z0-9_]+)\.sql$")
@@ -112,8 +114,46 @@ def _backfill_memory_version_embedding_hashes(connection: sqlite3.Connection) ->
     )
 
 
+def _backfill_code_symbol_segments(connection: sqlite3.Connection) -> None:
+    rows = connection.execute(
+        """
+        SELECT rowid, id, tenant_id, project_id, name, qualified_name,
+               signature, docstring
+        FROM code_symbols
+        ORDER BY rowid
+        """
+    ).fetchall()
+    for row in rows:
+        name = str(row["name"])
+        qualified_name = str(row["qualified_name"])
+        values: tuple[str | None, ...] = (
+            name,
+            qualified_name,
+            None if row["signature"] is None else str(row["signature"]),
+            None if row["docstring"] is None else str(row["docstring"]),
+        )
+        if any(value is not None and contains_secret_like(value) for value in values):
+            continue
+        segments = symbol_segment_text(name, qualified_name)
+        connection.execute(
+            """
+            INSERT INTO code_symbol_segment_fts (
+                rowid, symbol_id, tenant_id, project_id, segments
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                int(row["rowid"]),
+                str(row["id"]),
+                str(row["tenant_id"]),
+                str(row["project_id"]),
+                segments,
+            ),
+        )
+
+
 _POST_MIGRATION_STEPS: dict[tuple[int, str], Callable[[sqlite3.Connection], None]] = {
     (8, "memory_version_embedding_hash"): _backfill_memory_version_embedding_hashes,
+    (25, "code_symbol_segments"): _backfill_code_symbol_segments,
 }
 
 # Table rebuilds must run with foreign_keys disabled outside the transaction;
