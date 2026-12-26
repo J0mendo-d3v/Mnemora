@@ -15,7 +15,6 @@ from mnemora.spend.models import (
     MAX_ENTRY_ID_LENGTH,
     MAX_PROJECT_LENGTH,
     MAX_SESSION_ID_LENGTH,
-    MAX_SUMMARY_DAYS,
     SCOPE_ID_PATTERN,
 )
 
@@ -121,7 +120,5 @@ class SpendSummaryResponse(SpendApiResponse):
     by_reason_code: dict[str, SpendAggregateModel]
     days_total: int
     days_truncated: bool
+    reason_codes_truncated: bool
     refusals: SpendRefusalsModel
-
-
-MAX_SUMMARY_WINDOW_DAYS = MAX_SUMMARY_DAYS

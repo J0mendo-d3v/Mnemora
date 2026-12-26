@@ -10,10 +10,15 @@ from mnemora.spend import (
     DEFAULT_SUMMARY_DAYS,
     ESTIMATE_LABEL,
     ESTIMATE_METHOD,
+    INVALID_REFUSAL_CODE,
+    MAX_BATCH_BYTES,
     MAX_BATCH_ENTRIES,
     MAX_SUMMARY_BYTES,
+    MAX_SUMMARY_DAY_BUCKETS,
     MAX_SUMMARY_DAYS,
     MAX_SUMMARY_ESTIMATED_TOKENS,
+    MAX_SUMMARY_REASON_CODES,
+    MAX_SUMMARY_REFUSAL_CODE_CHARS,
     REASON_CODES,
     REASON_REGISTRY_VERSION,
     SpendBatch,
@@ -23,6 +28,7 @@ from mnemora.spend import (
     SpendValidationError,
     estimate_tokens,
     is_known_reason_code,
+    sanitize_refusal_code,
 )
 from spend_support import entry_data
 
@@ -136,3 +142,15 @@ def test_declared_response_budgets_are_documented_constants() -> None:
     assert MAX_SUMMARY_ESTIMATED_TOKENS == MAX_SUMMARY_BYTES // CHARS_PER_TOKEN
     assert DEFAULT_SUMMARY_DAYS == 7
     assert MAX_SUMMARY_DAYS == 7
+    assert MAX_BATCH_BYTES == 64 * 1024
+    assert MAX_SUMMARY_REASON_CODES == 4
+    assert MAX_SUMMARY_DAY_BUCKETS == MAX_SUMMARY_DAYS
+
+
+def test_refusal_code_sanitizer_requires_a_strict_full_match() -> None:
+    assert sanitize_refusal_code("invented_code") == "invented_code"
+    assert sanitize_refusal_code("invented_code\n") == INVALID_REFUSAL_CODE
+    assert sanitize_refusal_code("bad code!") == INVALID_REFUSAL_CODE
+    assert sanitize_refusal_code("bad\ncode") == INVALID_REFUSAL_CODE
+    assert sanitize_refusal_code("") == INVALID_REFUSAL_CODE
+    assert sanitize_refusal_code("a" * 40) == "a" * MAX_SUMMARY_REFUSAL_CODE_CHARS

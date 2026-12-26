@@ -19,8 +19,6 @@ from mnemora.spend.models import (
 )
 from mnemora.spend.ports import SpendUnitOfWork
 
-DEFAULT_SUMMARY_DAYS = 7
-
 
 def _require_text(value: object, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
@@ -83,7 +81,7 @@ class SpendService:
         scope_tenant = _require_text(tenant_id, "tenant_id")
         scope_project = _require_text(project_id, "project_id")
         lower, upper = _validate_window(since, until)
-        if (upper - lower) > timedelta(days=MAX_SUMMARY_DAYS + 1):
+        if (upper - lower) > timedelta(days=MAX_SUMMARY_DAYS):
             raise SpendLimitError(f"summary window must be at most {MAX_SUMMARY_DAYS} days")
         with self._unit_of_work.read() as repos:
             return repos.ledger.summary(
@@ -116,4 +114,4 @@ class SpendService:
             )
 
 
-__all__ = ["DEFAULT_SUMMARY_DAYS", "SpendService"]
+__all__ = ["SpendService"]

@@ -4453,6 +4453,8 @@ export interface components {
       estimated_only: boolean;
       /** Project Id */
       project_id: string;
+      /** Reason Codes Truncated */
+      reason_codes_truncated: boolean;
       refusals: components['schemas']['SpendRefusalsModel'];
       /** Registry Version */
       registry_version: number;

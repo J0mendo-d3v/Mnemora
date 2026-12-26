@@ -9,13 +9,15 @@ carries no content text and the table is deletable for session/project purge.
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import UTC, datetime
 from typing import ClassVar
 
 from mnemora.infra.sqlite.repository import Repository
 from mnemora.spend.errors import SpendValidationError
 from mnemora.spend.models import (
-    MAX_SUMMARY_REFUSAL_CODE_CHARS,
+    MAX_SUMMARY_DAY_BUCKETS,
+    MAX_SUMMARY_REASON_CODES,
     MAX_SUMMARY_REFUSAL_CODES,
     AppendSpendResult,
     SpendAggregate,
@@ -25,25 +27,15 @@ from mnemora.spend.models import (
     SpendRefusals,
     SpendSummary,
     SpendTotals,
+    sanitize_refusal_code,
 )
-from mnemora.spend.registry import REASON_CODES, REASON_REGISTRY_VERSION
-
-MAX_SUMMARY_REASON_CODES = 4
-SUMMARY_DAY_FORMAT = "%Y-%m-%d"
+from mnemora.spend.registry import REASON_REGISTRY_VERSION
 
 
 def canonical_utc_text(value: datetime) -> str:
     """Return the canonical fixed-width UTC ISO text stored for ledger times."""
     normalized = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
     return normalized.isoformat(timespec="microseconds")
-
-
-def _parse_utc_text(value: str) -> datetime:
-    return datetime.fromisoformat(value)
-
-
-def _summary_day(value: str) -> str:
-    return value[:10]
 
 
 class SqliteSpendLedgerRepository(Repository):
@@ -108,8 +100,11 @@ class SqliteSpendLedgerRepository(Repository):
         codes: tuple[str, ...],
         created_at: datetime,
     ) -> int:
+        """Store at most one bounded row per distinct sanitized refusal code."""
         if not codes:
             return 0
+        counts: Counter[str] = Counter(sanitize_refusal_code(code) for code in codes)
+        ordered = sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))
         stored_at = canonical_utc_text(created_at)
         self.connection.executemany(
             """
@@ -117,11 +112,11 @@ class SqliteSpendLedgerRepository(Repository):
             VALUES (?, ?, ?, ?)
             """,
             (
-                (tenant_id, project_id, code[:MAX_SUMMARY_REFUSAL_CODE_CHARS], stored_at)
-                for code in codes
+                (tenant_id, project_id, code, stored_at)
+                for code, _ in ordered[:MAX_SUMMARY_REFUSAL_CODES]
             ),
         )
-        return len(codes)
+        return len(ordered[:MAX_SUMMARY_REFUSAL_CODES])
 
     def summary(
         self,
@@ -185,15 +180,17 @@ class SqliteSpendLedgerRepository(Repository):
               AND created_at >= ? AND created_at <= ?
             GROUP BY substr(created_at, 1, 10)
             ORDER BY day ASC
+            LIMIT ?
             """,
-            params,
+            (*params, MAX_SUMMARY_DAY_BUCKETS + 1),
         ).fetchall()
+        days_truncated = len(by_day_rows) > MAX_SUMMARY_DAY_BUCKETS
         by_day = {
             str(row["day"]): SpendAggregate(
                 estimated_tokens=int(row["estimated_tokens"]),
                 actual_tokens=int(row["actual_tokens"]),
             )
-            for row in by_day_rows
+            for row in by_day_rows[:MAX_SUMMARY_DAY_BUCKETS]
         }
 
         by_reason_rows = self.connection.execute(
@@ -208,14 +205,15 @@ class SqliteSpendLedgerRepository(Repository):
             ORDER BY SUM(estimated_tokens) DESC, reason_code ASC
             LIMIT ?
             """,
-            (*params, MAX_SUMMARY_REASON_CODES),
+            (*params, MAX_SUMMARY_REASON_CODES + 1),
         ).fetchall()
+        reason_codes_truncated = len(by_reason_rows) > MAX_SUMMARY_REASON_CODES
         by_reason_code = {
             str(row["reason_code"]): SpendAggregate(
                 estimated_tokens=int(row["estimated_tokens"]),
                 actual_tokens=int(row["actual_tokens"]),
             )
-            for row in by_reason_rows
+            for row in by_reason_rows[:MAX_SUMMARY_REASON_CODES]
         }
 
         refusal_count_row = self.connection.execute(
@@ -267,7 +265,8 @@ class SqliteSpendLedgerRepository(Repository):
                     key: value.model_dump(mode="python") for key, value in by_reason_code.items()
                 },
                 "days_total": len(by_day),
-                "days_truncated": False,
+                "days_truncated": days_truncated,
+                "reason_codes_truncated": reason_codes_truncated,
                 "refusals": refusals.model_dump(mode="python"),
             }
         )
@@ -287,20 +286,26 @@ class SqliteSpendLedgerRepository(Repository):
     def purge_for_project(self, *, tenant_id: str, project_id: str) -> int:
         if not tenant_id or not project_id:
             raise SpendValidationError("tenant_id and project_id are required")
-        cursor = self.connection.execute(
-            """
-            DELETE FROM spend_ledger
-            WHERE tenant_id = ? AND project_id = ?
-            """,
-            (tenant_id, project_id),
-        )
-        return max(cursor.rowcount, 0)
+        with self.savepoint("spend_purge_project"):
+            ledger_cursor = self.connection.execute(
+                """
+                DELETE FROM spend_ledger
+                WHERE tenant_id = ? AND project_id = ?
+                """,
+                (tenant_id, project_id),
+            )
+            self.connection.execute(
+                """
+                DELETE FROM spend_refusals
+                WHERE tenant_id = ? AND project_id = ?
+                """,
+                (tenant_id, project_id),
+            )
+        return max(ledger_cursor.rowcount, 0)
 
 
 __all__ = [
     "MAX_SUMMARY_REASON_CODES",
-    "REASON_CODES",
-    "SUMMARY_DAY_FORMAT",
     "SqliteSpendLedgerRepository",
     "canonical_utc_text",
 ]

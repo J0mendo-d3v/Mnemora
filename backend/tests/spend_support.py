@@ -103,6 +103,15 @@ def insert_refusal_row(
     )
 
 
+def refusal_rows(connection: sqlite3.Connection) -> list[tuple[object, ...]]:
+    return [
+        tuple(row)
+        for row in connection.execute(
+            "SELECT tenant_id, project_id, refusal_code, created_at FROM spend_refusals ORDER BY id"
+        ).fetchall()
+    ]
+
+
 def ledger_rows(connection: sqlite3.Connection) -> list[tuple[object, ...]]:
     return [
         tuple(row)
