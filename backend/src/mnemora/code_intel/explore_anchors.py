@@ -129,6 +129,17 @@ def _is_definition(symbol: QuerySymbol) -> bool:
     return symbol.kind not in _NON_DEFINITION_KINDS
 
 
+def _qualified_matches_dotted_name(qualified_name: str, name: str) -> bool:
+    qualified = qualified_name.casefold()
+    candidate = name.casefold()
+    if qualified == candidate:
+        return True
+    if not qualified.endswith(candidate):
+        return False
+    boundary = len(qualified) - len(candidate) - 1
+    return boundary >= 0 and qualified[boundary] in ("/", ".")
+
+
 def _prefer_definitions(symbols: Sequence[QuerySymbol]) -> list[QuerySymbol]:
     ordered = sorted(symbols, key=lambda item: (item.qualified_name, item.id))
     if any(_is_definition(item) for item in ordered):
@@ -170,15 +181,13 @@ def _matches_for_name(
         )
         parts = name.split(".")
         if all(_IDENTIFIER_RE.match(part) for part in parts):
-            suffix = f".{name.casefold()}"
             for symbol in read_port.find_symbols_by_name(
                 parts[-1],
                 tenant_id=tenant_id,
                 project_id=project_id,
                 limit=MAX_ANCHOR_MATCHES_PER_NAME,
             ):
-                qualified = symbol.qualified_name.casefold()
-                if qualified == name.casefold() or qualified.endswith(suffix):
+                if _qualified_matches_dotted_name(symbol.qualified_name, name):
                     matches.append(symbol)
         return _dedupe_symbols(matches)
     matches = list(

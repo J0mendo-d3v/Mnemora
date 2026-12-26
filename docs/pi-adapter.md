@@ -920,10 +920,14 @@ list. It keeps what an agent needs to act and omits machine bookkeeping:
   backend sends the additive `anchors` array.
 - `anchor_call_paths (N, definitive edges only) status=<status>:` prints each
   path as a short `- A -> B -> C` chain of definitive edges, with `status=`
-  from `anchor_path_status` (`none` when absent); an edgeless path falls back
-  to its node chain. It appears only when `anchor_call_paths` or
-  `anchor_path_status` is present, and a non-definitive or `NAME_ONLY`
-  reference never becomes a path.
+  from `anchor_path_status` (`none` when absent; `found`, `no_definitive_path`
+  or `truncated` from the backend); an edgeless path falls back to its node
+  chain. When the backend sent `status=truncated` without an
+  `anchor_call_paths` array (the block was dropped by its byte budget), the
+  count renders as `dropped` instead of `0` so a dropped block never reads as
+  no paths. It appears only when `anchor_call_paths` or `anchor_path_status`
+  is present, and a non-definitive or `NAME_ONLY` reference never becomes a
+  path.
 - `unresolved_callers: N` explains `no_definitive_path` with the same bounded
   unresolved-callers rendering as `callers` and `impact` (at most the declared
   3 entries, `(+N more unresolved callers)` beyond the bound); it appears only

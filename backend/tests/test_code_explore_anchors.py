@@ -106,6 +106,28 @@ def _write_unresolved_project(root: Path) -> None:
     )
 
 
+def _write_hub_anchor_project(root: Path) -> str:
+    (root / "pkg").mkdir(parents=True, exist_ok=True)
+    (root / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (root / "pkg" / "hub.py").write_text(
+        "def leaf_step(value: int) -> int:\n"
+        "    return value\n"
+        "\n"
+        "def middle_step(value: int) -> int:\n"
+        "    return leaf_step(value)\n"
+        "\n"
+        "def hub_entry(value: int) -> int:\n"
+        "    return middle_step(value)\n",
+        encoding="utf-8",
+    )
+    for index in range(20):
+        (root / "pkg" / f"caller_{index:02d}.py").write_text(
+            f"def caller_{index:02d}(value: int) -> int:\n    return hub_entry(value)\n",
+            encoding="utf-8",
+        )
+    return "`hub_entry` `middle_step` `leaf_step`"
+
+
 def _write_dense_anchor_project(root: Path) -> list[str]:
     (root / "pkg").mkdir(parents=True, exist_ok=True)
     (root / "pkg" / "__init__.py").write_text("", encoding="utf-8")
@@ -234,6 +256,71 @@ def test_camel_case_and_snake_case_names_both_anchor(
     ]
 
 
+def test_module_qualified_dotted_names_anchor(client: TestClient, tmp_settings: Settings) -> None:
+    root = tmp_settings.database_path.parent / "anchor-module-qualified"
+    _write_unresolved_project(root)
+    register_and_index(
+        client, project_id="anchor-module-qualified", root=root, languages=["typescript"]
+    )
+
+    class_body = _explore(client, "anchor-module-qualified", {"query": "spend.SpendReporter"})
+    assert [item["qualified_name"] for item in class_body["anchors"]] == ["src/spend.SpendReporter"]
+
+    method_body = _explore(
+        client,
+        "anchor-module-qualified",
+        {"query": "spend.SpendReporter.report"},
+    )
+    assert [item["qualified_name"] for item in method_body["anchors"]] == [
+        "src/spend.SpendReporter.report"
+    ]
+
+    mid_token = _explore(client, "anchor-module-qualified", {"query": "pend.SpendReporter"})
+    assert all(
+        item["qualified_name"] != "src/spend.SpendReporter" for item in mid_token.get("anchors", [])
+    )
+
+
+def test_anchor_status_never_found_without_anchor_payload(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    root = tmp_settings.database_path.parent / "anchor-hub"
+    query = _write_hub_anchor_project(root)
+    register_and_index(client, project_id="anchor-hub", root=root, languages=["python"])
+
+    observed_dropped = False
+    for budget in (4096, 8192, 16384, 65536, 262144):
+        response = client.post(
+            "/v1/projects/anchor-hub/code/explore",
+            json={"query": query, "max_bytes": budget},
+        )
+        assert response.status_code == 200, (budget, response.text)
+        assert len(response.content) <= budget, (budget, len(response.content))
+        body = response.json()
+        status = body.get("anchor_path_status")
+        dropped = body["context_limits"]["dropped_blocks"]
+        if status == "found":
+            assert body.get("anchor_call_paths")
+            assert body.get("anchors")
+        if "anchors" in dropped:
+            observed_dropped = True
+            assert "anchors" not in body
+            assert status != "found"
+        if "anchor_call_paths" in dropped:
+            observed_dropped = True
+            assert "anchor_call_paths" not in body
+            assert status not in ("found", "no_definitive_path")
+        if status == "truncated":
+            assert "anchors" in dropped or "anchor_call_paths" in dropped
+            assert body["context_limits"]["truncated"] is True
+        if status in ("found", "no_definitive_path"):
+            assert "anchors" not in dropped
+            assert "anchor_call_paths" not in dropped
+        assert body.get("anchors") != []
+        assert body.get("anchor_call_paths") != []
+    assert observed_dropped
+
+
 def test_explore_extracts_backticks_dotted_and_file_path_names(
     client: TestClient, tmp_settings: Settings
 ) -> None:
@@ -272,6 +359,8 @@ def test_explore_reports_no_definitive_path_with_unresolved_callers(
     assert body["anchor_call_paths"] == []
     assert body["anchor_path_status"] == "no_definitive_path"
     assert [item["name"] for item in body["unresolved_callers"]] == ["deps.spend.report"]
+    keys = list(body)
+    assert keys.index("unresolved_callers") < keys.index("snippets")
     assert all(
         not (
             edge["source_qualified_name"] == "src/spend.Caller.run"

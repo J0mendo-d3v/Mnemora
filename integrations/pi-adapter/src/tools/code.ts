@@ -398,15 +398,16 @@ function exploreAnchorBlocks(value: CodeExploreResponse): ExploreBlock[] {
     });
   }
   if (value.anchor_call_paths !== undefined || value.anchor_path_status !== undefined) {
-    const paths =
-      value.anchor_call_paths === undefined || value.anchor_call_paths === null
-        ? []
-        : value.anchor_call_paths;
+    const rawPaths = value.anchor_call_paths;
+    const paths = rawPaths === undefined || rawPaths === null ? [] : rawPaths;
     const status = value.anchor_path_status;
     const statusText = status === undefined || status === null ? 'none' : status;
+    const pathsDropped =
+      (rawPaths === undefined || rawPaths === null) && statusText === 'truncated';
+    const countText = pathsDropped ? 'dropped' : String(paths.length);
     blocks.push({
       name: 'anchor_call_paths',
-      title: `anchor_call_paths (${paths.length}, definitive edges only) status=${statusText}:`,
+      title: `anchor_call_paths (${countText}, definitive edges only) status=${statusText}:`,
       items: paths.map((path) => [exploreAnchorCallPathLine(path)]),
     });
   }

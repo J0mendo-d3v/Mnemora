@@ -54,6 +54,7 @@ GUIDE_PARTIAL_BUDGET = "budget_exhausted"
 GUIDE_PARTIAL_ITEM_LIMIT = "item_limit"
 ANCHOR_PATH_FOUND = "found"
 ANCHOR_PATH_NO_DEFINITIVE_PATH = "no_definitive_path"
+ANCHOR_PATH_TRUNCATED = "truncated"
 
 
 class CodeQueryValidationError(ValueError):

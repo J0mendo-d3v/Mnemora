@@ -28,6 +28,7 @@ from mnemora.code_intel.queries import (
 from mnemora.code_intel.query_ports import (
     ANCHOR_PATH_FOUND,
     ANCHOR_PATH_NO_DEFINITIVE_PATH,
+    ANCHOR_PATH_TRUNCATED,
     DEFAULT_MAX_BYTES,
     DEFAULT_MAX_CHARS,
     DEFAULT_MAX_DEPTH,
@@ -498,6 +499,26 @@ def _apply_response_budget(
         return not values["evidence"]
 
     initial_nonempty = {name: not block_empty(name, content) for name in _DROP_BLOCK_ORDER}
+    initial_anchors_nonempty = initial_nonempty["anchors"]
+    initial_anchor_paths_nonempty = initial_nonempty["anchor_call_paths"]
+
+    def anchor_fields(
+        values: Mapping[str, list[Any]],
+    ) -> tuple[str | None, tuple[CodeCallPath, ...] | None]:
+        if anchor_status is None:
+            return None, None
+        anchors_present = bool(values["anchors"])
+        paths_present = bool(values["anchor_call_paths"])
+        anchors_dropped = initial_anchors_nonempty and not anchors_present
+        paths_dropped = initial_anchor_paths_nonempty and not paths_present
+        if anchors_dropped:
+            return (
+                ANCHOR_PATH_TRUNCATED,
+                tuple(values["anchor_call_paths"]) if paths_present else None,
+            )
+        if paths_dropped or (anchor_status == ANCHOR_PATH_FOUND and not paths_present):
+            return ANCHOR_PATH_TRUNCATED, None
+        return anchor_status, tuple(values["anchor_call_paths"])
 
     def item_size(item: Any) -> int:
         key = id(item)
@@ -613,11 +634,13 @@ def _apply_response_budget(
             ("freshness", _json_len(asdict(fresh_current))),
             ("context_limits", _json_len(asdict(limits_zero))),
         ]
+        selected_status, selected_paths = anchor_fields(values)
         if values["anchors"]:
             parts.append(("anchors", list_size(values["anchors"])))
-        if anchor_status is not None:
-            parts.append(("anchor_path_status", _json_len(anchor_status)))
-            parts.append(("anchor_call_paths", list_size(values["anchor_call_paths"])))
+        if selected_status is not None:
+            parts.append(("anchor_path_status", _json_len(selected_status)))
+        if selected_paths is not None:
+            parts.append(("anchor_call_paths", list_size(selected_paths)))
         if values["unresolved_callers"]:
             parts.append(("unresolved_callers", list_size(values["unresolved_callers"])))
         base = _object_json_size(parts)
@@ -760,6 +783,7 @@ def _apply_response_budget(
 
     final_size = size_now()
     limits = build_limits(content, final_size)
+    final_status, final_paths = anchor_fields(content)
     final = CodeExploreResponse(
         query=response.query,
         summary=summary_now(content),
@@ -774,10 +798,8 @@ def _apply_response_budget(
         freshness=fresh_current,
         context_limits=limits,
         anchors=tuple(content["anchors"]),
-        anchor_path_status=anchor_status,
-        anchor_call_paths=(
-            tuple(content["anchor_call_paths"]) if anchor_status is not None else None
-        ),
+        anchor_path_status=final_status,
+        anchor_call_paths=final_paths,
         unresolved_callers=tuple(content["unresolved_callers"]),
     )
     actual_size = _json_len(_explore_payload(final))

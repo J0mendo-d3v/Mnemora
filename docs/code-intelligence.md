@@ -444,7 +444,11 @@ ordinary prose are not treated as code names.
 
 Each extracted name is resolved through the C2 symbol lookup first: exact
 qualified name, exact name, dotted qualified-name suffix, or exact file path for
-a path (definitions rank above `module`/`file`/`project` symbols). Only when that
+a path (definitions rank above `module`/`file`/`project` symbols). A dotted name
+matches a qualified name case-insensitively when it equals it or when the dotted
+suffix starts at a module or path boundary (`/`, `.` or the start), so
+`spend.SpendReporter` and `spend.SpendReporter.report` anchor the definitions in
+`src/spend.ts` while `pend.SpendReporter` does not match mid-token. Only when that
 lookup finds nothing is the C2 segment-tiered search consulted, and only hits in
 the exact or exact-segment-sequence tier are accepted; prefix and BM25 matches
 never become anchors. Up to `MAX_ANCHORS = 6` anchored definitions are kept in
@@ -462,8 +466,15 @@ never produces an edge or path (S11). Paths are bounded by the query `max_depth`
 (hard max 4), `MAX_ANCHOR_PATH_NODES = 128` expanded nodes and
 `MAX_ANCHOR_CALL_PATHS = 20` paths, in deterministic anchor order and
 shortest-first BFS with the existing edge ordering. `anchor_path_status` is
-`found` when at least one definitive path exists and `no_definitive_path`
-otherwise; an empty `anchor_call_paths` never fabricates a path. When no path
+`found` when at least one definitive path exists, `no_definitive_path` when the
+anchored definitions exist but no definitive path exists, and `truncated` when
+the response byte budget dropped the `anchors` or `anchor_call_paths` block.
+`found` always carries a non-empty `anchors` and `anchor_call_paths` payload; a
+genuinely empty `anchor_call_paths` is serialized as `[]` only with
+`no_definitive_path`, while a dropped `anchor_call_paths` block is omitted instead
+of serialized as an empty list, and `context_limits.dropped_blocks` and the
+truncation flags stay consistent with the omitted block. An empty
+`anchor_call_paths` never fabricates a path. When no path
 exists, the caller-side unresolved references for the anchors (the G1
 `unresolved_callers` data, such as `deps.spend.report` for a method target) are
 listed in the additive `unresolved_callers` field instead. The new fields are
@@ -488,6 +499,9 @@ blocks in the documented order `evidence`, `call_paths`, `dependencies`,
 `truncated_unresolved_callers`, `query_truncated`, `unresolved_limit`/
 `unresolved_effective_limit`/`unresolved_budget_shrunk`/`unresolved_total`/
 `unresolved_truncated` and `dropped_blocks` (wholesale dropped optional blocks).
+When the budget drops the `anchors` or `anchor_call_paths` block,
+`anchor_path_status` becomes `truncated` and the dropped anchor call paths are
+omitted rather than serialized as `[]`.
 Property-style tests cover budgets from 4096 bytes to 256 KiB on both corpora and
 a dense synthetic project. Graph query endpoints still use the D10 traversal
 bounds. Results are deterministic for the same index state.

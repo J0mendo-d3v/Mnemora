@@ -319,6 +319,37 @@ describe('mnemora_code explore full payload (S2)', () => {
     expect(text.indexOf('anchor_call_paths (')).toBeLessThan(text.indexOf('relations ('));
   });
 
+  it('renders a truncated anchor status without reporting zero paths', async () => {
+    const { host, ctx } = setupTools({
+      configure: (fake) => {
+        fake.handlers.codeExplore = async () => ({
+          ok: true,
+          value: {
+            ...richExplore,
+            anchors: [symbol()],
+            anchor_path_status: 'truncated',
+            context_limits: contextLimits({
+              truncated: true,
+              truncated_anchor_call_paths: true,
+              dropped_blocks: ['anchor_call_paths'],
+            }),
+          },
+        });
+      },
+    });
+
+    const result = await runTool(
+      host,
+      'mnemora_code',
+      { action: 'explore', query: 'app.handler' },
+      ctx,
+    );
+
+    const text = resultText(result);
+    expect(text).toContain('anchor_call_paths (dropped, definitive edges only) status=truncated:');
+    expect(text).not.toContain('status=no_definitive_path');
+  });
+
   it('renders no_definitive_path with bounded unresolved callers', async () => {
     const callers = Array.from({ length: CODE_UNRESOLVED_SHOWN_LIMIT + 2 }, (_, index) => ({
       ...sampleCodeUnresolved,
@@ -562,6 +593,12 @@ describe('parseCodeExploreResponse additive anchor fields', () => {
       anchor_call_paths: null,
     };
     expect(parseCodeExploreResponse(withNulls)).toEqual(withNulls);
+    const withTruncated = {
+      ...sampleCodeExplore,
+      anchors: [symbol()],
+      anchor_path_status: 'truncated',
+    };
+    expect(parseCodeExploreResponse(withTruncated)).toEqual(withTruncated);
   });
 
   it('rejects malformed optional anchor fields', () => {
