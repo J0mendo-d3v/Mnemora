@@ -70,7 +70,12 @@ mnemora code status --project trial
 and defaults to all discovered languages. `status` shows freshness
 (`SYNCED`/`PENDING`/`DEGRADED`), counts and the last run. Repeat
 `mnemora code sync --project trial` after you edit code during the week so the
-index, the anchors and the reuse rules are compared with current files.
+index, the anchors and the reuse rules are compared with current files. With
+the Pi adapter connected (next step), the first session inside a Git repository
+asks once, showing the root path, before registering it, and then keeps the
+index fresh in the background after your edits (default 20 s of quiet, at most
+one sync per 60 s). Authorizing a root is always a person's decision;
+`MNEMORA_AUTO_INDEX=0` turns the automatic part off.
 
 ## 4. Connect the Pi adapter
 
@@ -88,6 +93,7 @@ its rendered text changed, and it is off when the route answers `404`.
 
 Mnemora also shows what it does on screen without spending tokens: one compact
 line per Mnemora tool call and result, one line for the injected session index
+and one for the code index freshness state
 (`índice inyectado · N memorias · ~T tokens (estimado)`), and a notification
 when a candidate is saved (`guardado · <kind> · «<fragment of at most 60
 characters>» · candidata`). These lines are display-only and never enter the

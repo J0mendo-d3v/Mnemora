@@ -52,6 +52,8 @@ class StoredFile:
     error: str | None = None
     mtime_ns: int | None = None
     resolution_pending: bool = False
+    # Extractor version that produced the stored symbols of this file (W9, B4).
+    extractor_version: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +113,10 @@ class ExtractorRegistry(Protocol):
     """Maps a language to its extractor (D1 composition boundary)."""
 
     def extractor_for(self, language: Language) -> LanguageExtractor: ...
+
+    def extractor_version_for(self, language: Language) -> str:
+        """Version key of the current extractor for a language (W9, B4)."""
+        ...
 
 
 class ResolverRegistry(Protocol):

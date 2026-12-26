@@ -141,6 +141,7 @@ describe('SpendReporter fail-open, batching and breaker (S2)', () => {
     },
     autostart: { enabled: false, idleSeconds: 300 },
     activity: { level: 'normal', fragment: true },
+    autoIndex: { enabled: false, debounceSeconds: 20, minIntervalSeconds: 60 },
   } as const;
 
   function recordingClient(

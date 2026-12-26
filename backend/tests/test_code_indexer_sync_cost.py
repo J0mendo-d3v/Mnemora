@@ -35,6 +35,9 @@ class _CountingRegistry:
     def extractor_for(self, language: Language) -> Any:
         return _CountingExtractor(self._inner.extractor_for(language), self.calls)
 
+    def extractor_version_for(self, language: Language) -> str:
+        return self._inner.extractor_version_for(language)
+
     def resolver_for(self, language: Language) -> Any:
         return self._inner.resolver_for(language)
 

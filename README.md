@@ -104,6 +104,16 @@ responses. On screen the adapter shows display-only lines for its tool calls,
 results and injected session index, and a save notification with the kind and a
 filtered fragment of at most 60 characters (`MNEMORA_ACTIVITY=off|quiet|normal|verbose`,
 default `normal`; `MNEMORA_ACTIVITY_FRAGMENT=0` shows only the id and the kind).
+The code index stays fresh without commands: the first session inside a Git
+repository asks once, showing the absolute root path, before registering it
+(a refusal is remembered per root; authorizing a root is always a person's
+decision and no agent tool can register one), and after that the adapter runs
+debounced background incremental syncs from `FILE_CHANGED` events (default 20 s
+of quiet, at most one sync per 60 s, bounded in time, zero model tokens, never
+executing repository code, never on a turn's critical path). The freshness
+state shows as one activity line. `MNEMORA_AUTO_INDEX=0` turns the feature off;
+`MNEMORA_AUTO_INDEX_DEBOUNCE_SECONDS` and `MNEMORA_AUTO_INDEX_MIN_INTERVAL_SECONDS`
+tune the two timers.
 Spawned backend stdout/stderr go to
 `${XDG_STATE_HOME:-~/.local/state}/mnemora/mnemora-backend.log` (appended;
 truncated once before a spawn when larger than 1 MiB), and the degraded warning

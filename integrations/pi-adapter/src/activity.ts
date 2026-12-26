@@ -92,6 +92,23 @@ export interface ActivityToolResultContext {
   readonly args?: unknown;
 }
 
+// Freshness line for the code index (S10, S11): one display-only line, no
+// tokens, never injected into the model context.
+export interface ActivityFreshnessInput {
+  readonly status: string;
+  readonly isCurrent?: boolean | undefined;
+  readonly created?: number | undefined;
+  readonly modified?: number | undefined;
+  readonly deleted?: number | undefined;
+  readonly level?: ActivityLevel | undefined;
+}
+
+const FRESHNESS_LABELS: Readonly<Record<string, string>> = {
+  SYNCED: 'índice al día',
+  PENDING: 'índice pendiente',
+  DEGRADED: 'índice degradado',
+};
+
 function oneLine(text: string): string {
   return sanitizeTerminalText(text)
     .replace(/[\r\n\t]+/g, ' ')
@@ -152,6 +169,19 @@ export function formatIndexLine(input: ActivityIndexInput): string {
   if (level === 'verbose' && input.candidates !== undefined && input.candidates > 0) {
     parts.push(`${input.candidates} por revisar`);
   }
+  return boundedLine(parts);
+}
+
+export function formatIndexFreshnessLine(input: ActivityFreshnessInput): string {
+  const level = input.level ?? 'normal';
+  const statusLabel = FRESHNESS_LABELS[input.status] ?? 'índice';
+  const changed = (input.created ?? 0) + (input.modified ?? 0) + (input.deleted ?? 0);
+  const parts: string[] = [statusLabel];
+  if (input.isCurrent === false) parts.push('no actualizado');
+  if (level !== 'quiet' && changed > 0) {
+    parts.push(`${changed} cambio${changed === 1 ? '' : 's'}`);
+  }
+  if (level === 'verbose' && input.isCurrent === true) parts.push('sin cambios pendientes');
   return boundedLine(parts);
 }
 
@@ -300,6 +330,8 @@ export interface ActivityHandle {
     readonly id: string;
     readonly content: string;
   }): string | null;
+  // One-line code index freshness state for the footer status (S11).
+  freshnessLine(status: string, changed: number): string | null;
 }
 
 function safePendingCount(pending: PendingHandle | undefined): number | null {
@@ -362,6 +394,19 @@ export function createActivity(deps: ActivityDeps): ActivityHandle {
         return lineComponent(formatToolResultLine(toolName, result, context.args, level));
       } catch {
         return emptyComponent();
+      }
+    },
+    freshnessLine(status, changed): string | null {
+      if (level === 'off' || level === 'quiet') return null;
+      try {
+        return formatIndexFreshnessLine({
+          status,
+          isCurrent: status === 'SYNCED',
+          modified: changed,
+          level,
+        });
+      } catch {
+        return null;
       }
     },
     saveNotification(input): string | null {

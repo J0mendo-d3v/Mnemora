@@ -271,6 +271,38 @@ export interface CodeImpactResponse {
   readonly truncated: boolean;
 }
 
+// Autonomous code index contracts (S11, W9): registration, freshness status
+// and an incremental sync run. The adapter only reads the freshness status and
+// the run status; the rest of the payload stays an untyped JSON object.
+export interface CodeFreshnessBlock {
+  readonly status: string;
+  readonly is_current: boolean;
+}
+
+export interface CodeProjectRegistration {
+  readonly project_id: string;
+  readonly canonical_root: string;
+  readonly freshness: CodeFreshnessBlock;
+}
+
+export interface CodeProjectStatus {
+  readonly project_id: string;
+  readonly canonical_root: string;
+  readonly freshness: CodeFreshnessBlock;
+}
+
+export interface CodeSyncResult {
+  readonly run_id: string;
+  readonly status: string;
+  readonly freshness: CodeFreshnessBlock;
+}
+
+export interface CodeProjectRegistrationRequest {
+  readonly root: string;
+  readonly languages?: readonly string[];
+  readonly extra_ignores?: readonly string[];
+}
+
 export interface ChannelSelection {
   readonly code?: boolean;
   readonly lexical?: boolean;
@@ -1081,6 +1113,45 @@ export function parseCodeGraphResponse(value: unknown): CodeGraphResponse | null
   const relations = parseArray(value.relations, parseCodeEdge);
   if (nodes === null || relations === null) return null;
   return { root, nodes, relations, ...tail };
+}
+
+function parseCodeFreshnessBlock(value: unknown): CodeFreshnessBlock | null {
+  if (!isRecord(value)) return null;
+  if (!isString(value.status)) return null;
+  if (typeof value.is_current !== 'boolean') return null;
+  return { status: value.status, is_current: value.is_current };
+}
+
+export function parseCodeProjectRegistration(value: unknown): CodeProjectRegistration | null {
+  if (!isRecord(value)) return null;
+  if (!isString(value.project_id) || !isString(value.canonical_root)) return null;
+  const freshness = parseCodeFreshnessBlock(value.freshness);
+  if (freshness === null) return null;
+  return {
+    project_id: value.project_id,
+    canonical_root: value.canonical_root,
+    freshness,
+  };
+}
+
+export function parseCodeProjectStatus(value: unknown): CodeProjectStatus | null {
+  if (!isRecord(value)) return null;
+  if (!isString(value.project_id) || !isString(value.canonical_root)) return null;
+  const freshness = parseCodeFreshnessBlock(value.freshness);
+  if (freshness === null) return null;
+  return {
+    project_id: value.project_id,
+    canonical_root: value.canonical_root,
+    freshness,
+  };
+}
+
+export function parseCodeSyncResult(value: unknown): CodeSyncResult | null {
+  if (!isRecord(value)) return null;
+  if (!isString(value.run_id) || !isString(value.status)) return null;
+  const freshness = parseCodeFreshnessBlock(value.freshness);
+  if (freshness === null) return null;
+  return { run_id: value.run_id, status: value.status, freshness };
 }
 
 export function parseCodeImpactResponse(value: unknown): CodeImpactResponse | null {

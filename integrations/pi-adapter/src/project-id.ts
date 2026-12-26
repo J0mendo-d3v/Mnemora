@@ -132,6 +132,23 @@ export function deriveProjectIdentity(
 }
 
 /**
+
+ * Returns the absolute Git repository root of `cwd`, or null when `cwd` is
+ * outside a Git repository or git is unavailable. Used by the autonomous code
+ * index (S11, W9) to decide which root a person may authorize.
+ */
+export function resolveGitRoot(
+  cwd: string,
+  runGit: (cwd: string, args: readonly string[]) => string | null = defaultRunGit,
+): string | null {
+  const absoluteCwd = resolve(cwd);
+  const raw = runGit(absoluteCwd, ['rev-parse', '--show-toplevel']);
+  if (raw === null) return null;
+  const resolved = resolve(raw);
+  return resolved === '' ? null : resolved;
+}
+
+/**
  * Parses the opt-in legacy id mapping, e.g.
  * `MNEMORA_PROJECT_ID_ALIASES="backend=backend-1a2b3c4d,api=api-5e6f7a8b"`.
  */

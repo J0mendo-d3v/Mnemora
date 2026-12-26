@@ -80,6 +80,16 @@ export interface LifecycleDeps {
   // Spending ledger sink: flushed with the capture sink so a retried spend batch
   // lands within the same bounded deadline; fail-open.
   readonly spend?: { flush(deadlineMs: number): Promise<void> } | undefined;
+  // Autonomous code index hooks (S11, W9): session start asks for root
+  // confirmation, every FILE_CHANGED arms the debounced background sync, and
+  // shutdown clears pending timers. Absent keeps capture-only installs quiet.
+  readonly codeIndex?:
+    | {
+        readonly onSessionStart: (ctx: PiContext) => void;
+        readonly onFileChanged: () => void;
+        readonly onShutdown: () => void;
+      }
+    | undefined;
 }
 
 export interface LifecycleStats {
@@ -544,6 +554,7 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     launchAutostart(ctx, current);
     launchProbe(ctx, current);
     launchPendingRefresh(ctx, current);
+    notifyCodeSessionStart(ctx);
   }
 
   function handleToolStart(payload: unknown, ctx: PiContext): void {
@@ -616,7 +627,41 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
       FILE_WRITE_TOOLS.has(toolName) &&
       pathRef !== null
     ) {
-      record(ctx, (stamp) => buildFileChanged(stamp, pathRef));
+      if (record(ctx, (stamp) => buildFileChanged(stamp, pathRef))) {
+        // A recorded file change arms the debounced background code sync
+        // (S11, W9). Never awaited: the turn stays on its critical path.
+        notifyCodeFileChanged();
+      }
+    }
+  }
+
+  function notifyCodeFileChanged(): void {
+    const codeIndex = deps.codeIndex;
+    if (codeIndex === undefined) return;
+    try {
+      codeIndex.onFileChanged();
+    } catch {
+      // The code index is fail-open and never blocks a turn.
+    }
+  }
+
+  function notifyCodeSessionStart(ctx: PiContext): void {
+    const codeIndex = deps.codeIndex;
+    if (codeIndex === undefined) return;
+    try {
+      codeIndex.onSessionStart(ctx);
+    } catch {
+      // Fail-open.
+    }
+  }
+
+  function notifyCodeShutdown(): void {
+    const codeIndex = deps.codeIndex;
+    if (codeIndex === undefined) return;
+    try {
+      codeIndex.onShutdown();
+    } catch {
+      // Fail-open.
     }
   }
 
@@ -669,6 +714,7 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
 
   async function handleShutdown(_payload: unknown, ctx: PiContext): Promise<void> {
     resetSessionIndex();
+    notifyCodeShutdown();
     const hadSession = sessionId !== null;
     const skipSessionEnd = !enabled && sawSession;
     sawSession = false;

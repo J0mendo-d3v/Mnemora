@@ -70,9 +70,9 @@ def test_spend_migration_applies_from_empty_database(tmp_path: Path) -> None:
     try:
         state = apply_migrations(connection)
 
-        assert state.applied_count == 23
-        assert state.latest_version == 23
-        assert state.latest_name == "spend_ledger"
+        assert state.applied_count == 24
+        assert state.latest_version == 24
+        assert state.latest_name == "code_extractor_version"
         assert {"spend_ledger", "spend_refusals"} <= _table_names(connection)
         assert _index_names(connection) >= EXPECTED_INDEXES
         ledger_columns = {
@@ -118,9 +118,9 @@ def test_spend_migration_upgrades_0022_base_preserving_data(tmp_path: Path) -> N
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 23
-        assert state.latest_version == 23
-        assert state.latest_name == "spend_ledger"
+        assert state.applied_count == 24
+        assert state.latest_version == 24
+        assert state.latest_name == "code_extractor_version"
         assert [str(row[0]) for row in connection.execute("SELECT id FROM memory_items")] == [
             "memory-1"
         ]
