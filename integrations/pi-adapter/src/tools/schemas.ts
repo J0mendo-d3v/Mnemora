@@ -100,7 +100,8 @@ export const codeParameters: Readonly<Record<string, unknown>> = {
     symbol: {
       type: 'string',
       maxLength: MAX_SYMBOL_CHARS,
-      description: 'Qualified symbol name (callers, callees, impact)',
+      description:
+        'Qualified symbol name, or bare name resolved by search (callers, callees, impact)',
     },
     paths: PATHS_PROPERTY,
     limit: LIMIT_PROPERTY,

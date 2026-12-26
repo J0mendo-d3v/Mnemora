@@ -56,6 +56,24 @@ export const sampleCodeImpact: CodeImpactResponse = {
   truncated: false,
 };
 
+export const sampleCodeUnresolved = {
+  source_id: 'sym-2',
+  source_qualified_name: 'app.main',
+  source_file_path: 'src/app.py',
+  kind: 'CALLS',
+  name: 'deps.report',
+  confidence: 'UNRESOLVED',
+  reason: 'no_definition',
+  candidates: [],
+  evidence_source: 'static',
+  strategy: 'member_lookup',
+  ref_start_line: 12,
+  ref_start_column: 4,
+  ref_end_line: 12,
+  ref_end_column: 16,
+  retry_state: 'PENDING',
+} as const;
+
 export {
   sampleCodeExplore,
   sampleMemoryDetail,
