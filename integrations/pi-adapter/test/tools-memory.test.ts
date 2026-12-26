@@ -154,9 +154,15 @@ describe('mnemora_memory submit_observation', () => {
       duplicate: false,
     });
     expect(ctx.ui.notifications).toEqual([
-      { message: 'memory candidate saved: mem-1', level: 'info' },
+      { message: 'guardado · hecho · «remember this» · candidata', level: 'info' },
     ]);
-    expect(JSON.stringify(ctx.ui.notifications)).not.toContain('remember');
+    // S10: the saved line carries a filtered fragment of at most 60 characters,
+    // never the full content and never a newline.
+    const line = ctx.ui.notifications[0]?.message ?? '';
+    const fragment = line.split('«')[1]?.split('»')[0] ?? '';
+    expect(fragment).toBe('remember this');
+    expect(fragment.length).toBeLessThanOrEqual(60);
+    expect(line).not.toContain('\n');
   });
 
   it('reports duplicates without notifying and honors explicit confidence and memory type', async () => {

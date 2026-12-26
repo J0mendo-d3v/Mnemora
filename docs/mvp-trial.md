@@ -86,6 +86,16 @@ adapter injects the approved-only session index at session start as project
 data (never as instructions), once per session and again after a compaction when
 its rendered text changed, and it is off when the route answers `404`.
 
+Mnemora also shows what it does on screen without spending tokens: one compact
+line per Mnemora tool call and result, one line for the injected session index
+(`índice inyectado · N memorias · ~T tokens (estimado)`), and a notification
+when a candidate is saved (`guardado · <kind> · «<fragment of at most 60
+characters>» · candidata`). These lines are display-only and never enter the
+model context. `MNEMORA_ACTIVITY=quiet` keeps errors and decisions only,
+`MNEMORA_ACTIVITY=verbose` adds detail, `MNEMORA_ACTIVITY=off` turns the layer
+off, and `MNEMORA_ACTIVITY_FRAGMENT=0` shows only the id and the kind in the
+save notification.
+
 The agent can propose a memory with the `mnemora_memory submit_observation`
 tool; the result reports the new candidate id. It has no apply, reject, delete
 or undo action.

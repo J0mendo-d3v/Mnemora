@@ -16,11 +16,12 @@
 //   execute(toolCallId, params, signal, onUpdate, ctx) returning content/details/isError
 // - docs/extensions.md "pi.registerCommand(name, options)": description, handler(args, ctx),
 //   getArgumentCompletions(prefix)
+// - docs/extensions.md "Custom Rendering" and "pi.registerMessageRenderer(customType, renderer)":
+//   renderCall(args, theme, context), renderResult(result, options, theme, context) and
+//   message renderers returning a TUI component. The adapter depends on no host package (D1),
+//   so renderers are typed structurally: only `render(width)` is required.
 // - examples/extensions/status-line.ts, notify.ts, permission-gate.ts, protected-paths.ts,
-//   hello.ts, dynamic-tools.ts, todo.ts
-//
-// Layout is additive: renderers (renderCall/renderResult) are documented as optional and are
-// deliberately not modelled because they depend on host TUI classes.
+//   hello.ts, dynamic-tools.ts, todo.ts, message-renderer.ts
 
 export type ExtensionMode = 'tui' | 'rpc' | 'json' | 'print';
 
@@ -165,15 +166,52 @@ export interface BeforeAgentStartEvent {
   readonly prompt?: string;
 }
 
+// The injected session index message. `display` is true only when the activity layer
+// registered a message renderer for it; the rendered line is display-only and the
+// message content is unchanged.
 export interface HiddenMessage {
   readonly customType: string;
   readonly content: string;
-  readonly display: false;
+  readonly display: boolean;
   readonly details?: Readonly<Record<string, unknown>>;
 }
 
 export interface BeforeAgentStartResult {
   readonly message?: HiddenMessage;
+}
+
+// Structural TUI component (docs/tui.md "Component"): the adapter never imports host TUI
+// classes, so an activity renderer returns only a plain object with `render(width)`.
+export interface HarnessComponent {
+  render(width: number): readonly string[];
+}
+
+// Message renderer input (docs/extensions.md "Message and Entry Rendering").
+export interface HarnessMessage {
+  readonly customType: string;
+  readonly content: string;
+  readonly details?: Readonly<Record<string, unknown>> | undefined;
+}
+
+export interface HarnessMessageRenderOptions {
+  readonly expanded: boolean;
+  readonly outputPad?: number | undefined;
+}
+
+// Render context subset received by renderCall/renderResult; the adapter reads only `args`.
+export interface ToolRenderContext {
+  readonly args: unknown;
+  readonly cwd?: string | undefined;
+  readonly expanded?: boolean | undefined;
+  readonly isPartial?: boolean | undefined;
+  readonly isError?: boolean | undefined;
+  readonly toolCallId?: string | undefined;
+  readonly state?: Readonly<Record<string, unknown>> | undefined;
+}
+
+export interface ToolRenderOptions {
+  readonly expanded: boolean;
+  readonly isPartial: boolean;
 }
 
 // Tool execution events (docs/extensions.md "tool_execution_start / tool_execution_update /
@@ -245,6 +283,18 @@ export interface ToolDefinition {
     onUpdate: ToolUpdateCallback | undefined,
     ctx: PiContext,
   ): Promise<ToolResult>;
+  // Optional display-only renderers (S10). They never change the result text.
+  renderCall?(
+    args: unknown,
+    theme: unknown,
+    context: ToolRenderContext,
+  ): HarnessComponent;
+  renderResult?(
+    result: ToolResult,
+    options: ToolRenderOptions,
+    theme: unknown,
+    context: ToolRenderContext,
+  ): HarnessComponent;
 }
 
 // Autocomplete items returned by getArgumentCompletions (docs/extensions.md
@@ -272,4 +322,14 @@ export interface PiHost {
   ): () => void;
   registerTool(definition: ToolDefinition): void;
   registerCommand(name: string, definition: CommandDefinition): void;
+  // Documented as pi.registerMessageRenderer(customType, renderer); optional so a
+  // minimal host still loads (the injected index then stays hidden).
+  registerMessageRenderer?(
+    customType: string,
+    renderer: (
+      message: HarnessMessage,
+      options: HarnessMessageRenderOptions,
+      theme: unknown,
+    ) => HarnessComponent | undefined,
+  ): void;
 }

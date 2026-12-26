@@ -140,6 +140,9 @@ export interface MemoryIngestResponse {
   readonly memory_id: string;
   readonly state: MemoryState;
   readonly duplicate: boolean;
+  // Suggested kind from the backend when it reports one; the adapter shows it in the
+  // save activity line and never changes the stored kind with it.
+  readonly suggested_kind?: MemoryKind | null;
 }
 
 export interface MemorySearchResult {
@@ -837,7 +840,16 @@ export function parseMemoryIngestResponse(value: unknown): MemoryIngestResponse 
   if (!isRecord(value)) return null;
   if (!isString(value.memory_id) || !isOneOf(value.state, MEMORY_STATES)) return null;
   if (typeof value.duplicate !== 'boolean') return null;
-  return { memory_id: value.memory_id, state: value.state, duplicate: value.duplicate };
+  const parsed: MemoryIngestResponse = {
+    memory_id: value.memory_id,
+    state: value.state,
+    duplicate: value.duplicate,
+  };
+  if (value.suggested_kind !== undefined && value.suggested_kind !== null) {
+    if (!isOneOf(value.suggested_kind, MEMORY_KINDS)) return null;
+    return { ...parsed, suggested_kind: value.suggested_kind };
+  }
+  return parsed;
 }
 
 export function parseMemorySearchResponse(value: unknown): MemorySearchResponse | null {

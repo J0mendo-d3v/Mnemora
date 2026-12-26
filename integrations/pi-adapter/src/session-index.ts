@@ -1,3 +1,4 @@
+import type { ActivityHandle } from './activity';
 import type { RequestOptions, Result } from './client';
 import type { AdapterConfig } from './config';
 import type { MemorySessionIndexResponse } from './contracts';
@@ -32,6 +33,8 @@ export interface SessionIndexDeps {
   // Optional spending ledger sink; absent keeps the index install free of
   // spend reporting (S2, W1b).
   readonly spend?: SpendRecorder | undefined;
+  // Optional activity layer (S10): renders the injected message as one line.
+  readonly activity?: ActivityHandle | undefined;
 }
 
 export interface SessionIndexController {
@@ -207,11 +210,20 @@ export function createSessionIndex(deps: SessionIndexDeps): SessionIndexControll
     if (wasReshow && content === lastContent) return undefined;
     lastContent = content;
     recordInjection(sessionId, content, wasReshow);
+    // The message content is unchanged; `display` only turns on the registered
+    // activity renderer, which shows one line instead of the hidden block.
+    const activity = deps.activity;
+    const memories = outcome.value.current_count;
+    const candidates = outcome.value.candidate_count;
+    const display = activity?.indexVisible() === true;
     return {
       message: {
         customType: SESSION_INDEX_CUSTOM_TYPE,
         content,
-        display: false,
+        display,
+        ...(activity === undefined
+          ? {}
+          : { details: activity.indexDetails(content, memories, candidates) }),
       },
     };
   }

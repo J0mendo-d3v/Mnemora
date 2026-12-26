@@ -1,3 +1,4 @@
+import { createActivity, type ActivityHandle } from './activity';
 import type { PiContext, PiHost, ToolDefinition, ToolResult } from './host';
 import { runAdvisorAction } from './tools/advisor';
 import { runCodeAction } from './tools/code';
@@ -100,7 +101,11 @@ const TOOL_SPECS: readonly ToolSpec[] = [
 // first tool's guidelines, so it is not repeated per tool.
 const SHARED_GUIDANCE: readonly string[] = [MEMORY_EVIDENCE_GUIDANCE];
 
-function buildDefinition(spec: ToolSpec, deps: ResolvedToolDeps): ToolDefinition {
+function buildDefinition(
+  spec: ToolSpec,
+  deps: ResolvedToolDeps,
+  activity: ActivityHandle,
+): ToolDefinition {
   const shared = spec.name === 'mnemora_memory' ? SHARED_GUIDANCE : [];
   return {
     name: spec.name,
@@ -109,6 +114,14 @@ function buildDefinition(spec: ToolSpec, deps: ResolvedToolDeps): ToolDefinition
     promptSnippet: spec.promptSnippet,
     promptGuidelines: [...spec.promptGuidelines, ...shared],
     parameters: spec.parameters,
+    // Display-only renderers (S10): compact one-line call and result, never part of
+    // the tool result text or the model context.
+    renderCall(args, _theme, context) {
+      return activity.renderToolCall(spec.name, args ?? context?.args);
+    },
+    renderResult(result, options, _theme, context) {
+      return activity.renderToolResult(spec.name, result, options, context);
+    },
     async execute(_toolCallId, params, signal, _onUpdate, ctx): Promise<ToolResult> {
       let action = 'unknown';
       if (signal?.aborted === true) {
@@ -129,11 +142,19 @@ function buildDefinition(spec: ToolSpec, deps: ResolvedToolDeps): ToolDefinition
 }
 
 export function registerTools(host: PiHost, deps: ToolDeps): void {
+  const activity =
+    deps.activity ??
+    createActivity({
+      config: deps.config,
+      canRenderMessage: false,
+      pending: deps.pending,
+    });
   const resolved: ResolvedToolDeps = {
     config: deps.config,
     client: deps.client,
     clock: deps.clock,
     pending: deps.pending,
+    activity,
   };
-  for (const spec of TOOL_SPECS) host.registerTool(buildDefinition(spec, resolved));
+  for (const spec of TOOL_SPECS) host.registerTool(buildDefinition(spec, resolved, activity));
 }

@@ -151,8 +151,11 @@ still registering the disabled command/tool responses.
   `execute(toolCallId, params, signal, onUpdate, ctx)` and
   `getArgumentCompletions(prefix)`), plus the examples `status-line.ts`,
   `notify.ts`, `permission-gate.ts`, `protected-paths.ts`, `hello.ts`,
-  `dynamic-tools.ts` and `todo.ts`. Optional renderers (`renderCall`/
-  `renderResult`) are host TUI specific and deliberately not modelled.
+  `dynamic-tools.ts`, `todo.ts` and `message-renderer.ts`. The optional
+  renderers used by the activity layer (`renderCall`/`renderResult` on tools and
+  `registerMessageRenderer(customType, renderer)` on the host) are modelled
+  structurally: the adapter imports no host TUI package, so a renderer returns a
+  plain object with `render(width)`.
 - `src/ids.ts`: fixed capture identity (source prefix `pi-adapter`,
   `harness: pi`, `actor: developer`), the per-instance run nonce
   (`adapterSource` = `pi-adapter.<nonce>` plus `e<epoch>` after a counter
@@ -236,13 +239,23 @@ still registering the disabled command/tool responses.
   reporting" below).
 - `src/session-index.ts`: `installSessionIndex(host, deps)`, the session index
   controller (see "Session index injection" below).
+- `src/activity.ts`: the activity layer (S10, W8). It builds the display-only
+  one-line renderings (`formatToolCallLine`, `formatToolResultLine`,
+  `formatIndexLine`, `formatSaveLine`), filters and clips the saved-content
+  fragment (`activityFragment`), declares its character budgets and exposes
+  `createActivity(deps)`, which returns the renderers registered on the host
+  and the save notification. Nothing it produces enters the model context, the
+  tool result text or an injected message.
 
 ## Session index injection
 
 The adapter injects the approved-only session index returned by
-`GET /v1/memory/session-index` into the agent as a hidden data message
-(`customType: mnemora-session-index`, `display: false`) marked as project data,
-never instructions. The text is sanitized (terminal escapes and control
+`GET /v1/memory/session-index` into the agent as a data message
+(`customType: mnemora-session-index`) marked as project data, never
+instructions. The message is `display: false` (hidden) when the activity layer
+reports the index hidden (activity off or quiet, or a host without
+`registerMessageRenderer`), and `display: true` with the one-line activity
+rendering otherwise; the injected content bytes are identical either way. The text is sanitized (terminal escapes and control
 characters neutralized), secret-redacted (including the configured API token)
 and bounded before it is sent; nothing else in the message is written by the
 adapter.
@@ -336,6 +349,64 @@ Declared budgets (pinned by tests):
 - One spend batch: at most 50 entries and at most 64 KiB serialized.
 - Injected tokens: 0 (reporting only writes to the ledger).
 
+## Activity layer
+
+Mnemora shows what it does on the screen without spending tokens (S10). The
+activity layer is **display-only**: its lines never enter the model context,
+never change a tool result, never add injected text and are never sent to the
+backend. Token figures reuse the spending ledger estimate
+(`CHARS_PER_TOKEN = 4`, rounded up) and are always labelled as an estimate.
+
+What it renders:
+
+| Surface | How | Line |
+| ------- | --- | ---- |
+| Mnemora tool call | `renderCall` of each grouped tool | `búsqueda · «consulta»` |
+| Mnemora tool result | `renderResult` of each grouped tool | `búsqueda · 4 resultados · ~600 tokens (estimado)`; `Advisor · riesgo medio` |
+| Injected session index | a message renderer for `mnemora-session-index` (`pi.registerMessageRenderer`) | `índice inyectado · 7 memorias · ~320 tokens (estimado)` |
+| Something saved | one `ui.notify` on a newly saved candidate | `guardado · convención · «Reutilizar el cargador de …» · candidata · pendientes 3` |
+
+The injected index message is only marked `display: true` when the host
+exposes `registerMessageRenderer` and the renderer was registered; its content
+bytes are unchanged and the rendered line carries the memory count and the
+estimated tokens. Without that host method the message stays hidden
+(`display: false`), exactly as before. A host that throws while registering the
+renderer is treated the same way.
+
+**Saved fragment.** The save line names the kind and a fragment of at most 60
+characters of the saved content that has passed the sensitive-data filter
+(`redactText`, plus the configured token replaced by `[REDACTED]`). The filter
+runs **before** clipping, so a credential is never shortened into a partial
+leak. The fragment is flattened to one line (terminal escapes removed, CR/LF
+tabs collapsed) and is omitted when `MNEMORA_ACTIVITY_FRAGMENT=0`: then only
+the id and the kind are shown (`guardado · convención · mem-1`). The line also
+shows the pending count (`pendientes N`) when the adapter knows one. Duplicates
+still do not notify.
+
+**Verbosity levels** (`MNEMORA_ACTIVITY`):
+
+| Level | Behavior |
+| ----- | -------- |
+| `quiet` | Errors and decisions only: tool errors and the Advisor verdict line; no tool call lines, no index line and no save notification |
+| `normal` (default) | Tool calls, tool results, the index line and the save notification |
+| `verbose` | Adds the result character count, the `~N tokens` figure on the Advisor line, the saved id and the index candidate count |
+| `off` | No activity lines and no save notification; the index stays hidden |
+
+Every renderer and notification is fail-open: a thrown error or a malformed
+details object returns an empty component or no notification and never reaches
+the host, a tool or a hook.
+
+**Declared budgets (S8), pinned by tests:**
+
+- One activity line: **at most 120 characters** (`ACTIVITY_LINE_CHAR_LIMIT`),
+  single line.
+- Saved-content fragment: **at most 60 characters**
+(`ACTIVITY_FRAGMENT_CHAR_LIMIT`), filtered before clipping.
+- Injected tokens: **0** (the activity layer only renders on screen).
+
+**Switches** (see "Configuration"): `MNEMORA_ACTIVITY=off|quiet|normal|verbose`
+(default `normal`) and `MNEMORA_ACTIVITY_FRAGMENT=0` (default enabled).
+
 ## Capture loss ledger
 
 A gap in capture must be visible instead of silent, so every capture event the
@@ -400,7 +471,7 @@ Hooks used (observer-only; the only return value is the opt-in hidden session-in
 
 | Pi hook                  | Adapter behavior                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `before_agent_start`     | Returns no value unless the backend has `MNEMORA_SESSION_INDEX=1` and the adapter may send; then returns one hidden `custom_message` (`customType: mnemora-session-index`, `display: false`) carrying the session index as project data, never instructions. The text is sanitized (terminal escapes/control characters), secret-redacted (including the configured token), and bounded to 1,500 characters; injected at most once per session and re-shown after compaction only when the rendered text changed (identical content is never injected twice in a session). Each delivered message is reported to the spending ledger as an `injection` (reason `session_start_index`, or `post_compaction_reshow` for a re-show with changed content) with its character count and no text; a suppressed re-show reports nothing. Fail-open: timeout, network, 5xx and malformed responses return no message and no error to the agent and retry on the next hook call, bounded to at most 3 attempts per session or per compaction within the `MNEMORA_REQUEST_TIMEOUT_MS` budget; `404 session index disabled` is terminal for the session. |
+| `before_agent_start`     | Returns no value unless the backend has `MNEMORA_SESSION_INDEX=1` and the adapter may send; then returns one `custom_message` (`customType: mnemora-session-index`) carrying the session index as project data, never instructions. It is `display: false` (hidden) when the activity layer is off, quiet or the host has no message renderer, and `display: true` with the one-line activity rendering otherwise; the content bytes are the same in both cases. The text is sanitized (terminal escapes/control characters), secret-redacted (including the configured token), and bounded to 1,500 characters; injected at most once per session and re-shown after compaction only when the rendered text changed (identical content is never injected twice in a session). Each delivered message is reported to the spending ledger as an `injection` (reason `session_start_index`, or `post_compaction_reshow` for a re-show with changed content) with its character count and no text; a suppressed re-show reports nothing. Fail-open: timeout, network, 5xx and malformed responses return no message and no error to the agent and retry on the next hook call, bounded to at most 3 attempts per session or per compaction within the `MNEMORA_REQUEST_TIMEOUT_MS` budget; `404 session index disabled` is terminal for the session. |
 | `session_start`          | Emits `SESSION_STARTED`, sets footer `mnemora: ok` when no status exists yet, starts the periodic flush timer, launches a non-blocking `client.ready()` probe (result flips status to `ok`/`degraded`) and a non-blocking backend autostart start                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `tool_execution_start`   | Records start time and the sanitized project-relative path arg (`read`, `write`, `edit`) in a bounded 10k table keyed by `toolCallId`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `tool_execution_end`     | Single writer for tool events: `TOOL_EXECUTED` (`isError !== true`) or `TOOL_FAILED` (`isError === true`), plus `FILE_CHANGED` after a successful `write`/`edit` (observation only)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -668,8 +739,10 @@ Secret-looking content, evidence refs or queries (same patterns as
 secret` (or `... looks like a secret and cannot be ingested`) and zero network
 calls. On success the result reports the memory id,
 its state (`CANDIDATE`) and whether it was a duplicate; a newly saved candidate
-sends one `ui.notify`: `memory candidate saved: <id>` (never the content).
-Duplicates do not notify.
+sends one `ui.notify` with the activity save line: `guardado · <kind> ·
+«<fragmento>» · <estado>` (the fragment is filtered and at most 60 characters;
+with `MNEMORA_ACTIVITY_FRAGMENT=0` only `guardado · <kind> · <id>`), never the
+full content. Duplicates do not notify.
 
 ## Commands
 
@@ -752,7 +825,7 @@ explicit interactive confirmation is the Pi human gate.
 | Extension wiring disabled at startup    | `mnemora: off (<reason>)` (one notification, first `session_start`)                                                                                                                                                                                                                                                                                                                                                                                         |
 | Pending verdicts found at session start | `N pending verdict(s): /mnemora:pending` (once per session start)                                                                                                                                                                                                                                                                                                                                                                                           |
 | Advisor evaluate created a verdict      | `advisor verdict created: <id> (<impact>, <intervention>)`                                                                                                                                                                                                                                                                                                                                                                                                  |
-| Memory candidate saved                  | `memory candidate saved: <id>` (once per newly saved candidate, no content)                                                                                                                                                                                                                                                                                                                                                                                 |
+| Memory candidate saved                  | `guardado · <kind> · «<fragmento>» · <estado>` (once per newly saved candidate; the fragment is filtered and at most 60 characters; with `MNEMORA_ACTIVITY_FRAGMENT=0` only `guardado · <kind> · <id>`); never the full content |                                                                                                                                                                                                                                                                                                                                                                                 |
 | Transition to/from `degraded`           | `Mnemora backend unavailable (backend log: <path>)` / `Mnemora backend recovered` (once each); a spawn, health or recovery failure uses this same unavailable warning instead of failing silently. Without autostart the warning is the plain `Mnemora backend unavailable`. When no backend command exists the warning is `Mnemora backend not found. Install it with: uv tool install "git+https://github.com/J0mendo-d3v/Mnemora#subdirectory=backend"`. |
 | Decision on an already decided verdict  | First attempt: `verdict <id>: already decided` on `409`; after the post-decision forced refresh drops the verdict from the cached `PROPOSED` list, a later attempt reports `verdict summary unavailable for <id>; decision cancelled` without confirm or request. Neither changes decision state.                                                                                                                                                           |
 | Decision summary cannot be fetched      | `verdict summary unavailable for <id>; decision cancelled` (no confirm/send, no state change)                                                                                                                                                                                                                                                                                                                                                               |
@@ -818,12 +891,14 @@ mnemora_code explore failed: not_found — register the project root in the back
 
 ## Threat model
 
-- **Observer-only, with one opt-in hidden data injection (S5, D2).** The
+- **Observer-only, with one opt-in data injection (S5, D2) and a display-only
+  activity layer (S10).** The
   adapter registers notification hooks (`session_start`,
   `tool_execution_start`, `tool_execution_end`, `session_before_compact`,
   `session_compact`, `session_shutdown`) plus `before_agent_start` only to
-  return the opt-in hidden session-index message (`customType:
-mnemora-session-index`, `display: false`, project data, never instructions,
+  return the opt-in session-index message (`customType:
+mnemora-session-index`, hidden unless the activity renderer is registered,
+  project data, never instructions,
   sanitized and secret-redacted, bounded to 1,500 characters, injected once per
   session and re-shown after a compaction only when the rendered text changed,
   fail-open,
@@ -831,8 +906,12 @@ mnemora-session-index`, `display: false`, project data, never instructions,
   server flag is off). It never registers `tool_call`, `tool_result`, `context`,
   `context_with_system` or message/turn handlers, never blocks a tool, never
   mutates arguments or outputs, never injects into the prompt beyond that
-  hidden index message and never writes project files. ODD confirmations and
-  workflow permissions are unchanged (S2, S9).
+  index message and never writes project files. The activity layer is
+  display-only: its renderers and the save notification never enter the model
+  context, never change a tool result and never add injected text, and the saved
+  content fragment passes the sensitive-data filter (`redactText` plus the
+  configured token) before it is clipped to 60 characters. ODD confirmations
+  and workflow permissions are unchanged (S2, S9).
 - **No content capture (S3, S6).** Capture events carry only identity,
   `tool_name`, `outcome`, `duration_ms`, sanitized relative `path_refs` and small
   `counts`. Tool output text (`tool_execution_end.result`), tool arguments
@@ -1073,6 +1152,8 @@ target) and a corrupt file is reported instead of silently reset to empty.
 | `MNEMORA_AUTOSTART`              | `1`                     | `0` disables backend autostart                                                                        |
 | `MNEMORA_AUTOSTART_IDLE_SECONDS` | `300`                   | Idle timeout passed to spawned backend; clamped 10..86400                                             |
 | `MNEMORA_BACKEND_PYTHON`         | unset                   | Autostart interpreter override; wins over `PATH` discovery and the repo venv                          |
+| `MNEMORA_ACTIVITY`               | `normal`                | Activity verbosity: `off`, `quiet`, `normal` or `verbose`; any other value keeps `normal`             |
+| `MNEMORA_ACTIVITY_FRAGMENT`      | enabled                 | `0` hides the saved-content fragment and shows only the id and the kind                               |
 
 The token is only ever sent in the `Authorization: Bearer` header. When
 `MNEMORA_API_TOKEN` is set (including empty or whitespace), it is validated and an invalid value disables sending with `invalid-token`; only when it is unset does the adapter read the trimmed contents

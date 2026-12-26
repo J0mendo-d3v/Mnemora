@@ -9,13 +9,14 @@ import { CircuitBreaker } from './breaker';
 import { MnemoraClient, type FetchLike } from './client';
 import { registerCommands } from './commands';
 import { CONFIG_DEFAULTS, loadConfig, type AdapterConfig } from './config';
+import { createActivity } from './activity';
 import type { PiHost } from './host';
 import { systemIdSource, type IdSource } from './ids';
 import { installLifecycleCapture, type CaptureSink, type LifecycleCapture } from './lifecycle';
 import { LossLedger, type LossLedgerHandle } from './loss-ledger';
 import { PendingTracker } from './pending';
 import { Flusher } from './sender';
-import { installSessionIndex } from './session-index';
+import { installSessionIndex, SESSION_INDEX_CUSTOM_TYPE } from './session-index';
 import { SpendReporter } from './spend';
 import { systemClock, systemTimer, type Clock, type Timer } from './time';
 import { registerTools } from './tools';
@@ -48,6 +49,7 @@ export interface ExtensionHandle {
   readonly pending: PendingTracker;
   readonly lifecycle: LifecycleCapture;
   readonly spend: SpendReporter;
+  readonly activity: ReturnType<typeof createActivity>;
 }
 
 export function installExtension(host: PiHost, options: ExtensionOptions = {}): ExtensionHandle {
@@ -87,7 +89,27 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
   const flusher = new Flusher({ config, client, clock, timer, breaker, ledger: lossLedger });
   const pending = new PendingTracker({ client, clock });
   const spend = new SpendReporter({ config, client, clock, timer });
-  const sessionIndex = installSessionIndex(host, { config, client, timer, spend });
+  // The injected index message is displayed only when its one-line activity renderer
+  // was actually registered; otherwise it stays hidden (display: false).
+  let activityRef: ReturnType<typeof createActivity> | null = null;
+  let rendererRegistered = false;
+  if (typeof host.registerMessageRenderer === 'function') {
+    try {
+      host.registerMessageRenderer(SESSION_INDEX_CUSTOM_TYPE, (message, options) =>
+        activityRef?.renderIndexMessage(message, options),
+      );
+      rendererRegistered = true;
+    } catch {
+      rendererRegistered = false;
+    }
+  }
+  const activity = createActivity({
+    config,
+    canRenderMessage: rendererRegistered,
+    pending,
+  });
+  activityRef = activity;
+  const sessionIndex = installSessionIndex(host, { config, client, timer, spend, activity });
   const lifecycle = installLifecycleCapture(host, {
     config,
     sink: options.sink ?? flusher,
@@ -103,7 +125,7 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
     sessionIndex,
     spend,
   });
-  registerTools(host, { config, client, clock, pending });
+  registerTools(host, { config, client, clock, pending, activity });
   registerCommands(host, {
     config,
     client,
@@ -117,5 +139,5 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
     spend,
   });
 
-  return { config, client, breaker, flusher, pending, lifecycle, spend };
+  return { config, client, breaker, flusher, pending, lifecycle, spend, activity };
 }

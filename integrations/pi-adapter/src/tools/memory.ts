@@ -126,7 +126,15 @@ async function submitObservation(
   if (!result.ok) return clientErrorResult(prefix, result.error);
   const value = result.value;
   if (!value.duplicate) {
-    safeNotify(ctx, `memory candidate saved: ${value.memory_id}`, 'info');
+    // Activity layer (S10): the saved line names the kind and a filtered fragment,
+    // and shows only the id and the kind when the fragment is turned off.
+    const line = deps.activity.saveNotification({
+      kind: value.suggested_kind ?? 'fact',
+      state: value.state,
+      id: value.memory_id,
+      content,
+    });
+    if (line !== null) safeNotify(ctx, line, 'info');
   }
   const text = [
     `memory_id: ${value.memory_id}`,
@@ -139,4 +147,5 @@ async function submitObservation(
     state: value.state,
     duplicate: value.duplicate,
   });
+
 }
