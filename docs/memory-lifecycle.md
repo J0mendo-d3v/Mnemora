@@ -873,18 +873,18 @@ all output and control characters other than line breaks and tabs are neutralize
 Commands are human-only and require interactive confirmation; none of them is
 registered as an agent tool.
 
-| Command                                                 | Purpose                                                                                       |
-| ------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `/mnemora:review`                                       | List `PENDING` proposals with tier, status, summary, operations and evidence excerpts         |
+| Command                                                 | Purpose                                                                                                                 |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `/mnemora:review`                                       | List `PENDING` proposals with tier, status, summary, operations and evidence excerpts                                   |
 | `/mnemora:apply <id>`                                   | Confirm and apply a pending proposal (short digest, one-line summary and every operation field shown before confirming) |
-| `/mnemora:reject <id> [reason...]`                      | Confirm and reject a pending proposal without changing memory state                           |
-| `/mnemora:history <topic>`                              | Print the ordered validity chain of one topic                                                 |
-| `/mnemora:delete-origin <session-id> <reason...>`       | Confirm and delete everything whose only origin is that session                               |
-| `/mnemora:digest`                                       | List auto-applied Tier 2 proposals with trust, window end and undo availability               |
-| `/mnemora:undo <proposal-id> <reason...>`               | Confirm and undo an auto-applied Tier 2 proposal inside its veto window                       |
-| `/mnemora:tier2 show\|enable\|disable [window-seconds]` | Show or change the project's Tier 2 configuration after confirmation                          |
-| `/mnemora:models [show]`                                | Choose the curator and consultant model and reasoning effort from the models registered in Pi |
-| `/mnemora:curate <memory-id>`                           | Run the chosen curator model once for one memory and submit only the drafted proposals        |
+| `/mnemora:reject <id> [reason...]`                      | Confirm and reject a pending proposal without changing memory state                                                     |
+| `/mnemora:history <topic>`                              | Print the ordered validity chain of one topic                                                                           |
+| `/mnemora:delete-origin <session-id> <reason...>`       | Confirm and delete everything whose only origin is that session                                                         |
+| `/mnemora:digest`                                       | List auto-applied Tier 2 proposals with trust, window end and undo availability                                         |
+| `/mnemora:undo <proposal-id> <reason...>`               | Confirm and undo an auto-applied Tier 2 proposal inside its veto window                                                 |
+| `/mnemora:tier2 show\|enable\|disable [window-seconds]` | Show or change the project's Tier 2 configuration after confirmation                                                    |
+| `/mnemora:models [show]`                                | Choose the curator and consultant model and reasoning effort from the models registered in Pi                           |
+| `/mnemora:curate <memory-id>`                           | Run the chosen curator model once for one memory and submit only the drafted proposals                                  |
 
 The Pi footer shows how many `PENDING` proposals await review. The adapter never
 reads the human credential file and never sends `X-Mnemora-Human`: its interactive
