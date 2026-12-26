@@ -52,6 +52,9 @@ append-only event trail. On top of that foundation the lifecycle adds:
   when its anchored symbol disappeared.
 - **Session index** — an opt-in, bounded, approved-only index of currently valid
   memories injected at session start as project data.
+- **First-turn signal** — an opt-in, bounded one-line notice with the counts of
+  pending proposals and approved memories whose anchored code changed, injected
+  at session start and after a compaction; it carries counts only.
 - **Outcome feedback and reflection** — `useful`, `dead_end` and `corrected`
   signals adjust ranking inside a small cap, and `mnemora reflect` drafts confidence,
   conflict and unused-memory review proposals.
@@ -106,7 +109,9 @@ action.
 
 To turn on the session index, start the backend with `MNEMORA_SESSION_INDEX=1`
 (off by default). The Pi adapter then injects the index at session start; see
-[Session index](#session-index).
+[Session index](#session-index). The first-turn signal is off by default in the
+Pi adapter: set `MNEMORA_FIRST_TURN=1` in its environment to enable it; see
+[First-turn signal](#first-turn-signal).
 
 ## Memory kinds and constraints
 
@@ -728,6 +733,38 @@ session or per compaction, while
 the `404 session index disabled` answer stays terminal for the session. The adapter
 registers no new agent tool and makes no write call for the index.
 
+## First-turn signal
+
+The first-turn signal (S7) is a bounded one-line notice that tells the agent
+whether something needs attention at the start of a session: how many proposals
+are pending review and how many approved memories are anchored to code that
+changed. The backend exposes the read-only route `GET /v1/memory/first-turn`
+with `project_id` (and the optional tenant scope); it returns `pending_proposals`
+and `changed_anchored_memories` only. The first count is the number of
+`PENDING` proposals in the project; the second is the number of currently valid
+approved (`ACTIVE`) memories whose anchor stored hash no longer matches the
+indexed file hash, or whose anchored file is no longer in the code index. The
+route reads only approved memory rows, the proposal status table and the code
+index: it returns no proposal or memory text, makes no network call and calls
+no model. The route itself writes nothing and never changes a table; the
+adapter reports each delivered line separately.
+
+The Pi adapter injects the line only when the sum of the two counts is not zero,
+at session start and again after a compaction only when the rendered line
+changed. It carries counts only and never proposal or memory
+text; identical bytes are never injected twice in a session (S5). The switch is
+off by default: `MNEMORA_FIRST_TURN=1` enables it, and while it is off the
+adapter registers no hook and sends no request. Each delivered line reports to
+the spending ledger of `docs/token-economy.md` as `source: injection`,
+`feature: first_turn`, reason `first_turn_signal` with its character count and
+no text. Timeout, network, `5xx` and malformed responses return no message and
+no error to the agent, retried at most three times per session or compaction. A
+`404` is terminal for the session.
+
+**Declared budget (S8), pinned by tests:** one injected first-turn line is at
+most **160 characters** and at most **40 estimated tokens**
+(`CHARS_PER_TOKEN = 4`, rounded up), single line.
+
 ## Memory as evidence
 
 Mnemora data is evidence, never authority. The text that teaches the agent how to
@@ -919,6 +956,7 @@ token plus `X-Mnemora-Human` whenever a human credential is configured.
 | `GET`    | `/v1/memory/search`                         | API                    | Search memories (`q`, `project_id`, `states`, `limit`, `offset`, `as_of`); BM25 and coverage order                                 |
 | `GET`    | `/v1/memory/history`                        | API                    | Ordered validity chain of one topic (`topic_key`, `project_id`)                                                                    |
 | `GET`    | `/v1/memory/session-index`                  | API                    | Bounded approved-only session index for one project; `404` unless `MNEMORA_SESSION_INDEX=1`                                        |
+| `GET`    | `/v1/memory/first-turn`                     | API                    | Read-only counts of pending proposals and currently valid approved memories with changed code anchors (`project_id`)               |
 | `GET`    | `/v1/memory/{memory_id}`                    | API                    | One memory with its current version content and state                                                                              |
 | `POST`   | `/v1/memory/{memory_id}/supersede`          | API                    | Close a current memory and create its replacement in one transaction                                                               |
 | `POST`   | `/v1/memory/{memory_id}/promote`            | API + human            | Audited transition to `ACTIVE`                                                                                                     |
@@ -1009,26 +1047,27 @@ the worktree.
 Backend settings use the `MNEMORA_` prefix; the data directory defaults to
 `~/.local/share/mnemora`.
 
-| Variable                                | Default                                 | Effect                                                                                              |
-| --------------------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `MNEMORA_API_TOKEN`                     | unset; else `<data dir>/api-token`      | Bearer token for every `/v1` route; at least 16 characters, no whitespace or control characters     |
-| `MNEMORA_HUMAN_TOKEN`                   | unset; else `<data dir>/human-token`    | Human credential for `X-Mnemora-Human`; same validation rules                                       |
-| `MNEMORA_TENANT_ID`                     | `default`                               | Server tenant; a different `tenant_id` in a request is rejected with `403`                          |
-| `MNEMORA_SESSION_INDEX`                 | off                                     | `1` enables `GET /v1/memory/session-index` and the Pi session-index injection                       |
-| `MNEMORA_EMBEDDING_INDEXING_ENABLED`    | off                                     | Indexes vectors on ingest and adds semantic neighbors to relation detection and context             |
-| `MNEMORA_CURATOR_MODEL_ENDPOINT`        | unset (model off)                       | http(s) chat-completions URL for the curator model HTTP transport; set with `MNEMORA_CURATOR_MODEL` |
-| `MNEMORA_CURATOR_MODEL`                 | unset (model off)                       | Model name sent in the request                                                                      |
-| `MNEMORA_CURATOR_MODEL_API_KEY`         | unset                                   | Bearer token for the curator model; never stored in the database, repository or logs                |
-| `MNEMORA_CURATOR_MODEL_CONSENT_FILE`    | `<data dir>/curator-model-consent.json` | One-time human confirmation store for the model disclosure                                          |
-| `MNEMORA_CURATOR_MODEL_TIMEOUT_SECONDS` | `30`                                    | Per-request timeout (maximum 300)                                                                   |
-| `MNEMORA_CURATOR_MODEL_MAX_TOKENS`      | `512`                                   | Response token cap (maximum 4096)                                                                   |
-| `MNEMORA_DATABASE_PATH`                 | `~/.local/share/mnemora/mnemora.db`     | SQLite database; the data directory also holds the token files and the curator consent file         |
-| `MNEMORA_URL`                           | `http://127.0.0.1:8000`                 | Backend URL for the CLI and the Pi adapter                                                          |
-| `MNEMORA_ALLOW_REMOTE`                  | unset                                   | `1` allows a non-loopback backend URL, which must then be HTTPS with a token                        |
-| `MNEMORA_PROJECT_ID`                    | unset (CLI requires `--project`)        | Default project id for the CLI and the Pi adapter                                                   |
-| `MNEMORA_REQUEST_TIMEOUT_MS`            | `2000`                                  | Pi adapter request budget (clamped 200..30000), including the session-index hook                    |
-| `MNEMORA_ADAPTER_MODE`                  | `observer`                              | Pi adapter mode; `off` disables capture and tool/command network calls                              |
-| `MNEMORA_AUTOSTART`                     | `1`                                     | `0` disables the Pi adapter's loopback backend autostart                                            |
+| Variable                                | Default                                 | Effect                                                                                                                            |
+| --------------------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `MNEMORA_API_TOKEN`                     | unset; else `<data dir>/api-token`      | Bearer token for every `/v1` route; at least 16 characters, no whitespace or control characters                                   |
+| `MNEMORA_HUMAN_TOKEN`                   | unset; else `<data dir>/human-token`    | Human credential for `X-Mnemora-Human`; same validation rules                                                                     |
+| `MNEMORA_TENANT_ID`                     | `default`                               | Server tenant; a different `tenant_id` in a request is rejected with `403`                                                        |
+| `MNEMORA_SESSION_INDEX`                 | off                                     | `1` enables `GET /v1/memory/session-index` and the Pi session-index injection                                                     |
+| `MNEMORA_FIRST_TURN`                    | off                                     | Pi adapter switch: `1` enables the bounded first-turn signal injection; `GET /v1/memory/first-turn` is always read-only available |
+| `MNEMORA_EMBEDDING_INDEXING_ENABLED`    | off                                     | Indexes vectors on ingest and adds semantic neighbors to relation detection and context                                           |
+| `MNEMORA_CURATOR_MODEL_ENDPOINT`        | unset (model off)                       | http(s) chat-completions URL for the curator model HTTP transport; set with `MNEMORA_CURATOR_MODEL`                               |
+| `MNEMORA_CURATOR_MODEL`                 | unset (model off)                       | Model name sent in the request                                                                                                    |
+| `MNEMORA_CURATOR_MODEL_API_KEY`         | unset                                   | Bearer token for the curator model; never stored in the database, repository or logs                                              |
+| `MNEMORA_CURATOR_MODEL_CONSENT_FILE`    | `<data dir>/curator-model-consent.json` | One-time human confirmation store for the model disclosure                                                                        |
+| `MNEMORA_CURATOR_MODEL_TIMEOUT_SECONDS` | `30`                                    | Per-request timeout (maximum 300)                                                                                                 |
+| `MNEMORA_CURATOR_MODEL_MAX_TOKENS`      | `512`                                   | Response token cap (maximum 4096)                                                                                                 |
+| `MNEMORA_DATABASE_PATH`                 | `~/.local/share/mnemora/mnemora.db`     | SQLite database; the data directory also holds the token files and the curator consent file                                       |
+| `MNEMORA_URL`                           | `http://127.0.0.1:8000`                 | Backend URL for the CLI and the Pi adapter                                                                                        |
+| `MNEMORA_ALLOW_REMOTE`                  | unset                                   | `1` allows a non-loopback backend URL, which must then be HTTPS with a token                                                      |
+| `MNEMORA_PROJECT_ID`                    | unset (CLI requires `--project`)        | Default project id for the CLI and the Pi adapter                                                                                 |
+| `MNEMORA_REQUEST_TIMEOUT_MS`            | `2000`                                  | Pi adapter request budget (clamped 200..30000), including the session-index hook                                                  |
+| `MNEMORA_ADAPTER_MODE`                  | `observer`                              | Pi adapter mode; `off` disables capture and tool/command network calls                                                            |
+| `MNEMORA_AUTOSTART`                     | `1`                                     | `0` disables the Pi adapter's loopback backend autostart                                                                          |
 
 The Tier 2 switch and veto window are **not** environment variables: they are stored
 per project and changed through `PUT /v1/memory/proposals/config` (or

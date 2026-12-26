@@ -61,6 +61,11 @@ export interface AutoIndexConfig {
   readonly minIntervalSeconds: number;
 }
 
+// First-turn signal switch (S7, W6): off by default behind an explicit switch.
+export interface FirstTurnConfig {
+  readonly enabled: boolean;
+}
+
 export interface AdapterConfig {
   readonly url: string | null;
   readonly token: string | null;
@@ -73,6 +78,7 @@ export interface AdapterConfig {
   readonly autostart: AutostartConfig;
   readonly activity: ActivityConfig;
   readonly autoIndex: AutoIndexConfig;
+  readonly firstTurn: FirstTurnConfig;
 }
 
 const TOKEN_MIN_LENGTH = 16;
@@ -252,6 +258,10 @@ export function loadConfig(env: Record<string, string | undefined>, cwd: string)
     ),
   });
 
+  const firstTurn: FirstTurnConfig = Object.freeze({
+    enabled: (env.MNEMORA_FIRST_TURN ?? '').trim() === '1',
+  });
+
   return Object.freeze({
     url: parsedUrl.url,
     token,
@@ -264,6 +274,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd: string)
     autostart,
     activity,
     autoIndex,
+    firstTurn,
   });
 }
 
@@ -288,5 +299,6 @@ export function describeConfig(config: AdapterConfig): string {
     `auto_index: ${config.autoIndex.enabled ? 'enabled' : 'disabled'}`,
     `auto_index_debounce_seconds: ${config.autoIndex.debounceSeconds}`,
     `auto_index_min_interval_seconds: ${config.autoIndex.minIntervalSeconds}`,
+    `first_turn: ${config.firstTurn.enabled ? 'enabled' : 'disabled'}`,
   ].join('\n');
 }

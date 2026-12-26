@@ -140,6 +140,12 @@ const schemaFields: Record<string, string[]> = {
     'items',
   ],
   SessionIndexItem: ['ref', 'memory_id', 'kind', 'content', 'valid_from', 'scope'],
+  FirstTurnSignalResponse: [
+    'tenant_id',
+    'project_id',
+    'pending_proposals',
+    'changed_anchored_memories',
+  ],
   CodeExploreRequest: [
     'query',
     'focus_paths',
@@ -353,6 +359,12 @@ const checks: OperationCheck[] = [
     method: 'get',
     params: ['project_id'],
     response: { status: '200', schema: 'MemorySessionIndexResponse' },
+  },
+  {
+    path: '/v1/memory/first-turn',
+    method: 'get',
+    params: ['project_id'],
+    response: { status: '200', schema: 'FirstTurnSignalResponse' },
   },
   {
     path: '/v1/memory/proposals/model-requests',
