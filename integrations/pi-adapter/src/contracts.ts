@@ -219,6 +219,11 @@ export interface CodeExploreResponse {
   readonly relations: readonly JsonObject[];
   readonly call_paths: readonly JsonObject[];
   readonly dependencies: readonly JsonObject[];
+  // Additive anchoring fields; older backends and unanchored queries omit them.
+  readonly anchors?: readonly JsonObject[];
+  readonly anchor_path_status?: string | null;
+  readonly anchor_call_paths?: readonly JsonObject[] | null;
+  readonly unresolved_callers?: readonly CodeUnresolvedRef[];
   readonly snippets: readonly JsonObject[];
   readonly impact: JsonObject;
   readonly unresolved_refs: readonly JsonObject[];
@@ -1156,6 +1161,29 @@ export function parseCodeExploreResponse(value: unknown): CodeExploreResponse | 
   if (!isRecord(value.impact) || !isRecord(value.freshness) || !isRecord(value.context_limits)) {
     return null;
   }
+  const optional: {
+    anchors?: readonly JsonObject[];
+    anchor_path_status?: string | null;
+    anchor_call_paths?: readonly JsonObject[] | null;
+    unresolved_callers?: readonly CodeUnresolvedRef[];
+  } = {};
+  if (value.anchors !== undefined) {
+    if (!isObjectArray(value.anchors)) return null;
+    optional.anchors = value.anchors;
+  }
+  if (value.anchor_path_status !== undefined) {
+    if (!isNullableString(value.anchor_path_status)) return null;
+    optional.anchor_path_status = value.anchor_path_status;
+  }
+  if (value.anchor_call_paths !== undefined) {
+    if (value.anchor_call_paths !== null && !isObjectArray(value.anchor_call_paths)) return null;
+    optional.anchor_call_paths = value.anchor_call_paths;
+  }
+  if (value.unresolved_callers !== undefined) {
+    const unresolved = parseArray(value.unresolved_callers, parseCodeUnresolvedRef);
+    if (unresolved === null) return null;
+    optional.unresolved_callers = unresolved;
+  }
   return {
     query: value.query,
     summary: value.summary,
@@ -1169,6 +1197,7 @@ export function parseCodeExploreResponse(value: unknown): CodeExploreResponse | 
     evidence: value.evidence as readonly JsonObject[],
     freshness: value.freshness,
     context_limits: value.context_limits,
+    ...optional,
   };
 }
 

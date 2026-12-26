@@ -5,9 +5,9 @@ import {
   CODE_UNRESOLVED_SHOWN_LIMIT,
   formatExplore,
 } from '../src/tools/code';
-import type { CodeExploreResponse } from '../src/contracts';
+import { parseCodeExploreResponse, type CodeExploreResponse } from '../src/contracts';
 import { resultText, runTool, setupTools } from './support/tool-fixtures';
-import { sampleCodeUnresolved } from './support/tool-samples';
+import { sampleCodeExplore, sampleCodeUnresolved } from './support/tool-samples';
 
 const edge = (over: Record<string, unknown> = {}) => ({
   edge_kind: 'CALLS',
@@ -72,6 +72,9 @@ const contextLimits = (over: Record<string, unknown> = {}) => ({
   truncated_snippets: false,
   truncated_chars: false,
   truncated_call_paths: false,
+  truncated_anchors: false,
+  truncated_anchor_call_paths: false,
+  truncated_unresolved_callers: false,
   truncated_relevant_symbols: false,
   truncated_relations: false,
   truncated_dependencies: false,
@@ -157,6 +160,42 @@ const richExplore = {
   context_limits: contextLimits(),
 };
 
+const anchorCallPath = (over: Record<string, unknown> = {}) => ({
+  nodes: ['app.main', 'app.middle', 'app.handler'],
+  symbol_ids: ['sym-2', 'sym-3', 'sym-1'],
+  edges: [
+    edge({ source_qualified_name: 'app.main', target_qualified_name: 'app.middle' }),
+    edge({ source_qualified_name: 'app.middle', target_qualified_name: 'app.handler' }),
+  ],
+  ...over,
+});
+
+const anchoredPathExplore = {
+  ...richExplore,
+  anchors: [
+    symbol({
+      id: 'sym-2',
+      name: 'main',
+      qualified_name: 'app.main',
+      file_path: 'src/app.py',
+      start_line: 1,
+      end_line: 5,
+    }),
+    symbol(),
+  ],
+  anchor_path_status: 'found',
+  anchor_call_paths: [anchorCallPath()],
+  unresolved_callers: [],
+};
+
+const anchoredNoPathExplore = {
+  ...richExplore,
+  anchors: [symbol()],
+  anchor_path_status: 'no_definitive_path',
+  anchor_call_paths: [],
+  unresolved_callers: [sampleCodeUnresolved],
+};
+
 describe('mnemora_code explore full payload (S2)', () => {
   it('parses and renders every explore block the agent needs', async () => {
     const { host, ctx } = setupTools({
@@ -215,6 +254,9 @@ describe('mnemora_code explore full payload (S2)', () => {
 
     expect(text).toContain('context_limits: none');
     expect(text).toContain('adapter_truncated: none');
+    expect(text).not.toContain('anchors (');
+    expect(text).not.toContain('anchor_call_paths');
+    expect(text).not.toContain('unresolved_callers');
 
     // Machine ids, columns, scope and duplicate fields stay out of the text.
     for (const omitted of ['sym-1', 'sym-2', 'tenant_id', 'project_id', 'start_column', 'score=']) {
@@ -252,6 +294,72 @@ describe('mnemora_code explore full payload (S2)', () => {
     expect(text).toContain('edges=[CALLS app.main -> app.handler confidence=UNSUPPORTED_DYNAMIC]');
   });
 
+  it('renders anchors and definitive anchor call paths ahead of relations and snippets', async () => {
+    const { host, ctx } = setupTools({
+      configure: (fake) => {
+        fake.handlers.codeExplore = async () => ({ ok: true, value: anchoredPathExplore });
+      },
+    });
+
+    const result = await runTool(
+      host,
+      'mnemora_code',
+      { action: 'explore', query: 'app.main app.handler' },
+      ctx,
+    );
+
+    const text = resultText(result);
+    expect(text).toContain('anchors (2):');
+    expect(text).toContain('- app.main [function] src/app.py:1-5');
+    expect(text).toContain('- app.handler [function] src/handler.py:10-20');
+    expect(text).toContain('anchor_call_paths (1, definitive edges only) status=found:');
+    expect(text).toContain('- app.main -> app.middle -> app.handler');
+    expect(text).not.toContain('confidence=RESOLVED_EXACT');
+    expect(text.indexOf('anchors (')).toBeLessThan(text.indexOf('snippets ('));
+    expect(text.indexOf('anchor_call_paths (')).toBeLessThan(text.indexOf('relations ('));
+  });
+
+  it('renders no_definitive_path with bounded unresolved callers', async () => {
+    const callers = Array.from({ length: CODE_UNRESOLVED_SHOWN_LIMIT + 2 }, (_, index) => ({
+      ...sampleCodeUnresolved,
+      source_qualified_name: `app.caller${index}`,
+      name: `deps.report${index}`,
+      ref_start_line: 12 + index,
+    }));
+    const { host, ctx } = setupTools({
+      configure: (fake) => {
+        fake.handlers.codeExplore = async () => ({
+          ok: true,
+          value: {
+            ...anchoredNoPathExplore,
+            anchor_path_status: 'no_definitive_path',
+            anchor_call_paths: [],
+            unresolved_callers: callers,
+          },
+        });
+      },
+    });
+
+    const result = await runTool(
+      host,
+      'mnemora_code',
+      { action: 'explore', query: 'app.handler' },
+      ctx,
+    );
+
+    const text = resultText(result);
+    expect(text).toContain(
+      'anchor_call_paths (0, definitive edges only) status=no_definitive_path:',
+    );
+    expect(text).toContain(`unresolved_callers: ${callers.length}`);
+    expect(text.match(/^- unresolved app\.caller/gm)?.length).toBe(CODE_UNRESOLVED_SHOWN_LIMIT);
+    expect(text).toContain(
+      '- unresolved app.caller0 src/app.py:12 CALLS deps.report0 (no_definition)',
+    );
+    expect(text).toContain('(+2 more unresolved callers)');
+    expect(text).not.toContain('app.caller3');
+  });
+
   it('reports what the backend truncated from context_limits', async () => {
     const truncated = {
       ...richExplore,
@@ -259,6 +367,9 @@ describe('mnemora_code explore full payload (S2)', () => {
         truncated: true,
         truncated_snippets: true,
         truncated_relations: true,
+        truncated_anchors: true,
+        truncated_anchor_call_paths: true,
+        truncated_unresolved_callers: true,
         query_truncated: true,
         dropped_blocks: ['evidence'],
       }),
@@ -283,6 +394,9 @@ describe('mnemora_code explore full payload (S2)', () => {
     expect(note?.split(' ')).toContain('truncated');
     expect(note).toContain('truncated_snippets');
     expect(note).toContain('truncated_relations');
+    expect(note).toContain('truncated_anchors');
+    expect(note).toContain('truncated_anchor_call_paths');
+    expect(note).toContain('truncated_unresolved_callers');
     expect(note).toContain('query_truncated');
     expect(note).toContain('dropped_blocks=[evidence]');
   });
@@ -322,6 +436,18 @@ describe('mnemora_code explore full payload (S2)', () => {
 
   it('pins the declared explore rendering budget', () => {
     expect(CODE_EXPLORE_BUDGET_BYTES).toBe(4096);
+  });
+
+  it('pins the declared shrink order with anchor blocks kept last', () => {
+    const fullyAnchored = {
+      ...anchoredPathExplore,
+      unresolved_callers: [sampleCodeUnresolved],
+    };
+    const text = formatExplore(fullyAnchored as unknown as CodeExploreResponse, 1);
+    const note = text.split('\n').find((line) => line.startsWith('adapter_truncated:'));
+    expect(note).toBe(
+      'adapter_truncated: blocks=[freshness,evidence,dependencies,unresolved_refs,impact,call_paths,relations,snippets,relevant_symbols,unresolved_callers,anchor_call_paths,anchors]',
+    );
   });
 
   it('shrinks within the declared byte budget and names what the adapter dropped', async () => {
@@ -416,5 +542,41 @@ describe('mnemora_code explore full payload (S2)', () => {
     expect(text).toContain('- app.handler [function] src/handler.py:10-20');
     expect(text).not.toContain('exported=');
     expect(text).not.toContain('focus=');
+  });
+});
+
+describe('parseCodeExploreResponse additive anchor fields', () => {
+  it('accepts valid optional anchor fields and preserves their absence', () => {
+    expect(parseCodeExploreResponse(sampleCodeExplore)).toEqual(sampleCodeExplore);
+    const withAnchors = {
+      ...sampleCodeExplore,
+      anchors: [symbol()],
+      anchor_path_status: 'found',
+      anchor_call_paths: [anchorCallPath()],
+      unresolved_callers: [sampleCodeUnresolved],
+    };
+    expect(parseCodeExploreResponse(withAnchors)).toEqual(withAnchors);
+    const withNulls = {
+      ...sampleCodeExplore,
+      anchor_path_status: null,
+      anchor_call_paths: null,
+    };
+    expect(parseCodeExploreResponse(withNulls)).toEqual(withNulls);
+  });
+
+  it('rejects malformed optional anchor fields', () => {
+    const invalid = [
+      { anchors: {} },
+      { anchors: 'nope' },
+      { anchor_path_status: 7 },
+      { anchor_path_status: {} },
+      { anchor_call_paths: 'nope' },
+      { anchor_call_paths: [7] },
+      { unresolved_callers: 'nope' },
+      { unresolved_callers: [7] },
+    ];
+    for (const extra of invalid) {
+      expect(parseCodeExploreResponse({ ...sampleCodeExplore, ...extra })).toBeNull();
+    }
   });
 });

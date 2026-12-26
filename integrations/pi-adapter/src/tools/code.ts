@@ -90,9 +90,10 @@ function graphNodeLine(node: CodeGraphNode): string {
 // ---------------------------------------------------------------- explore ---
 // The backend explore answer is rendered as compact labeled text within
 // CODE_EXPLORE_BUDGET_BYTES. Only what an agent needs to act is printed:
-// qualified name, kind and line range, snippet bodies with line numbers, short
-// `A -> B` edge lines (confidence only when the edge is not definitive),
-// impact names, unresolved callers, freshness and truncation notes. Every other
+// qualified name, kind and line range, anchors, definitive anchor call paths,
+// snippet bodies with line numbers, short `A -> B` edge lines (confidence only
+// when the edge is not definitive), impact names, unresolved callers, freshness
+// and truncation notes. Every other
 // backend field is listed in CODE_EXPLORE_OMITTED_FIELDS with its reason, or
 // reported by the context_limits truncation note (field-parity test).
 
@@ -351,6 +352,69 @@ function exploreCallPathItem(raw: Raw): string[] {
   return [`- edges=[${edges.map((edge) => edgeText(edge)).join('; ')}]`];
 }
 
+function exploreAnchorLine(raw: Raw): string {
+  return `- ${exploreImpactSymbol(raw)}`;
+}
+
+function anchorCallPathChain(raw: Raw): string {
+  const edges = rawObjects(raw, 'edges');
+  if (edges.length === 0) {
+    const nodes = rawStrings(raw, 'nodes');
+    return nodes.join(' -> ') || '(empty path)';
+  }
+  const names: string[] = [];
+  for (const edge of edges) {
+    if (names.length === 0) names.push(rawString(edge, 'source_qualified_name') ?? '?');
+    names.push(rawString(edge, 'target_qualified_name') ?? '?');
+  }
+  return names.join(' -> ');
+}
+
+function exploreAnchorCallPathLine(raw: Raw): string {
+  return `- ${anchorCallPathChain(raw)}`;
+}
+
+function exploreUnresolvedCallerBlock(
+  unresolved: readonly CodeUnresolvedRef[] | undefined,
+): ExploreBlock | null {
+  if (unresolved === undefined || unresolved.length === 0) return null;
+  const lines: string[] = [];
+  appendUnresolvedCallers(lines, unresolved);
+  const [title, ...items] = lines;
+  return {
+    name: 'unresolved_callers',
+    title: title ?? `unresolved_callers: ${unresolved.length}`,
+    items: items.map((line) => [line]),
+  };
+}
+
+function exploreAnchorBlocks(value: CodeExploreResponse): ExploreBlock[] {
+  const blocks: ExploreBlock[] = [];
+  if (value.anchors !== undefined) {
+    blocks.push({
+      name: 'anchors',
+      title: `anchors (${value.anchors.length}):`,
+      items: value.anchors.map((anchor) => [exploreAnchorLine(anchor)]),
+    });
+  }
+  if (value.anchor_call_paths !== undefined || value.anchor_path_status !== undefined) {
+    const paths =
+      value.anchor_call_paths === undefined || value.anchor_call_paths === null
+        ? []
+        : value.anchor_call_paths;
+    const status = value.anchor_path_status;
+    const statusText = status === undefined || status === null ? 'none' : status;
+    blocks.push({
+      name: 'anchor_call_paths',
+      title: `anchor_call_paths (${paths.length}, definitive edges only) status=${statusText}:`,
+      items: paths.map((path) => [exploreAnchorCallPathLine(path)]),
+    });
+  }
+  const callers = exploreUnresolvedCallerBlock(value.unresolved_callers);
+  if (callers !== null) blocks.push(callers);
+  return blocks;
+}
+
 function exploreGraphNodeLine(label: string, raw: Raw): string {
   const depth = rawNumber(raw, 'depth');
   const symbol = rawObject(raw, 'symbol');
@@ -435,6 +499,9 @@ const BACKEND_TRUNCATION_FLAGS = [
   'truncated_snippets',
   'truncated_chars',
   'truncated_call_paths',
+  'truncated_anchors',
+  'truncated_anchor_call_paths',
+  'truncated_unresolved_callers',
   'truncated_relevant_symbols',
   'truncated_relations',
   'truncated_dependencies',
@@ -479,6 +546,7 @@ function exploreBlocks(value: CodeExploreResponse): ExploreBlock[] {
   const impact = isRaw(value.impact) ? value.impact : {};
   const freshness = isRaw(value.freshness) ? value.freshness : {};
   return [
+    ...exploreAnchorBlocks(value),
     {
       name: 'relevant_symbols',
       title: `relevant_symbols (${value.relevant_symbols.length}):`,
@@ -558,9 +626,10 @@ function assembleExplore(
 
 // Renders the explore answer within budgetBytes. Shrinking is deterministic:
 // the lowest-value block (freshness, evidence, dependencies, unresolved_refs,
-// impact, call_paths, relations, snippets, relevant_symbols) loses its last
-// item first and then its title, until the text fits. Header, context_limits
-// and the truncation notes are always kept.
+// impact, call_paths, relations, snippets, relevant_symbols, unresolved_callers,
+// anchor_call_paths, anchors) loses its last item first and then its title,
+// until the text fits. The anchor blocks are kept longest. Header,
+// context_limits and the truncation notes are always kept.
 export function formatExplore(
   value: CodeExploreResponse,
   budgetBytes: number = CODE_EXPLORE_BUDGET_BYTES,

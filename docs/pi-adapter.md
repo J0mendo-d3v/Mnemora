@@ -908,11 +908,26 @@ Declared bounds (S8), pinned by tests:
 `explore` renders every block of the backend `code.explore` answer as compact
 text instead of symbol lines only: the header (`code explore "<query>":
 <summary>` and the `symbols= relations= call_paths= snippets= unresolved=`
-counts), then `relevant_symbols`, `snippets`, `relations`, `call_paths`,
-`impact`, `unresolved_refs`, `dependencies`, `evidence` and `freshness`, plus
-two explicit truncation notes. It keeps what an agent needs to act and omits
-machine bookkeeping:
+counts), then the additive anchor blocks when the backend sends them
+(`anchors`, `anchor_call_paths`, `unresolved_callers`), `relevant_symbols`,
+`snippets`, `relations`, `call_paths`, `impact`, `unresolved_refs`,
+`dependencies`, `evidence` and `freshness`, plus two explicit truncation notes.
+An unanchored answer omits the anchoring fields and keeps the previous block
+list. It keeps what an agent needs to act and omits machine bookkeeping:
 
+- `anchors (N):` lines are compact `- <qualified_name> [kind] path:start-end`
+  entries for the anchored definitions; the block appears only when the
+  backend sends the additive `anchors` array.
+- `anchor_call_paths (N, definitive edges only) status=<status>:` prints each
+  path as a short `- A -> B -> C` chain of definitive edges, with `status=`
+  from `anchor_path_status` (`none` when absent); an edgeless path falls back
+  to its node chain. It appears only when `anchor_call_paths` or
+  `anchor_path_status` is present, and a non-definitive or `NAME_ONLY`
+  reference never becomes a path.
+- `unresolved_callers: N` explains `no_definitive_path` with the same bounded
+  unresolved-callers rendering as `callers` and `impact` (at most the declared
+  3 entries, `(+N more unresolved callers)` beyond the bound); it appears only
+  when the field is non-empty.
 - `relevant_symbols (N):` lines are `- <qualified_name> [kind] path:start-end`
   with `signature=`, `exported=true` and `focus=true` only when present or set.
 - `snippets (N):` entries are `snippet path:start-end <qualified_name>` with
@@ -935,15 +950,20 @@ machine bookkeeping:
   `modified`, `deleted` and `parse_errors` counts, and `sample_paths`/`reasons`
   only when non-empty.
 - `context_limits: none` or `context_limits: <flag> ... dropped_blocks=[...]`
-  names every truncation flag the backend set. `adapter_truncated: none` or
-  `adapter_truncated: blocks=[...] trimmed=[block:removed/total,...]` names
-  exactly what the adapter's own budget dropped or trimmed.
+  names every truncation flag the backend set, including `truncated_anchors`,
+  `truncated_anchor_call_paths` and `truncated_unresolved_callers`.
+  `adapter_truncated: none` or `adapter_truncated:` with `blocks=[...]` and
+  `trimmed=[block:removed/total,...]` names exactly what the adapter's own
+  budget dropped or trimmed.
 - The rendered text stays within `CODE_EXPLORE_BUDGET_BYTES` (4096 bytes).
-  Shrinking is deterministic and keeps the highest-value blocks first: it trims
-  the last item of the lowest-value block, then drops that block's title, in the
-  order `freshness`, `evidence`, `dependencies`, `unresolved_refs`, `impact`,
-  `call_paths`, `relations`, `snippets`, `relevant_symbols`, until the text fits.
-  The header, the `context_limits` note and the truncation notes are always kept.
+  Shrinking is deterministic and keeps the highest-value blocks first: the
+  anchor blocks are first in value order, ahead of `relevant_symbols`,
+  `snippets` and `relations`. It trims the last item of the lowest-value block,
+  then drops that block's title, in the order `freshness`, `evidence`,
+  `dependencies`, `unresolved_refs`, `impact`, `call_paths`, `relations`,
+  `snippets`, `relevant_symbols`, `unresolved_callers`, `anchor_call_paths`,
+  `anchors`, until the text fits. The header, the `context_limits` note and the
+  truncation notes are always kept.
 
 **Field parity.** A test drives the field list from `contracts/openapi.json`
 for `CodeExploreResponseModel` and its nested models. Every backend field must
