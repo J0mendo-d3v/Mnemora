@@ -100,7 +100,11 @@ seconds without requests; while a session is active the adapter heartbeats
 it alive, and a manually started backend is never self-stopped.
 `MNEMORA_AUTOSTART=0` disables autostart; `MNEMORA_ADAPTER_MODE=off` disables
 capture and tool/command network calls while still registering the disabled
-responses. Spawned backend stdout/stderr go to
+responses. On screen the adapter shows display-only lines for its tool calls,
+results and injected session index, and a save notification with the kind and a
+filtered fragment of at most 60 characters (`MNEMORA_ACTIVITY=off|quiet|normal|verbose`,
+default `normal`; `MNEMORA_ACTIVITY_FRAGMENT=0` shows only the id and the kind).
+Spawned backend stdout/stderr go to
 `${XDG_STATE_HOME:-~/.local/state}/mnemora/mnemora-backend.log` (appended;
 truncated once before a spawn when larger than 1 MiB), and the degraded warning
 names that log path. Configuration and troubleshooting are in

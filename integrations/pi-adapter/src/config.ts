@@ -41,6 +41,15 @@ export interface AutostartConfig {
   readonly idleSeconds: number;
 }
 
+export type ActivityLevel = 'off' | 'quiet' | 'normal' | 'verbose';
+
+// Activity layer switches (S10): `level` is the verbosity and `fragment` turns off
+// the saved-content fragment so only the id and the kind are shown.
+export interface ActivityConfig {
+  readonly level: ActivityLevel;
+  readonly fragment: boolean;
+}
+
 export interface AdapterConfig {
   readonly url: string | null;
   readonly token: string | null;
@@ -51,6 +60,7 @@ export interface AdapterConfig {
   readonly disabledReason: ConfigDisabledReason | null;
   readonly limits: AdapterLimits;
   readonly autostart: AutostartConfig;
+  readonly activity: ActivityConfig;
 }
 
 const TOKEN_MIN_LENGTH = 16;
@@ -89,6 +99,16 @@ function boundedInt(raw: string | undefined, fallback: number, min: number, max:
   if (value < min) return min;
   if (value > max) return max;
   return value;
+}
+
+const ACTIVITY_LEVELS: readonly ActivityLevel[] = ['off', 'quiet', 'normal', 'verbose'];
+
+// An unknown value keeps the conservative default instead of failing the adapter.
+function parseActivityLevel(raw: string | undefined): ActivityLevel {
+  const value = (raw ?? '').trim();
+  return (ACTIVITY_LEVELS as readonly string[]).includes(value)
+    ? (value as ActivityLevel)
+    : 'normal';
 }
 
 function parseUrl(raw: string): { url: string | null; reason: ConfigDisabledReason | null } {
@@ -199,6 +219,11 @@ export function loadConfig(env: Record<string, string | undefined>, cwd: string)
     ),
   });
 
+  const activity: ActivityConfig = Object.freeze({
+    level: parseActivityLevel(env.MNEMORA_ACTIVITY),
+    fragment: (env.MNEMORA_ACTIVITY_FRAGMENT ?? '').trim() !== '0',
+  });
+
   return Object.freeze({
     url: parsedUrl.url,
     token,
@@ -209,6 +234,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd: string)
     disabledReason,
     limits,
     autostart,
+    activity,
   });
 }
 
@@ -228,5 +254,7 @@ export function describeConfig(config: AdapterConfig): string {
     `shutdown_deadline_ms: ${config.limits.shutdownDeadlineMs}`,
     `autostart: ${config.autostart.enabled ? 'enabled' : 'disabled'}`,
     `autostart_idle_seconds: ${config.autostart.idleSeconds}`,
+    `activity: ${config.activity.level}`,
+    `activity_fragment: ${config.activity.fragment ? 'enabled' : 'disabled'}`,
   ].join('\n');
 }

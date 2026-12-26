@@ -138,7 +138,7 @@ describe('session index injection (S8)', () => {
 
     const message = resultMessage(results);
     expect(message).toBeDefined();
-    expect(message?.display).toBe(false);
+    expect(message?.display).toBe(true);
     expect(typeof message?.customType).toBe('string');
     expect(String(message?.customType)).toContain('mnemora');
     expect(typeof message?.content).toBe('string');
@@ -213,7 +213,7 @@ describe('session index injection (S8)', () => {
 
     const message = resultMessage(afterCompact);
     expect(message).toBeDefined();
-    expect(message?.display).toBe(false);
+    expect(message?.display).toBe(true);
     expect(String(message?.content)).toContain('[c1] constraint  No usar MongoDB');
     expect(String(message?.content)).toContain('[g3] gotcha      Cuidado con migraciones');
     expect(resultMessage(again)).toBeUndefined();
@@ -607,7 +607,7 @@ describe('session index injection (S8)', () => {
     expect(resultMessage(failedReshow)).toBeUndefined();
     const message = resultMessage(retriedReshow);
     expect(message).toBeDefined();
-    expect(message?.display).toBe(false);
+    expect(message?.display).toBe(true);
     expect(String(message?.content)).toContain('[c1] constraint  No usar MongoDB');
     expect(resultMessage(suppressed)).toBeUndefined();
     expect(indexRequests()).toHaveLength(3);

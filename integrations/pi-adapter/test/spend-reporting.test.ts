@@ -140,6 +140,7 @@ describe('SpendReporter fail-open, batching and breaker (S2)', () => {
       shutdownDeadlineMs: 200,
     },
     autostart: { enabled: false, idleSeconds: 300 },
+    activity: { level: 'normal', fragment: true },
   } as const;
 
   function recordingClient(
@@ -783,7 +784,7 @@ describe('adapter spend reporting through the extension (S2, W1b)', () => {
     await time.flush();
 
     const message = resultMessage(first);
-    expect(message?.display).toBe(false);
+    expect(message?.display).toBe(true);
     expect(String(message?.content ?? '').length).toBeLessThanOrEqual(1500);
     expect(resultMessage(second)).toBeUndefined();
     expect(ctx.ui.notifications).toEqual([]);

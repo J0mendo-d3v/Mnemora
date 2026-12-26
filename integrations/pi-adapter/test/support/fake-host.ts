@@ -1,5 +1,8 @@
 import type {
   CommandDefinition,
+  HarnessComponent,
+  HarnessMessage,
+  HarnessMessageRenderOptions,
   HarnessModelRegistry,
   HarnessScopedModel,
   PiContext,
@@ -10,6 +13,12 @@ import type {
   ToolDefinition,
   UiNotifyLevel,
 } from '../../src/host';
+
+export type MessageRenderer = (
+  message: HarnessMessage,
+  options: HarnessMessageRenderOptions,
+  theme: unknown,
+) => HarnessComponent | undefined;
 
 type StoredHandler = (event: unknown, ctx: PiContext) => unknown | Promise<unknown>;
 
@@ -113,6 +122,7 @@ export class FakeHost implements PiHost {
   readonly registrations: { event: PiEventName; handler: StoredHandler }[] = [];
   readonly tools: ToolDefinition[] = [];
   readonly commands: CommandRegistration[] = [];
+  readonly messageRenderers = new Map<string, MessageRenderer>();
   readonly handlerErrors: unknown[] = [];
 
   on<K extends PiEventName>(
@@ -133,6 +143,10 @@ export class FakeHost implements PiHost {
 
   registerCommand(name: string, definition: CommandDefinition): void {
     this.commands.push({ name, definition });
+  }
+
+  registerMessageRenderer(customType: string, renderer: MessageRenderer): void {
+    this.messageRenderers.set(customType, renderer);
   }
 
   eventNames(): PiEventName[] {

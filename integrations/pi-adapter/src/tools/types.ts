@@ -1,3 +1,4 @@
+import type { ActivityHandle } from '../activity';
 import type { MnemoraClient } from '../client';
 import type { AdapterConfig } from '../config';
 import type { PendingHandle } from '../pending';
@@ -25,6 +26,8 @@ export interface ToolDeps {
   readonly client: ToolClient;
   readonly clock: Clock;
   readonly pending?: PendingHandle | undefined;
+  // Display-only activity layer (S10); registered with a default when absent.
+  readonly activity?: ActivityHandle | undefined;
 }
 
 export interface ResolvedToolDeps {
@@ -32,4 +35,5 @@ export interface ResolvedToolDeps {
   readonly client: ToolClient;
   readonly clock: Clock;
   readonly pending?: PendingHandle | undefined;
+  readonly activity: ActivityHandle;
 }
