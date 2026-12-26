@@ -324,6 +324,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/memory/first-turn': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get First Turn Signal
+     * @description Return the two first-turn counts from approved data and the code index.
+     */
+    get: operations['get_first_turn_signal_v1_memory_first_turn_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/memory/history': {
     parameters: {
       query?: never;
@@ -3299,6 +3319,20 @@ export interface components {
      */
     FeedbackOutcome: 'useful' | 'dead_end' | 'corrected';
     /**
+     * FirstTurnSignalResponse
+     * @description Counts only: pending proposals and approved memories with changed anchors.
+     */
+    FirstTurnSignalResponse: {
+      /** Changed Anchored Memories */
+      changed_anchored_memories: number;
+      /** Pending Proposals */
+      pending_proposals: number;
+      /** Project Id */
+      project_id: string;
+      /** Tenant Id */
+      tenant_id: string;
+    };
+    /**
      * FreshnessStatus
      * @description Freshness state reported at query start (D8).
      * @enum {string}
@@ -6073,6 +6107,70 @@ export interface operations {
         };
       };
       /** @description SQLite is busy or locked; retry later */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying the request */
+          'Retry-After'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  get_first_turn_signal_v1_memory_first_turn_get: {
+    parameters: {
+      query: {
+        project_id: string;
+        /** @description Tenant scope; when supplied it must equal the server tenant */
+        tenant_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FirstTurnSignalResponse'];
+        };
+      };
+      /** @description Missing or invalid bearer token */
+      401: {
+        headers: {
+          /** @description Bearer authentication challenge */
+          'WWW-Authenticate'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Tenant not allowed */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Invalid first-turn scope */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Memory storage is busy or locked; retry later */
       503: {
         headers: {
           /** @description Seconds to wait before retrying the request */

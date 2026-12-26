@@ -10,6 +10,7 @@ import { MnemoraClient, type FetchLike } from './client';
 import { registerCommands } from './commands';
 import { CONFIG_DEFAULTS, loadConfig, type AdapterConfig } from './config';
 import { createActivity } from './activity';
+import { installFirstTurn } from './first-turn';
 import { installCodeIndex } from './code-index';
 import { resolveGitRoot } from './project-id';
 import type { PiHost } from './host';
@@ -113,6 +114,9 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
   });
   activityRef = activity;
   const sessionIndex = installSessionIndex(host, { config, client, timer, spend, activity });
+  // First-turn signal (S7, W6): off by default, so an off switch registers no
+  // extra hook and the default session hook list is unchanged.
+  const firstTurn = installFirstTurn(host, { config, client, timer, spend, activity });
   const codeIndex = installCodeIndex({
     config,
     client,
@@ -142,6 +146,7 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
       onFileChanged: codeIndex.notifyFileChanged,
       onShutdown: codeIndex.notifyShutdown,
     },
+    ...(config.firstTurn.enabled ? { firstTurn } : {}),
   });
   registerTools(host, { config, client, clock, pending, activity });
   registerCommands(host, {

@@ -39,6 +39,18 @@ def test_generated_openapi_includes_memory_endpoints() -> None:
     assert "post" in paths["/v1/memory/ingest"]
     assert "get" in paths["/v1/memory/search"]
     assert "get" in paths["/v1/memory/{memory_id}"]
+    assert "get" in paths["/v1/memory/first-turn"]
+    operation = paths["/v1/memory/first-turn"]["get"]
+    assert "401" in operation["responses"]
+    assert "403" in operation["responses"]
+    assert "503" in operation["responses"]
+    schema = document["components"]["schemas"]["FirstTurnSignalResponse"]
+    assert set(schema["properties"]) == {
+        "tenant_id",
+        "project_id",
+        "pending_proposals",
+        "changed_anchored_memories",
+    }
 
 
 def test_every_schema_model_has_a_committed_schema_file() -> None:

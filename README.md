@@ -113,7 +113,10 @@ of quiet, at most one sync per 60 s, bounded in time, zero model tokens, never
 executing repository code, never on a turn's critical path). The freshness
 state shows as one activity line. `MNEMORA_AUTO_INDEX=0` turns the feature off;
 `MNEMORA_AUTO_INDEX_DEBOUNCE_SECONDS` and `MNEMORA_AUTO_INDEX_MIN_INTERVAL_SECONDS`
-tune the two timers.
+tune the two timers. The first-turn signal is off by default: `MNEMORA_FIRST_TURN=1`
+injects one bounded line with the pending-proposal and changed-anchored-memory
+counts at session start and after a compaction (counts only, no memory or
+proposal text; it reports to the spending ledger).
 Spawned backend stdout/stderr go to
 `${XDG_STATE_HOME:-~/.local/state}/mnemora/mnemora-backend.log` (appended;
 truncated once before a spawn when larger than 1 MiB), and the degraded warning
@@ -288,8 +291,8 @@ Basic auth), keep `MNEMORA_API_TOKEN` and `MNEMORA_HUMAN_TOKEN` (or the `0600`
 
 The memory API is the memory lifecycle: kinds, validity and `as_of`, supersede,
 reviewable proposals with risk-tiered approval, evidence excerpts, delete by
-origin, code-linked memories, the opt-in session index, outcome feedback and
-`mnemora reflect`. The command table, the full HTTP API reference, the access
+origin, code-linked memories, the opt-in session index, the opt-in first-turn
+signal, outcome feedback and `mnemora reflect`. The command table, the full HTTP API reference, the access
 model (bearer token, `X-Mnemora-Human` human credential, server-authoritative
 tenant), configuration variables, privacy notes and troubleshooting live in
 [`docs/memory-lifecycle.md`](docs/memory-lifecycle.md); storage, lineage, consent

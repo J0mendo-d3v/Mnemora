@@ -16,6 +16,7 @@ import {
   parseCuratorModelDraftResponse,
   parseCuratorModelRequestResponse,
   parseDecisionResponse,
+  parseFirstTurnSignalResponse,
   parseMemoryDetailResponse,
   parseMemoryHistoryResponse,
   parseMemoryIngestResponse,
@@ -53,6 +54,7 @@ import {
   type CuratorModelRequestResponse,
   type DecisionOutcome,
   type DecisionResponse,
+  type FirstTurnSignalResponse,
   type MemoryDetailResponse,
   type MemoryHistoryResponse,
   type MemoryIngestRequest,
@@ -263,6 +265,17 @@ export class MnemoraClient {
       { project_id: this.projectId },
       undefined,
       parseMemorySessionIndexResponse,
+      options,
+    );
+  }
+
+  firstTurnSignal(options?: RequestOptions): Promise<Result<FirstTurnSignalResponse>> {
+    return this.request(
+      'GET',
+      '/v1/memory/first-turn',
+      { project_id: this.projectId },
+      undefined,
+      parseFirstTurnSignalResponse,
       options,
     );
   }

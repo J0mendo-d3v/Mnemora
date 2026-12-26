@@ -188,6 +188,7 @@ What is reported (registry version 1):
 | ------------------------------------------------------------ | --------------- | --------------- | ------------------------ |
 | Session index injected at session start                      | `injection`     | `session_index` | `session_start_index`    |
 | Session index re-shown after compaction with changed content | `injection`     | `session_index` | `post_compaction_reshow` |
+| First-turn signal injected at session start or re-shown      | `injection`     | `first_turn`    | `first_turn_signal`      |
 | Curator model draft call                                     | `curator_model` | `curator`       | `curator_draft`          |
 
 A compaction re-show whose rendered text is identical to what the session
@@ -229,6 +230,13 @@ characters** and at most **375 estimated tokens** (`CHARS_PER_TOKEN = 4`, rounde
 up, derived from the character ceiling). Both figures are pinned by tests that
 fail when the budget is exceeded, and the token figure is an estimate, never a
 measured count.
+
+**First-turn signal.** The bounded first-turn signal follows the same rules: it
+is injected once per session and again after a compaction only when its line
+changed, it carries counts only (never proposal or memory text), and one
+injected line is at most **160 characters** and at most **40 estimated tokens**
+(`CHARS_PER_TOKEN = 4`, rounded up). Both figures are pinned by tests that fail
+when the budget is exceeded (`docs/pi-adapter.md`, "First-turn signal").
 
 ## Not built yet
 

@@ -191,6 +191,13 @@ export interface MemorySessionIndexResponse {
   readonly items: readonly MemorySessionIndexItem[];
 }
 
+export interface FirstTurnSignalResponse {
+  readonly tenant_id: string;
+  readonly project_id: string;
+  readonly pending_proposals: number;
+  readonly changed_anchored_memories: number;
+}
+
 export interface CodeExploreRequest {
   readonly query: string;
   readonly focus_paths?: readonly string[];
@@ -990,6 +997,28 @@ export function parseMemorySessionIndexResponse(value: unknown): MemorySessionIn
     current_count: value.current_count,
     candidate_count: value.candidate_count,
     items,
+  };
+}
+
+export function parseFirstTurnSignalResponse(value: unknown): FirstTurnSignalResponse | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isString(value.tenant_id) ||
+    value.tenant_id === '' ||
+    !isString(value.project_id) ||
+    value.project_id === '' ||
+    !isInteger(value.pending_proposals) ||
+    value.pending_proposals < 0 ||
+    !isInteger(value.changed_anchored_memories) ||
+    value.changed_anchored_memories < 0
+  ) {
+    return null;
+  }
+  return {
+    tenant_id: value.tenant_id,
+    project_id: value.project_id,
+    pending_proposals: value.pending_proposals,
+    changed_anchored_memories: value.changed_anchored_memories,
   };
 }
 

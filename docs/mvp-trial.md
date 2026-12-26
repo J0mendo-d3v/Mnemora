@@ -89,7 +89,11 @@ It reports mode, backend reachability, queue counters and `token: set|unset`.
 Then work normally for a few sessions with `MNEMORA_SESSION_INDEX=1` set: the
 adapter injects the approved-only session index at session start as project
 data (never as instructions), once per session and again after a compaction when
-its rendered text changed, and it is off when the route answers `404`.
+its rendered text changed, and it is off when the route answers `404`. With
+`MNEMORA_FIRST_TURN=1` in the Pi environment, the adapter also injects one
+bounded first-turn line with the pending-proposal and changed-anchored-memory
+counts, only when their sum is not zero; it is off by default and the
+read-only route `GET /v1/memory/first-turn` needs no backend flag.
 
 Mnemora also shows what it does on screen without spending tokens: one compact
 line per Mnemora tool call and result, one line for the injected session index
@@ -230,16 +234,17 @@ proposal.
 
 Record one line per day in the table below and summarize the week at the end.
 
-| Metric                   | How to obtain it                                                                                                                                | Mon | Tue | Wed | Thu | Fri | Sat | Sun |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | --- | --- | --- | --- | --- | --- | --- |
-| Proposals created        | `mnemora proposals list --project trial` count                                                                                                  |     |     |     |     |     |     |     |
-| Proposals accepted       | proposals you applied that week                                                                                                                 |     |     |     |     |     |     |     |
-| Proposals rejected       | proposals you rejected that week (`--reason` recorded)                                                                                          |     |     |     |     |     |     |     |
-| Repeated work avoided    | times you reused a documented helper, loader or convention instead of writing it again                                                          |     |     |     |     |     |     |     |
-| Stale markers seen       | memories showing `revisar: el código cambió` in context; rules showing `symbol_missing` in the guide                                            |     |     |     |     |     |     |     |
-| Guide usefulness         | guide answers you used divided by guide answers you requested; note `partial_reason` when partial                                               |     |     |     |     |     |     |     |
-| Session index available  | `curl "$MNEMORA_URL/v1/memory/session-index?project_id=trial" -H "Authorization: Bearer $MNEMORA_API_TOKEN"` answers the index instead of `404` |     |     |     |     |     |     |     |
-| Memory feedback recorded | `useful`, `dead_end` and `corrected` outcomes you posted or an agent posted                                                                     |     |     |     |     |     |     |     |
+| Metric                   | How to obtain it                                                                                                                                                      | Mon | Tue | Wed | Thu | Fri | Sat | Sun |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- | --- | --- | --- | --- | --- | --- |
+| Proposals created        | `mnemora proposals list --project trial` count                                                                                                                        |     |     |     |     |     |     |     |
+| Proposals accepted       | proposals you applied that week                                                                                                                                       |     |     |     |     |     |     |     |
+| Proposals rejected       | proposals you rejected that week (`--reason` recorded)                                                                                                                |     |     |     |     |     |     |     |
+| Repeated work avoided    | times you reused a documented helper, loader or convention instead of writing it again                                                                                |     |     |     |     |     |     |     |
+| Stale markers seen       | memories showing `revisar: el código cambió` in context; rules showing `symbol_missing` in the guide                                                                  |     |     |     |     |     |     |     |
+| Guide usefulness         | guide answers you used divided by guide answers you requested; note `partial_reason` when partial                                                                     |     |     |     |     |     |     |     |
+| Session index available  | `curl "$MNEMORA_URL/v1/memory/session-index?project_id=trial" -H "Authorization: Bearer $MNEMORA_API_TOKEN"` answers the index instead of `404`                       |     |     |     |     |     |     |     |
+| First-turn counts read   | `curl "$MNEMORA_URL/v1/memory/first-turn?project_id=trial" -H "Authorization: Bearer $MNEMORA_API_TOKEN"` returns `pending_proposals` and `changed_anchored_memories` |     |     |     |     |     |     |     |
+| Memory feedback recorded | `useful`, `dead_end` and `corrected` outcomes you posted or an agent posted                                                                                           |     |     |     |     |     |     |     |
 
 Guide usefulness is a judgement for the week: count the answers whose primary
 result you actually opened at the `read_hint`, and note whether a partial answer

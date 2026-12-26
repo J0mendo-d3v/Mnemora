@@ -58,6 +58,7 @@ from mnemora.infra.sqlite.connection import connect
 from mnemora.infra.sqlite.context_channels import build_context_engine
 from mnemora.infra.sqlite.embedding_cache import SqliteEmbeddingCacheRepository
 from mnemora.infra.sqlite.embedding_vectors import SqliteEmbeddingVectorStore
+from mnemora.infra.sqlite.first_turn_counts import SqliteFirstTurnCountsPort
 from mnemora.infra.sqlite.memory_curator import build_memory_curator
 from mnemora.infra.sqlite.memory_retrieval import SqliteMemoryRetrievalRepository
 from mnemora.infra.sqlite.spend_uow import SqliteSpendUnitOfWork
@@ -261,6 +262,7 @@ class MemoryServices:
     retrieval: RetrievalService
     curator: CuratorService
     reuse_anchors: SqliteReuseRuleAnchorIndex
+    first_turn: SqliteFirstTurnCountsPort
 
 
 def _open_memory_services(request: Request, *, resolve_indexing: bool) -> Iterator[MemoryServices]:
@@ -294,6 +296,7 @@ def _open_memory_services(request: Request, *, resolve_indexing: bool) -> Iterat
             ),
             curator=curator,
             reuse_anchors=SqliteReuseRuleAnchorIndex(connection),
+            first_turn=SqliteFirstTurnCountsPort(connection),
         )
     finally:
         connection.close()

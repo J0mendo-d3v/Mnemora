@@ -312,6 +312,9 @@ export interface ActivityDeps {
 
 export interface ActivityHandle {
   indexVisible(): boolean;
+  // Whether an injected bounded line (first-turn signal) is shown on screen.
+  // Its content is already display-ready, so only the verbosity level applies.
+  signalVisible(): boolean;
   indexDetails(content: string, memories: number, candidates: number): Record<string, unknown>;
   renderIndexMessage(
     message: HarnessMessage,
@@ -353,6 +356,9 @@ export function createActivity(deps: ActivityDeps): ActivityHandle {
   return {
     indexVisible(): boolean {
       return deps.canRenderMessage && (level === 'normal' || level === 'verbose');
+    },
+    signalVisible(): boolean {
+      return level === 'normal' || level === 'verbose';
     },
     indexDetails(content: string, memories: number, candidates: number): Record<string, unknown> {
       return {

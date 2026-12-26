@@ -5146,6 +5146,39 @@
         "title": "FeedbackOutcome",
         "type": "string"
       },
+      "FirstTurnSignalResponse": {
+        "description": "Counts only: pending proposals and approved memories with changed anchors.",
+        "properties": {
+          "changed_anchored_memories": {
+            "minimum": 0.0,
+            "title": "Changed Anchored Memories",
+            "type": "integer"
+          },
+          "pending_proposals": {
+            "minimum": 0.0,
+            "title": "Pending Proposals",
+            "type": "integer"
+          },
+          "project_id": {
+            "minLength": 1,
+            "title": "Project Id",
+            "type": "string"
+          },
+          "tenant_id": {
+            "minLength": 1,
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "project_id",
+          "pending_proposals",
+          "changed_anchored_memories"
+        ],
+        "title": "FirstTurnSignalResponse",
+        "type": "object"
+      },
       "FreshnessStatus": {
         "description": "Freshness state reported at query start (D8).",
         "enum": [
@@ -11086,6 +11119,122 @@
         "summary": "Build Context",
         "tags": [
           "context"
+        ]
+      }
+    },
+    "/v1/memory/first-turn": {
+      "get": {
+        "description": "Return the two first-turn counts from approved data and the code index.",
+        "operationId": "get_first_turn_signal_v1_memory_first_turn_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant scope; when supplied it must equal the server tenant",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tenant scope; when supplied it must equal the server tenant",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirstTurnSignalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge",
+                "schema": {
+                  "example": "Bearer",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Tenant not allowed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid first-turn scope"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Memory storage is busy or locked; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {
+                  "example": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get First Turn Signal",
+        "tags": [
+          "memory"
         ]
       }
     },

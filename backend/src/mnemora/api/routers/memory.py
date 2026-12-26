@@ -20,7 +20,8 @@ from mnemora.api.dependencies import (
     get_ingest_memory_services,
     get_memory_services,
 )
-from mnemora.api.errors import search_query_error_detail
+from mnemora.api.errors import SanitizedErrorAPIRoute, search_query_error_detail
+from mnemora.api.first_turn_schemas import FirstTurnSignalResponse
 from mnemora.api.schemas import (
     ErrorResponse,
     MemoryApprovalRequest,
@@ -638,6 +639,38 @@ def supersede_memory(
         state=result.state,
         since=result.since,
     )
+
+
+def get_first_turn_signal(
+    services: MemoryServicesDep,
+    tenant_id: EffectiveTenant,
+    project_id: Annotated[str, Query(min_length=1)],
+) -> FirstTurnSignalResponse:
+    """Return the two first-turn counts from approved data and the code index."""
+    counts = services.first_turn.read(tenant_id=tenant_id, project_id=project_id)
+    return FirstTurnSignalResponse(
+        tenant_id=tenant_id,
+        project_id=project_id,
+        pending_proposals=counts.pending_proposals,
+        changed_anchored_memories=counts.changed_anchored_memories,
+    )
+
+
+# Registered explicitly so only this route maps a SQLite lock during connection
+# setup to the shared 503 Retry-After response; `/first-turn` stays ahead of the
+# `/{memory_id}` catch-all.
+router.add_api_route(
+    "/first-turn",
+    get_first_turn_signal,
+    methods=["GET"],
+    response_model=FirstTurnSignalResponse,
+    route_class_override=SanitizedErrorAPIRoute,
+    responses={
+        **AUTH_ERROR_RESPONSES,
+        422: {"model": ErrorResponse, "description": "Invalid first-turn scope"},
+        503: _storage_unavailable_response(),
+    },
+)
 
 
 @router.get(

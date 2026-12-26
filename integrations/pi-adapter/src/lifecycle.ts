@@ -77,6 +77,9 @@ export interface LifecycleDeps {
   // Session-start index state is reset on session start and re-armed after compaction.
   readonly sessionIndex?:
     { readonly reset: () => void; readonly markCompacted: () => void } | undefined;
+  // First-turn signal state (S7, W6): same reset and re-arm contract as the index.
+  readonly firstTurn?:
+    { readonly reset: () => void; readonly markCompacted: () => void } | undefined;
   // Spending ledger sink: flushed with the capture sink so a retried spend batch
   // lands within the same bounded deadline; fail-open.
   readonly spend?: { flush(deadlineMs: number): Promise<void> } | undefined;
@@ -524,8 +527,27 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
     }
   }
 
+  function resetFirstTurn(): void {
+    if (deps.firstTurn === undefined) return;
+    try {
+      deps.firstTurn.reset();
+    } catch {
+      errors += 1;
+    }
+  }
+
+  function markFirstTurnCompacted(): void {
+    if (deps.firstTurn === undefined) return;
+    try {
+      deps.firstTurn.markCompacted();
+    } catch {
+      errors += 1;
+    }
+  }
+
   function handleSessionStart(_payload: unknown, ctx: PiContext): void {
     resetSessionIndex();
+    resetFirstTurn();
     sawSession = true;
     if (!enabled) {
       noteLoss('mode_off');
@@ -672,6 +694,7 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
 
   function handleCompaction(_payload: unknown, ctx: PiContext): void {
     markSessionIndexCompacted();
+    markFirstTurnCompacted();
     if (!enabled) {
       noteLoss('mode_off');
       return;
@@ -714,6 +737,7 @@ export function installLifecycleCapture(host: PiHost, deps: LifecycleDeps): Life
 
   async function handleShutdown(_payload: unknown, ctx: PiContext): Promise<void> {
     resetSessionIndex();
+    resetFirstTurn();
     notifyCodeShutdown();
     const hadSession = sessionId !== null;
     const skipSessionEnd = !enabled && sawSession;
