@@ -481,6 +481,30 @@ export interface CuratorModelDraftResponse {
   readonly proposals: readonly MemoryProposal[];
 }
 
+export type SpendSource = 'injection' | 'tool_result' | 'curator_model' | 'consultant';
+
+export interface SpendEntry {
+  readonly entry_id: string;
+  readonly session_id: string;
+  readonly source: SpendSource;
+  readonly feature: string;
+  readonly reason_code: string;
+  readonly characters: number;
+  readonly created_at: string;
+  readonly actual_tokens?: number;
+  readonly used?: boolean;
+}
+
+export interface SpendEntriesRequest {
+  readonly project_id: string;
+  readonly entries: readonly SpendEntry[];
+}
+
+export interface SpendEntriesResponse {
+  readonly accepted: number;
+  readonly duplicates: number;
+}
+
 export interface MemoryProposal {
   readonly id: string;
   readonly tenant_id: string;
@@ -1563,6 +1587,12 @@ export function parseMemoryHistoryResponse(value: unknown): MemoryHistoryRespons
   const entries = parseArray(value.entries, parseMemoryHistoryEntry);
   if (entries === null) return null;
   return { entries };
+}
+
+export function parseSpendEntriesResponse(value: unknown): SpendEntriesResponse | null {
+  if (!isRecord(value)) return null;
+  if (!isInteger(value.accepted) || !isInteger(value.duplicates)) return null;
+  return { accepted: value.accepted, duplicates: value.duplicates };
 }
 
 export function parseMemoryOriginDeleteResponse(value: unknown): MemoryOriginDeleteResponse | null {

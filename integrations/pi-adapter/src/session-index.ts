@@ -4,6 +4,7 @@ import type { MemorySessionIndexResponse } from './contracts';
 import { sanitizeTerminalText } from './format';
 import type { BeforeAgentStartEvent, BeforeAgentStartResult, PiContext, PiHost } from './host';
 import { REDACTION_MARKER, redactText } from './redact';
+import type { SpendRecorder } from './spend';
 import type { Timer } from './time';
 
 export const SESSION_INDEX_CHAR_LIMIT = 1500;
@@ -25,6 +26,9 @@ export interface SessionIndexDeps {
   readonly config: AdapterConfig;
   readonly client: SessionIndexClient;
   readonly timer: Timer;
+  // Optional spending ledger sink; absent keeps the index install free of
+  // spend reporting (S2, W1b).
+  readonly spend?: SpendRecorder | undefined;
 }
 
 export interface SessionIndexController {
@@ -145,6 +149,21 @@ export function createSessionIndex(deps: SessionIndexDeps): SessionIndexControll
     attempts = 0;
   }
 
+  function recordInjection(sessionId: string | null, content: string, reshow: boolean): void {
+    if (deps.spend === undefined) return;
+    try {
+      deps.spend.report({
+        source: 'injection',
+        feature: 'session_index',
+        reasonCode: reshow ? 'post_compaction_reshow' : 'session_start_index',
+        characters: content.length,
+        sessionId,
+      });
+    } catch {
+      // The ledger is fail-open: reporting never blocks or breaks the injection.
+    }
+  }
+
   async function beforeAgentStart(
     _event: BeforeAgentStartEvent,
     ctx: PiContext,
@@ -169,11 +188,13 @@ export function createSessionIndex(deps: SessionIndexDeps): SessionIndexControll
       return undefined;
     }
     if (outcome.kind === 'retryable') return undefined;
+    const wasReshow = reshow;
     delivered = true;
     reshow = false;
     attempts = 0;
     const content = renderSessionIndexContent(outcome.value.text, deps.config.token);
     if (content === null) return undefined;
+    recordInjection(sessionId, content, wasReshow);
     return {
       message: {
         customType: SESSION_INDEX_CUSTOM_TYPE,

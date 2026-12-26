@@ -23,6 +23,7 @@ import {
   parseProposalListResponse,
   parseProposalResponse,
   parseReadyResponse,
+  parseSpendEntriesResponse,
   parseTier2ConfigResponse,
   parseTier2DigestResponse,
   parseVerdictListResponse,
@@ -57,6 +58,8 @@ import {
   type ProposalListResponse,
   type ProposalStatus,
   type ReadyResponse,
+  type SpendEntriesRequest,
+  type SpendEntriesResponse,
   type Tier2Config,
   type Tier2Digest,
   type VerdictListResponse,
@@ -184,6 +187,13 @@ export class MnemoraClient {
       parseCaptureEventsResponse,
       options,
     );
+  }
+
+  postSpend(
+    batch: SpendEntriesRequest,
+    options?: RequestOptions,
+  ): Promise<Result<SpendEntriesResponse>> {
+    return this.request('POST', '/v1/spend', {}, batch, parseSpendEntriesResponse, options);
   }
 
   getSnapshot(sessionId: string, options?: RequestOptions): Promise<Result<CaptureSnapshot>> {

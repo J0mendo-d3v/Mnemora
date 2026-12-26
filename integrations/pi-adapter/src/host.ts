@@ -80,10 +80,21 @@ export interface HarnessAssistantContent {
   readonly text?: string;
 }
 
+// Reported token usage is optional: not every host or provider fills it, so the
+// adapter records real tokens only when the harness reports them.
+export interface HarnessModelUsage {
+  readonly input?: number;
+  readonly output?: number;
+  readonly cacheRead?: number;
+  readonly cacheWrite?: number;
+  readonly totalTokens?: number;
+}
+
 export interface HarnessAssistantMessage {
   readonly content: readonly HarnessAssistantContent[];
   readonly stopReason?: string;
   readonly errorMessage?: string;
+  readonly usage?: HarnessModelUsage;
 }
 
 export interface HarnessModelStream {

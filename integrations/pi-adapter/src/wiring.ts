@@ -16,6 +16,7 @@ import { LossLedger, type LossLedgerHandle } from './loss-ledger';
 import { PendingTracker } from './pending';
 import { Flusher } from './sender';
 import { installSessionIndex } from './session-index';
+import { SpendReporter } from './spend';
 import { systemClock, systemTimer, type Clock, type Timer } from './time';
 import { registerTools } from './tools';
 
@@ -46,6 +47,7 @@ export interface ExtensionHandle {
   readonly flusher: Flusher;
   readonly pending: PendingTracker;
   readonly lifecycle: LifecycleCapture;
+  readonly spend: SpendReporter;
 }
 
 export function installExtension(host: PiHost, options: ExtensionOptions = {}): ExtensionHandle {
@@ -84,7 +86,8 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
   const lossLedger = options.lossLedger ?? new LossLedger({ env, clock });
   const flusher = new Flusher({ config, client, clock, timer, breaker, ledger: lossLedger });
   const pending = new PendingTracker({ client, clock });
-  const sessionIndex = installSessionIndex(host, { config, client, timer });
+  const spend = new SpendReporter({ config, client, clock, timer });
+  const sessionIndex = installSessionIndex(host, { config, client, timer, spend });
   const lifecycle = installLifecycleCapture(host, {
     config,
     sink: options.sink ?? flusher,
@@ -98,6 +101,7 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
     periodicFlush: true,
     disabledNotice: true,
     sessionIndex,
+    spend,
   });
   registerTools(host, { config, client, clock, pending });
   registerCommands(host, {
@@ -110,7 +114,8 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
     env,
     clock,
     timer,
+    spend,
   });
 
-  return { config, client, breaker, flusher, pending, lifecycle };
+  return { config, client, breaker, flusher, pending, lifecycle, spend };
 }

@@ -174,6 +174,32 @@ The ledger carries no content text, but its rows are purged with their origin:
   that gap is tracked separately as B26. This ledger deliberately does not
   mirror capture's append-only triggers.
 
+## Adapter reporting
+
+The Pi adapter reports the spending it causes through the same routes, and only
+sizes and identifiers ever leave the machine: no injected text, no prompt, no
+memory content and no model answer. Each report carries the source, the feature,
+a reason code from the closed registry, the character count, the session id and
+a timestamp; real tokens are added only when the harness reports usage.
+
+What is reported (registry version 1):
+
+| Event                                   | Source          | Feature         | Reason code              |
+| --------------------------------------- | --------------- | --------------- | ------------------------ |
+| Session index injected at session start | `injection`     | `session_index` | `session_start_index`    |
+| Session index re-shown after compaction | `injection`     | `session_index` | `post_compaction_reshow` |
+| Curator model draft call                | `curator_model` | `curator`       | `curator_draft`          |
+
+Reporting is fail-open in every path: an unreachable, slow, busy (`503`) or
+refusing backend never blocks a hook or a command, never surfaces an error to the
+agent and never changes an injected message. The adapter batches up to 50 entries
+per request (inside the 64 KiB batch budget), keeps a bounded drop-oldest queue,
+reuses the entry ids of a retried batch so the backend counts a resend as a
+duplicate instead of double counting, and opens a circuit breaker after repeated
+unavailable responses. Pending entries are flushed on the periodic flush and
+within the shutdown deadline. When the adapter is off, or an entry carries an
+unknown reason code or an invalid session id or feature, nothing is sent.
+
 ## Not built yet
 
 The gate that refuses unjustified model calls, value measures (injected tokens

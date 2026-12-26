@@ -51,6 +51,7 @@ import type { LossSummarySource } from './loss-ledger';
 import { formatLossStatus } from './loss-ledger';
 import type { PendingHandle } from './pending';
 import { looksLikeSecret, redactText } from './redact';
+import type { SpendRecorder } from './spend';
 import { readSessionId } from './tools/session';
 import { isValidId, MAX_REASON_CHARS } from './tools/validate';
 import { safeNotify } from './tools/result';
@@ -96,6 +97,8 @@ export interface CommandDeps {
   readonly sink?: DiagnosticsSink | undefined;
   // Capture loss ledger; read once per status command, never injected into text.
   readonly loss?: LossSummarySource | undefined;
+  // Spending ledger sink for curator model calls (S2, W1b); fail-open.
+  readonly spend?: SpendRecorder | undefined;
   readonly source?: (() => string) | undefined;
   readonly env?: Record<string, string | undefined> | undefined;
   readonly clock?: { now(): number } | undefined;
@@ -1406,6 +1409,57 @@ async function callHarnessModel(
   }
 }
 
+// One spend record per curator model call: sizes and identifiers only, never the
+// prompt or the answer text (S2, W1b). Fail-open: the ledger never breaks a command.
+function reportCuratorSpend(
+  deps: CommandDeps,
+  ctx: PiContext,
+  payload: CuratorModelRequestPayload,
+  outcome: HarnessModelOutcome,
+): void {
+  if (deps.spend === undefined) return;
+  try {
+    let characters = CURATOR_SYSTEM_PROMPT.length;
+    try {
+      characters += JSON.stringify(payload).length;
+    } catch {
+      // A payload that cannot be sized is still reported with the prompt size.
+    }
+    let actualTokens: number | null = null;
+    if (outcome.kind === 'message') {
+      const text = assistantText(outcome.message);
+      if (text !== null) characters += text.length;
+      actualTokens = reportedTotalTokens(outcome.message);
+    }
+    deps.spend.report({
+      source: 'curator_model',
+      feature: 'curator',
+      reasonCode: 'curator_draft',
+      characters,
+      sessionId: readSessionId(ctx),
+      actualTokens,
+    });
+  } catch {
+    // Spending reporting is fail-open everywhere.
+  }
+}
+
+// Real usage is recorded only when the harness reports it; otherwise the entry
+// stays an estimate.
+function reportedTotalTokens(message: HarnessAssistantMessage): number | null {
+  const usage = message.usage;
+  if (usage === undefined) return null;
+  const amount = (value: unknown): number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
+  const total = amount(usage.totalTokens);
+  if (total > 0) return total;
+  const sum =
+    amount(usage.input) + amount(usage.output) + amount(usage.cacheRead) + amount(usage.cacheWrite);
+  if (sum > 0) return sum;
+  // A reported total of zero is still real usage; only absent usage stays null.
+  return usage.totalTokens === 0 ? 0 : null;
+}
+
 async function handleCurate(args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
   const trimmed = args.trim();
   const tokens = trimmed === '' ? [] : trimmed.split(/\s+/);
@@ -1508,6 +1562,7 @@ async function handleCurate(args: string, ctx: PiContext, deps: CommandDeps): Pr
     deps.clock?.now() ?? Date.now(),
     deps.timer ?? systemTimer,
   );
+  reportCuratorSpend(deps, ctx, payload, outcome);
   if (outcome.kind === 'timeout') {
     safeNotify(
       ctx,
