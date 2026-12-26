@@ -27,7 +27,9 @@ The fixture is a small project with a known entry point and callers:
   `tests/test_invoices.py` calling into them;
 - TypeScript: `src/models.ts` (`Customer`, `buildCustomer`, `DEFAULT_LIMIT`),
   `src/billing.ts` (`BillingService.charge`, `chargeCustomer`),
-  `src/reports.ts` (`formatReport`, `ReportService.publish`) and
+  `src/reports.ts` (`formatReport`, `ReportService.publish`),
+  `src/spend.ts` (`SpendReporter.report`, `SpendDeps`, `recordSpend`, whose
+  `deps.spend?.report()` call goes through an optional interface field) and
   `src/index.ts` (`runBilling`), with `tests/billing.test.ts` and
   `tests/reports.test.ts` calling into them.
 
@@ -45,8 +47,10 @@ symbol name (`place_order`, `formatReport`, `charge`), a natural-language phrase
 `expected_symbols`; the scorer never rewrites them.
 
 Alongside retrieval, the evaluation module (`mnemora.evaluation.code_golden`)
-pins seven relation golden queries for callers and callees over fixture symbols
-for both languages (`RELATION_QUERIES`). Each relation query names the relation
+pins nine relation golden queries for callers and callees over fixture symbols
+for both languages (`RELATION_QUERIES`), including `callers-spend-report` and
+`callees-record-spend` for the `parameter.field?.method()` call through an
+optional interface field. Each relation query names the relation
 (`callers` or `callees`), the fixture symbol's `qualified_name` and the exact set
 of expected related qualified names; it passes only when the observed related
 set matches the expected set exactly, so a relation regression is reported as a
@@ -134,9 +138,9 @@ timeout 300 .venv/bin/python -m mnemora.evaluation code-golden --out /tmp/mnemor
 
 ## Measured baseline
 
-Run on this environment (lexical BM25 code retrieval, 15 queries over 14 fixture
+Run on this environment (lexical BM25 code retrieval, 15 queries over 15 fixture
 files, manifest sha256
-`663d1113976ce0fadc0fbdea4695f7e79ef8f5bdb7b663a29320db952b3ec2c4`):
+`e46714b11349b9fc9c5b9209c4963ae722ef54fe1398cd3c6ec7b10a9ff1b121`):
 
 | Surface   | Unit      | `recall@1` | `recall@3` | `recall@5` | `hit@1` | `hit@3` |
 | --------- | --------- | ---------: | ---------: | ---------: | ------: | ------: |

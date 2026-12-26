@@ -91,9 +91,17 @@ TypeScript member calls resolve only statically: a call to a method of a class
 defined in the same file (`LocalClass.method()`) produces a `CALLS` edge instead
 of an unresolved reference, and `this.<field>.<method>()` resolves through the
 field's declared type when the type is known from a class property annotation or
-a constructor parameter property. When the field or its type cannot be resolved
-the call stays unresolved (visible through the caller-side unresolved references
-below); no name-only `CALLS` edge is ever created.
+a constructor parameter property. `<parameter>.<field>.<method>()` resolves
+through the parameter's annotated type (a class, interface or object type alias,
+same file or imported) and the field's declared type (including optional
+`field?: T`, `T | undefined` unions and optional-chaining calls
+`<parameter>.<field>?.<method>()`) before the member lookup; parameters of
+enclosing functions are visible to nested functions. The TypeScript extractor
+version is bumped whenever a stored extraction or a resolution-only fix needs
+the next incremental sync to re-extract already indexed files, so existing
+unresolved references are re-resolved. When the parameter type, field or member
+cannot be resolved the call stays unresolved (visible through the caller-side
+unresolved references below); no name-only `CALLS` edge is ever created.
 
 ## Spans and columns
 

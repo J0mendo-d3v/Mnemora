@@ -38,6 +38,10 @@
       "sha256": "3f4e722b3c32b4c853ac1f06590ce78068326ef7410a1d3e2e6cb31d2c373b1c"
     },
     {
+      "path": "src/spend.ts",
+      "sha256": "953c0585dacefa11b025b1734a7107f2fb5488ca25dbd699e39278025609c8c1"
+    },
+    {
       "path": "tests/__init__.py",
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },

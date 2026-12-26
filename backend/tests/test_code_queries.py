@@ -497,6 +497,79 @@ def test_callers_and_impact_report_caller_side_unresolved_method_references(
         assert [item["name"] for item in body["unresolved_callers"]] == ["deps.spend.report"]
 
 
+def test_callers_and_impact_resolve_parameter_field_optional_chaining(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    root = tmp_settings.database_path.parent / "spend-parameter-field"
+    (root / "src").mkdir(parents=True, exist_ok=True)
+    (root / "src" / "spend.ts").write_text(
+        "export class SpendReporter {\n"
+        "  report(): string {\n"
+        "    return 'ok';\n"
+        "  }\n"
+        "}\n"
+        "export class OtherReporter {\n"
+        "  ghost(): string {\n"
+        "    return 'no';\n"
+        "  }\n"
+        "}\n"
+        "export interface SessionIndexDeps {\n"
+        "  readonly spend?: SpendReporter | undefined;\n"
+        "}\n"
+        "export function createSessionIndex(deps: SessionIndexDeps): () => string {\n"
+        "  function recordInjection(): string {\n"
+        "    return deps.spend?.report() ?? '';\n"
+        "  }\n"
+        "  return recordInjection;\n"
+        "}\n"
+        "export function unknownParam(deps: MissingDeps): string {\n"
+        "  return deps.spend.report();\n"
+        "}\n"
+        "export function unknownField(deps: SessionIndexDeps): string {\n"
+        "  return deps.unknown.report();\n"
+        "}\n"
+        "export function unknownMember(deps: SessionIndexDeps): string {\n"
+        "  return deps.spend.ghost();\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    register_and_index(client, project_id="spend-field", root=root, languages=["typescript"])
+
+    for endpoint in ("callers", "impact"):
+        resolved = _get(
+            client,
+            "spend-field",
+            endpoint,
+            qualified_name="src/spend.SpendReporter.report",
+            max_depth=1,
+        )
+        assert edge_tuples(resolved["relations"]) == [
+            (
+                "CALLS",
+                "src/spend.createSessionIndex.recordInjection",
+                "src/spend.SpendReporter.report",
+                "RESOLVED_EXACT",
+            )
+        ]
+        unresolved_callers = {
+            item["source_qualified_name"]: item["name"] for item in resolved["unresolved_callers"]
+        }
+        assert unresolved_callers == {
+            "src/spend.unknownParam": "deps.spend.report",
+            "src/spend.unknownField": "deps.unknown.report",
+        }
+
+    ghost = _get(
+        client,
+        "spend-field",
+        "callers",
+        qualified_name="src/spend.OtherReporter.ghost",
+        max_depth=1,
+    )
+    assert ghost["relations"] == []
+    assert [item["name"] for item in ghost["unresolved_callers"]] == ["deps.spend.ghost"]
+
+
 def test_search_finds_nested_function_declaration(
     client: TestClient, tmp_settings: Settings
 ) -> None:
