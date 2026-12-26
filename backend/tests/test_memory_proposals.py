@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Iterator
@@ -12,10 +13,11 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from memory_api_support import connection, payload
+from memory_api_support import connection, curator, payload
 from mnemora import cli
 from mnemora.api import create_app
 from mnemora.config.settings import Settings
+from mnemora.proposals.errors import ProposalConflictError
 
 SECRET = "sk-abcdefghijklmnopqrstuvwx"
 API_TOKEN = "fixture-api-token-1234"
@@ -169,6 +171,28 @@ def _memory_state(settings: Settings, memory_id: str) -> str:
         row = conn.execute("SELECT state FROM memory_items WHERE id = ?", (memory_id,)).fetchone()
     assert row is not None
     return str(row["state"])
+
+
+def _row_hashes(settings: Settings) -> dict[str, str]:
+    """Hash every row of the tables an apply must leave untouched on a refusal."""
+    queries = {
+        "memory_items": "SELECT * FROM memory_items ORDER BY id",
+        "memory_proposal_decisions": "SELECT * FROM memory_proposal_decisions ORDER BY id",
+        "audit_events": "SELECT * FROM audit_events ORDER BY id",
+        "memory_proposals": "SELECT * FROM memory_proposals ORDER BY id",
+    }
+    hashes: dict[str, str] = {}
+    with connection(settings) as conn:
+        for table, query in queries.items():
+            digest = hashlib.sha256()
+            for row in conn.execute(query).fetchall():
+                encoded = json.dumps(
+                    list(row), ensure_ascii=False, default=str, separators=(",", ":")
+                ).encode("utf-8")
+                digest.update(encoded)
+                digest.update(b"\n")
+            hashes[table] = digest.hexdigest()
+    return hashes
 
 
 def test_create_list_get_apply_atomic_with_supersede_create_and_deprecate(
@@ -931,6 +955,55 @@ def test_apply_refuses_a_proposal_changed_since_the_digest_was_shown(
     )
     assert accepted.status_code == 200, accepted.text
     assert _memory_state(tmp_settings, str(candidate)) == "ACTIVE"
+
+
+def test_service_apply_refuses_tampered_operations_without_side_effects(
+    client: TestClient, tmp_settings: Settings
+) -> None:
+    candidate = _ingest(client, "tamper target", key="tamper-target")["memory_id"]
+    version = _version_id(client, str(candidate))
+    created = _create_proposal(
+        client,
+        _proposal_body(
+            {
+                "op": "promote",
+                "memory_id": candidate,
+                "version_id": version,
+                "reason": "approve",
+            }
+        ),
+    )
+    assert created.status_code == 201, created.text
+    proposal_id = str(created.json()["id"])
+    fetched = client.get(f"/v1/memory/proposals/{proposal_id}", params={"project_id": "proj-1"})
+    assert fetched.status_code == 200, fetched.text
+    shown_digest = str(fetched.json()["operations_digest"])
+
+    with connection(tmp_settings) as conn:
+        row = conn.execute(
+            "SELECT operations FROM memory_proposals WHERE id = ?", (proposal_id,)
+        ).fetchone()
+        assert row is not None
+        operations = json.loads(str(row["operations"]))
+        operations[0]["reason"] = "tampered after the digest was shown"
+        conn.execute(
+            "UPDATE memory_proposals SET operations = ? WHERE id = ?",
+            (json.dumps(operations, ensure_ascii=False, separators=(",", ":")), proposal_id),
+        )
+
+    before = _row_hashes(tmp_settings)
+    with curator(tmp_settings) as service, pytest.raises(ProposalConflictError) as error:
+        service.apply_proposal(
+            proposal_id,
+            tenant_id="default",
+            project_id="proj-1",
+            actor="human-reviewer",
+            idempotency_key="tamper-apply",
+            expected_operations_digest=shown_digest,
+        )
+    assert str(error.value) == "proposal changed since the digest was shown"
+    assert _row_hashes(tmp_settings) == before
+    assert _memory_state(tmp_settings, str(candidate)) == "CANDIDATE"
 
 
 def test_agent_api_token_cannot_decide_and_human_credential_can(

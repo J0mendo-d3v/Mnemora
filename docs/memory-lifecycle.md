@@ -310,15 +310,26 @@ operations. Both are display-only: the declared budget of the quick view is
 `MAX_APPLY_SUMMARY_CHARS` = 120 characters for the clipped summary, and tests fail
 when either is exceeded. Neither ever enters the model context.
 
+`mnemora proposals apply` first reads the proposal, prints `digest: <prefix>` and the
+one-line summary, and only then sends the apply request with the full digest, so the
+human sees what is being applied even when the apply is refused. On a `409` the
+command prints the conflict detail plus the digest that was shown and exits
+non-zero without a side effect. With `--json` the decision JSON keeps its existing
+fields and adds the top-level `digest` (the short digest shown, or `unavailable`)
+and `summary` (the one-line summary) fields. When the backend omits
+`operations_digest` (an older backend), the command prints `digest: unavailable` and
+sends the apply without a digest, as before.
+
 The confirmation sends the digest back as the optional `operations_digest` field of
 `POST /v1/memory/proposals/{id}/apply`. When the field is present and the proposal's
 operations no longer hash to it — because the operations were scrubbed or replaced
 since the digest was shown, for example by a physical delete of a memory they quoted
 — the backend refuses the apply with `409` `{"detail": "proposal changed since the
-digest was shown"}` and changes nothing (no memory, no decision row, no audit row);
-the proposal stays `PENDING` and can be applied again with the new digest. The field
-is optional: a client that omits it keeps the previous behavior and who may approve
-does not change (the same `X-Mnemora-Human` rule applies).
+digest was shown"}` and changes nothing (no memory, no decision row, no audit row;
+the proposal row is unchanged and stays `PENDING`, so it can be applied again with
+the new digest). The field is optional: a client that omits it keeps the previous
+behavior and who may approve does not change (the same `X-Mnemora-Human` rule
+applies).
 
 Audit actions for proposals are `memory.proposal_created`, `memory.proposal_applied`,
 `memory.proposal_rejected`, `memory.proposal_stale`, `memory.proposal_auto_applied`,
@@ -896,11 +907,13 @@ usage or HTTP errors and `2` when the backend cannot be reached.
 | `mnemora code status --project P`                                                           | `GET /v1/projects/{project}/code/status`                                                 | no               |
 
 `proposals apply`, `reject` and `undo` first read the proposal to obtain its
-`project_id` (`apply` also reads the short digest and one-line summary it prints
-before sending the digest back). `memory delete` asks for the memory id to be typed
-unless `--yes` is passed; `delete-origin` asks for the session id; `proposals undo`
-and `proposals tier2-config set` ask for the proposal or project id. Credentials come
-from `MNEMORA_API_TOKEN` or `<data dir>/api-token` and `MNEMORA_HUMAN_TOKEN` or
+`project_id` (`apply` prints the short digest and one-line summary before sending
+the apply request with the full digest, adds `digest` and `summary` to `--json`
+output, and reports the shown digest on a `409`). `memory delete` asks for the memory
+id to be typed unless `--yes` is passed; `delete-origin` asks for the session id;
+`proposals undo` and `proposals tier2-config set` ask for the proposal or project
+id. Credentials come from `MNEMORA_API_TOKEN` or `<data dir>/api-token` and
+`MNEMORA_HUMAN_TOKEN` or
 `<data dir>/human-token`, and are never printed. `X-Mnemora-Human` is sent only for
 the rows marked "yes". Terminal escape sequences from server data are stripped from
 all output and control characters other than line breaks and tabs are neutralized.
@@ -1020,7 +1033,8 @@ Notes on specific routes:
   `request_too_large`. `.../model-drafts` adds `response` (the model's JSON answer)
   and requires 1..5 `candidate_ids`. Both reject a supplied wrong human credential
   with `403` and reject unknown fields with `422`.
-- `POST /v1/memory/proposals/{proposal_id}/apply` body: `actor`, `idempotency_key`.
+- `POST /v1/memory/proposals/{proposal_id}/apply` body: `actor`, `idempotency_key`
+  and optional `operations_digest` (the full digest shown before approval).
   `.../reject` adds an optional `reason`. `.../undo` body: `actor`, `reason`,
   `idempotency_key`. All three require `project_id` query scope and return the
   updated proposal, `changed_memory_ids` and `stale_memory_id`.
