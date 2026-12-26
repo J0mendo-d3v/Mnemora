@@ -13,6 +13,8 @@ export const CONFIG_DEFAULTS = {
   requestTimeoutMs: 2000,
   shutdownDeadlineMs: 1500,
   autostartIdleSeconds: 300,
+  autoIndexDebounceSeconds: 20,
+  autoIndexMinIntervalSeconds: 60,
 } as const;
 
 export type AdapterMode = 'observer' | 'off';
@@ -50,6 +52,15 @@ export interface ActivityConfig {
   readonly fragment: boolean;
 }
 
+// Autonomous code index switches (S11, W9): the debounce is the quiet period
+// that turns a burst of FILE_CHANGED events into one sync, and the minimum
+// interval bounds how often a background sync may run (bounded CPU/time).
+export interface AutoIndexConfig {
+  readonly enabled: boolean;
+  readonly debounceSeconds: number;
+  readonly minIntervalSeconds: number;
+}
+
 export interface AdapterConfig {
   readonly url: string | null;
   readonly token: string | null;
@@ -61,6 +72,7 @@ export interface AdapterConfig {
   readonly limits: AdapterLimits;
   readonly autostart: AutostartConfig;
   readonly activity: ActivityConfig;
+  readonly autoIndex: AutoIndexConfig;
 }
 
 const TOKEN_MIN_LENGTH = 16;
@@ -224,6 +236,22 @@ export function loadConfig(env: Record<string, string | undefined>, cwd: string)
     fragment: (env.MNEMORA_ACTIVITY_FRAGMENT ?? '').trim() !== '0',
   });
 
+  const autoIndex: AutoIndexConfig = Object.freeze({
+    enabled: (env.MNEMORA_AUTO_INDEX ?? '').trim() !== '0',
+    debounceSeconds: boundedInt(
+      env.MNEMORA_AUTO_INDEX_DEBOUNCE_SECONDS,
+      CONFIG_DEFAULTS.autoIndexDebounceSeconds,
+      1,
+      3600,
+    ),
+    minIntervalSeconds: boundedInt(
+      env.MNEMORA_AUTO_INDEX_MIN_INTERVAL_SECONDS,
+      CONFIG_DEFAULTS.autoIndexMinIntervalSeconds,
+      1,
+      3600,
+    ),
+  });
+
   return Object.freeze({
     url: parsedUrl.url,
     token,
@@ -235,6 +263,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd: string)
     limits,
     autostart,
     activity,
+    autoIndex,
   });
 }
 
@@ -256,5 +285,8 @@ export function describeConfig(config: AdapterConfig): string {
     `autostart_idle_seconds: ${config.autostart.idleSeconds}`,
     `activity: ${config.activity.level}`,
     `activity_fragment: ${config.activity.fragment ? 'enabled' : 'disabled'}`,
+    `auto_index: ${config.autoIndex.enabled ? 'enabled' : 'disabled'}`,
+    `auto_index_debounce_seconds: ${config.autoIndex.debounceSeconds}`,
+    `auto_index_min_interval_seconds: ${config.autoIndex.minIntervalSeconds}`,
   ].join('\n');
 }

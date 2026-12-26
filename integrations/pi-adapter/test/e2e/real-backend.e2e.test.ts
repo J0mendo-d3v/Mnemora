@@ -1,6 +1,6 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -580,6 +580,90 @@ describe.skipIf(!pythonAvailable && !requireBackend)(
       expect(snapshotJson).not.toContain(argSentinel);
       expect(snapshotJson).not.toContain(outputSentinel);
       expect(storedRows.some((row) => row['event_type'] === 'FILE_CHANGED')).toBe(true);
+    });
+
+    it('asks once for a Git root, then indexes and syncs it in the background', async () => {
+      const repoRoot = mkdtempSync(join(tmpdir(), 'mnemora-e2e-repo-'));
+      try {
+        execFileSync('git', ['init', '-q'], { cwd: repoRoot, stdio: 'ignore' });
+        mkdirSync(join(repoRoot, 'app'), { recursive: true });
+        writeFileSync(join(repoRoot, 'app', 'main.py'), 'def main():\n    return 1\n', 'utf8');
+        const codeProject = `proj-e2e-code-${runId()}`;
+        const host = new FakeHost();
+        installExtension(host, {
+          env: adapterEnv({
+            MNEMORA_PROJECT_ID: codeProject,
+            MNEMORA_FLUSH_INTERVAL_MS: '30000',
+            MNEMORA_REQUEST_TIMEOUT_MS: '2000',
+            MNEMORA_SHUTDOWN_DEADLINE_MS: '5000',
+            MNEMORA_AUTO_INDEX_DEBOUNCE_SECONDS: '1',
+            MNEMORA_AUTO_INDEX_MIN_INTERVAL_SECONDS: '1',
+          }),
+          cwd: repoRoot,
+          fetch: (input, init) => globalThis.fetch(input, init),
+        });
+        const ctx = new FakeContext({ cwd: repoRoot, sessionId: `sess-e2e-code-${runId()}` });
+        await host.emit('session_start', { reason: 'startup' }, ctx);
+        await waitFor('root confirmation shown', () => ctx.ui.confirms.length === 1, 10_000);
+        expect(ctx.ui.confirms[0]?.message).toContain(repoRoot);
+        expect(ctx.ui.confirms[0]?.message).not.toContain(token);
+
+        // The newly registered root is indexed in the background (sync route).
+        await waitFor(
+          'background index of the new root',
+          async () => {
+            const response = await api(
+              `/v1/projects/${encodeURIComponent(codeProject)}/code/status`,
+            );
+            if (response.status !== 200) return false;
+            const body = (await response.json()) as {
+              freshness: { status: string };
+              last_run: { kind: string; status: string } | null;
+            };
+            return body.last_run !== null && body.last_run.status === 'SUCCEEDED';
+          },
+          20_000,
+        );
+
+        // A FILE_CHANGED burst then syncs the edited file in the background.
+        writeFileSync(
+          join(repoRoot, 'app', 'main.py'),
+          'def main():\n    return 2\n\ndef helper():\n    return 3\n',
+          'utf8',
+        );
+        await host.emit(
+          'tool_execution_start',
+          { toolCallId: 'e2e-write', toolName: 'write', args: { path: 'app/main.py' } },
+          ctx,
+        );
+        await host.emit(
+          'tool_execution_end',
+          { toolCallId: 'e2e-write', toolName: 'write', isError: false, result: null },
+          ctx,
+        );
+        await waitFor(
+          'background sync after FILE_CHANGED',
+          async () => {
+            const response = await api(
+              `/v1/projects/${encodeURIComponent(codeProject)}/code/search` + `?q=helper&limit=5`,
+            );
+            if (response.status !== 200) return false;
+            const body = (await response.json()) as { results: { name: string }[] };
+            return body.results.some((item) => item.name === 'helper');
+          },
+          20_000,
+        );
+        await waitFor(
+          'freshness activity line',
+          () =>
+            ctx.ui.notifications.some((notification) => notification.message.startsWith('índice')),
+          10_000,
+        );
+        expect(host.handlerErrors).toEqual([]);
+        await host.emit('session_shutdown', { reason: 'quit' }, ctx);
+      } finally {
+        rmSync(repoRoot, { recursive: true, force: true });
+      }
     });
 
     it('reports degraded without throwing while the backend is down and recovers on restart', async () => {

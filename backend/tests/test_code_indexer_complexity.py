@@ -123,6 +123,9 @@ class _CountingRegistry:
         self.extractor_calls += 1
         return self._inner.extractor_for(language)
 
+    def extractor_version_for(self, language: Language) -> str:
+        return self._inner.extractor_version_for(language)
+
     def resolver_for(self, language: Language) -> Any:
         cached = self._resolvers.get(language)
         if cached is None:

@@ -870,6 +870,7 @@ def _file_status(extraction: ExtractionResult) -> tuple[str, str | None]:
 def _classify(
     discovered: dict[str, DiscoveredFile],
     stored: dict[str, StoredFile],
+    extractor_versions: Mapping[Language, str] | None = None,
 ) -> _Classification:
     created_candidates = sorted(set(discovered) - set(stored))
     deleted_candidates = sorted(set(stored) - set(discovered))
@@ -890,12 +891,19 @@ def _classify(
             moved_new.add(new_path)
     created = tuple(path for path in created_candidates if path not in moved_new)
     deleted = tuple(path for path in deleted_candidates if path not in moved_old)
+    versions = extractor_versions or {}
+    # A file whose stored extractor version differs from the current one is
+    # re-extracted even when its content hash is unchanged (W9, B4).
     modified = tuple(
         sorted(
             path
             for path, file in discovered.items()
             if path in stored
-            and (stored[path].sha256 != file.sha256 or stored[path].status.startswith("SKIPPED_"))
+            and (
+                stored[path].sha256 != file.sha256
+                or stored[path].status.startswith("SKIPPED_")
+                or stored[path].extractor_version != versions.get(file.language, "")
+            )
         )
     )
     modified_set = set(modified)
@@ -1078,7 +1086,11 @@ class CodeIndexerService:
             stored = {
                 item.relative_path: item for item in repos.files.list_files(tenant_id, project_id)
             }
-        classification = _classify(discovered, stored)
+        extractor_versions = {
+            language: self._extractor_version(language)
+            for language in {file.language for file in discovered.values()}
+        }
+        classification = _classify(discovered, stored, extractor_versions)
         counters.created = len(classification.created)
         counters.modified = len(classification.modified)
         counters.unchanged = len(classification.unchanged)
@@ -1354,6 +1366,19 @@ class CodeIndexerService:
             return _ReadOutcome(None, reason, str(exc) or type(exc).__name__)
         return _ReadOutcome(b"".join(chunks))
 
+    def _extractor_version(self, language: Language) -> str:
+        """Return the version key of the current extractor for a language.
+
+        Fail-open: a registry that does not report a version (or raises) yields
+        the empty key, which disables version-driven re-extraction instead of
+        failing the run.
+        """
+        try:
+            version = self._extractors.extractor_version_for(language)
+        except Exception:
+            return ""
+        return version[:64] if isinstance(version, str) else ""
+
     def _extract(self, relative_path: str, language: Language, source: bytes) -> ExtractionResult:
         try:
             extractor = self._extractors.extractor_for(language)
@@ -1393,6 +1418,7 @@ class CodeIndexerService:
                     error=error,
                     mtime_ns=file.mtime_ns,
                     resolution_pending=False,
+                    extractor_version=self._extractor_version(file.language),
                 ),
             )
             repos.symbols.replace_file_derived(
@@ -1420,6 +1446,7 @@ class CodeIndexerService:
     ) -> None:
         status, error = _file_status(extraction)
         digest = hashlib.sha256(source).hexdigest()
+        extractor_version = self._extractor_version(file.language)
         now = _iso(self._clock.now())
         indexed_at = now
         if (
@@ -1430,6 +1457,7 @@ class CodeIndexerService:
             and existing.language is file.language
             and existing.size == len(source)
             and existing.mtime_ns == file.mtime_ns
+            and existing.extractor_version == extractor_version
         ):
             indexed_at = existing.indexed_at
         record = StoredFile(
@@ -1442,6 +1470,7 @@ class CodeIndexerService:
             error=error,
             mtime_ns=file.mtime_ns,
             resolution_pending=True,
+            extractor_version=extractor_version,
         )
         with self._unit_of_work.transaction() as repos:
             repos.files.save_file(project.tenant_id, project.project_id, record)

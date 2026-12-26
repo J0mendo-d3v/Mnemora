@@ -39,6 +39,15 @@ class DefaultCodeLanguageRegistry:
             raise ValueError(f"no extractor registered for language {language.value!r}")
         return extractor
 
+    def extractor_version_for(self, language: Language) -> str:
+        """Return the version key of the registered extractor for a language.
+
+        Any change to an extractor's output must bump its version so a later
+        sync re-extracts the already indexed files (W9, B4).
+        """
+        extractor = self.extractor_for(language)
+        return str(getattr(extractor, "VERSION", "")) or "1"
+
     def resolver_for(self, language: Language) -> ReferenceResolver:
         resolver = self._resolvers.get(language)
         if resolver is None:

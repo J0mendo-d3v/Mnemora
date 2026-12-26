@@ -44,6 +44,15 @@ earlier unreleased draft of 0009 keeps the old checksum recorded in
 `schema_migrations`, so startup fails loudly with checksum drift instead of hitting
 missing tables or columns.
 
+Migration `0024_code_extractor_version.sql` adds `code_files.extractor_version`
+(the extractor-version key of S11/B4): a short bounded identifier of the
+extractor that produced the stored symbols of that file. Rows written before
+the migration, or by an older extractor, carry a different version (the empty
+string for pre-0024 rows), so the next incremental sync re-extracts exactly the
+files whose stored version differs from the current one and a fixed extractor
+reaches files that are already indexed. The column stores only the version
+key, never file content.
+
 The checksum-drift error names the drifted migration and explains that the recorded
 checksum differs from the packaged file. Recovery is to restore the build or commit
 that created the database; only for a disposable development database, back up the
@@ -149,8 +158,11 @@ Indexing is read-only and never executes repository code.
 ## Index, sync and freshness (S9, D8)
 
 - `POST .../code/index` rebuilds the project from scratch for all discovered files.
-- `POST .../code/sync` is explicit and incremental: content sha256 decides
-  created/modified/unchanged, moved files are delete + add, deleted files cascade
+- `POST .../code/sync` is explicit and incremental: content sha256 and the
+  per-file extractor-version key decide created/modified/unchanged (a file
+  whose stored `extractor_version` differs from the current extractor version
+  is re-extracted even when its content hash is unchanged), moved files are
+  delete + add, deleted files cascade
   to symbols/edges/unresolved refs, per-file derived rows and resolution are
   replaced atomically, and affected files are re-resolved. An unchanged file's
   unresolved reference is retried when its reason is `target_removed`,
@@ -166,9 +178,14 @@ Indexing is read-only and never executes repository code.
   tsconfig-path classification); `external_dependency` references are retried
   for a newly added project module matching the specifier, while dynamic
   dispatch and unsupported syntax are not retried by sync. Unrelated unchanged
-  files are not re-extracted. A file with a parse error is recorded
-  (`PARSE_ERROR` or `PARTIAL`) without stopping the run. Watchers are deferred;
-  there is no background loop.
+  files are not re-extracted. The registry reports the current extractor
+  version per language (`extractor_version_for`); bumping it after an extractor
+  fix makes the next sync re-extract every file produced by the previous
+  version and nothing else. A file with a parse error is recorded
+  (`PARSE_ERROR` or `PARTIAL`) without stopping the run. The backend has no
+  watcher or background loop of its own; the Pi adapter drives background
+  incremental syncs from its own `FILE_CHANGED` events (S11, W9; see
+  `docs/pi-adapter.md`).
   Incremental sync builds the resolver batch and `ProjectIndex` symbols from the
   affected files plus a bounded dependency closure: depth-1 direct import/export
   targets (their symbols/exports), plus transitive expansion only along
@@ -811,8 +828,9 @@ curl -X POST "http://127.0.0.1:8000/v1/projects/demo/code/guide" \
 - The MVP is single-tenant local: server-tenant authority plus an optional bearer
   token only. There are no users, per-user permissions or multi-tenant
   authentication; future multi-tenant auth is deferred and must come from the Core,
-  never from query parameters. No file watcher; one authorized root per
-  `(tenant_id, project_id)`.
+  never from query parameters. The backend has no file watcher of its own (the
+  Pi adapter drives background syncs from its `FILE_CHANGED` events); one
+  authorized root per `(tenant_id, project_id)`.
 - Benchmark and test evidence are recorded only for the committed fixture corpora,
   this repository's `backend/src`+`apps/web/src`, a synthetic ~1k-file project and
   a synthetic 5,000-file Python/TypeScript project used for the sync scale

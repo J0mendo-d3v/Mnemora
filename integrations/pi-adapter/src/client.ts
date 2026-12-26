@@ -8,7 +8,10 @@ import {
   parseCodeExploreResponse,
   parseCodeGraphResponse,
   parseCodeImpactResponse,
+  parseCodeProjectRegistration,
+  parseCodeProjectStatus,
   parseCodeSearchResponse,
+  parseCodeSyncResult,
   parseContextBuildResponse,
   parseCuratorModelDraftResponse,
   parseCuratorModelRequestResponse,
@@ -37,7 +40,11 @@ import {
   type CodeExploreResponse,
   type CodeGraphResponse,
   type CodeImpactResponse,
+  type CodeProjectRegistration,
+  type CodeProjectRegistrationRequest,
+  type CodeProjectStatus,
   type CodeSearchResponse,
+  type CodeSyncResult,
   type ContextBuildRequest,
   type ContextBuildResponse,
   type CuratorModelDraftRequest,
@@ -522,6 +529,27 @@ export class MnemoraClient {
       parseCodeImpactResponse,
       options,
     );
+  }
+
+  // Human-confirmed root registration and background freshness (S11, W9). The
+  // adapter calls these only from the code-index controller, never from an agent
+  // tool: authorizing a root is a person's decision.
+  codeRegisterProject(
+    args: CodeProjectRegistrationRequest,
+    options?: RequestOptions,
+  ): Promise<Result<CodeProjectRegistration>> {
+    const path = `/v1/projects/${encodeURIComponent(this.projectId)}/code`;
+    return this.request('PUT', path, {}, stripTenant(args), parseCodeProjectRegistration, options);
+  }
+
+  codeStatus(options?: RequestOptions): Promise<Result<CodeProjectStatus>> {
+    const path = `/v1/projects/${encodeURIComponent(this.projectId)}/code/status`;
+    return this.request('GET', path, {}, undefined, parseCodeProjectStatus, options);
+  }
+
+  codeSync(options?: RequestOptions): Promise<Result<CodeSyncResult>> {
+    const path = `/v1/projects/${encodeURIComponent(this.projectId)}/code/sync`;
+    return this.request('POST', path, {}, undefined, parseCodeSyncResult, options);
   }
 
   contextBuild(

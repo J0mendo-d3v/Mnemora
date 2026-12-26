@@ -61,6 +61,7 @@ def _stored_file_from_record(record: CodeFileRecord) -> StoredFile:
         error=record.error,
         mtime_ns=record.mtime_ns,
         resolution_pending=record.resolution_pending,
+        extractor_version=record.extractor_version,
     )
 
 
@@ -77,6 +78,7 @@ def _record_from_stored_file(tenant_id: str, project_id: str, record: StoredFile
         error=record.error,
         mtime_ns=record.mtime_ns,
         resolution_pending=record.resolution_pending,
+        extractor_version=record.extractor_version,
     )
 
 
@@ -97,6 +99,7 @@ class _SqliteFileRepository:
                 error=item.error,
                 mtime_ns=item.mtime_ns,
                 resolution_pending=item.resolution_pending,
+                extractor_version=item.extractor_version,
             )
             for item in fingerprints
         )

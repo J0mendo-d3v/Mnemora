@@ -120,8 +120,9 @@ still registering the disabled command/tool responses.
   evaluate/verdicts/decision, memory history, proposal list/get/apply/reject,
   the Tier 2 digest, undo and configuration, delete by origin, capture
   sessions/snapshot, spending ledger entry batches (`POST /v1/spend`) and
-  readiness. Code project registration
-  (`PUT .../code`) is never exposed. Proposal apply/reject, undo, Tier 2
+  readiness, plus the autonomous code index calls (`PUT .../code`,
+  `GET .../code/status`, `POST .../code/sync`) used only by the code-index
+  controller. Code project registration is never exposed to an agent tool. Proposal apply/reject, undo, Tier 2
   configuration and delete by origin use the configured API bearer token only;
   the adapter never reads the human credential file and never sends
   `X-Mnemora-Human`.
@@ -241,11 +242,28 @@ still registering the disabled command/tool responses.
   controller (see "Session index injection" below).
 - `src/activity.ts`: the activity layer (S10, W8). It builds the display-only
   one-line renderings (`formatToolCallLine`, `formatToolResultLine`,
-  `formatIndexLine`, `formatSaveLine`), filters and clips the saved-content
-  fragment (`activityFragment`), declares its character budgets and exposes
-  `createActivity(deps)`, which returns the renderers registered on the host
-  and the save notification. Nothing it produces enters the model context, the
-  tool result text or an injected message.
+  `formatIndexLine`, `formatSaveLine`, `formatIndexFreshnessLine`), filters
+  and clips the saved-content fragment (`activityFragment`), declares its
+  character budgets and exposes `createActivity(deps)`, which returns the
+  renderers registered on the host and the save notification. Nothing it
+  produces enters the model context, the tool result text or an injected
+  message.
+- `src/code-index.ts`: the autonomous code index controller (S11, W9). It asks
+  once for root confirmation with the absolute root path (host `ctx.ui.confirm`),
+  persists only the person's decision in
+  `<XDG_CONFIG_HOME>/mnemora/code-roots.json` (mode 0600, no credentials): a
+  refusal, or a `pending` consent whose registration has not succeeded yet. An
+  answer that is neither an explicit yes nor an explicit refusal (a thrown
+  dialog, or a dismissed or timed-out dialog the host reports as no answer)
+  registers and remembers nothing, so the person is asked again later. Only a
+  successful `PUT .../code` is the registered state (`allowed`); a failed or
+  timed-out
+  registration stays `pending` and is retried on a later session or file-change
+  trigger without asking again. A background sync is armed only for a
+  registered root (debounced from `FILE_CHANGED`, default 20 s quiet, at most one
+  sync per 60 s, bounded in time, never on a turn's critical path, fail-open).
+  It reports the freshness state as one activity line. It is the only path that
+  calls `PUT .../code` or `POST .../code/sync`, and no agent tool can reach it.
 
 ## Session index injection
 
@@ -365,6 +383,7 @@ What it renders:
 | Mnemora tool result    | `renderResult` of each grouped tool                                           | `búsqueda · 4 resultados · ~600 tokens (estimado)`; `Advisor · riesgo medio`       |
 | Injected session index | a message renderer for `mnemora-session-index` (`pi.registerMessageRenderer`) | `índice inyectado · 7 memorias · ~320 tokens (estimado)`                           |
 | Something saved        | one `ui.notify` on a newly saved candidate                                    | `guardado · convención · «Reutilizar el cargador de …» · candidata · pendientes 3` |
+| Code index freshness   | one `ui.notify` after a background sync or a status check (S11)               | `índice al día`; `índice pendiente · no actualizado · 3 cambios`                   |
 
 The injected index message is only marked `display: true` when the host
 exposes `registerMessageRenderer` and the renderer was registered; its content
@@ -406,6 +425,65 @@ the host, a tool or a hook.
 
 **Switches** (see "Configuration"): `MNEMORA_ACTIVITY=off|quiet|normal|verbose`
 (default `normal`) and `MNEMORA_ACTIVITY_FRAGMENT=0` (default enabled).
+
+## Autonomous code index (S11)
+
+The code index stays fresh without the person running commands, while
+authorizing a root stays a person's decision.
+
+**Root registration.** In the first session inside a Git repository whose root
+is not registered, the adapter shows the absolute root path and asks once,
+using the host confirmation (`ctx.ui.confirm`). An explicit acceptance sends
+`PUT .../code`; only a successful registration is the registered state. A
+failed or timed-out registration leaves the root `pending` and is retried on a
+later session or later file-change trigger within the bounds, without asking
+the person again. An explicit refusal is remembered for that root and is never
+asked again; no answer (a thrown dialog, or a dismissed or timed-out dialog the
+host reports as no answer rather than an explicit `false` answer) registers
+nothing and remembers nothing, so the person is asked again in a later session.
+The decision is stored in adapter configuration at
+`<XDG_CONFIG_HOME>/mnemora/code-roots.json` (mode 0600, atomic write,
+`version: 1`) as a root -> `pending`/`allowed`/`refused` map: it never carries
+credentials, tokens or headers, and a file that is corrupt, has an unrecognized
+`version` or an invalid shape is never trusted as an acceptance (the person is
+asked again). The model/agent can never register a root: no agent tool reaches
+this path, and the client method that calls `PUT .../code` is not exposed to
+any tool.
+
+**Refresh.** For a registered root only, after a burst of `FILE_CHANGED` capture
+events the adapter requests an incremental sync with a debounce (default 20
+seconds of quiet, at most one sync per 60 seconds), in the background, bounded
+in time (`min(MNEMORA_REQUEST_TIMEOUT_MS, 30 s)`), never during a turn's
+critical path. A refused, awaiting-answer or failed-registration root arms no
+sync; a `pending` root arms only the bounded registration retry. A file change
+event arms the timer and returns immediately; the request is fired later and is
+never awaited by a hook or a tool. When a sync finishes, the freshness state is
+shown as one activity line (see "Activity layer"): `índice al día`, `índice
+pendiente`, `índice degradado`. A session start of a registered root also checks
+`GET .../code/status` in the background, shows the freshness line and arms a
+background refresh when the index is not `SYNCED`. Indexing costs zero model
+tokens and never executes repository code; every part is fail-open, so a backend
+error, a network failure, a timer failure or a corrupt state file never blocks
+a turn.
+
+**Switches** (see "Configuration"): `MNEMORA_AUTO_INDEX=0` turns the whole
+feature off (no confirmation, no status check, no background sync);
+`MNEMORA_AUTO_INDEX_DEBOUNCE_SECONDS` (default 20, clamped 1..3600) is the
+quiet period; `MNEMORA_AUTO_INDEX_MIN_INTERVAL_SECONDS` (default 60, clamped
+1..3600) bounds how often a background sync may run.
+
+**Declared budgets (S8), pinned by tests:**
+
+- Freshness activity line: **at most 120 characters**
+  (`ACTIVITY_LINE_CHAR_LIMIT`), single line.
+- Background sync request: **at most 30 seconds** (capped by
+  `MNEMORA_REQUEST_TIMEOUT_MS`, and never past `CODE_SYNC_TIMEOUT_CAP_MS`),
+  at most one in flight per adapter.
+- Registration retry of a `pending` root: at most one attempt in flight, and a
+  file-change trigger waits one quiet period before retrying.
+- Root decision state file: one root -> decision entry per root (`version: 1`),
+  mode 0600, no credentials.
+- Injected tokens: **0** (the freshness line is display-only).
 
 ## Capture loss ledger
 
@@ -1136,24 +1214,27 @@ shutdown only when at least one event was lost). All three files are written
 atomically (a temp file in the same directory, flushed and renamed over the
 target) and a corrupt file is reported instead of silently reset to empty.
 
-| Variable                         | Default                 | Notes                                                                                                 |
-| -------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------- |
-| `MNEMORA_URL`                    | `http://127.0.0.1:8000` | Loopback or HTTPS remote; plain `http:` remote refused                                                |
-| `MNEMORA_API_TOKEN`              | unset                   | Env token wins; otherwise read `<data dir>/api-token`; at least 16 chars, no whitespace/control chars |
-| `MNEMORA_PROJECT_ID`             | Git root + short hash   | Explicit override; sanitized `[a-z0-9._-]`, max 64 chars, fallback `project`                          |
-| `MNEMORA_PROJECT_ID_ALIASES`     | unset                   | Opt-in `legacy=new` map for the resolved id; stored data is never rewritten                           |
-| `MNEMORA_ADAPTER_MODE`           | `observer`              | `observer` or `off`; other values become `off`                                                        |
-| `MNEMORA_ALLOW_REMOTE`           | unset                   | `1` requires a valid token                                                                            |
-| `MNEMORA_BATCH_SIZE`             | `20`                    | Clamped to 1..100                                                                                     |
-| `MNEMORA_QUEUE_SIZE`             | `500`                   | Clamped to 50..5000                                                                                   |
-| `MNEMORA_FLUSH_INTERVAL_MS`      | `2000`                  | Periodic flush interval; clamped to 250..30000                                                        |
-| `MNEMORA_REQUEST_TIMEOUT_MS`     | `2000`                  | Clamped to 200..30000                                                                                 |
-| `MNEMORA_SHUTDOWN_DEADLINE_MS`   | `1500`                  | Clamped to 100..5000                                                                                  |
-| `MNEMORA_AUTOSTART`              | `1`                     | `0` disables backend autostart                                                                        |
-| `MNEMORA_AUTOSTART_IDLE_SECONDS` | `300`                   | Idle timeout passed to spawned backend; clamped 10..86400                                             |
-| `MNEMORA_BACKEND_PYTHON`         | unset                   | Autostart interpreter override; wins over `PATH` discovery and the repo venv                          |
-| `MNEMORA_ACTIVITY`               | `normal`                | Activity verbosity: `off`, `quiet`, `normal` or `verbose`; any other value keeps `normal`             |
-| `MNEMORA_ACTIVITY_FRAGMENT`      | enabled                 | `0` hides the saved-content fragment and shows only the id and the kind                               |
+| Variable                                  | Default                 | Notes                                                                                                 |
+| ----------------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------- |
+| `MNEMORA_URL`                             | `http://127.0.0.1:8000` | Loopback or HTTPS remote; plain `http:` remote refused                                                |
+| `MNEMORA_API_TOKEN`                       | unset                   | Env token wins; otherwise read `<data dir>/api-token`; at least 16 chars, no whitespace/control chars |
+| `MNEMORA_PROJECT_ID`                      | Git root + short hash   | Explicit override; sanitized `[a-z0-9._-]`, max 64 chars, fallback `project`                          |
+| `MNEMORA_PROJECT_ID_ALIASES`              | unset                   | Opt-in `legacy=new` map for the resolved id; stored data is never rewritten                           |
+| `MNEMORA_ADAPTER_MODE`                    | `observer`              | `observer` or `off`; other values become `off`                                                        |
+| `MNEMORA_ALLOW_REMOTE`                    | unset                   | `1` requires a valid token                                                                            |
+| `MNEMORA_BATCH_SIZE`                      | `20`                    | Clamped to 1..100                                                                                     |
+| `MNEMORA_QUEUE_SIZE`                      | `500`                   | Clamped to 50..5000                                                                                   |
+| `MNEMORA_FLUSH_INTERVAL_MS`               | `2000`                  | Periodic flush interval; clamped to 250..30000                                                        |
+| `MNEMORA_REQUEST_TIMEOUT_MS`              | `2000`                  | Clamped to 200..30000                                                                                 |
+| `MNEMORA_SHUTDOWN_DEADLINE_MS`            | `1500`                  | Clamped to 100..5000                                                                                  |
+| `MNEMORA_AUTOSTART`                       | `1`                     | `0` disables backend autostart                                                                        |
+| `MNEMORA_AUTOSTART_IDLE_SECONDS`          | `300`                   | Idle timeout passed to spawned backend; clamped 10..86400                                             |
+| `MNEMORA_BACKEND_PYTHON`                  | unset                   | Autostart interpreter override; wins over `PATH` discovery and the repo venv                          |
+| `MNEMORA_ACTIVITY`                        | `normal`                | Activity verbosity: `off`, `quiet`, `normal` or `verbose`; any other value keeps `normal`             |
+| `MNEMORA_ACTIVITY_FRAGMENT`               | enabled                 | `0` hides the saved-content fragment and shows only the id and the kind                               |
+| `MNEMORA_AUTO_INDEX`                      | `1`                     | `0` disables the autonomous code index: no root confirmation, no status check, no background sync     |
+| `MNEMORA_AUTO_INDEX_DEBOUNCE_SECONDS`     | `20`                    | Quiet period that turns a burst of `FILE_CHANGED` events into one sync; clamped 1..3600               |
+| `MNEMORA_AUTO_INDEX_MIN_INTERVAL_SECONDS` | `60`                    | Minimum interval between background syncs (bounded CPU/time); clamped 1..3600                         |
 
 The token is only ever sent in the `Authorization: Bearer` header. When
 `MNEMORA_API_TOKEN` is set (including empty or whitespace), it is validated and an invalid value disables sending with `invalid-token`; only when it is unset does the adapter read the trimmed contents

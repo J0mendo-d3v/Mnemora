@@ -10,6 +10,8 @@ import { MnemoraClient, type FetchLike } from './client';
 import { registerCommands } from './commands';
 import { CONFIG_DEFAULTS, loadConfig, type AdapterConfig } from './config';
 import { createActivity } from './activity';
+import { installCodeIndex } from './code-index';
+import { resolveGitRoot } from './project-id';
 import type { PiHost } from './host';
 import { systemIdSource, type IdSource } from './ids';
 import { installLifecycleCapture, type CaptureSink, type LifecycleCapture } from './lifecycle';
@@ -50,6 +52,7 @@ export interface ExtensionHandle {
   readonly lifecycle: LifecycleCapture;
   readonly spend: SpendReporter;
   readonly activity: ReturnType<typeof createActivity>;
+  readonly codeIndex: import('./code-index').CodeIndexHandle;
 }
 
 export function installExtension(host: PiHost, options: ExtensionOptions = {}): ExtensionHandle {
@@ -110,6 +113,16 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
   });
   activityRef = activity;
   const sessionIndex = installSessionIndex(host, { config, client, timer, spend, activity });
+  const codeIndex = installCodeIndex({
+    config,
+    client,
+    clock,
+    timer,
+    env,
+    cwd,
+    resolveRepoRoot: resolveGitRoot,
+    activity,
+  });
   const lifecycle = installLifecycleCapture(host, {
     config,
     sink: options.sink ?? flusher,
@@ -124,6 +137,11 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
     disabledNotice: true,
     sessionIndex,
     spend,
+    codeIndex: {
+      onSessionStart: codeIndex.notifySessionStart,
+      onFileChanged: codeIndex.notifyFileChanged,
+      onShutdown: codeIndex.notifyShutdown,
+    },
   });
   registerTools(host, { config, client, clock, pending, activity });
   registerCommands(host, {
@@ -139,5 +157,15 @@ export function installExtension(host: PiHost, options: ExtensionOptions = {}): 
     spend,
   });
 
-  return { config, client, breaker, flusher, pending, lifecycle, spend, activity };
+  return {
+    config,
+    client,
+    breaker,
+    flusher,
+    pending,
+    lifecycle,
+    spend,
+    activity,
+    codeIndex: codeIndex.controller,
+  };
 }

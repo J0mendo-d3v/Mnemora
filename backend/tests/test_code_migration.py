@@ -88,9 +88,9 @@ def test_code_migration_applies_from_empty_database(tmp_path: Path) -> None:
     try:
         state = apply_migrations(connection)
 
-        assert state.applied_count == 23
-        assert state.latest_version == 23
-        assert state.latest_name == "spend_ledger"
+        assert state.applied_count == 24
+        assert state.latest_version == 24
+        assert state.latest_name == "code_extractor_version"
         assert set(CODE_TABLES) <= table_names(connection)
         assert index_names(connection) >= EXPECTED_INDEXES
 
@@ -145,9 +145,9 @@ def test_code_migration_applies_over_0008_base_and_preserves_data(tmp_path: Path
 
         state = apply_migrations(connection)
 
-        assert state.applied_count == 23
-        assert state.latest_version == 23
-        assert state.latest_name == "spend_ledger"
+        assert state.applied_count == 24
+        assert state.latest_version == 24
+        assert state.latest_name == "code_extractor_version"
         assert set(CODE_TABLES) <= table_names(connection)
         audit_ids = [
             str(row[0]) for row in connection.execute("SELECT id FROM audit_events").fetchall()
@@ -174,12 +174,12 @@ def test_code_migration_0009_schema_is_identical_from_empty_and_0008_base(
         base_state = apply_migrations(upgraded, migrations_dir=base_dir)
         assert base_state.latest_version == 8
         upgraded_state = apply_migrations(upgraded)
-        assert upgraded_state.latest_version == 23
+        assert upgraded_state.latest_version == 24
         assert _code_schema_sql(upgraded) == fresh_schema
         assert any(key.startswith("table:code_") for key in fresh_schema)
 
         # Fresh-DB checksum recording remains stable on a repeated apply.
-        assert apply_migrations(fresh).applied_count == 23
+        assert apply_migrations(fresh).applied_count == 24
     finally:
         fresh.close()
         upgraded.close()
