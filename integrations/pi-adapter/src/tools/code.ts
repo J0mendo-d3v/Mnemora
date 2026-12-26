@@ -1,13 +1,16 @@
 import type { ClientError, Result } from '../client';
 import type {
+  CodeEvidenceValidation,
+  CodeExploreResponse,
   CodeGraphNode,
   CodeGraphResponse,
+  CodeGuideResponse,
   CodeImpactResponse,
   CodeSearchResult,
   CodeUnresolvedRef,
   JsonObject,
 } from '../contracts';
-import { clipText } from '../format';
+import { clipText, utf8ByteLength } from '../format';
 import type { ToolResult } from '../host';
 import { clientErrorResult, disabledResult, isEnabled, okResult } from './result';
 import type { ResolvedToolDeps } from './types';
@@ -16,7 +19,9 @@ import {
   readLimit,
   readPaths,
   readQuery,
+  readRequiredString,
   readSymbol,
+  rejectSecret,
   rejectUnknown,
   type Params,
 } from './validate';
@@ -24,10 +29,14 @@ import {
 const NOT_REGISTERED_HINT =
   'register the project root in the backend first (or the symbol was not found)';
 
-// Declared bounds (S8): candidate list returned for an ambiguous bare symbol
-// and unresolved caller lines rendered to explain an empty graph result.
+// Declared bounds (S8): candidate list returned for an ambiguous bare symbol,
+// unresolved caller lines rendered to explain an empty graph result, the byte
+// budget of the explore rendering and the guide/evidence input caps.
 export const CODE_SYMBOL_CANDIDATE_LIMIT = 10;
 export const CODE_UNRESOLVED_SHOWN_LIMIT = 3;
+export const CODE_EXPLORE_BUDGET_BYTES = 4 * 1024;
+export const CODE_GUIDE_INTENT_MAX_CHARS = 512;
+export const CODE_EVIDENCE_TOKEN_MAX_CHARS = 8192;
 
 function isBareSymbolName(symbol: string): boolean {
   return !/[./\\:#]/.test(symbol);
@@ -62,34 +71,552 @@ export async function runCodeAction(
       return graph('callers', params, deps, signal);
     case 'callees':
       return graph('callees', params, deps, signal);
-    default:
+    case 'impact':
       return impact(params, deps, signal);
+    case 'guide':
+      return guide(params, deps, signal);
+    case 'validate_evidence':
+      return validateEvidence(params, deps, signal);
+    default:
+      throw new InputError(`unknown code action "${action}"`);
   }
-}
-
-function jsonString(raw: JsonObject, key: string): string {
-  const value = raw[key];
-  return typeof value === 'string' ? value : '';
-}
-
-function jsonNumber(raw: JsonObject, key: string): number | null {
-  const value = raw[key];
-  return typeof value === 'number' ? value : null;
-}
-
-function jsonSymbolLine(raw: JsonObject): string {
-  const qualified = jsonString(raw, 'qualified_name') || jsonString(raw, 'name') || '(unknown)';
-  const kind = jsonString(raw, 'kind');
-  const filePath = jsonString(raw, 'file_path');
-  const startLine = jsonNumber(raw, 'start_line');
-  const location = startLine === null ? filePath : `${filePath}:${startLine}`;
-  const kindSuffix = kind === '' ? '' : ` [${kind}]`;
-  return `- ${qualified}${kindSuffix} ${location}`.trimEnd();
 }
 
 function graphNodeLine(node: CodeGraphNode): string {
   const symbol = node.symbol;
   return `- ${symbol.qualified_name} [${symbol.kind}] ${symbol.file_path}:${symbol.start_line} depth=${node.depth}`;
+}
+
+// ---------------------------------------------------------------- explore ---
+// The backend explore answer is rendered as compact labeled text within
+// CODE_EXPLORE_BUDGET_BYTES. Only what an agent needs to act is printed:
+// qualified name, kind and line range, snippet bodies with line numbers, short
+// `A -> B` edge lines (confidence only when the edge is not definitive),
+// impact names, unresolved callers, freshness and truncation notes. Every other
+// backend field is listed in CODE_EXPLORE_OMITTED_FIELDS with its reason, or
+// reported by the context_limits truncation note (field-parity test).
+
+const DEFINITIVE_CONFIDENCES: ReadonlySet<string> = new Set(['RESOLVED_EXACT', 'RESOLVED_STATIC']);
+
+// Intentionally omitted explore response fields (S2, S10): each key is
+// `<OpenApiModel>.<field>` and the value is the one-line reason it is not
+// rendered. docs/pi-adapter.md mirrors this allowlist.
+export const CODE_EXPLORE_OMITTED_FIELDS: Readonly<Record<string, string>> = {
+  // Machine identifiers: qualified names identify symbols and edges.
+  'CodeRelevantSymbolModel.id': 'machine symbol id; qualified_name identifies the symbol',
+  'CodeSnippetModel.symbol_id': 'machine symbol id; the snippet carries path and qualified_name',
+  'CodeCallPathModel.symbol_ids': 'machine symbol ids; call path edges carry qualified names',
+  // Scope: the client is already bound to one tenant and project.
+  'CodeRelevantSymbolModel.tenant_id':
+    'scope metadata; the client is bound to one tenant and project',
+  'CodeRelevantSymbolModel.project_id': 'scope metadata; the client is bound to one project',
+  // Columns and duplicate spellings of the same location or name.
+  'CodeRelevantSymbolModel.start_column': 'column position; the line range locates the symbol',
+  'CodeRelevantSymbolModel.end_column': 'column position; the line range locates the symbol',
+  'CodeRelevantSymbolModel.name': 'duplicate of the last segment of qualified_name',
+  'CodeRelevantSymbolModel.language': 'derived from the file extension and kind',
+  'CodeRelevantSymbolModel.score': 'ranking score; block order already conveys rank',
+  // Nested graph-node symbols are names and coordinates only.
+  'CodeSymbolModel.id': 'machine symbol id; qualified_name identifies the symbol',
+  'CodeSymbolModel.tenant_id': 'scope metadata; the client is bound to one tenant',
+  'CodeSymbolModel.project_id': 'scope metadata; the client is bound to one project',
+  'CodeSymbolModel.name': 'duplicate of the last segment of qualified_name',
+  'CodeSymbolModel.language': 'derived from the file extension and kind',
+  'CodeSymbolModel.start_column': 'column position; the line range locates the symbol',
+  'CodeSymbolModel.end_column': 'column position; the line range locates the symbol',
+  'CodeSymbolModel.signature': 'already rendered on the relevant symbol line',
+  'CodeSymbolModel.exported': 'already rendered on the relevant symbol line',
+  // Edge internals: edges render as short `A -> B` lines.
+  'CodeEdgeModel.source_id': 'machine symbol id; the edge carries qualified names',
+  'CodeEdgeModel.source_file_path': 'endpoint locations are rendered on the symbol lines',
+  'CodeEdgeModel.source_kind': 'symbol kind is rendered on the symbol lines',
+  'CodeEdgeModel.target_id': 'machine symbol id; the edge carries qualified names',
+  'CodeEdgeModel.target_file_path': 'endpoint locations are rendered on the symbol lines',
+  'CodeEdgeModel.target_kind': 'symbol kind is rendered on the symbol lines',
+  'CodeEdgeModel.strategy':
+    'resolution internals; confidence states whether the edge is definitive',
+  'CodeEdgeModel.evidence_source':
+    'resolution internals; confidence states whether the edge is definitive',
+  'CodeEdgeModel.ref_start_line': 'reference span internals; edges render name-based',
+  'CodeEdgeModel.ref_start_column': 'reference span internals; edges render name-based',
+  'CodeEdgeModel.ref_end_line': 'reference span internals; edges render name-based',
+  'CodeEdgeModel.ref_end_column': 'reference span internals; edges render name-based',
+  'CodeEdgeModel.depth': 'traversal depth; edges render as flat name pairs',
+  // Call path nodes duplicate the path edges (rendered only for an edgeless path).
+  'CodeCallPathModel.nodes':
+    'duplicate of the path edges endpoints; rendered only for an edgeless path',
+  // Impact relations duplicate the top-level relations block.
+  'CodeImpactSummaryModel.relations': 'duplicate of the top-level relations block',
+  // Unresolved reference internals.
+  'CodeUnresolvedModel.source_id': 'machine symbol id; the line names the source symbol',
+  'CodeUnresolvedModel.confidence': 'unresolved references are non-definitive by construction',
+  'CodeUnresolvedModel.evidence_source':
+    'resolution internals; unresolved lines keep kind and reason',
+  'CodeUnresolvedModel.strategy': 'resolution internals; unresolved lines keep kind and reason',
+  'CodeUnresolvedModel.ref_start_column': 'column position; the line number locates the reference',
+  'CodeUnresolvedModel.ref_end_line':
+    'reference span internals; the start line locates the reference',
+  'CodeUnresolvedModel.ref_end_column':
+    'reference span internals; the start line locates the reference',
+  'CodeUnresolvedModel.retry_state': 'retry bookkeeping; not an action available to the agent',
+  // Evidence internals.
+  'CodeEvidenceModel.confidence': 'duplicate of the relations block confidence',
+  'CodeEvidenceModel.strategy': 'resolution internals; evidence keeps kind, endpoints and location',
+  'CodeEvidenceModel.evidence_source':
+    'resolution internals; evidence keeps kind, endpoints and location',
+  // Freshness bookkeeping.
+  'CodeFreshnessModel.created': 'index accounting; status and modified/deleted carry freshness',
+  'CodeFreshnessModel.unchanged': 'index accounting; status and modified/deleted carry freshness',
+  'CodeFreshnessModel.skipped': 'index accounting; status and modified/deleted carry freshness',
+  'CodeFreshnessModel.cached': 'server cache marker; status reports freshness',
+  'CodeFreshnessModel.age_ms': 'cache age in milliseconds; status reports freshness',
+  'CodeFreshnessModel.last_run':
+    'index run bookkeeping; freshness status and counts carry the state',
+  // Last-run summary and counts, reachable only through the omitted last_run.
+  'CodeRunSummaryModel.run_id': 'index run bookkeeping; reached only through last_run',
+  'CodeRunSummaryModel.kind': 'index run bookkeeping; reached only through last_run',
+  'CodeRunSummaryModel.status': 'index run bookkeeping; reached only through last_run',
+  'CodeRunSummaryModel.started_at': 'index run bookkeeping; reached only through last_run',
+  'CodeRunSummaryModel.finished_at': 'index run bookkeeping; reached only through last_run',
+  'CodeRunSummaryModel.duration_ms': 'index run bookkeeping; reached only through last_run',
+  'CodeRunSummaryModel.error_summary': 'index run bookkeeping; reached only through last_run',
+  'CodeRunSummaryModel.counts': 'index run bookkeeping; reached only through last_run',
+  'CodeRunCountsModel.discovered': 'index run bookkeeping; reached only through last_run',
+  'CodeRunCountsModel.created': 'index run bookkeeping; reached only through last_run',
+  'CodeRunCountsModel.modified': 'index run bookkeeping; reached only through last_run',
+  'CodeRunCountsModel.unchanged': 'index run bookkeeping; reached only through last_run',
+  'CodeRunCountsModel.deleted': 'index run bookkeeping; reached only through last_run',
+  'CodeRunCountsModel.moved': 'index run bookkeeping; reached only through last_run',
+  'CodeRunCountsModel.skipped': 'index run bookkeeping; reached only through last_run',
+  'CodeRunCountsModel.errors': 'index run bookkeeping; reached only through last_run',
+  'CodeRunCountsModel.symbols': 'index run bookkeeping; reached only through last_run',
+  'CodeRunCountsModel.edges': 'index run bookkeeping; reached only through last_run',
+  'CodeRunCountsModel.unresolved': 'index run bookkeeping; reached only through last_run',
+  'CodeRunCountsModel.duplicates_dropped': 'index run bookkeeping; reached only through last_run',
+  'CodeRunCountsModel.unsupported_constructs':
+    'index run bookkeeping; reached only through last_run',
+  // Context limit bookkeeping; truncation flags are reported in the note.
+  'CodeExploreContextLimitsModel.max_depth':
+    'backend traversal bound already applied to the answer',
+  'CodeExploreContextLimitsModel.max_nodes':
+    'backend traversal bound already applied to the answer',
+  'CodeExploreContextLimitsModel.max_edges':
+    'backend traversal bound already applied to the answer',
+  'CodeExploreContextLimitsModel.max_snippets':
+    'backend snippet bound already applied to the answer',
+  'CodeExploreContextLimitsModel.max_snippet_lines':
+    'backend snippet bound already applied to the answer',
+  'CodeExploreContextLimitsModel.max_chars':
+    'backend character budget already applied to the answer',
+  'CodeExploreContextLimitsModel.max_bytes': 'backend byte budget already applied to the answer',
+  'CodeExploreContextLimitsModel.returned_nodes':
+    'duplicate of the rendered symbol, relation and impact counts',
+  'CodeExploreContextLimitsModel.returned_edges': 'duplicate of the rendered relation counts',
+  'CodeExploreContextLimitsModel.returned_snippets': 'duplicate of the snippets block count',
+  'CodeExploreContextLimitsModel.returned_chars':
+    'backend character accounting; snippet bodies carry the content',
+  'CodeExploreContextLimitsModel.response_bytes': 'backend wire-size accounting',
+  'CodeExploreContextLimitsModel.redacted_snippets':
+    'per-snippet redacted flags are rendered on each snippet',
+  'CodeExploreContextLimitsModel.stale_snippets':
+    'per-snippet stale flags are rendered on each snippet',
+  'CodeExploreContextLimitsModel.unresolved_limit':
+    'backend query limit; the short list and remainder note convey it',
+  'CodeExploreContextLimitsModel.unresolved_effective_limit':
+    'backend query limit after budget shrink; the short list conveys it',
+};
+
+type Raw = JsonObject;
+
+interface ExploreBlock {
+  readonly name: string;
+  readonly title: string;
+  readonly items: readonly (readonly string[])[];
+}
+
+interface ShrinkBlock {
+  readonly name: string;
+  readonly title: string;
+  items: string[][];
+  readonly total: number;
+  dropped: boolean;
+}
+
+function isRaw(value: unknown): value is Raw {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function rawString(raw: Raw, key: string): string | null {
+  const value = raw[key];
+  return typeof value === 'string' ? value : null;
+}
+
+function rawNumber(raw: Raw, key: string): number | null {
+  const value = raw[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function rawBoolean(raw: Raw, key: string): boolean | null {
+  const value = raw[key];
+  return typeof value === 'boolean' ? value : null;
+}
+
+function rawObject(raw: Raw, key: string): Raw | null {
+  const value = raw[key];
+  return isRaw(value) ? value : null;
+}
+
+function rawObjects(raw: Raw, key: string): readonly Raw[] {
+  const value = raw[key];
+  return Array.isArray(value) ? value.filter(isRaw) : [];
+}
+
+function rawStrings(raw: Raw, key: string): readonly string[] {
+  const value = raw[key];
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : [];
+}
+
+function pushFlag(parts: string[], raw: Raw, key: string): void {
+  if (rawBoolean(raw, key) === true) parts.push(`${key}=true`);
+}
+
+function rawLineRange(raw: Raw, path: string): string {
+  const start = rawNumber(raw, 'start_line');
+  const end = rawNumber(raw, 'end_line');
+  if (start === null) return path;
+  return end === null ? `${path}:${start}` : `${path}:${start}-${end}`;
+}
+
+function exploreSymbolLine(raw: Raw): string {
+  const qualified = rawString(raw, 'qualified_name') ?? rawString(raw, 'name') ?? '(unknown)';
+  const kind = rawString(raw, 'kind');
+  const location = rawLineRange(raw, rawString(raw, 'file_path') ?? '');
+  const parts: string[] = [
+    `${qualified}${kind === null || kind === '' ? '' : ` [${kind}]`} ${location}`.trimEnd(),
+  ];
+  const signature = rawString(raw, 'signature');
+  if (signature !== null && signature !== '') parts.push(`signature=${clipText(signature, 80)}`);
+  pushFlag(parts, raw, 'exported');
+  pushFlag(parts, raw, 'focus');
+  return `- ${parts.join(' ')}`;
+}
+
+function exploreImpactSymbol(raw: Raw): string {
+  const qualified = rawString(raw, 'qualified_name') ?? rawString(raw, 'name') ?? '(unknown)';
+  const kind = rawString(raw, 'kind');
+  const location = rawLineRange(raw, rawString(raw, 'file_path') ?? '');
+  return `${qualified}${kind === null || kind === '' ? '' : ` [${kind}]`} ${location}`.trimEnd();
+}
+
+function edgeText(raw: Raw): string {
+  const edgeKind = rawString(raw, 'edge_kind') ?? '(edge)';
+  const source = rawString(raw, 'source_qualified_name') ?? '?';
+  const target = rawString(raw, 'target_qualified_name') ?? '?';
+  const confidence = rawString(raw, 'confidence');
+  const suffix =
+    confidence !== null && confidence !== '' && !DEFINITIVE_CONFIDENCES.has(confidence)
+      ? ` confidence=${confidence}`
+      : '';
+  return `${edgeKind} ${source} -> ${target}${suffix}`;
+}
+
+function exploreEdgeLine(raw: Raw): string {
+  return `- ${edgeText(raw)}`;
+}
+
+function exploreSnippetItem(raw: Raw): string[] {
+  const path = rawString(raw, 'path') ?? '?';
+  const qualified = rawString(raw, 'qualified_name') ?? '?';
+  const parts = [`snippet ${rawLineRange(raw, path)} ${qualified}`.trimEnd()];
+  pushFlag(parts, raw, 'stale');
+  pushFlag(parts, raw, 'redacted');
+  pushFlag(parts, raw, 'truncated');
+  const lines = [parts.join(' ')];
+  const text = rawString(raw, 'text') ?? '';
+  const baseLine = rawNumber(raw, 'start_line') ?? 1;
+  text.split('\n').forEach((line, index) => {
+    lines.push(`  ${baseLine + index}| ${line}`);
+  });
+  return lines;
+}
+
+function exploreCallPathItem(raw: Raw): string[] {
+  const edges = rawObjects(raw, 'edges');
+  if (edges.length === 0) {
+    const nodes = rawStrings(raw, 'nodes');
+    return [`- ${nodes.join(' -> ') || '(empty path)'}`];
+  }
+  return [`- edges=[${edges.map((edge) => edgeText(edge)).join('; ')}]`];
+}
+
+function exploreGraphNodeLine(label: string, raw: Raw): string {
+  const depth = rawNumber(raw, 'depth');
+  const symbol = rawObject(raw, 'symbol');
+  const symbolText = symbol === null ? '(unknown)' : exploreImpactSymbol(symbol);
+  const depthPart = depth === null ? '' : ` depth=${depth}`;
+  return `- ${label} symbol=${symbolText}${depthPart}`;
+}
+
+function exploreImpactItems(raw: Raw): string[][] {
+  const roots = rawStrings(raw, 'roots');
+  const assumptions = rawStrings(raw, 'assumptions');
+  const direct = rawObjects(raw, 'direct');
+  const transitive = rawObjects(raw, 'transitive');
+  const parts: string[] = [];
+  if (roots.length > 0) parts.push(`roots=[${roots.join(', ')}]`);
+  if (assumptions.length > 0) parts.push(`assumptions=[${assumptions.join('; ')}]`);
+  parts.push(`direct=${direct.length} transitive=${transitive.length}`);
+  pushFlag(parts, raw, 'truncated');
+  pushFlag(parts, raw, 'truncated_nodes');
+  pushFlag(parts, raw, 'truncated_edges');
+  pushFlag(parts, raw, 'truncated_depth');
+  const items: string[][] = [[parts.join(' ')]];
+  for (const node of direct) items.push([exploreGraphNodeLine('direct', node)]);
+  for (const node of transitive) items.push([exploreGraphNodeLine('transitive', node)]);
+  return items;
+}
+
+function exploreUnresolvedLine(raw: Raw): string {
+  const source = rawString(raw, 'source_qualified_name') ?? '?';
+  const filePath = rawString(raw, 'source_file_path') ?? '?';
+  const startLine = rawNumber(raw, 'ref_start_line');
+  const kind = rawString(raw, 'kind') ?? '?';
+  const name = rawString(raw, 'name') ?? '?';
+  const reason = rawString(raw, 'reason') ?? 'unknown';
+  const location = startLine === null ? filePath : `${filePath}:${startLine}`;
+  const parts = [`- unresolved ${source} ${location} ${kind} ${name} (${reason})`];
+  const candidates = rawStrings(raw, 'candidates');
+  if (candidates.length > 0) parts.push(`candidates=[${candidates.join(', ')}]`);
+  return parts.join(' ');
+}
+
+function exploreEvidenceLine(raw: Raw): string {
+  const relation = rawString(raw, 'relation_kind') ?? '?';
+  const source = rawString(raw, 'source') ?? '?';
+  const target = rawString(raw, 'target') ?? '?';
+  const filePath = rawString(raw, 'file_path');
+  let location = '';
+  if (filePath !== null) {
+    const start = rawNumber(raw, 'ref_start_line');
+    const end = rawNumber(raw, 'ref_end_line');
+    location =
+      start === null
+        ? ` ${filePath}`
+        : end === null
+          ? ` ${filePath}:${start}`
+          : ` ${filePath}:${start}-${end}`;
+  }
+  return `- ${relation} ${source} -> ${target}${location}`;
+}
+
+function exploreFreshnessItems(raw: Raw): string[][] {
+  const parts: string[] = [];
+  const status = rawString(raw, 'status');
+  if (status !== null && status !== '') parts.push(status);
+  pushFlag(parts, raw, 'is_current');
+  for (const key of ['modified', 'deleted', 'parse_errors'] as const) {
+    const value = rawNumber(raw, key);
+    if (value !== null) parts.push(`${key}=${value}`);
+  }
+  const samplePaths = rawStrings(raw, 'sample_paths');
+  if (samplePaths.length > 0) parts.push(`sample_paths=[${samplePaths.join(', ')}]`);
+  const reasons = rawStrings(raw, 'reasons');
+  if (reasons.length > 0) parts.push(`reasons=[${reasons.join('; ')}]`);
+  return [[parts.join(' ')]];
+}
+
+const BACKEND_TRUNCATION_FLAGS = [
+  'truncated',
+  'truncated_nodes',
+  'truncated_edges',
+  'truncated_depth',
+  'truncated_snippets',
+  'truncated_chars',
+  'truncated_call_paths',
+  'truncated_relevant_symbols',
+  'truncated_relations',
+  'truncated_dependencies',
+  'truncated_unresolved_refs',
+  'truncated_evidence',
+  'truncated_impact',
+  'truncated_response_budget',
+  'truncated_summary',
+  'query_truncated',
+  'unresolved_budget_shrunk',
+  'unresolved_truncated',
+] as const;
+
+function exploreContextLimitsNote(limits: Raw | null): string {
+  const marked: string[] = [];
+  if (limits !== null) {
+    for (const flag of BACKEND_TRUNCATION_FLAGS) {
+      if (rawBoolean(limits, flag) === true) marked.push(flag);
+    }
+    const dropped = rawStrings(limits, 'dropped_blocks');
+    if (dropped.length > 0) marked.push(`dropped_blocks=[${dropped.join(', ')}]`);
+  }
+  return marked.length === 0 ? 'context_limits: none' : `context_limits: ${marked.join(' ')}`;
+}
+
+function exploreBlocks(value: CodeExploreResponse): ExploreBlock[] {
+  const unresolved = value.unresolved_refs;
+  const rawLimits = isRaw(value.context_limits) ? value.context_limits : null;
+  const unresolvedTotal = rawLimits === null ? null : rawNumber(rawLimits, 'unresolved_total');
+  const unresolvedTitle =
+    unresolvedTotal === null
+      ? `unresolved_refs (${unresolved.length}):`
+      : `unresolved_refs (${unresolved.length} of ${unresolvedTotal}):`;
+  const unresolvedItems: string[][] = unresolved
+    .slice(0, CODE_UNRESOLVED_SHOWN_LIMIT)
+    .map((ref) => [exploreUnresolvedLine(ref)]);
+  if (unresolved.length > CODE_UNRESOLVED_SHOWN_LIMIT) {
+    unresolvedItems.push([
+      `(+${unresolved.length - CODE_UNRESOLVED_SHOWN_LIMIT} more unresolved_refs)`,
+    ]);
+  }
+  const impact = isRaw(value.impact) ? value.impact : {};
+  const freshness = isRaw(value.freshness) ? value.freshness : {};
+  return [
+    {
+      name: 'relevant_symbols',
+      title: `relevant_symbols (${value.relevant_symbols.length}):`,
+      items: value.relevant_symbols.map((symbol) => [exploreSymbolLine(symbol)]),
+    },
+    {
+      name: 'snippets',
+      title: `snippets (${value.snippets.length}):`,
+      items: value.snippets.map((snippet) => exploreSnippetItem(snippet)),
+    },
+    {
+      name: 'relations',
+      title: `relations (${value.relations.length}):`,
+      items: value.relations.map((edge) => [exploreEdgeLine(edge)]),
+    },
+    {
+      name: 'call_paths',
+      title: `call_paths (${value.call_paths.length}):`,
+      items: value.call_paths.map((path) => exploreCallPathItem(path)),
+    },
+    {
+      name: 'impact',
+      title: 'impact:',
+      items: exploreImpactItems(impact),
+    },
+    {
+      name: 'unresolved_refs',
+      title: unresolvedTitle,
+      items: unresolvedItems,
+    },
+    {
+      name: 'dependencies',
+      title: `dependencies (${value.dependencies.length}):`,
+      items: value.dependencies.map((edge) => [exploreEdgeLine(edge)]),
+    },
+    {
+      name: 'evidence',
+      title: `evidence (${value.evidence.length}):`,
+      items: value.evidence.map((entry) => [exploreEvidenceLine(entry)]),
+    },
+    {
+      name: 'freshness',
+      title: 'freshness:',
+      items: exploreFreshnessItems(freshness),
+    },
+  ];
+}
+
+function assembleExplore(
+  header: readonly string[],
+  blocks: readonly ShrinkBlock[],
+  fixedTail: readonly string[],
+  dropped: readonly string[],
+  trimmed: readonly { readonly name: string; removed: number; total: number }[],
+): string {
+  const lines: string[] = [...header];
+  for (const block of blocks) {
+    if (block.dropped) continue;
+    lines.push(block.title);
+    for (const item of block.items) lines.push(...item);
+  }
+  lines.push(...fixedTail);
+  const adapterParts: string[] = [];
+  if (dropped.length > 0) adapterParts.push(`blocks=[${dropped.join(',')}]`);
+  if (trimmed.length > 0) {
+    adapterParts.push(
+      `trimmed=[${trimmed.map((entry) => `${entry.name}:${entry.removed}/${entry.total}`).join(',')}]`,
+    );
+  }
+  lines.push(
+    adapterParts.length === 0
+      ? 'adapter_truncated: none'
+      : `adapter_truncated: ${adapterParts.join(' ')}`,
+  );
+  return lines.join('\n');
+}
+
+// Renders the explore answer within budgetBytes. Shrinking is deterministic:
+// the lowest-value block (freshness, evidence, dependencies, unresolved_refs,
+// impact, call_paths, relations, snippets, relevant_symbols) loses its last
+// item first and then its title, until the text fits. Header, context_limits
+// and the truncation notes are always kept.
+export function formatExplore(
+  value: CodeExploreResponse,
+  budgetBytes: number = CODE_EXPLORE_BUDGET_BYTES,
+): string {
+  const header = [
+    `code explore "${clipText(value.query, 100)}": ${clipText(value.summary, 400)}`,
+    `symbols=${value.relevant_symbols.length} relations=${value.relations.length} ` +
+      `call_paths=${value.call_paths.length} snippets=${value.snippets.length} ` +
+      `unresolved=${value.unresolved_refs.length}`,
+  ];
+  const rawLimits = isRaw(value.context_limits) ? value.context_limits : null;
+  const fixedTail = [exploreContextLimitsNote(rawLimits)];
+  const blocks: ShrinkBlock[] = exploreBlocks(value).map((block) => ({
+    name: block.name,
+    title: block.title,
+    items: block.items.map((item) => [...item]),
+    total: block.items.length,
+    dropped: false,
+  }));
+  const dropped: string[] = [];
+  const trimmed: { name: string; removed: number; total: number }[] = [];
+  let text = assembleExplore(header, blocks, fixedTail, dropped, trimmed);
+  let remaining = blocks.reduce((sum, block) => sum + block.items.length + 1, 0) + 1;
+  while (utf8ByteLength(text) > budgetBytes && remaining > 0) {
+    remaining -= 1;
+    let changed = false;
+    for (let index = blocks.length - 1; index >= 0; index -= 1) {
+      const block = blocks[index];
+      if (block === undefined || block.dropped) continue;
+      if (block.items.length > 0) {
+        block.items.pop();
+        if (block.items.length === 0) {
+          block.dropped = true;
+          dropped.push(block.name);
+          const existing = trimmed.findIndex((entry) => entry.name === block.name);
+          if (existing >= 0) trimmed.splice(existing, 1);
+        } else {
+          const entry = trimmed.find((item) => item.name === block.name);
+          if (entry === undefined) {
+            trimmed.push({ name: block.name, removed: 1, total: block.total });
+          } else {
+            entry.removed = block.total - block.items.length;
+          }
+        }
+        changed = true;
+        break;
+      }
+      block.dropped = true;
+      dropped.push(block.name);
+      changed = true;
+      break;
+    }
+    if (!changed) break;
+    text = assembleExplore(header, blocks, fixedTail, dropped, trimmed);
+  }
+  return text;
 }
 
 async function explore(
@@ -116,14 +643,7 @@ async function explore(
     );
   }
   const value = result.value;
-  const lines = [
-    `code explore "${clipText(query, 100)}": ${clipText(value.summary, 400)}`,
-    `symbols=${value.relevant_symbols.length} relations=${value.relations.length} ` +
-      `call_paths=${value.call_paths.length} snippets=${value.snippets.length} ` +
-      `unresolved=${value.unresolved_refs.length}`,
-  ];
-  for (const symbol of value.relevant_symbols) lines.push(jsonSymbolLine(symbol));
-  return okResult(lines.join('\n'), {
+  return okResult(formatExplore(value), {
     action: 'explore',
     symbols: value.relevant_symbols.length,
     relations: value.relations.length,
@@ -329,5 +849,79 @@ function impactResult(value: CodeImpactResponse): ToolResult {
     transitive: value.transitive.length,
     truncated: value.truncated,
     unresolved_callers: unresolved.length,
+  });
+}
+
+async function guide(
+  params: Params,
+  deps: ResolvedToolDeps,
+  signal: AbortSignal | undefined,
+): Promise<ToolResult> {
+  const prefix = 'mnemora_code guide';
+  rejectUnknown(params, ['action', 'intent']);
+  const intent = readRequiredString(params, 'intent', CODE_GUIDE_INTENT_MAX_CHARS);
+  rejectSecret('intent', intent);
+  if (!isEnabled(deps.config)) return disabledResult(prefix, deps.config);
+  const result = await deps.client.codeGuide({ intent }, { signal });
+  if (!result.ok) {
+    return clientErrorResult(
+      prefix,
+      result.error,
+      result.error.kind === 'not_found' ? NOT_REGISTERED_HINT : undefined,
+    );
+  }
+  return guideResult(intent, result.value);
+}
+
+function guideResult(intent: string, value: CodeGuideResponse): ToolResult {
+  const header =
+    `code guide "${clipText(intent, 100)}": shown=${value.shown} total=${value.total} ` +
+    `partial=${value.partial} partial_reason=${value.partial_reason ?? 'none'}`;
+  const body = value.text === '' ? '(empty guide)' : value.text;
+  return okResult(`${header}\n${body}`, {
+    action: 'guide',
+    shown: value.shown,
+    total: value.total,
+    partial: value.partial,
+    partial_reason: value.partial_reason,
+  });
+}
+
+async function validateEvidence(
+  params: Params,
+  deps: ResolvedToolDeps,
+  signal: AbortSignal | undefined,
+): Promise<ToolResult> {
+  const prefix = 'mnemora_code validate_evidence';
+  rejectUnknown(params, ['action', 'token']);
+  const token = readRequiredString(params, 'token', CODE_EVIDENCE_TOKEN_MAX_CHARS);
+  if (!isEnabled(deps.config)) return disabledResult(prefix, deps.config);
+  const result = await deps.client.codeValidateEvidence({ token }, { signal });
+  if (!result.ok) {
+    return clientErrorResult(
+      prefix,
+      result.error,
+      result.error.kind === 'not_found' ? NOT_REGISTERED_HINT : undefined,
+    );
+  }
+  return validationResult(result.value);
+}
+
+function validationResult(value: CodeEvidenceValidation): ToolResult {
+  const status = value.valid ? 'evidence valid' : 'evidence invalid';
+  const location =
+    value.path === null
+      ? 'none'
+      : `${value.path}:${value.start_line ?? '?'}-${value.end_line ?? '?'}`;
+  const parts = [
+    `reason=${value.reason ?? 'none'}`,
+    `project_id=${value.project_id ?? 'none'}`,
+    `path=${location}`,
+    `current_sha256=${value.current_sha256 ?? 'none'}`,
+  ];
+  return okResult(`${status} ${parts.join(' ')}`, {
+    action: 'validate_evidence',
+    valid: value.valid,
+    reason: value.reason,
   });
 }

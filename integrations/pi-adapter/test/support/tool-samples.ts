@@ -74,6 +74,60 @@ export const sampleCodeUnresolved = {
   retry_state: 'PENDING',
 } as const;
 
+export const sampleCodeGuideItem = {
+  qualified_name: 'app.handler',
+  kind: 'function',
+  file_path: 'src/app.py',
+  start_line: 10,
+  end_line: 20,
+  read_hint: 'src/app.py:10-20',
+  evidence_token: 'mnev1.payload.0123456789abcdef',
+  callers: [{ qualified_name: 'app.main', file_path: 'src/app.py', start_line: 1, end_line: 5 }],
+  tests: [
+    {
+      name: 'test_handler',
+      path: 'tests/test_app.py',
+      start_line: 3,
+      end_line: 8,
+      evidence: 'verified',
+    },
+  ],
+  co_changed: null,
+  duplicate_helpers: [],
+  reuse_rules: [],
+};
+
+export const sampleCodeGuide = {
+  primary: sampleCodeGuideItem,
+  secondary: [],
+  shown: 1,
+  total: 1,
+  partial: false,
+  partial_reason: null,
+  freshness: { status: 'SYNCED', is_current: true },
+  text: 'freshness: SYNCED\napp.handler [function] src/app.py:10-20 (read src/app.py:10-20)',
+};
+
+export const sampleCodeEvidenceValid = {
+  valid: true,
+  reason: null,
+  project_id: 'proj',
+  path: 'src/app.py',
+  start_line: 10,
+  end_line: 20,
+  current_sha256: 'a'.repeat(64),
+};
+
+export const sampleCodeEvidenceInvalid = {
+  valid: false,
+  reason: 'stale_hash',
+  project_id: null,
+  path: null,
+  start_line: null,
+  end_line: null,
+  current_sha256: null,
+};
+
 export {
   sampleCodeExplore,
   sampleMemoryDetail,

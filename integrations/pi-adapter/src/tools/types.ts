@@ -15,6 +15,8 @@ export type ToolClient = Pick<
   | 'codeCallers'
   | 'codeCallees'
   | 'codeImpact'
+  | 'codeGuide'
+  | 'codeValidateEvidence'
   | 'advisorEvaluate'
   | 'advisorListVerdicts'
   | 'contextBuild'

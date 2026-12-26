@@ -66,6 +66,11 @@ export const allActionParams: readonly {
   { name: 'mnemora_code', params: { action: 'callers', symbol: 'app.handler' } },
   { name: 'mnemora_code', params: { action: 'callees', symbol: 'app.handler' } },
   { name: 'mnemora_code', params: { action: 'impact', symbol: 'app.handler' } },
+  { name: 'mnemora_code', params: { action: 'guide', intent: 'locate the handler' } },
+  {
+    name: 'mnemora_code',
+    params: { action: 'validate_evidence', token: 'mnev1.payload.0123456789abcdef' },
+  },
   { name: 'mnemora_advisor', params: { action: 'evaluate', question: 'Which option?' } },
   { name: 'mnemora_advisor', params: { action: 'verdicts' } },
   { name: 'mnemora_context', params: { action: 'build', query: 'context' } },

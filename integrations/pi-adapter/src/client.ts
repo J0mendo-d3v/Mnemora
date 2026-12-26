@@ -5,8 +5,10 @@ import {
   parseCaptureEventsResponse,
   parseCaptureSessionListResponse,
   parseCaptureSnapshot,
+  parseCodeEvidenceValidation,
   parseCodeExploreResponse,
   parseCodeGraphResponse,
+  parseCodeGuideResponse,
   parseCodeImpactResponse,
   parseCodeProjectRegistration,
   parseCodeProjectStatus,
@@ -37,9 +39,13 @@ import {
   type CaptureEventsResponse,
   type CaptureSessionListResponse,
   type CaptureSnapshot,
+  type CodeEvidenceValidation,
+  type CodeEvidenceValidationRequest,
   type CodeExploreRequest,
   type CodeExploreResponse,
   type CodeGraphResponse,
+  type CodeGuideRequest,
+  type CodeGuideResponse,
   type CodeImpactResponse,
   type CodeProjectRegistration,
   type CodeProjectRegistrationRequest,
@@ -540,6 +546,26 @@ export class MnemoraClient {
       { qualified_name: symbol, max_nodes: maxNodes },
       undefined,
       parseCodeImpactResponse,
+      options,
+    );
+  }
+
+  codeGuide(args: CodeGuideRequest, options?: RequestOptions): Promise<Result<CodeGuideResponse>> {
+    const path = `/v1/projects/${encodeURIComponent(this.projectId)}/code/guide`;
+    return this.request('POST', path, {}, stripTenant(args), parseCodeGuideResponse, options);
+  }
+
+  codeValidateEvidence(
+    args: CodeEvidenceValidationRequest,
+    options?: RequestOptions,
+  ): Promise<Result<CodeEvidenceValidation>> {
+    const path = `/v1/projects/${encodeURIComponent(this.projectId)}/code/evidence/validate`;
+    return this.request(
+      'POST',
+      path,
+      {},
+      { token: args.token },
+      parseCodeEvidenceValidation,
       options,
     );
   }

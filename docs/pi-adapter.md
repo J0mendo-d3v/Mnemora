@@ -116,7 +116,7 @@ still registering the disabled command/tool responses.
   per-request `AbortController`: an abort cancels the in-flight request and
   returns error kind `aborted` (never retried and never counted as a breaker
   failure). Read endpoints cover memory search/get/ingest, code
-  explore/search/callers/callees/impact, context build, advisor
+  explore/search/callers/callees/impact/guide/evidence validation, context build, advisor
   evaluate/verdicts/decision, memory history, proposal list/get/apply/reject,
   the Tier 2 digest, undo and configuration, delete by origin, capture
   sessions/snapshot, spending ledger entry batches (`POST /v1/spend`) and
@@ -817,6 +817,8 @@ write project files and never call the Advisor decision endpoint.
 |                   | `callers`            | `symbol` <= 512 chars (qualified, or a bare name resolved by one search), `limit` 1..20 (`max_nodes`)                                                 | `codeCallers(symbol, maxNodes)`                    |
 |                   | `callees`            | `symbol` <= 512 chars (qualified, or a bare name resolved by one search), `limit` 1..20 (`max_nodes`)                                                 | `codeCallees(symbol, maxNodes)`                    |
 |                   | `impact`             | `symbol` <= 512 chars (qualified, or a bare name resolved by one search), `limit` 1..20 (`max_nodes`)                                                 | `codeImpact(symbol, maxNodes)`                     |
+|                   | `guide`              | `intent` <= 512 chars (read-only)                                                                                                                     | `codeGuide({intent})`                              |
+|                   | `validate_evidence`  | `token` <= 8192 chars, non-empty, no control characters (read-only)                                                                                   | `codeValidateEvidence({token})`                    |
 | `mnemora_advisor` | `evaluate`           | `question` <= 4,000 chars, `alternatives` <= 10 (title <= 200, description <= 2,000), `impact` enum (default LOW)                                     | `advisorEvaluate(...)`                             |
 |                   | `verdicts`           | `status` PROPOSED/ACCEPTED/REJECTED/SUPERSEDED (default PROPOSED), `limit` 1..20                                                                      | `advisorListVerdicts(status, limit)`               |
 | `mnemora_context` | `build`              | `query` <= 500 chars, `paths` <= 20 relative paths                                                                                                    | `contextBuild({project_id, query, focus_paths?})`  |
@@ -884,6 +886,204 @@ Declared bounds (S8), pinned by tests:
   (`CODE_UNRESOLVED_SHOWN_LIMIT`) with the total count in details.
 - Every result text stays within the existing 16 KiB UTF-8 truncation budget
   (`truncateText`).
+- Explore rendering budget: **4096 UTF-8 bytes** (`CODE_EXPLORE_BUDGET_BYTES`)
+  for the whole rendered explore answer.
+- Guide intent: **at most 512 characters** (`CODE_GUIDE_INTENT_MAX_CHARS`).
+- Evidence token: **at most 8192 characters** (`CODE_EVIDENCE_TOKEN_MAX_CHARS`).
+
+### Code explore rendering (S2, S10)
+
+`explore` renders every block of the backend `code.explore` answer as compact
+text instead of symbol lines only: the header (`code explore "<query>":
+<summary>` and the `symbols= relations= call_paths= snippets= unresolved=`
+counts), then `relevant_symbols`, `snippets`, `relations`, `call_paths`,
+`impact`, `unresolved_refs`, `dependencies`, `evidence` and `freshness`, plus
+two explicit truncation notes. It keeps what an agent needs to act and omits
+machine bookkeeping:
+
+- `relevant_symbols (N):` lines are `- <qualified_name> [kind] path:start-end`
+  with `signature=`, `exported=true` and `focus=true` only when present or set.
+- `snippets (N):` entries are `snippet path:start-end <qualified_name>` with
+  `stale=true`, `redacted=true` or `truncated=true` only when set, followed by
+  the line-numbered body `  <line>| <text>`.
+- `relations (N):`, `dependencies (N):` and call paths render short
+  `- <EDGE_KIND> A -> B` lines; `confidence=<value>` is appended only when the
+  confidence is not definitive (`RESOLVED_EXACT` or `RESOLVED_STATIC`). Call
+  paths render as `- edges=[<edge>; ...]` and fall back to the node chain only
+  for an edgeless path.
+- `impact:` prints roots, assumptions, `direct=N transitive=N` and the
+  `truncated*` flags when set, then one line per direct/transitive node
+  (`- direct symbol=<qualified_name> [kind] path:start-end depth=N`).
+- `unresolved_refs (N of total):` renders at most the declared 3 entries
+  (`CODE_UNRESOLVED_SHOWN_LIMIT`) as `- unresolved <source> file:line <kind>
+<name> (<reason>)` with `candidates=[...]` only when present, plus
+  `(+N more unresolved_refs)` beyond the bound.
+- `evidence (N):` lines are `- <relation_kind> source -> target file:start-end`.
+- `freshness:` prints the status, `is_current=true` when current,
+  `modified`, `deleted` and `parse_errors` counts, and `sample_paths`/`reasons`
+  only when non-empty.
+- `context_limits: none` or `context_limits: <flag> ... dropped_blocks=[...]`
+  names every truncation flag the backend set. `adapter_truncated: none` or
+  `adapter_truncated: blocks=[...] trimmed=[block:removed/total,...]` names
+  exactly what the adapter's own budget dropped or trimmed.
+- The rendered text stays within `CODE_EXPLORE_BUDGET_BYTES` (4096 bytes).
+  Shrinking is deterministic and keeps the highest-value blocks first: it trims
+  the last item of the lowest-value block, then drops that block's title, in the
+  order `freshness`, `evidence`, `dependencies`, `unresolved_refs`, `impact`,
+  `call_paths`, `relations`, `snippets`, `relevant_symbols`, until the text fits.
+  The header, the `context_limits` note and the truncation notes are always kept.
+
+**Field parity.** A test drives the field list from `contracts/openapi.json`
+for `CodeExploreResponseModel` and its nested models. Every backend field must
+be rendered, listed in the `intentionally omitted` allowlist
+(`CODE_EXPLORE_OMITTED_FIELDS` in `src/tools/code.ts`) with a one-line reason,
+or reported by the `context_limits` truncation note; a new backend field in
+none of the three fails the test. The allowlist, mirrored below, omits only
+machine ids, column numbers, tenant/project scope, duplicate fields and
+resolution/index internals.
+
+#### Intentionally omitted explore fields
+
+**CodeRelevantSymbolModel**
+
+- `CodeRelevantSymbolModel.id` — machine symbol id; qualified_name identifies the symbol
+- `CodeRelevantSymbolModel.tenant_id` — scope metadata; the client is bound to one tenant and project
+- `CodeRelevantSymbolModel.project_id` — scope metadata; the client is bound to one project
+- `CodeRelevantSymbolModel.start_column` — column position; the line range locates the symbol
+- `CodeRelevantSymbolModel.end_column` — column position; the line range locates the symbol
+- `CodeRelevantSymbolModel.name` — duplicate of the last segment of qualified_name
+- `CodeRelevantSymbolModel.language` — derived from the file extension and kind
+- `CodeRelevantSymbolModel.score` — ranking score; block order already conveys rank
+
+**CodeSymbolModel**
+
+- `CodeSymbolModel.id` — machine symbol id; qualified_name identifies the symbol
+- `CodeSymbolModel.tenant_id` — scope metadata; the client is bound to one tenant
+- `CodeSymbolModel.project_id` — scope metadata; the client is bound to one project
+- `CodeSymbolModel.name` — duplicate of the last segment of qualified_name
+- `CodeSymbolModel.language` — derived from the file extension and kind
+- `CodeSymbolModel.start_column` — column position; the line range locates the symbol
+- `CodeSymbolModel.end_column` — column position; the line range locates the symbol
+- `CodeSymbolModel.signature` — already rendered on the relevant symbol line
+- `CodeSymbolModel.exported` — already rendered on the relevant symbol line
+
+**CodeEdgeModel**
+
+- `CodeEdgeModel.source_id` — machine symbol id; the edge carries qualified names
+- `CodeEdgeModel.source_file_path` — endpoint locations are rendered on the symbol lines
+- `CodeEdgeModel.source_kind` — symbol kind is rendered on the symbol lines
+- `CodeEdgeModel.target_id` — machine symbol id; the edge carries qualified names
+- `CodeEdgeModel.target_file_path` — endpoint locations are rendered on the symbol lines
+- `CodeEdgeModel.target_kind` — symbol kind is rendered on the symbol lines
+- `CodeEdgeModel.strategy` — resolution internals; confidence states whether the edge is definitive
+- `CodeEdgeModel.evidence_source` — resolution internals; confidence states whether the edge is definitive
+- `CodeEdgeModel.ref_start_line` — reference span internals; edges render name-based
+- `CodeEdgeModel.ref_start_column` — reference span internals; edges render name-based
+- `CodeEdgeModel.ref_end_line` — reference span internals; edges render name-based
+- `CodeEdgeModel.ref_end_column` — reference span internals; edges render name-based
+- `CodeEdgeModel.depth` — traversal depth; edges render as flat name pairs
+
+**CodeCallPathModel**
+
+- `CodeCallPathModel.symbol_ids` — machine symbol ids; call path edges carry qualified names
+- `CodeCallPathModel.nodes` — duplicate of the path edges endpoints; rendered only for an edgeless path
+
+**CodeSnippetModel**
+
+- `CodeSnippetModel.symbol_id` — machine symbol id; the snippet carries path and qualified_name
+
+**CodeImpactSummaryModel**
+
+- `CodeImpactSummaryModel.relations` — duplicate of the top-level relations block
+
+**CodeUnresolvedModel**
+
+- `CodeUnresolvedModel.source_id` — machine symbol id; the line names the source symbol
+- `CodeUnresolvedModel.confidence` — unresolved references are non-definitive by construction
+- `CodeUnresolvedModel.evidence_source` — resolution internals; unresolved lines keep kind and reason
+- `CodeUnresolvedModel.strategy` — resolution internals; unresolved lines keep kind and reason
+- `CodeUnresolvedModel.ref_start_column` — column position; the line number locates the reference
+- `CodeUnresolvedModel.ref_end_line` — reference span internals; the start line locates the reference
+- `CodeUnresolvedModel.ref_end_column` — reference span internals; the start line locates the reference
+- `CodeUnresolvedModel.retry_state` — retry bookkeeping; not an action available to the agent
+
+**CodeEvidenceModel**
+
+- `CodeEvidenceModel.confidence` — duplicate of the relations block confidence
+- `CodeEvidenceModel.strategy` — resolution internals; evidence keeps kind, endpoints and location
+- `CodeEvidenceModel.evidence_source` — resolution internals; evidence keeps kind, endpoints and location
+
+**CodeFreshnessModel**
+
+- `CodeFreshnessModel.created` — index accounting; status and modified/deleted carry freshness
+- `CodeFreshnessModel.unchanged` — index accounting; status and modified/deleted carry freshness
+- `CodeFreshnessModel.skipped` — index accounting; status and modified/deleted carry freshness
+- `CodeFreshnessModel.cached` — server cache marker; status reports freshness
+- `CodeFreshnessModel.age_ms` — cache age in milliseconds; status reports freshness
+- `CodeFreshnessModel.last_run` — index run bookkeeping; freshness status and counts carry the state
+
+**CodeRunSummaryModel**
+
+- `CodeRunSummaryModel.run_id` — index run bookkeeping; reached only through last_run
+- `CodeRunSummaryModel.kind` — index run bookkeeping; reached only through last_run
+- `CodeRunSummaryModel.status` — index run bookkeeping; reached only through last_run
+- `CodeRunSummaryModel.started_at` — index run bookkeeping; reached only through last_run
+- `CodeRunSummaryModel.finished_at` — index run bookkeeping; reached only through last_run
+- `CodeRunSummaryModel.duration_ms` — index run bookkeeping; reached only through last_run
+- `CodeRunSummaryModel.error_summary` — index run bookkeeping; reached only through last_run
+- `CodeRunSummaryModel.counts` — index run bookkeeping; reached only through last_run
+
+**CodeRunCountsModel**
+
+- `CodeRunCountsModel.discovered` — index run bookkeeping; reached only through last_run
+- `CodeRunCountsModel.created` — index run bookkeeping; reached only through last_run
+- `CodeRunCountsModel.modified` — index run bookkeeping; reached only through last_run
+- `CodeRunCountsModel.unchanged` — index run bookkeeping; reached only through last_run
+- `CodeRunCountsModel.deleted` — index run bookkeeping; reached only through last_run
+- `CodeRunCountsModel.moved` — index run bookkeeping; reached only through last_run
+- `CodeRunCountsModel.skipped` — index run bookkeeping; reached only through last_run
+- `CodeRunCountsModel.errors` — index run bookkeeping; reached only through last_run
+- `CodeRunCountsModel.symbols` — index run bookkeeping; reached only through last_run
+- `CodeRunCountsModel.edges` — index run bookkeeping; reached only through last_run
+- `CodeRunCountsModel.unresolved` — index run bookkeeping; reached only through last_run
+- `CodeRunCountsModel.duplicates_dropped` — index run bookkeeping; reached only through last_run
+- `CodeRunCountsModel.unsupported_constructs` — index run bookkeeping; reached only through last_run
+
+**CodeExploreContextLimitsModel**
+
+- `CodeExploreContextLimitsModel.max_depth` — backend traversal bound already applied to the answer
+- `CodeExploreContextLimitsModel.max_nodes` — backend traversal bound already applied to the answer
+- `CodeExploreContextLimitsModel.max_edges` — backend traversal bound already applied to the answer
+- `CodeExploreContextLimitsModel.max_snippets` — backend snippet bound already applied to the answer
+- `CodeExploreContextLimitsModel.max_snippet_lines` — backend snippet bound already applied to the answer
+- `CodeExploreContextLimitsModel.max_chars` — backend character budget already applied to the answer
+- `CodeExploreContextLimitsModel.max_bytes` — backend byte budget already applied to the answer
+- `CodeExploreContextLimitsModel.returned_nodes` — duplicate of the rendered symbol, relation and impact counts
+- `CodeExploreContextLimitsModel.returned_edges` — duplicate of the rendered relation counts
+- `CodeExploreContextLimitsModel.returned_snippets` — duplicate of the snippets block count
+- `CodeExploreContextLimitsModel.returned_chars` — backend character accounting; snippet bodies carry the content
+- `CodeExploreContextLimitsModel.response_bytes` — backend wire-size accounting
+- `CodeExploreContextLimitsModel.redacted_snippets` — per-snippet redacted flags are rendered on each snippet
+- `CodeExploreContextLimitsModel.stale_snippets` — per-snippet stale flags are rendered on each snippet
+- `CodeExploreContextLimitsModel.unresolved_limit` — backend query limit; the short list and remainder note convey it
+- `CodeExploreContextLimitsModel.unresolved_effective_limit` — backend query limit after budget shrink; the short list conveys it
+
+`guide` calls the read-only compact guide endpoint with `intent` and renders the
+budgeted guide text below a `code guide "<intent>": shown= total= partial=
+partial_reason=` status line; `partial_reason` is `none` when absent. Responses
+are parsed strictly in `src/contracts.ts` (wrong or missing types become a
+protocol error).
+
+`validate_evidence` revalidates one portable evidence token with
+`POST /v1/projects/{project_id}/code/evidence/validate` and renders
+`evidence valid|invalid reason= project_id= path=path:start-end
+current_sha256=`. The token is read-only data, grants no access by itself, and
+is never treated as a secret value. Response validation is strict.
+
+Neither action registers, indexes or syncs a project: the code tool exposes
+only the seven read actions above, and project registration, `code/index` and
+`code/sync` remain reachable only through the human-confirmed code-index
+controller.
 
 ### Memory candidate intake (`submit_observation`)
 

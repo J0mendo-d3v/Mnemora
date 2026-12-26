@@ -58,10 +58,12 @@ const TOOL_SPECS: readonly ToolSpec[] = [
     label: 'Mnemora Code',
     description:
       'Query the indexed project code graph. ' +
-      'Actions: explore, search, callers, callees, impact. Never registers or indexes projects.',
-    promptSnippet: 'Explore symbols, callers, callees and impact from the Mnemora code index',
+      'Actions: explore, search, callers, callees, impact, guide, validate_evidence. ' +
+      'Never registers, indexes or syncs projects.',
+    promptSnippet:
+      'Explore symbols, callers, callees, impact, compact guides and evidence validation from the Mnemora code index',
     promptGuidelines: [
-      'Use mnemora_code for indexed symbol search, callers, callees, impact and code exploration instead of guessing from memory.',
+      'Use mnemora_code for indexed symbol search, callers, callees, impact and code exploration instead of guessing from memory; use mnemora_code guide for a compact budgeted reading guide and mnemora_code validate_evidence to revalidate one portable evidence token, both read-only.',
     ],
     parameters: codeParameters,
     actions: CODE_ACTIONS,
