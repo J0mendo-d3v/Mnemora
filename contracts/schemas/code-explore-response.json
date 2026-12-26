@@ -247,6 +247,14 @@
           "title": "Truncated",
           "type": "boolean"
         },
+        "truncated_anchor_call_paths": {
+          "title": "Truncated Anchor Call Paths",
+          "type": "boolean"
+        },
+        "truncated_anchors": {
+          "title": "Truncated Anchors",
+          "type": "boolean"
+        },
         "truncated_call_paths": {
           "title": "Truncated Call Paths",
           "type": "boolean"
@@ -299,6 +307,10 @@
           "title": "Truncated Summary",
           "type": "boolean"
         },
+        "truncated_unresolved_callers": {
+          "title": "Truncated Unresolved Callers",
+          "type": "boolean"
+        },
         "truncated_unresolved_refs": {
           "title": "Truncated Unresolved Refs",
           "type": "boolean"
@@ -346,6 +358,9 @@
         "truncated_snippets",
         "truncated_chars",
         "truncated_call_paths",
+        "truncated_anchors",
+        "truncated_anchor_call_paths",
+        "truncated_unresolved_callers",
         "truncated_relevant_symbols",
         "truncated_relations",
         "truncated_dependencies",
@@ -1107,6 +1122,40 @@
   },
   "description": "Structured `code.explore` response (S11).",
   "properties": {
+    "anchor_call_paths": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/CodeCallPathModel"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Anchor Call Paths"
+    },
+    "anchor_path_status": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Anchor Path Status"
+    },
+    "anchors": {
+      "items": {
+        "$ref": "#/$defs/CodeSymbolModel"
+      },
+      "title": "Anchors",
+      "type": "array"
+    },
     "call_paths": {
       "items": {
         "$ref": "#/$defs/CodeCallPathModel"
@@ -1165,6 +1214,13 @@
     "summary": {
       "title": "Summary",
       "type": "string"
+    },
+    "unresolved_callers": {
+      "items": {
+        "$ref": "#/$defs/CodeUnresolvedModel"
+      },
+      "title": "Unresolved Callers",
+      "type": "array"
     },
     "unresolved_refs": {
       "items": {

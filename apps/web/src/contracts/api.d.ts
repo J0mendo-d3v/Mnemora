@@ -1829,6 +1829,10 @@ export interface components {
       stale_snippets: number;
       /** Truncated */
       truncated: boolean;
+      /** Truncated Anchor Call Paths */
+      truncated_anchor_call_paths: boolean;
+      /** Truncated Anchors */
+      truncated_anchors: boolean;
       /** Truncated Call Paths */
       truncated_call_paths: boolean;
       /** Truncated Chars */
@@ -1855,6 +1859,8 @@ export interface components {
       truncated_snippets: boolean;
       /** Truncated Summary */
       truncated_summary: boolean;
+      /** Truncated Unresolved Callers */
+      truncated_unresolved_callers: boolean;
       /** Truncated Unresolved Refs */
       truncated_unresolved_refs: boolean;
       /** Unresolved Budget Shrunk */
@@ -1925,6 +1931,12 @@ export interface components {
      * @description Structured `code.explore` response (S11).
      */
     CodeExploreResponseModel: {
+      /** Anchor Call Paths */
+      anchor_call_paths?: components['schemas']['CodeCallPathModel'][] | null;
+      /** Anchor Path Status */
+      anchor_path_status?: string | null;
+      /** Anchors */
+      anchors?: components['schemas']['CodeSymbolModel'][];
       /** Call Paths */
       call_paths: components['schemas']['CodeCallPathModel'][];
       context_limits: components['schemas']['CodeExploreContextLimitsModel'];
@@ -1944,6 +1956,8 @@ export interface components {
       snippets: components['schemas']['CodeSnippetModel'][];
       /** Summary */
       summary: string;
+      /** Unresolved Callers */
+      unresolved_callers?: components['schemas']['CodeUnresolvedModel'][];
       /** Unresolved Refs */
       unresolved_refs: components['schemas']['CodeUnresolvedModel'][];
     };

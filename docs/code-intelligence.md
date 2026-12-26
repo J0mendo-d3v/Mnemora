@@ -12,9 +12,9 @@ only code-intelligence mechanisms, and vector similarity never produces edges.
 
 - Domain (`backend/src/mnemora/code_intel/`): `kinds`, `ids`, `extraction`,
   `resolution`, `ports`, `index_ports`, `registration`, `filesystem`, `discovery`,
-  `freshness`, `indexer`, `query_ports`, `queries`, `explore`, `identifier_segments`
-  and `search_ranking`. It never imports SQLite, Tree-sitter or FastAPI
-  (`tests/test_architecture.py` enforces this).
+  `freshness`, `indexer`, `query_ports`, `queries`, `explore`, `explore_anchors`,
+  `identifier_segments` and `search_ranking`. It never imports SQLite,
+  Tree-sitter or FastAPI (`tests/test_architecture.py` enforces this).
 - Extractors and resolvers (`backend/src/mnemora/infra/codeintel/`): Tree-sitter
   grammars are pinned base dependencies loaded lazily from the installed wheels
   (nothing is downloaded at index time). `registry.py` maps each language to its
@@ -413,11 +413,14 @@ one-`OR`-per-id chains. The legacy JSON `candidates` column is retained for
 retry/listing readers.
 
 `POST .../code/explore` (`CodeExploreService`) takes a query, optional focus
-symbols/paths and budgets; it runs FTS5 candidates -> ranking -> bounded graph
-expansion -> hash-verified snippets and returns:
+symbols/paths and budgets; it runs exact-name anchoring plus FTS5 candidates ->
+ranking -> bounded graph expansion -> hash-verified snippets and returns:
 `summary`, `relevant_symbols`, `relations`, `call_paths`, `dependencies`,
+`anchors`, `anchor_path_status`, `anchor_call_paths`, `unresolved_callers`,
 `snippets`, `impact`, `unresolved_refs`, `evidence`, `freshness` and
-`context_limits`. Request input is capped: `query` at 2,000 characters,
+`context_limits`. The anchoring fields are additive and omitted when the query
+names no code-like symbol with a resolved anchor, so an unanchored answer keeps
+the previous response shape. Request input is capped: `query` at 2,000 characters,
 `focus_symbols` at 20 entries (each at most 512 characters), `focus_paths` at 20
 entries (each at most 512 characters, validated as relative paths) and
 `unresolved_limit` at 1–500; larger values return `422`. The echoed `query` in
@@ -430,22 +433,75 @@ character budget (default 8000), account for marker length before emitting
 `stale` with text `STALE` when the stored hash differs, and are replaced by
 `[REDACTED]` with `redacted: true` when secret-like.
 
+### Exact-name anchoring and anchor call paths (S4, C3)
+
+`explore` scans the query for bounded code-like names before ranking FTS hits
+(`code_intel/explore_anchors.py`): camelCase, PascalCase, snake_case identifiers,
+dotted paths such as `SpendReporter.report`, backticked names and repository file
+paths. Extraction keeps at most `MAX_ANCHOR_NAMES = 8` unique names of at most
+`MAX_ANCHOR_NAME_CHARS = 256` characters. Plain lowercase words, numbers and
+ordinary prose are not treated as code names.
+
+Each extracted name is resolved through the C2 symbol lookup first: exact
+qualified name, exact name, dotted qualified-name suffix, or exact file path for
+a path (definitions rank above `module`/`file`/`project` symbols). A dotted name
+matches a qualified name case-insensitively when it equals it or when the dotted
+suffix starts at a module or path boundary (`/`, `.` or the start), so
+`spend.SpendReporter` and `spend.SpendReporter.report` anchor the definitions in
+`src/spend.ts` while `pend.SpendReporter` does not match mid-token. Only when that
+lookup finds nothing is the C2 segment-tiered search consulted, and only hits in
+the exact or exact-segment-sequence tier are accepted; prefix and BM25 matches
+never become anchors. Up to `MAX_ANCHORS = 6` anchored definitions are kept in
+query order. Anchored definitions are added to `relevant_symbols` before FTS
+hits (they never displace an explicit `focus_symbols` entry) and are always
+included in the seed set, so an exact-name seed is never displaced by a
+higher-scoring unrelated symbol; FTS fills the remaining relevant symbols and
+seeds as fallback.
+
+`anchors` lists the resolved anchored definitions in deterministic order.
+`anchor_call_paths` contains paths between distinct anchored definitions built
+only from existing definitive `CALLS` and `REFERENCES` edges
+(`RESOLVED_EXACT`/`RESOLVED_STATIC`); a `NAME_ONLY` or non-definitive reference
+never produces an edge or path (S11). Paths are bounded by the query `max_depth`
+(hard max 4), `MAX_ANCHOR_PATH_NODES = 128` expanded nodes and
+`MAX_ANCHOR_CALL_PATHS = 20` paths, in deterministic anchor order and
+shortest-first BFS with the existing edge ordering. `anchor_path_status` is
+`found` when at least one definitive path exists, `no_definitive_path` when the
+anchored definitions exist but no definitive path exists, and `truncated` when
+the response byte budget dropped the `anchors` or `anchor_call_paths` block.
+`found` always carries a non-empty `anchors` and `anchor_call_paths` payload; a
+genuinely empty `anchor_call_paths` is serialized as `[]` only with
+`no_definitive_path`, while a dropped `anchor_call_paths` block is omitted instead
+of serialized as an empty list, and `context_limits.dropped_blocks` and the
+truncation flags stay consistent with the omitted block. An empty
+`anchor_call_paths` never fabricates a path. When no path
+exists, the caller-side unresolved references for the anchors (the G1
+`unresolved_callers` data, such as `deps.spend.report` for a method target) are
+listed in the additive `unresolved_callers` field instead. The new fields are
+returned ahead of `snippets`.
+
 The serialized response obeys an overall budget as a guarantee: `max_bytes`
 (default 65536 bytes of compact JSON, minimum 4096, hard max 262144; values
 below 4096 or above the hard max return `422`). Together with section caps of 30
 relevant symbols, 60 call paths, 60 dependency edges and 30 unresolved refs, it
 shrinks deterministically and progressively until `response_bytes <= max_bytes`:
-(1) lists first from lowest rank/tail (relevant symbols, call paths,
-dependencies, relations, impact transitive/direct/relations, unresolved refs,
-evidence); (2) summary text and impact assumptions/roots; (3) snippet text;
-(4) as a last resort optional response blocks in the documented order `evidence`,
-`call_paths`, `dependencies`, `snippets`, `impact`, `unresolved_refs`,
-`relations`, `relevant_symbols`. `freshness`, `context_limits`, `summary` and
-`evidence` core fields are never omitted. `context_limits` reports the final
+(1) lists first from lowest rank/tail (relevant symbols, anchors, call paths,
+anchor call paths, dependencies, relations, impact transitive/direct/relations,
+unresolved callers, unresolved refs, evidence); (2) summary text and impact
+assumptions/roots; (3) snippet text; (4) as a last resort optional response
+blocks in the documented order `evidence`, `call_paths`, `dependencies`,
+`snippets`, `impact`, `unresolved_refs`, `relations`, `relevant_symbols`,
+`anchors`, `anchor_call_paths`, `unresolved_callers`. `freshness`,
+`context_limits`, `summary` and `evidence` core fields are never omitted.
+`context_limits` reports the final
 `response_bytes`, every per-category truncation flag, `truncated_response_budget`,
-`truncated_summary`, `query_truncated`, `unresolved_limit`/
+`truncated_summary`, `truncated_anchors`, `truncated_anchor_call_paths`,
+`truncated_unresolved_callers`, `query_truncated`, `unresolved_limit`/
 `unresolved_effective_limit`/`unresolved_budget_shrunk`/`unresolved_total`/
 `unresolved_truncated` and `dropped_blocks` (wholesale dropped optional blocks).
+When the budget drops the `anchors` or `anchor_call_paths` block,
+`anchor_path_status` becomes `truncated` and the dropped anchor call paths are
+omitted rather than serialized as `[]`.
 Property-style tests cover budgets from 4096 bytes to 256 KiB on both corpora and
 a dense synthetic project. Graph query endpoints still use the D10 traversal
 bounds. Results are deterministic for the same index state.

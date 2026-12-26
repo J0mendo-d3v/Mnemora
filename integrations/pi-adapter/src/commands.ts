@@ -1465,6 +1465,8 @@ function reportCuratorSpend(
       characters,
       sessionId: readSessionId(ctx),
       actualTokens,
+      // `used` stays unset: a drafted proposal is decided later by a person, so
+      // whether the call's content was used is not known when it is reported.
     });
   } catch {
     // Spending reporting is fail-open everywhere.

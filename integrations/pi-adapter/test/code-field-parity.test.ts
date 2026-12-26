@@ -244,6 +244,8 @@ describe('explore response field parity with the OpenAPI schema (S2, S10)', () =
       .sort();
     expect(topTokens).toEqual(
       [
+        'CodeExploreResponseModel.anchor_call_paths',
+        'CodeExploreResponseModel.anchors',
         'CodeExploreResponseModel.call_paths',
         'CodeExploreResponseModel.context_limits',
         'CodeExploreResponseModel.dependencies',
@@ -253,6 +255,7 @@ describe('explore response field parity with the OpenAPI schema (S2, S10)', () =
         'CodeExploreResponseModel.relations',
         'CodeExploreResponseModel.relevant_symbols',
         'CodeExploreResponseModel.snippets',
+        'CodeExploreResponseModel.unresolved_callers',
         'CodeExploreResponseModel.unresolved_refs',
       ].sort(),
     );
@@ -302,6 +305,9 @@ describe('explore response field parity with the OpenAPI schema (S2, S10)', () =
     const text = formatExplore(fixture, CODE_EXPLORE_BUDGET_BYTES);
     expect(Buffer.byteLength(text, 'utf8')).toBeLessThanOrEqual(CODE_EXPLORE_BUDGET_BYTES);
     const topLevelBlocks = [
+      'anchors',
+      'anchor_call_paths',
+      'unresolved_callers',
       'relevant_symbols',
       'snippets',
       'relations',

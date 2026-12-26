@@ -169,10 +169,13 @@ def add_subcommands(subparsers: Any) -> None:
         "apply",
         help="apply a pending proposal after showing its short digest and summary",
         description=(
-            "Apply a pending proposal. The command reads the proposal, prints its short "
-            "operations digest and a one-line summary, and sends that digest with the "
-            "apply request so the backend refuses it with 409 when the proposal changed "
-            "in between."
+            "Apply a pending proposal. The command first reads the proposal and prints "
+            "its short operations digest (first 12 characters, or 'unavailable' from an "
+            "older backend) and a one-line summary before sending the apply request. It "
+            "sends the full digest so the backend refuses it with 409 when the proposal "
+            "changed in between, and on 409 it prints the conflict and the digest that "
+            "was shown and exits non-zero. With --json the decision JSON keeps its "
+            "fields and adds digest and summary."
         ),
     )
     proposals_apply.add_argument("proposal_id", nargs="?")
@@ -1076,24 +1079,36 @@ def _proposals_decision(
         "idempotency_key": str(uuid4()),
     }
     digest: str | None = None
+    apply_fields: dict[str, str] | None = None
     if action == "apply":
         digest = _digest_from_proposal(proposal)
         if digest is not None:
             body["operations_digest"] = digest
+        apply_fields = _apply_display_fields(proposal)
+        if not bool(args.json):
+            _render_apply_summary(stdout, apply_fields)
+            stdout.flush()
     if action == "reject" and args.reason is not None:
         body["reason"] = cast(str, args.reason)
-    payload = client.request(
-        "POST",
-        f"/v1/memory/proposals/{quoted}/{action}",
-        query={"project_id": project},
-        body=body,
-        human=True,
-    )
+    try:
+        payload = client.request(
+            "POST",
+            f"/v1/memory/proposals/{quoted}/{action}",
+            query={"project_id": project},
+            body=body,
+            human=True,
+        )
+    except CliHttpError as exc:
+        if action == "apply" and exc.status == 409:
+            shown = apply_fields["digest"] if apply_fields is not None else "unavailable"
+            raise CliHttpError(exc.status, f"{exc.detail} (digest shown: {shown})") from exc
+        raise
     if bool(args.json):
+        if apply_fields is not None:
+            decision = _require_object(payload, what="proposal decision")
+            payload = {**decision, **apply_fields}
         _emit_json(stdout, payload)
     else:
-        if action == "apply":
-            _render_apply_summary(stdout, proposal)
         _render_decision(stdout, payload)
     return _EXIT_OK
 
@@ -1107,18 +1122,23 @@ def _digest_from_proposal(proposal: object) -> str | None:
     return None
 
 
-def _render_apply_summary(stdout: TextIO, proposal: object) -> None:
-    """Show what is about to be applied: the short digest and a one-line summary."""
+def _apply_display_fields(proposal: object) -> dict[str, str]:
+    """Return the short digest and one-line summary shown before approval (S6, S8)."""
     item = _require_object(proposal, what="proposal")
-    digest = _text(item.get("operations_digest"))
-    short = digest[:SHORT_OPERATIONS_DIGEST_CHARS] if digest else "unavailable"
-    print(f"digest: {short}", file=stdout)
+    digest = _digest_from_proposal(item)
+    short = digest[:SHORT_OPERATIONS_DIGEST_CHARS] if digest is not None else "unavailable"
     operations = _object_list(item.get("operations"))
     count = len(operations)
     noun = "operation" if count == 1 else "operations"
     names = ", ".join(_text(entry.get("op")) for entry in operations) or "none"
     summary = _clip_proposal_text(item.get("summary"), max_chars=MAX_APPLY_SUMMARY_CHARS)
-    print(f"{count} {noun}: {names} · {summary}", file=stdout)
+    return {"digest": short, "summary": f"{count} {noun}: {names} · {summary}"}
+
+
+def _render_apply_summary(stdout: TextIO, fields: Mapping[str, str]) -> None:
+    """Show what is about to be applied: the short digest and a one-line summary."""
+    print(f"digest: {fields['digest']}", file=stdout)
+    print(fields["summary"], file=stdout)
 
 
 def run_command(

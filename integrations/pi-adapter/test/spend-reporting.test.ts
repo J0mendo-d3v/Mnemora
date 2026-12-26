@@ -308,6 +308,125 @@ describe('SpendReporter fail-open, batching and breaker (S2)', () => {
     expect(reporter.snapshot().queued).toBe(0);
   });
 
+  it('flush keeps draining within its own deadline after joining a shorter active drain', async () => {
+    const time = new FakeTime();
+    const batches: SpendBody[] = [];
+    const releases: (() => void)[] = [];
+    const ok = { ok: true as const, value: { accepted: 1, duplicates: 0 } };
+    const client = {
+      postSpend: (batch: unknown): Promise<Result<{ accepted: number; duplicates: number }>> => {
+        batches.push(batch as SpendBody);
+        if (batches.length === 1) {
+          return new Promise((resolve) => {
+            releases.push(() => resolve(ok));
+          });
+        }
+        return Promise.resolve(ok);
+      },
+    };
+    let nextId = 0;
+    const reporter = new SpendReporter({
+      config: baseConfig,
+      client,
+      clock: time,
+      queueSize: 100,
+      newEntryId: () => `entry-${(nextId += 1)}`,
+    });
+    const report = () =>
+      reporter.report({
+        source: 'injection',
+        feature: 'session_index',
+        reasonCode: 'session_start_index',
+        characters: 4,
+        sessionId: 'sess-1',
+      });
+
+    expect(report()).toBe(true);
+    // The scheduled drain starts with the request timeout (200 ms) as its bound.
+    await time.flush();
+    expect(batches).toHaveLength(1);
+    // One entry is in flight and 50 more arrive mid-drain: more than one batch.
+    for (let index = 0; index < 50; index += 1) expect(report()).toBe(true);
+    const flush = reporter.flush(1000);
+    // The clock passes the active drain's own 200 ms deadline but stays inside
+    // the flush's 1000 ms deadline.
+    await time.advance(250);
+    releases.shift()?.();
+    await time.flush();
+    await flush;
+
+    expect(reporter.snapshot().sent).toBe(51);
+    expect(reporter.snapshot().queued).toBe(0);
+    expect(reporter.snapshot().inflight).toBe(0);
+    expect(batches).toHaveLength(2);
+    const ids = batches.flatMap((batch) => batch.entries?.map((entry) => entry.entry_id) ?? []);
+    expect(new Set(ids).size).toBe(51);
+  });
+
+  it('flush stops after a retryable failure and keeps the batch for a later retry', async () => {
+    const time = new FakeTime();
+    let calls = 0;
+    const reporter = new SpendReporter({
+      config: baseConfig,
+      clock: time,
+      newEntryId: () => 'entry-1',
+      client: {
+        postSpend: async () => {
+          calls += 1;
+          return {
+            ok: false as const,
+            error: {
+              kind: 'unavailable' as const,
+              message: 'service unavailable',
+              status: 503,
+              retryAfterMs: null,
+            },
+          };
+        },
+      },
+    });
+
+    reporter.report({
+      source: 'injection',
+      feature: 'session_index',
+      reasonCode: 'session_start_index',
+      characters: 4,
+      sessionId: 'sess-1',
+    });
+    await time.flush();
+    expect(calls).toBe(1);
+    await reporter.flush(1000);
+    expect(calls).toBe(2);
+    expect(reporter.snapshot().inflight).toBe(1);
+    expect(reporter.snapshot().queued).toBe(0);
+    // Nothing retries on its own after the flush stopped on the failure.
+    await time.flush();
+    expect(calls).toBe(2);
+  });
+
+  it('resolves its flush within the deadline when the ledger never settles (real timer)', async () => {
+    const reporter = new SpendReporter({
+      config: {
+        ...baseConfig,
+        limits: { ...baseConfig.limits, requestTimeoutMs: 5000, shutdownDeadlineMs: 60 },
+      },
+      newEntryId: () => 'entry-1',
+      client: { postSpend: () => new Promise(() => undefined) },
+    });
+
+    reporter.report({
+      source: 'injection',
+      feature: 'session_index',
+      reasonCode: 'session_start_index',
+      characters: 4,
+      sessionId: 'sess-1',
+    });
+    const startedAt = Date.now();
+    await expect(reporter.flush(60)).resolves.toBeUndefined();
+    expect(Date.now() - startedAt).toBeLessThan(2000);
+    expect(reporter.snapshot().inflight).toBe(1);
+  });
+
   it('never throws when the client rejects and opens the breaker after repeated failures', async () => {
     const time = new FakeTime();
     let calls = 0;
@@ -575,6 +694,8 @@ describe('adapter spend reporting through the extension (S2, W1b)', () => {
     expect(entry?.reason_code).toBe('session_start_index');
     expect(entry?.characters).toBe(String(message?.content ?? '').length);
     expect(entry?.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    // The message is delivered into the turn, so the injection is known to be used.
+    expect(entry?.used).toBe(true);
     expect(posted[0]?.body ?? '').not.toContain('No usar MongoDB');
     expect(posted[0]?.body ?? '').not.toContain('<mnemora_session_index>');
     expect(host.handlerErrors).toEqual([]);
@@ -680,6 +801,10 @@ describe('adapter spend reporting through the extension (S2, W1b)', () => {
     expect(entry?.session_id).toBe('sess-spend');
     expect(entry?.actual_tokens).toBe(150);
     expect(entry?.characters).toBeGreaterThan(0);
+    // Whether a drafted proposal is later used is decided after the call, so
+    // the curator report leaves `used` unset instead of guessing.
+    expect(entry?.used).toBeUndefined();
+    expect(posted[0]?.body ?? '').not.toContain('"used"');
     const raw = posted[0]?.body ?? '';
     expect(raw).not.toContain('SENTINEL_MEMORY_TEXT');
     expect(raw).not.toContain('SENTINEL_CANDIDATE_TEXT');
@@ -743,9 +868,9 @@ describe('adapter spend reporting through the extension (S2, W1b)', () => {
     expect(off.spendRequests()).toEqual([]);
   });
 
-  it('flushes pending spend entries within the shutdown deadline', async () => {
+  it('flushes the failed spend batch on session_shutdown, reusing its ids and emptying the queue', async () => {
     let fail = true;
-    const { host, ctx, time, spendRequests } = setupExtension({
+    const { host, ctx, time, spendRequests, handle } = setupExtension({
       spend: () =>
         fail
           ? jsonResponse({ detail: 'service unavailable' }, 503)
@@ -754,19 +879,31 @@ describe('adapter spend reporting through the extension (S2, W1b)', () => {
     await host.emit('session_start', { reason: 'startup' }, ctx);
     await host.emitResults('before_agent_start', { messageType: 'user', prompt: 'hola' }, ctx);
     await time.flush();
-    const beforeShutdown = spendRequests().length;
-    expect(beforeShutdown).toBeGreaterThanOrEqual(1);
+    const failedAttempts = spendRequests();
+    expect(failedAttempts).toHaveLength(1);
+    const failedIds = (
+      (JSON.parse(failedAttempts[0]?.body ?? '{}') as SpendBody).entries ?? []
+    ).map((entry) => entry.entry_id);
+    expect(failedIds.length).toBeGreaterThan(0);
+    const beforeShutdown = handle.spend.snapshot();
+    expect(beforeShutdown.queued + beforeShutdown.inflight).toBe(failedIds.length);
 
     fail = false;
     await host.emit('session_shutdown', { reason: 'quit' }, ctx);
     await time.flush();
-    const reasons = spendRequests().flatMap(
-      (request) =>
-        (JSON.parse(request.body ?? '{}') as SpendBody).entries?.map(
-          (entry) => entry.reason_code,
-        ) ?? [],
-    );
-    expect(reasons).toContain('session_start_index');
+
+    // The shutdown itself sends a new request carrying the same entry ids, so a
+    // resend is a duplicate on the backend instead of a double count.
+    const afterShutdown = spendRequests();
+    expect(afterShutdown).toHaveLength(2);
+    const retriedIds = (
+      (JSON.parse(afterShutdown[1]?.body ?? '{}') as SpendBody).entries ?? []
+    ).map((entry) => entry.entry_id);
+    expect(retriedIds).toEqual(failedIds);
+    const after = handle.spend.snapshot();
+    expect(after.queued).toBe(0);
+    expect(after.inflight).toBe(0);
+    expect(after.sent).toBe(failedIds.length);
     expect(host.handlerErrors).toEqual([]);
   });
 

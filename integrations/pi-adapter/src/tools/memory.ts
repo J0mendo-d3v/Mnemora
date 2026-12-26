@@ -129,7 +129,7 @@ async function submitObservation(
     // Activity layer (S10): the saved line names the kind and a filtered fragment,
     // and shows only the id and the kind when the fragment is turned off.
     const line = deps.activity.saveNotification({
-      kind: value.suggested_kind ?? 'fact',
+      kind: value.suggested_kind ?? null,
       state: value.state,
       id: value.memory_id,
       content,

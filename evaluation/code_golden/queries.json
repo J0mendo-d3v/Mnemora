@@ -130,6 +130,30 @@
       "query": "record_spend",
       "expected_files": ["src/spend.ts"],
       "expected_symbols": ["src/spend.recordSpend"]
+    },
+    {
+      "id": "spend-reporter-backticked",
+      "query": "`SpendReporter`",
+      "expected_files": ["src/spend.ts"],
+      "expected_symbols": ["src/spend.SpendReporter"]
+    },
+    {
+      "id": "order-service-place-dotted",
+      "query": "OrderService.place_order",
+      "expected_files": ["app/orders.py"],
+      "expected_symbols": ["app.orders.OrderService.place_order"]
+    },
+    {
+      "id": "build-user-snake",
+      "query": "build_user",
+      "expected_files": ["app/models.py"],
+      "expected_symbols": ["app.models.build_user"]
+    },
+    {
+      "id": "run-billing-qualified",
+      "query": "src/index.runBilling",
+      "expected_files": ["src/index.ts"],
+      "expected_symbols": ["src/index.runBilling"]
     }
   ]
 }

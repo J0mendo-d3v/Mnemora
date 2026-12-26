@@ -153,8 +153,10 @@ describe('mnemora_memory submit_observation', () => {
       state: 'CANDIDATE',
       duplicate: false,
     });
+    // The backend sent no suggested kind, so the save line shows no kind instead
+    // of inventing one.
     expect(ctx.ui.notifications).toEqual([
-      { message: 'guardado · hecho · «remember this» · candidata', level: 'info' },
+      { message: 'guardado · «remember this» · candidata', level: 'info' },
     ]);
     // S10: the saved line carries a filtered fragment of at most 60 characters,
     // never the full content and never a newline.

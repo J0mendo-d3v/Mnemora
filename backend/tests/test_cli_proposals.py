@@ -135,6 +135,19 @@ def _run(argv: list[str], *, data_dir: Path, stdin_text: str = "") -> tuple[int,
     return code, out.getvalue(), err.getvalue()
 
 
+class _RecordingStdout(io.StringIO):
+    """Capture writes together with the number of requests already sent."""
+
+    def __init__(self, recorder: Recorder) -> None:
+        super().__init__()
+        self._recorder = recorder
+        self.writes: list[tuple[int, str]] = []
+
+    def write(self, text: str) -> int:
+        self.writes.append((len(self._recorder.requests), text))
+        return super().write(text)
+
+
 def _assert_no_secrets(text: str) -> None:
     assert API_TOKEN not in text
     assert HUMAN_TOKEN not in text
@@ -188,6 +201,46 @@ def test_proposals_apply_shows_short_digest_and_one_line_summary_and_sends_the_d
     body = recorder.requests[1].json_body()
     assert body["operations_digest"] == digest
     _assert_no_secrets(out + err)
+
+
+def test_proposals_apply_prints_digest_and_summary_before_sending_the_apply(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    digest = "e" * 64
+    proposal = _proposal()
+    proposal["operations_digest"] = digest
+    decision = {
+        "proposal": {**proposal, "status": "APPLIED"},
+        "changed_memory_ids": ["mem-1"],
+        "stale_memory_id": None,
+    }
+    recorder.enqueue(200, proposal)
+    recorder.enqueue(200, decision)
+    out = _RecordingStdout(recorder)
+    err = io.StringIO()
+
+    code = cli.main(
+        ["proposals", "apply", "prop-1", "--url", url],
+        stdout=out,
+        stderr=err,
+        stdin=io.StringIO(""),
+        data_dir=data_dir,
+    )
+
+    assert code == 0, err.getvalue()
+    shown_writes = [
+        count
+        for count, text in out.writes
+        if text.strip() and ("digest:" in text or "1 operation:" in text)
+    ]
+    assert shown_writes == [1, 1]
+    assert len(recorder.requests) == 2
+    assert recorder.requests[1].method == "POST"
+    _assert_no_secrets(out.getvalue() + err.getvalue())
 
 
 def test_proposals_apply_one_line_summary_lists_every_operation_name(
@@ -244,8 +297,36 @@ def test_proposals_apply_digest_conflict_exits_1_with_detail(
     )
 
     assert code == 1
+    assert "digest: bbbbbbbbbbbb" in out
+    assert "1 operation: create · review memory changes" in out
+    assert "proposal changed since the digest was shown" in err
+    assert "bbbbbbbbbbbb" in err
+    assert [request.method for request in recorder.requests] == ["GET", "POST"]
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_apply_json_conflict_reports_the_shown_digest(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    proposal = _proposal()
+    proposal["operations_digest"] = "f" * 64
+    recorder.enqueue(200, proposal)
+    recorder.enqueue(409, {"detail": "proposal changed since the digest was shown"})
+
+    code, out, err = _run(
+        ["proposals", "apply", "prop-1", "--json", "--url", url],
+        data_dir=data_dir,
+    )
+
+    assert code == 1
     assert out == ""
     assert "proposal changed since the digest was shown" in err
+    assert "ffffffffffff" in err
+    assert [request.method for request in recorder.requests] == ["GET", "POST"]
     _assert_no_secrets(out + err)
 
 
@@ -386,7 +467,74 @@ def test_proposals_apply_fetches_project_then_sends_human_decision(
     body = apply_request.json_body()
     assert body["actor"]
     assert body["idempotency_key"]
-    assert json.loads(out) == decision
+    assert body["operations_digest"] == "a" * 64
+    assert json.loads(out) == {
+        **decision,
+        "digest": "aaaaaaaaaaaa",
+        "summary": "1 operation: create · review memory changes",
+    }
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_apply_without_digest_prints_unavailable_and_omits_the_field(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    proposal = _proposal()
+    proposal.pop("operations_digest")
+    decision = {
+        "proposal": {**proposal, "status": "APPLIED"},
+        "changed_memory_ids": ["mem-1"],
+        "stale_memory_id": None,
+    }
+    recorder.enqueue(200, proposal)
+    recorder.enqueue(200, decision)
+
+    code, out, err = _run(
+        ["proposals", "apply", "prop-1", "--url", url],
+        data_dir=data_dir,
+    )
+
+    assert code == 0, err
+    assert err == ""
+    assert "digest: unavailable" in out
+    assert "1 operation: create · review memory changes" in out
+    assert "operations_digest" not in recorder.requests[1].json_body()
+    _assert_no_secrets(out + err)
+
+
+def test_proposals_apply_json_without_digest_reports_unavailable(
+    server: tuple[Recorder, str], tmp_path: Path
+) -> None:
+    recorder, url = server
+    data_dir = tmp_path / "data"
+    _write_token(data_dir, "api-token", API_TOKEN)
+    _write_token(data_dir, "human-token", HUMAN_TOKEN)
+    proposal = _proposal()
+    proposal.pop("operations_digest")
+    decision = {
+        "proposal": {**proposal, "status": "APPLIED"},
+        "changed_memory_ids": ["mem-1"],
+        "stale_memory_id": None,
+    }
+    recorder.enqueue(200, proposal)
+    recorder.enqueue(200, decision)
+
+    code, out, err = _run(
+        ["proposals", "apply", "prop-1", "--json", "--url", url],
+        data_dir=data_dir,
+    )
+
+    assert code == 0, err
+    assert json.loads(out) == {
+        **decision,
+        "digest": "unavailable",
+        "summary": "1 operation: create · review memory changes",
+    }
+    assert "operations_digest" not in recorder.requests[1].json_body()
     _assert_no_secrets(out + err)
 
 
@@ -489,8 +637,11 @@ def test_proposals_apply_http_errors_exit_1_with_detail_without_secrets(
     )
 
     assert code == 1
-    assert out == ""
+    assert "digest: aaaaaaaaaaaa" in out
+    assert "1 operation: create · review memory changes" in out
     assert detail in err
+    if status == 409:
+        assert "aaaaaaaaaaaa" in err
     _assert_no_secrets(out + err)
 
 
