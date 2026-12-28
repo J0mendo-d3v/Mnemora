@@ -1,0 +1,73 @@
+// Package app holds the use cases of the core. It depends on the domain and
+// the ports, never on an adapter. The actor kind is never data from an agent:
+// two entry points are offered over the same use cases (decision D8).
+package app
+
+import (
+	"context"
+	"time"
+
+	"github.com/J0mendo-d3v/Mnemora/internal/domain"
+	"github.com/J0mendo-d3v/Mnemora/internal/port"
+)
+
+// Dependencies is what every use case needs. The clock and the id generator
+// are injected so tests can pin them; SchemaVersion is the version of the
+// store that was opened, so status reports it without the caller telling it.
+type Dependencies struct {
+	Store         port.MemoryStore
+	Inspector     port.RepositoryInspector
+	Clock         port.Clock
+	IDs           port.IDGenerator
+	SchemaVersion int
+}
+
+// AgentEntry is the entry point an agent calls. Its actor kind is always
+// agent, whatever the caller sends, and it never carries a person id, so an
+// agent can never act as a person.
+type AgentEntry struct {
+	deps Dependencies
+}
+
+func NewAgentEntry(deps Dependencies) *AgentEntry {
+	return &AgentEntry{deps: deps}
+}
+
+func (e *AgentEntry) actor(given domain.Actor) domain.Actor {
+	given.Kind = domain.ActorAgent
+	given.PersonID = ""
+	return given
+}
+
+// Status runs the status use case for an agent.
+func (e *AgentEntry) Status(ctx context.Context, req StatusRequest) (StatusResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.status(ctx, req, false)
+}
+
+// TrustedClientEntry is the entry point of the trusted local client (§16): the
+// only one that can act as a person and confirm a project link.
+type TrustedClientEntry struct {
+	deps Dependencies
+}
+
+func NewTrustedClientEntry(deps Dependencies) *TrustedClientEntry {
+	return &TrustedClientEntry{deps: deps}
+}
+
+func (e *TrustedClientEntry) actor(given domain.Actor) domain.Actor {
+	given.Kind = domain.ActorPerson
+	given.AgentID = ""
+	return given
+}
+
+// Status runs the status use case for the trusted client.
+func (e *TrustedClientEntry) Status(ctx context.Context, req StatusRequest) (StatusResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.status(ctx, req, true)
+}
+
+// now returns the clock instant in UTC; every stored date comes from here.
+func (d Dependencies) now() time.Time {
+	return d.Clock.Now().UTC()
+}
