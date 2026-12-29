@@ -48,59 +48,17 @@
 //     host and database, and a password value holding `;key=` is cut there.
 //
 // Known gaps, stated honestly:
-//   - a secret with neither a recognisable prefix nor a credential label is
-//     not detected: bare base64 or hex runs, high-entropy tokens, and a token
-//     sent as a bare Authorization value without a scheme;
-//   - a purely numeric token after a token or pass label, such as a one-time
-//     code (`token: 482913`) or a `tests pass: 163` count, is a gap: digits
-//     with optional `.`, `,`, `_`, `k`, `M` or `%` up to nine digits are left
-//     alone as counts, and a quoted count (`token: "512"`) is hidden;
-//   - an unquoted dotted chain of identifiers (`bearerToken=abc.def.ghi`) is
-//     read as member access and left alone;
-//   - an unquoted value equal to a credential label word (`password=token`)
-//     is read as a variable and left alone;
-//   - an unquoted table cell with several words
-//     (`| password | texto cifrado con argon2 |`) stays as prose; a cell whose
-//     whole value is a code span is quoted and hidden whole;
-//   - an XML element is hidden whole up to its closing tag, whatever its
-//     length or number of lines; another opening tag of the same label ends it
-//     first, and with no closing tag only the first run up to whitespace or
-//     `<` is hidden;
-//   - prose with a verb leaves an unquoted ordinary word alone
-//     (`the password is summer`), because words directly after the verb
-//     decide;
-//   - a bare `key` is not a credential label; only api, access, secret,
-//     encryption, signing, auth, license, private, account, client, master,
-//     storage and subscription keys are, and `primary_key`,
-//     `idempotency_key`, `topic_key`, `foreign_key`, `cache_key` and
-//     `public_key` are not;
-//   - a label counts only as the last part of the name, so
-//     `password_min_length` and `token_type` are not label assignments;
-//   - placeholders and masks (${DB_PASSWORD}, <TU_CLAVE>, {{TOKEN}},
-//     [secret:...]) are left alone on purpose, so a real value written in one
-//     of those shapes is missed;
-//   - a PEM block cut before its END line hides every byte after the BEGIN
-//     line, because the body cannot be delimited otherwise;
-//   - PGP private key blocks are detected only with the standard
-//     "-----BEGIN PGP PRIVATE KEY BLOCK-----" header;
-//   - certificates and public keys are not secrets and are left alone;
-//   - an unquoted value ends at the delimiter that opened the enclosing span
-//     of the same line (a quote, a backtick or a pipe that stands before the
-//     label), at `)` inside parentheses and at `<` inside an XML element; a
-//     value that holds one of those characters inside such a span is cut
-//     there and its tail after the delimiter is kept, which is the price of
-//     keeping the surrounding text valid;
-//   - `&` and `;` end a value only in a query context (a `?` or `&` right
-//     before the label); elsewhere they belong to the value, so a connection
-//     string or query written without that marker is hidden whole;
-//   - attached `-p<value>` needs a listed client (mysql, mysqldump,
-//     mysqladmin, mariadb, mariadb-dump, mysqlimport, mysqlshow, sshpass) as
-//     a word in the same command; a path to the binary counts by its last
-//     component, a wrapper or prose before it is fine, but a client reached
-//     through an alias or a script name is not;
-//   - in escaped JSON (\"password\":\"x\") the backslashes stay outside the
-//     match so the text around remains valid JSON; a value holding an escaped
-//     quote is cut at that escaped quote.
+//   - unlabelled secrets: a secret with neither a recognisable prefix nor a
+//     credential label is not detected;
+//   - several unquoted words in a table cell
+//     (`| password | texto cifrado con argon2 |`) stay as prose;
+//   - an unquoted value identical to its own label word (`password=password`)
+//     or to a dotted chain (`bearerToken=abc.def.ghi`) is left alone;
+//   - `Summer[2026]` is left alone: a value with an index-like bracket is read
+//     as code;
+//   - purely numeric codes after a token or pass label (`token: 482913`) are
+//     read as counts and left alone;
+//   - text between quotes built with `+` may be hidden in excess.
 package secretdetect
 
 import (
@@ -252,7 +210,7 @@ func compileRules() []rule {
 	// curl credentials: only `user:password` after -u is matched, with either
 	// quote style; the quotes stay outside the match.
 	rules = append(rules,
-		rule{re: regexp.MustCompile(`\bcurl\b[^\n]{0,200}?[ \t]-u[ \t]+['"]?([^\s:'"\[\]{}]+:[^\s'"\[\]{}]+)`), class: port.SecretConnectionString, group: 1},
+		rule{re: regexp.MustCompile(`\bcurl\b[^\n]{0,200}?[ \t](?:-u|--user)[ \t]+['"]?([^\s:'"\[\]{}]+:[^\s'"\[\]{}]+)`), class: port.SecretConnectionString, group: 1},
 	)
 
 	// Connection strings: key=value pairs separated by semicolons with a

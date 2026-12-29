@@ -19,6 +19,7 @@ type labelInfo struct {
 	lenientProse bool
 	class        port.SecretClass
 	name         string
+	label        string
 }
 
 // lenientProseNames are the label words whose unquoted `:` values may be prose
@@ -361,6 +362,9 @@ func findAssignments(text string) []rawMatch {
 		}
 
 		st.span.advanceTo(i)
+		if c == ':' && isTypeAnnotation(text, i) {
+			continue
+		}
 		label, labelStart := labelBefore(text, i)
 		if c == '=' {
 			label, labelStart = labelBeforeEquals(text, i)
@@ -1114,8 +1118,31 @@ func labelBefore(text string, op int) (string, int) {
 
 const maxTypeLookback = 80
 
+// isTypeAnnotation reports whether the `:` at i belongs to a typed
+// declaration whose `=` follows on the same line (`const API_KEY: &str = x`),
+// so the colon is not read as an assignment whose value is the type.
+func isTypeAnnotation(text string, i int) bool {
+	limit := i + maxTypeLookback
+	if limit > len(text) {
+		limit = len(text)
+	}
+	eq := strings.IndexByte(text[i:limit], '=')
+	if eq <= 0 {
+		return false
+	}
+	eq += i
+	if strings.ContainsAny(text[i:eq], "\n\r") {
+		return false
+	}
+	from := eq - maxTypeLookback
+	if from < 0 {
+		from = 0
+	}
+	return declLabelRe.MatchString(text[from:eq])
+}
+
 // declLabelRe reads the label of a typed declaration ending at `=`.
-var declLabelRe = regexp.MustCompile(`(?:[ \t]*(?:var|let|const)[ \t]+([\p{L}_][\p{L}\p{N}_]*)[ \t]+|([\p{L}_][\p{L}\p{N}_]*)[ \t]*:[ \t]*)[\p{L}_][\p{L}\p{N}_.<>\[\],* ]*$`)
+var declLabelRe = regexp.MustCompile(`(?:[ \t]*(?:var|let|const)[ \t]+([\p{L}_][\p{L}\p{N}_]*)[ \t]+|([\p{L}_][\p{L}\p{N}_]*)[ \t]*:[ \t]*)(?:\[\])?[*&]?[\p{L}_][\p{L}\p{N}_]*(?:\.[\p{L}_][\p{L}\p{N}_]*)?(?:[\[<][^\]>\n]*[\]>])?[ \t]*$`)
 
 // oddBackslashes reports whether the run of backslashes before i is odd.
 func oddBackslashes(text string, i int) bool {
@@ -1276,11 +1303,13 @@ func classifyLabel(token string) (labelInfo, bool) {
 			return labelInfo{}, false
 		}
 		info.name = last
+		info.label = strings.ToLower(token)
 		info.lenientProse = lenientProseNames[last]
 		return info, true
 	}
 	if info, ok := labels[last]; ok {
 		info.name = last
+		info.label = strings.ToLower(token)
 		info.lenientProse = lenientProseNames[last]
 		return info, true
 	}
@@ -1293,6 +1322,7 @@ func classifyLabel(token string) (labelInfo, bool) {
 			if len(lowered) >= len(suffix) && strings.HasSuffix(lowered, suffix) {
 				info := compoundSuffixes[suffix]
 				info.name = suffix
+				info.label = strings.ToLower(token)
 				info.lenientProse = lenientProseNames[suffix]
 				return info, true
 			}
@@ -1695,10 +1725,16 @@ func isLabelWordValue(value string, info labelInfo) bool {
 		word = word[:open]
 	}
 	word = strings.TrimRight(word, "}),;")
-	if word == "" || !isOrdinaryWord(word) {
+	if word == "" {
 		return false
 	}
 	lowered := strings.ToLower(word)
+	if lowered == info.label || lowered == info.name {
+		return true
+	}
+	if !isOrdinaryWord(word) {
+		return false
+	}
 	if len(splitLabel(word)) != 1 {
 		return false
 	}
