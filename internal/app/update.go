@@ -1,0 +1,490 @@
+package app
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/J0mendo-d3v/Mnemora/internal/app/secretfilter"
+	"github.com/J0mendo-d3v/Mnemora/internal/domain"
+	"github.com/J0mendo-d3v/Mnemora/internal/port"
+)
+
+// OptionalTime is the new value of an optional timestamp in update: Present
+// false leaves it as it is, Present true with At nil clears it, Present true
+// with At sets it.
+type OptionalTime struct {
+	Present bool
+	At      *time.Time
+}
+
+// UpdateRequest is the input of update (§15). Actor kind is fixed by the entry
+// point (D8) and never read from here.
+//
+// Every field to change is a pointer, so an absent field keeps its value and a
+// pointer to the zero value clears an optional field. Content and source
+// cannot be cleared. A nil Entities keeps the complete entity set of the
+// version, a pointer to an empty slice clears it and any other pointer
+// replaces it (D12). Inputs of later slices and changes of scope or project
+// are refused naming the field (D1).
+type UpdateRequest struct {
+	Actor           domain.Actor
+	IdempotencyKey  string
+	MemoryID        domain.ID
+	ExpectedVersion int
+
+	Content         *string
+	Source          *string
+	MemoryType      *domain.MemoryType
+	RetrievalCue    *string
+	Relevance       *string
+	EpistemicStatus *domain.EpistemicStatus
+	ProvenanceLevel domain.ProvenanceLevel
+	Confidence      *domain.Confidence
+	ValidFrom       *time.Time
+	ValidUntil      OptionalTime
+	ScopeComponent  *string
+	Entities        *[]EntityInput
+	Scope           *domain.Scope
+	ProjectID       domain.ID
+
+	// Inputs of later slices: any value is rejected naming the field and
+	// saying it is not available yet (D1).
+	TopicKey      string
+	Authority     string
+	CodeState     string
+	Evidence      []domain.Evidence
+	Relationships []RelationshipInput
+}
+
+// UpdateResult is the answer of update limited to E1 (D2). UnchangedVersion
+// is true when nothing really changed: no version was created and Version
+// stays the current one.
+type UpdateResult struct {
+	MemoryID               domain.ID
+	Version                int
+	UnchangedVersion       bool
+	Status                 domain.Status
+	ProvenanceLevel        domain.ProvenanceLevel
+	Authority              domain.Authority
+	EpistemicStatus        domain.EpistemicStatus
+	EpistemicStatusLowered bool
+	DecisionConfirmation   domain.DecisionConfirmation
+	ChangedFields          []string
+	MissingFields          []string
+	EmptyFields            []string
+	SecretMarkers          []secretfilter.Marker
+}
+
+// update is the use case behind both entry points. It follows the same order
+// as save (§7): validate, filter every free-text field, fingerprint the
+// filtered request, then decide inside one write transaction over fresh reads.
+func (d Dependencies) update(ctx context.Context, req UpdateRequest) (UpdateResult, error) {
+	if err := req.Actor.Validate(); err != nil {
+		return UpdateResult{}, err
+	}
+	if err := checkUpdateOutOfScope(req); err != nil {
+		return UpdateResult{}, err
+	}
+	if req.MemoryID.IsEmpty() {
+		return UpdateResult{}, domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
+	}
+	if req.ExpectedVersion < 1 {
+		return UpdateResult{}, domain.NewError(domain.CodeInvalidInput, "expected_version", nil)
+	}
+	if strings.TrimSpace(req.IdempotencyKey) == "" {
+		return UpdateResult{}, domain.NewError(domain.CodeInvalidInput, "idempotency_key", nil)
+	}
+
+	filtered, markers, err := d.filterUpdate(req)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+
+	fingerprintRequest := filtered
+	fingerprintRequest.Actor = req.Actor
+
+	return withIdempotency(ctx, d, "update", req.IdempotencyKey, fingerprintRequest,
+		func(ctx context.Context, tx port.MemoryTx) (UpdateResult, error) {
+			return d.applyUpdate(ctx, tx, fingerprintRequest, req.IdempotencyKey, markers)
+		})
+}
+
+// checkUpdateOutOfScope refuses every input update does not accept in E1:
+// inputs of later slices (D1), changes of scope or project, and authority as
+// input (§5). Provenance is checked inside the transaction like in save.
+func checkUpdateOutOfScope(req UpdateRequest) error {
+	if err := domain.AdmitAbsent("topic_key", req.TopicKey); err != nil {
+		return err
+	}
+	if err := domain.AdmitAbsent("code_state", req.CodeState); err != nil {
+		return err
+	}
+	if len(req.Relationships) > 0 {
+		return domain.NewError(domain.CodeInvalidInput, "relationships", map[string]any{"available": false})
+	}
+	if len(req.Evidence) > 0 {
+		return domain.NewError(domain.CodeInvalidInput, "evidence", map[string]any{"available": false})
+	}
+	if strings.TrimSpace(req.Authority) != "" {
+		return domain.NewError(domain.CodeInvalidInput, "authority", nil)
+	}
+	if req.Scope != nil {
+		return domain.NewError(domain.CodeInvalidInput, "scope", map[string]any{"available": false})
+	}
+	if !req.ProjectID.IsEmpty() {
+		return domain.NewError(domain.CodeInvalidInput, "project_id", map[string]any{"available": false})
+	}
+	return nil
+}
+
+// filterUpdate filters every free-text field the update carries, with the same
+// rules as save: the content with nothing useful left is secret_rejected, a
+// required source with nothing useful left is missing, and an optional or
+// expected field that loses its meaning counts as absent. Content and source
+// cannot be cleared.
+func (d Dependencies) filterUpdate(req UpdateRequest) (UpdateRequest, []secretfilter.Marker, error) {
+	fields := map[string]string{}
+	out := req
+
+	if req.Content != nil {
+		if strings.TrimSpace(*req.Content) == "" {
+			return UpdateRequest{}, nil, domain.NewError(domain.CodeInvalidInput, "content", nil)
+		}
+		fields["content"] = *req.Content
+	}
+	if req.Source != nil {
+		if strings.TrimSpace(*req.Source) == "" {
+			return UpdateRequest{}, nil, domain.NewError(domain.CodeInvalidInput, "source", nil)
+		}
+		fields["source"] = *req.Source
+	}
+	if req.RetrievalCue != nil {
+		fields["retrieval_cue"] = *req.RetrievalCue
+	}
+	if req.Relevance != nil {
+		fields["relevance"] = *req.Relevance
+	}
+	if req.ScopeComponent != nil {
+		fields["scope_component"] = *req.ScopeComponent
+	}
+
+	result := d.filter(fields)
+	if req.Content != nil {
+		if !result.UsefulFields["content"] {
+			return UpdateRequest{}, nil, domain.NewError(domain.CodeSecretRejected, secretfilter.ContentField, nil)
+		}
+		value := result.Values["content"]
+		out.Content = &value
+	}
+	if req.Source != nil {
+		if !result.UsefulFields["source"] {
+			return UpdateRequest{}, nil, domain.NewError(domain.CodeInvalidInput, "source", nil)
+		}
+		value := result.Values["source"]
+		out.Source = &value
+	}
+	if req.RetrievalCue != nil {
+		value := keepIfUseful(result, "retrieval_cue")
+		out.RetrievalCue = &value
+	}
+	if req.Relevance != nil {
+		value := keepIfUseful(result, "relevance")
+		out.Relevance = &value
+	}
+	if req.ScopeComponent != nil {
+		value := result.Values["scope_component"]
+		out.ScopeComponent = &value
+	}
+
+	markers := result.Markers
+	if req.Entities != nil {
+		entities := make([]EntityInput, 0, len(*req.Entities))
+		for _, entity := range *req.Entities {
+			parts := d.filter(map[string]string{"name": entity.Name, "kind": entity.Kind})
+			markers = mergeMarkers(markers, renameMarkers(parts.Markers, "entities"))
+			if !parts.UsefulFields["name"] || !parts.UsefulFields["kind"] {
+				return UpdateRequest{}, nil, domain.NewError(domain.CodeInvalidInput, "entities", nil)
+			}
+			entities = append(entities, EntityInput{Name: parts.Values["name"], Kind: parts.Values["kind"]})
+		}
+		out.Entities = &entities
+	}
+	return out, markers, nil
+}
+
+// applyUpdate runs inside the write transaction. It refuses a stale expected
+// version, computes the new version from the fresh read, and inserts it only
+// when something really changed; the earlier version is never touched.
+func (d Dependencies) applyUpdate(
+	ctx context.Context,
+	tx port.MemoryTx,
+	req UpdateRequest,
+	idempotencyKey string,
+	markers []secretfilter.Marker,
+) (UpdateResult, error) {
+	// The idempotency key is free text too (§7); checked inside the
+	// transaction so a retry of a stored key answers the same as the first call.
+	if len(d.Detector.Find(idempotencyKey)) > 0 {
+		return UpdateResult{}, domain.NewError(domain.CodeInvalidInput, "idempotency_key", nil)
+	}
+	// §15, D4, S14: selected and cited are refused for every caller in E1.
+	provenance, err := domain.AdmitProvenanceLevel(req.ProvenanceLevel)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+
+	record, err := tx.CurrentMemory(ctx, req.MemoryID)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+	if record.CurrentVersion != req.ExpectedVersion {
+		return UpdateResult{}, domain.NewError(domain.CodeVersionConflict, "expected_version",
+			map[string]any{"current_version": record.CurrentVersion})
+	}
+	current, err := tx.Version(ctx, req.MemoryID, record.CurrentVersion)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+	currentEntities, err := tx.EntitiesOfVersion(ctx, req.MemoryID, record.CurrentVersion)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+
+	now := d.now()
+	next := nextVersionFields{
+		content:         current.Content(),
+		source:          current.Source(),
+		memoryType:      current.MemoryType(),
+		scopeComponent:  current.ScopeComponent(),
+		topicKey:        current.TopicKey(),
+		retrievalCue:    current.RetrievalCue(),
+		relevance:       current.Relevance(),
+		epistemicStatus: current.EpistemicStatus(),
+		confidence:      current.Confidence(),
+		validFrom:       current.ValidFrom(),
+		validUntil:      current.ValidUntil(),
+	}
+	if req.Content != nil {
+		next.content = *req.Content
+	}
+	if req.Source != nil {
+		next.source = *req.Source
+	}
+	if req.MemoryType != nil {
+		next.memoryType = domain.MemoryType(strings.TrimSpace(string(*req.MemoryType)))
+		if next.memoryType != "" && !next.memoryType.Valid() {
+			return UpdateResult{}, domain.NewError(domain.CodeInvalidInput, "memory_type", nil)
+		}
+	}
+	if req.RetrievalCue != nil {
+		next.retrievalCue = strings.TrimSpace(*req.RetrievalCue)
+	}
+	if req.Relevance != nil {
+		next.relevance = strings.TrimSpace(*req.Relevance)
+	}
+	if req.EpistemicStatus != nil {
+		next.epistemicStatus = domain.EpistemicStatus(strings.TrimSpace(string(*req.EpistemicStatus)))
+		if next.epistemicStatus != "" && !next.epistemicStatus.Valid() {
+			return UpdateResult{}, domain.NewError(domain.CodeInvalidInput, "epistemic_status", nil)
+		}
+	}
+	if req.Confidence != nil {
+		c := domain.Confidence(strings.TrimSpace(string(*req.Confidence)))
+		if c == "" {
+			next.confidence = nil
+		} else {
+			if !c.Valid() {
+				return UpdateResult{}, domain.NewError(domain.CodeInvalidInput, "confidence", nil)
+			}
+			next.confidence = &c
+		}
+	}
+	if req.ValidFrom != nil {
+		next.validFrom = req.ValidFrom.UTC()
+	}
+	if req.ValidUntil.Present {
+		if req.ValidUntil.At == nil {
+			next.validUntil = nil
+		} else {
+			until := req.ValidUntil.At.UTC()
+			next.validUntil = &until
+		}
+	}
+	if req.ScopeComponent != nil {
+		next.scopeComponent = strings.TrimSpace(*req.ScopeComponent)
+	}
+
+	// D3: verified_fact cannot be proved in E1 (no verifiable evidence), so it
+	// is stored lowered and the answer declares it.
+	requestedEpistemic, lowered := domain.LowerEpistemicStatus(next.epistemicStatus, false, false)
+	next.epistemicStatus = requestedEpistemic
+
+	// The complete entity set of the new version (D12): absent keeps the set
+	// of the current version, given replaces it (reusing or creating each
+	// entity by its key), cleared empties it.
+	var nextEntities []domain.Entity
+	switch {
+	case req.Entities == nil:
+		nextEntities = currentEntities
+	default:
+		created, err := d.saveEntities(ctx, tx, *req.Entities, record.ProjectID, now)
+		if err != nil {
+			return UpdateResult{}, err
+		}
+		nextEntities = created
+	}
+
+	newVersion, err := domain.NewVersion(domain.VersionInput{
+		ID:              d.IDs.NewID(),
+		Version:         1,
+		Actor:           req.Actor,
+		CreatedAt:       now,
+		MemoryID:        req.MemoryID,
+		VersionNumber:   record.CurrentVersion + 1,
+		Content:         next.content,
+		Source:          next.source,
+		MemoryType:      next.memoryType,
+		ScopeComponent:  next.scopeComponent,
+		TopicKey:        next.topicKey,
+		ProvenanceLevel: provenance,
+		EpistemicStatus: next.epistemicStatus,
+		RetrievalCue:    next.retrievalCue,
+		Relevance:       next.relevance,
+		Confidence:      next.confidence,
+		ValidFrom:       next.validFrom,
+		ValidUntil:      next.validUntil,
+		Entities:        nextEntities,
+	})
+	if err != nil {
+		return UpdateResult{}, err
+	}
+
+	// Nothing really changed: no new version and no memory update; the answer
+	// reports the current version and the key is stored so a retry answers
+	// the same.
+	if sameVersion(current, newVersion) && sameEntitySet(currentEntities, nextEntities) {
+		completeness := domain.EvaluateCompleteness(current)
+		return UpdateResult{
+			MemoryID:               req.MemoryID,
+			Version:                current.VersionNumber(),
+			UnchangedVersion:       true,
+			Status:                 record.Status,
+			ProvenanceLevel:        current.EffectiveProvenance(false),
+			Authority:              current.Authority(false),
+			EpistemicStatus:        current.EpistemicStatus(),
+			EpistemicStatusLowered: lowered,
+			DecisionConfirmation:   record.DecisionConfirmation,
+			ChangedFields:          nil,
+			MissingFields:          completeness.MissingFields,
+			EmptyFields:            completeness.EmptyFields,
+			SecretMarkers:          markers,
+		}, nil
+	}
+
+	completeness := domain.EvaluateCompleteness(newVersion)
+	decisionConfirmation := domain.InitialDecisionConfirmation(newVersion.MemoryType())
+
+	updated := record
+	updated.Version = record.Version + 1
+	updated.CurrentVersion = newVersion.VersionNumber()
+	updated.Status = completeness.Status
+	updated.ScopeComponent = newVersion.ScopeComponent()
+	updated.TopicKey = newVersion.TopicKey()
+	updated.MemoryType = newVersion.MemoryType()
+	updated.Authority = newVersion.Authority(false)
+	updated.DecisionConfirmation = decisionConfirmation
+	updated.ValidFrom = newVersion.ValidFrom()
+	updated.ValidUntil = newVersion.ValidUntil()
+	updated.UpdatedAt = now
+
+	if err := tx.InsertVersion(ctx, newVersion); err != nil {
+		return UpdateResult{}, err
+	}
+	for _, entity := range nextEntities {
+		if err := tx.LinkEntity(ctx, port.MemoryEntityLink{
+			MemoryID:      req.MemoryID,
+			VersionNumber: newVersion.VersionNumber(),
+			EntityID:      entity.ID(),
+		}); err != nil {
+			return UpdateResult{}, err
+		}
+	}
+	if err := tx.UpdateMemory(ctx, updated); err != nil {
+		return UpdateResult{}, err
+	}
+
+	return UpdateResult{
+		MemoryID:               req.MemoryID,
+		Version:                newVersion.VersionNumber(),
+		UnchangedVersion:       false,
+		Status:                 completeness.Status,
+		ProvenanceLevel:        newVersion.EffectiveProvenance(false),
+		Authority:              newVersion.Authority(false),
+		EpistemicStatus:        newVersion.EpistemicStatus(),
+		EpistemicStatusLowered: lowered,
+		DecisionConfirmation:   decisionConfirmation,
+		ChangedFields:          changedFields(&current, currentEntities, newVersion, nextEntities),
+		MissingFields:          completeness.MissingFields,
+		EmptyFields:            completeness.EmptyFields,
+		SecretMarkers:          markers,
+	}, nil
+}
+
+// nextVersionFields holds the versioned values an update starts from before
+// the pointers of the request are applied over them.
+type nextVersionFields struct {
+	content         string
+	source          string
+	memoryType      domain.MemoryType
+	scopeComponent  string
+	topicKey        string
+	retrievalCue    string
+	relevance       string
+	epistemicStatus domain.EpistemicStatus
+	confidence      *domain.Confidence
+	validFrom       time.Time
+	validUntil      *time.Time
+}
+
+// sameVersion reports whether every versioned field of the two versions is
+// equal, so a new immutable version would say nothing new.
+func sameVersion(previous, current domain.MemoryVersion) bool {
+	return previous.Content() == current.Content() &&
+		previous.RetrievalCue() == current.RetrievalCue() &&
+		previous.Relevance() == current.Relevance() &&
+		previous.MemoryType() == current.MemoryType() &&
+		previous.Source() == current.Source() &&
+		previous.EpistemicStatus() == current.EpistemicStatus() &&
+		previous.ScopeComponent() == current.ScopeComponent() &&
+		previous.TopicKey() == current.TopicKey() &&
+		previous.ProvenanceLevel() == current.ProvenanceLevel() &&
+		previous.ValidFrom().Equal(current.ValidFrom()) &&
+		sameOptionalTime(previous.ValidUntil(), current.ValidUntil()) &&
+		sameOptionalConfidence(previous.Confidence(), current.Confidence())
+}
+
+func sameOptionalConfidence(a, b *domain.Confidence) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+// sameEntitySet reports whether the two complete entity sets hold the same
+// entities, whatever their order.
+func sameEntitySet(a, b []domain.Entity) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	ids := make(map[domain.ID]bool, len(a))
+	for _, e := range a {
+		ids[e.ID()] = true
+	}
+	for _, e := range b {
+		if !ids[e.ID()] {
+			return false
+		}
+	}
+	return true
+}

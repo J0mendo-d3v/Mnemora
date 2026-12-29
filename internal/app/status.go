@@ -21,7 +21,7 @@ const matchTokenVersion = 1
 
 // Capabilities lists the operations that exist in this slice, in the order of
 // §15. Operations of later slices are absent, not returned empty (D2).
-var Capabilities = []string{"status", "confirm_project_link"}
+var Capabilities = []string{"status", "confirm_project_link", "save", "get", "history", "update"}
 
 // ProjectState is the answer status gives for a path (§8).
 type ProjectState string
@@ -157,7 +157,7 @@ func (d Dependencies) status(ctx context.Context, req StatusRequest, trusted boo
 // known location keeps resolving even when its folder is gone: the location
 // rows only grow and the old folder still names the project (D9).
 func (d Dependencies) resolvePath(ctx context.Context, tx port.MemoryTx, path string) (*ProjectResult, error) {
-	resolved, err := Inspect(ctx, d.Inspector, path)
+	resolved, err := d.inspect(ctx, path)
 	if err != nil {
 		if !domain.IsCode(err, domain.CodeNotFound) {
 			return nil, err
@@ -430,27 +430,31 @@ func (d Dependencies) confirmProjectLink(ctx context.Context, req StatusRequest)
 		return nil, domain.NewError(domain.CodeInvalidInput, "path", nil)
 	}
 
+	// The folder is inspected before the key is read: Git is never called
+	// while the write transaction is open (D12), and a path carrying a secret
+	// is refused before the key is touched (D13).
+	resolved, err := d.inspect(ctx, confirm.Path)
+	if err != nil {
+		return nil, err
+	}
+
 	// The request is validated before the key is read, so an invalid request
 	// never consumes the key even if the same key was stored before.
 	return withIdempotency(ctx, d, "status.confirm_project_link", req.IdempotencyKey, req,
 		func(ctx context.Context, tx port.MemoryTx) (*ProjectResult, error) {
-			return d.applyConfirm(ctx, tx, req, confirm)
+			return d.applyConfirm(ctx, tx, req, confirm, resolved)
 		})
 }
 
-func (d Dependencies) applyConfirm(ctx context.Context, tx port.MemoryTx, req StatusRequest, confirm *ConfirmProjectLinkRequest) (*ProjectResult, error) {
+func (d Dependencies) applyConfirm(ctx context.Context, tx port.MemoryTx, req StatusRequest, confirm *ConfirmProjectLinkRequest, resolved ResolvedPath) (*ProjectResult, error) {
 	shown, err := decodeMatchToken(confirm.MatchToken)
 	if err != nil {
 		return nil, err
 	}
 
-	// Recompute the current state of the path and require it to be exactly
-	// what the token was built for. A valid token for another path is invalid
-	// input; the same path whose state changed is a version conflict.
-	resolved, err := Inspect(ctx, d.Inspector, confirm.Path)
-	if err != nil {
-		return nil, err
-	}
+	// Require the current state of the path to be exactly what the token was
+	// built for. A valid token for another path is invalid input; the same
+	// path whose state changed is a version conflict.
 	if resolved.Path != shown.Path {
 		return nil, domain.NewError(domain.CodeInvalidInput, "match_token", nil)
 	}
