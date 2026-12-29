@@ -196,7 +196,8 @@ func (t *msTx) searchText(ctx context.Context, query port.TextQuery, candidates 
 
 	switch scopeFilter {
 	case port.ScopeFilterProject:
-		filter.where = append(filter.where, "m.scope = 'project'")
+		filter.where = append(filter.where, "m.scope = 'project' AND m.project_id = ?")
+		filter.args = append(filter.args, string(query.ProjectID))
 	case port.ScopeFilterGlobal:
 		filter.where = append(filter.where, "m.scope = 'global'")
 	case port.ScopeFilterBoth:

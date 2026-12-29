@@ -547,6 +547,9 @@ func TestSearchTextFilters(t *testing.T) {
 		if containsID(ids, "memory-global") || !containsID(ids, "memory-p1") {
 			t.Errorf("ids = %v, want project memories only", ids)
 		}
+		if containsID(ids, "memory-p2") {
+			t.Errorf("ids = %v, want no memory of another project", ids)
+		}
 	})
 
 	t.Run("scope filter global returns only globals", func(t *testing.T) {
@@ -791,6 +794,21 @@ func TestSimilarCandidatesStayInProjectOrGlobalAndValid(t *testing.T) {
 	ids := briefIDs(got)
 	if len(ids) != 2 || !containsID(ids, "memory-p1") || !containsID(ids, "memory-global") {
 		t.Errorf("SimilarCandidates = %v, want [memory-p1 memory-global] only", ids)
+	}
+
+	err = store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		var err error
+		got, err = tx.SimilarCandidates(ctx, port.TextQuery{
+			Text: "motor base datos", ProjectID: p1, ScopeFilter: port.ScopeFilterProject, At: searchAt(),
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("SimilarCandidates(project): %v", err)
+	}
+	ids = briefIDs(got)
+	if !containsID(ids, "memory-p1") || containsID(ids, "memory-p2") || containsID(ids, "memory-global") {
+		t.Errorf("SimilarCandidates(project) = %v, want memory-p1 only: no other project, no global", ids)
 	}
 }
 
