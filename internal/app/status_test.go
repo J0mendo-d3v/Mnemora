@@ -163,11 +163,11 @@ func TestStatusReportsVersionsAndCapabilities(t *testing.T) {
 	if result.SchemaVersion != 1 {
 		t.Errorf("SchemaVersion = %d, want the store schema version 1 from the composition", result.SchemaVersion)
 	}
-	wantCaps := []string{"status", "confirm_project_link", "save", "get", "history", "update"}
+	wantCaps := []string{"status", "confirm_project_link", "save", "search", "get", "history", "update"}
 	if !reflect.DeepEqual(result.Capabilities, wantCaps) {
 		t.Errorf("Capabilities = %v, want %v", result.Capabilities, wantCaps)
 	}
-	for _, later := range []string{"search", "link", "supersede", "pending", "resolve", "delete", "curate", "cleanup"} {
+	for _, later := range []string{"link", "supersede", "pending", "resolve", "delete", "curate", "cleanup"} {
 		for _, cap := range result.Capabilities {
 			if cap == later {
 				t.Errorf("Capabilities contains %q which does not exist yet", later)

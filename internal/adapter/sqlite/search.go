@@ -98,6 +98,9 @@ func (t *msTx) TopicMatches(ctx context.Context, query port.TopicQuery) ([]port.
 	if err != nil {
 		return nil, err
 	}
+	if err := domain.ValidateTopicKeyFilter(query.TopicKey); err != nil {
+		return nil, err
+	}
 	topicKey := domain.NormalizeTopicKey(query.TopicKey)
 	if topicKey == "" {
 		return make([]port.BriefEntry, 0), nil
@@ -212,6 +215,9 @@ func (t *msTx) searchText(ctx context.Context, query port.TextQuery, candidates 
 		}
 		filter.where = append(filter.where, "m.status IN ("+strings.Join(placeholders, ", ")+")")
 	}
+	if err := domain.ValidateTopicKeyFilter(query.TopicKey); err != nil {
+		return nil, err
+	}
 	if topicKey := domain.NormalizeTopicKey(query.TopicKey); topicKey != "" {
 		filter.where = append(filter.where, "m.topic_key = ?")
 		filter.args = append(filter.args, topicKey)
@@ -308,10 +314,14 @@ func (t *msTx) listBriefEntries(ctx context.Context, filter textFilter, order st
 }
 
 // buildFTSExpression turns the raw query of a client into a safe FTS5 match
-// expression: every token of the query is quoted and the tokens are joined as
-// one phrase, so quotes, `OR`, `NOT` or column syntax in the query are read as
-// text instead of FTS syntax. A query such as `db.QueryRowContext` becomes the
-// phrase "db queryrowcontext", which is what the tokenizer stores.
+// expression: every token of the query is quoted individually and the quoted
+// tokens are joined by whitespace, which FTS5 reads as an implicit AND. All
+// tokens must match, in any order and wherever they appear, so a query such as
+// `motor sqlite` matches a memory holding both words even with other words
+// between them, and `db.QueryRowContext` becomes "db" "queryrowcontext" and
+// matches the tokens the tokenizer stores. Quotes, `OR`, `NOT` or column
+// syntax in the query are read as text instead of FTS syntax
+// (D-E2-8b, TestSearchTextMultiTokenQueryIsConjunctionNotPhrase).
 func buildFTSExpression(raw string) string {
 	tokens := ftsTokens(raw)
 	if len(tokens) == 0 {

@@ -53,3 +53,18 @@ func NormalizeTopicKey(s string) string {
 	}
 	return b.String()
 }
+
+// ValidateTopicKeyFilter refuses an explicitly supplied topic_key that
+// normalises to empty (only separators, such as "-" or "///") with
+// invalid_input on topic_key (D-E2-8c). An absent or whitespace-only key means
+// no filter and is accepted; the store and the use cases both call this so an
+// explicit filter is never silently ignored.
+func ValidateTopicKeyFilter(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	if NormalizeTopicKey(raw) == "" {
+		return NewError(CodeInvalidInput, "topic_key", nil)
+	}
+	return nil
+}

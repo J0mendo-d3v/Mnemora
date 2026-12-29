@@ -863,3 +863,87 @@ func containsID(ids []domain.ID, want domain.ID) bool {
 	}
 	return false
 }
+
+// (b) D-E2-8: a multi-token query is a conjunction of its tokens, not a
+// phrase. A memory holding every token matches in any order even when other
+// words sit between them, and a memory missing one token does not. This pins
+// the deliberate AND semantics of buildFTSExpression so switching to a phrase
+// would fail here.
+func TestSearchTextMultiTokenQueryIsConjunctionNotPhrase(t *testing.T) {
+	store, _ := newStore(t)
+	p1, _ := twoProjects(t, store)
+	seedSearchMemory(t, store, defaultSearchFixture("memory-apart", p1, "El motor de base de datos usa SQLite."))
+	seedSearchMemory(t, store, defaultSearchFixture("memory-only-motor", p1, "El motor usa PostgreSQL."))
+	seedSearchMemory(t, store, defaultSearchFixture("memory-only-sqlite", p1, "El servidor usa SQLite."))
+
+	for _, text := range []string{"motor sqlite", "sqlite motor"} {
+		t.Run(text, func(t *testing.T) {
+			var got []port.BriefEntry
+			err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+				var err error
+				got, err = tx.SearchText(ctx, port.TextQuery{
+					Text: text, ProjectID: p1, ScopeFilter: port.ScopeFilterProject, At: searchAt(),
+				})
+				return err
+			})
+			if err != nil {
+				t.Fatalf("SearchText(%q): %v", text, err)
+			}
+			ids := briefIDs(got)
+			if len(ids) != 1 || ids[0] != "memory-apart" {
+				t.Errorf("SearchText(%q) = %v, want [memory-apart]: tokens are a conjunction, not a phrase, so they may be apart and in any order", text, ids)
+			}
+		})
+	}
+}
+
+// (c) D-E2-8: an explicit topic_key that normalises to empty (only separators
+// such as "-" or "///") is invalid_input on topic_key instead of being
+// silently ignored; an absent or whitespace-only key still means no filter.
+func TestSearchRejectsDegenerateTopicKeyFilter(t *testing.T) {
+	store, _ := newStore(t)
+	p1, _ := twoProjects(t, store)
+	seedSearchMemory(t, store, defaultSearchFixture("memory-1", p1, "El motor usa SQLite."))
+
+	for _, key := range []string{"-", "///", " / "} {
+		err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+			_, err := tx.SearchText(ctx, port.TextQuery{
+				Text: "sqlite", ProjectID: p1, ScopeFilter: port.ScopeFilterProject, TopicKey: key, At: searchAt(),
+			})
+			return err
+		})
+		wantCode(t, err, domain.CodeInvalidInput, "topic_key")
+	}
+
+	// Whitespace-only is absent: it filters nothing.
+	var got []port.BriefEntry
+	err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		var err error
+		got, err = tx.SearchText(ctx, port.TextQuery{
+			Text: "sqlite", ProjectID: p1, ScopeFilter: port.ScopeFilterProject, TopicKey: "   ", At: searchAt(),
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("SearchText(whitespace topic_key): %v", err)
+	}
+	if len(got) != 1 || got[0].MemoryID != "memory-1" {
+		t.Errorf("SearchText(whitespace topic_key) = %v, want [memory-1]", briefIDs(got))
+	}
+}
+
+func TestTopicMatchesRejectsDegenerateTopicKey(t *testing.T) {
+	store, _ := newStore(t)
+	p1, _ := twoProjects(t, store)
+	f := defaultSearchFixture("memory-1", p1, "El motor es SQLite.")
+	f.TopicKey = "base-de-datos/motor"
+	seedSearchMemory(t, store, f)
+
+	for _, key := range []string{"-", "///", " / "} {
+		err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+			_, err := tx.TopicMatches(ctx, port.TopicQuery{ProjectID: p1, TopicKey: key, At: searchAt()})
+			return err
+		})
+		wantCode(t, err, domain.CodeInvalidInput, "topic_key")
+	}
+}
