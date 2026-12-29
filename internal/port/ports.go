@@ -117,8 +117,9 @@ type EntityRepository interface {
 	// LinkEntity records that entity is part of the exact set of entities of
 	// the given version of a memory (decision D12). The entities of a version
 	// are its complete set: an update that removes an entity links it to the
-	// new version only if it stays. Linking a version that does not exist, or
-	// linking the same triple twice, fails with code InvalidInput.
+	// new version only if it stays. Linking a memory, version or entity that
+	// does not exist fails with code NotFound; linking the same triple twice
+	// fails with code InvalidInput.
 	LinkEntity(ctx context.Context, link MemoryEntityLink) error
 	// EntitiesOfVersion returns exactly the entities linked to the given
 	// version of a memory, ordered by normalized name, each complete with its

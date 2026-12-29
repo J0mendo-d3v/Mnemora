@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -996,5 +997,59 @@ func TestIdempotencyRepositoryBoundaries(t *testing.T) {
 			})
 			wantCode(t, err, domain.CodeInvalidInput, tc.wantField)
 		})
+	}
+}
+
+// Advisory 1: LinkEntity must return not_found only when the row is missing.
+// A cancelled context (or a busy database) is a real failure and must not be
+// reported as a missing version or entity.
+func TestLinkEntityDoesNotTurnRealErrorsIntoNotFound(t *testing.T) {
+	store, _ := newStore(t)
+	at := fixedTime()
+	seedVersionOnlyMemory(t, store, "memory-1", at)
+	entity := globalEntity(t, "Motor", "component", at).WithID("entity-1")
+	inTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+		_, err := tx.InsertEntity(ctx, entity)
+		return err
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	err := store.WithinTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
+		cancel()
+		return tx.LinkEntity(ctx, port.MemoryEntityLink{
+			MemoryID: "memory-1", VersionNumber: 1, EntityID: "entity-1",
+		})
+	})
+	if err == nil {
+		t.Fatal("LinkEntity with a cancelled context succeeded")
+	}
+	if domain.IsCode(err, domain.CodeNotFound) {
+		t.Fatalf("LinkEntity reported a cancelled context as not_found: %v", err)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("LinkEntity error = %v, want the underlying cancellation", err)
+	}
+	// The link was not written, and the missing-row cases still report
+	// not_found with the port contract.
+	var count int
+	if err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		entities, err := tx.EntitiesOfVersion(ctx, "memory-1", 1)
+		count = len(entities)
+		return err
+	}); err != nil {
+		t.Fatalf("EntitiesOfVersion = %v", err)
+	}
+	if count != 0 {
+		t.Errorf("a cancelled LinkEntity wrote %d links", count)
+	}
+	for _, link := range []port.MemoryEntityLink{
+		{MemoryID: "missing", VersionNumber: 1, EntityID: "entity-1"},
+		{MemoryID: "memory-1", VersionNumber: 1, EntityID: "missing"},
+		{MemoryID: "memory-1", VersionNumber: 2, EntityID: "entity-1"},
+	} {
+		err := store.WithinTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+			return tx.LinkEntity(ctx, link)
+		})
+		wantCode(t, err, domain.CodeNotFound, "")
 	}
 }

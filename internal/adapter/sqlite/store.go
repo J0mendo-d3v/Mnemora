@@ -71,32 +71,45 @@ func Open(ctx context.Context, path string, opts Options) (*Store, error) {
 		return nil, err
 	}
 
+	var probed probeState
 	if exists {
-		state, probeErr := probeFile(ctx, absolute, opts.BusyTimeout)
+		var probeErr error
+		probed, probeErr = probeFile(ctx, absolute, opts.BusyTimeout)
 		if probeErr != nil {
 			return nil, probeErr
 		}
 		switch {
-		case state.kind == probeTooNew:
+		case probed.kind == probeTooNew:
 			return nil, domain.NewError(domain.CodeSchemaTooNew, "schema_version",
 				map[string]any{"supported": SchemaVersion})
-		case state.kind == probeForeign || state.kind == probeCorrupt:
-			return nil, state.err
+		case probed.kind == probeForeign || probed.kind == probeCorrupt:
+			return nil, probed.err
 		}
 	}
+
+	// A file the probe found ready at the current schema with no deletion
+	// authorisation to clear needs no write transaction: Open takes no write
+	// lock, so opening while another writer holds it succeeds at once instead
+	// of waiting out the busy timeout. Every other case (new file, interrupted
+	// creation, older schema, committed authorisation) still runs the
+	// migration and cleanup transaction.
+	clean := exists && probed.kind == probeReady &&
+		probed.schemaVersion == SchemaVersion && !probed.deletionAuthorisation
 
 	writeDB, err := sql.Open("sqlite", storeDSN(absolute, opts.BusyTimeout, false))
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: open %s: %w", absolute, err)
 	}
 	writeDB.SetMaxIdleConns(4)
-	if err := migrate(ctx, writeDB, opts.BusyTimeout); err != nil {
-		_ = writeDB.Close()
-		return nil, err
-	}
-	if err := clearDeletionAuthorisation(ctx, writeDB, opts.BusyTimeout); err != nil {
-		_ = writeDB.Close()
-		return nil, err
+	if !clean {
+		if err := migrate(ctx, writeDB, opts.BusyTimeout); err != nil {
+			_ = writeDB.Close()
+			return nil, err
+		}
+		if err := clearDeletionAuthorisation(ctx, writeDB, opts.BusyTimeout); err != nil {
+			_ = writeDB.Close()
+			return nil, err
+		}
 	}
 
 	readDB, err := sql.Open("sqlite", storeDSN(absolute, opts.BusyTimeout, true))
@@ -189,10 +202,14 @@ const (
 
 // probeState is the result of probing an existing file. err carries the
 // refusal for foreign and corrupt files; a file with no content needs no
-// refusal.
+// refusal. schemaVersion and deletionAuthorisation tell Open whether the file
+// is already current with nothing to clear, so no write transaction is needed.
 type probeState struct {
 	kind probeKind
-	err  error
+	// schemaVersion is the stored schema_version of a ready file.
+	schemaVersion         int
+	deletionAuthorisation bool
+	err                   error
 }
 
 // probeFile reads a file without changing it: a read-only connection, and
@@ -267,7 +284,25 @@ func probeFile(ctx context.Context, path string, busy time.Duration) (probeState
 	if version > SchemaVersion {
 		return probeState{kind: probeTooNew}, nil
 	}
-	return probeState{kind: probeReady}, nil
+	authorised, err := probeDeletionAuthorisation(ctx, db)
+	if err != nil {
+		return probeState{kind: probeCorrupt, err: corruptOrWrap("probe "+path, err)}, nil
+	}
+	return probeState{kind: probeReady, schemaVersion: version, deletionAuthorisation: authorised}, nil
+}
+
+// probeDeletionAuthorisation reports whether the metadata holds the deletion
+// authorisation key, read from the same read-only snapshot as the probe.
+func probeDeletionAuthorisation(ctx context.Context, db *sql.DB) (bool, error) {
+	var value string
+	err := db.QueryRowContext(ctx, "SELECT value FROM metadata WHERE key = ?", deletionAuthorizationKey).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return value == deletionAuthorizationValue, nil
 }
 
 // quickCheck runs PRAGMA quick_check and returns "ok" or the first problem it
