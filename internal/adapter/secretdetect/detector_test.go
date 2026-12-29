@@ -1202,7 +1202,11 @@ func TestFindGeneratedContextProperty(t *testing.T) {
 		for _, wrapValue := range markdownValues {
 			contexts = append(contexts, "antes "+label+op+" "+wrapValue(inner)+" después")
 		}
-		contexts = append(contexts, "| "+label+" | `"+inner+"` |")
+		contexts = append(contexts, "| "+label+" | `"+inner+"` |",
+			"antes const "+label+": string = "+quote+inner+quote+" después",
+			"antes os.environ[\""+label+"\"] = "+quote+inner+quote+" después",
+			"antes the users' db "+label+op+quote+inner+quote+" después",
+			"antes sep := \"\\\\\"; "+label+" := "+quote+inner+quote+" después")
 		for i, wrap := range enclosing {
 			if i == 2 && (strings.ContainsAny(inner, " \t\n\r<")) {
 				continue
@@ -1697,5 +1701,35 @@ func TestFindPassphrasesWithSpaces(t *testing.T) {
 	// An unquoted table cell with several words stays as prose.
 	if matches := d.Find("| password | texto cifrado con argon2 | sí |"); len(matches) != 0 {
 		t.Errorf("unquoted multi-word cell = %+v, want none", matches)
+	}
+}
+
+func TestFindReviewFixes(t *testing.T) {
+	d := secretdetect.New()
+	for _, row := range []string{
+		"POSTGRES_PASSWORD=mysecretpassword|mysecretpassword", "DB_PASSWORD=supersecret|supersecret",
+		"password=mytoken|mytoken", "password=secret|secret",
+		`const password: string = "Sup3rSecret!"|"Sup3rSecret!"`, `password: str = "Sup3rSecret!"|"Sup3rSecret!"`,
+		`var password string = "Sup3rSecret!"|"Sup3rSecret!"`, `let apiKey: Option<String> = "Sup3rSecret!"|"Sup3rSecret!"`,
+		`os.environ["API_KEY"] = "Sup3rSecret"|"Sup3rSecret"`, `config['password'] = 'Sup3rSecret'|'Sup3rSecret'`,
+		`$_ENV["DB_PASSWORD"]="x1y2"|"x1y2"`, `cfg[password] = "Sup3rSecret"|"Sup3rSecret"`,
+		`the users' db password='Sup3rSecret'|'Sup3rSecret'`, `sep := "\\"; password := "Sup3rSecret"|"Sup3rSecret"`,
+	} {
+		spec := strings.SplitN(row, "|", 2)
+		text := spec[0] + " tail"
+		matches := d.Find(text)
+		if len(matches) != 1 || text[matches[0].Start:matches[0].End] != spec[1] || text[matches[0].End:] != " tail" {
+			t.Errorf("Find(%q) = %+v, want %q", text, matches, spec[1])
+		}
+	}
+	for _, text := range []string{"MatchToken: token}", "password=password", "token=tokens[i]", "var password string", "password: string", "password = user.password2"} {
+		if matches := d.Find(text); len(matches) != 0 {
+			t.Errorf("Find(%q) = %+v, want none", text, matches)
+		}
+	}
+	for _, text := range []string{`'password=Abc12345'`, `"run with password=Abc12345 now"`} {
+		if matches := d.Find(text); len(matches) != 1 || text[matches[0].Start:matches[0].End] != "Abc12345" {
+			t.Errorf("Find(%q) = %+v, want Abc12345", text, matches)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package secretdetect
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 	"unicode"
@@ -288,7 +289,7 @@ func (s *spanTracker) advanceTo(target int) {
 			continue
 		}
 		if c == s.delim {
-			if (s.delim == '"' || s.delim == '\'') && i > 0 && text[i-1] == '\\' {
+			if (s.delim == '"' || s.delim == '\'') && oddBackslashes(text, i) {
 				s.pos = i + 1
 				continue
 			}
@@ -361,6 +362,9 @@ func findAssignments(text string) []rawMatch {
 
 		st.span.advanceTo(i)
 		label, labelStart := labelBefore(text, i)
+		if c == '=' {
+			label, labelStart = labelBeforeEquals(text, i)
+		}
 		if label == "" {
 			continue
 		}
@@ -372,7 +376,8 @@ func findAssignments(text string) []rawMatch {
 		if labelStart > 0 && (text[labelStart-1] == '?' || text[labelStart-1] == '&') {
 			sc.query = true
 		}
-		if label == "secret" && labelStart > 0 && text[labelStart-1] == '[' {
+		if label == "secret" && labelStart > 0 && text[labelStart-1] == '[' &&
+			labelStart+len(label) < len(text) && text[labelStart+len(label)] == ':' {
 			// An already-typed marker of an earlier pass is left alone.
 			continue
 		}
@@ -1091,6 +1096,11 @@ func labelBefore(text string, op int) (string, int) {
 			i--
 		}
 	}
+	if i > 0 && text[i-1] == ']' {
+		if key, at := subscriptKey(text, i-1); key != "" {
+			return key, at
+		}
+	}
 	end := i
 	for i > 0 {
 		r, size := utf8.DecodeLastRuneInString(text[:i])
@@ -1100,6 +1110,74 @@ func labelBefore(text string, op int) (string, int) {
 		i -= size
 	}
 	return text[i:end], i
+}
+
+const maxTypeLookback = 80
+
+// declLabelRe reads the label of a typed declaration ending at `=`.
+var declLabelRe = regexp.MustCompile(`(?:[ \t]*(?:var|let|const)[ \t]+([\p{L}_][\p{L}\p{N}_]*)[ \t]+|([\p{L}_][\p{L}\p{N}_]*)[ \t]*:[ \t]*)[\p{L}_][\p{L}\p{N}_.<>\[\],* ]*$`)
+
+// oddBackslashes reports whether the run of backslashes before i is odd.
+func oddBackslashes(text string, i int) bool {
+	run := 0
+	for k := i - 1; k >= 0 && text[k] == '\\'; k-- {
+		run++
+	}
+	return run%2 == 1
+}
+
+// skipEscape reports whether the backslash at j escapes the next byte.
+func skipEscape(text string, j int) bool {
+	run := 1
+	for j+run < len(text) && text[j+run] == '\\' {
+		run++
+	}
+	return run%2 == 1
+}
+
+// subscriptKey reads the label of a subscript (`["API_KEY"]`, `[password]`).
+func subscriptKey(text string, closeAt int) (string, int) {
+	openAt := closeAt - 1
+	for openAt >= 0 && openAt > closeAt-maxTypeLookback && text[openAt] != '[' && text[openAt] != '\n' && text[openAt] != '\r' {
+		openAt--
+	}
+	if openAt < 0 || text[openAt] != '[' {
+		return "", 0
+	}
+	key := strings.TrimSpace(text[openAt+1 : closeAt])
+	if len(key) >= 2 && (key[0] == '"' || key[0] == '\'') && key[len(key)-1] == key[0] {
+		key = key[1 : len(key)-1]
+	}
+	if _, ok := classifyLabel(key); ok && isLabelRuneChain(key) {
+		return key, openAt + 1
+	}
+	return "", 0
+}
+
+// labelBeforeEquals reads the label before `=`, also through a typed
+// declaration such as `const password: string =` or `var password string =`.
+func labelBeforeEquals(text string, op int) (string, int) {
+	label, start := labelBefore(text, op)
+	if _, ok := classifyLabel(label); ok {
+		return label, start
+	}
+	from := op - maxTypeLookback
+	if from < 0 {
+		from = 0
+	}
+	loc := declLabelRe.FindStringSubmatchIndex(text[from:op])
+	if loc == nil {
+		return "", 0
+	}
+	group := 2
+	if loc[2] < 0 {
+		group = 4
+	}
+	label = text[from+loc[group] : from+loc[group+1]]
+	if _, ok := classifyLabel(label); !ok {
+		return "", 0
+	}
+	return label, from + loc[group]
 }
 
 // closingMarkFollows reports whether mark closes on the same line after
@@ -1209,7 +1287,7 @@ func classifyLabel(token string) (labelInfo, bool) {
 	// A single token that ends in a credential label without a separator,
 	// such as PGPASSWORD, apikey or clientsecret, is that label: the compound
 	// prefix is ignored and the last part decides.
-	if !strings.ContainsAny(token, "_-.") {
+	if !strings.ContainsAny(token, "_-.") && isLabelRuneChain(token) {
 		lowered := strings.ToLower(token)
 		for _, suffix := range compoundSuffixesSorted {
 			if len(lowered) >= len(suffix) && strings.HasSuffix(lowered, suffix) {
@@ -1285,7 +1363,8 @@ done:
 	for i < len(text) && (text[i] == ' ' || text[i] == '\t') {
 		i++
 	}
-	if i >= len(text) || text[i] == '\n' || text[i] == '\r' || (sc.delim != 0 && text[i] == sc.delim) {
+	if i >= len(text) || text[i] == '\n' || text[i] == '\r' ||
+		(sc.delim != 0 && text[i] == sc.delim && text[i] != '"' && text[i] != '\'') {
 		return valueSpan{}, false
 	}
 	// Emphasis around the value is not part of it: `password: **Abc**` hides
@@ -1345,7 +1424,7 @@ done:
 		}
 		j := i + 1
 		for j < len(text) && text[j] != '\n' && text[j] != '\r' {
-			if text[j] == '\\' && j+1 < len(text) {
+			if text[j] == '\\' && skipEscape(text, j) {
 				j += 2
 				continue
 			}
@@ -1537,9 +1616,8 @@ func acceptValue(info labelInfo, v valueSpan, ctx valueContext, text string, sc 
 	if isCodeValue(inner, text, v.end) {
 		return false
 	}
-	// 2. An unquoted value that is exactly a credential label word or the
-	// label itself is the variable, not its content.
-	if isLabelWordValue(inner) {
+	// 2. An unquoted value that is exactly its own label word is a variable.
+	if isLabelWordValue(inner, info) {
 		return false
 	}
 	// 3. Code keywords and types as the first word.
@@ -1608,11 +1686,10 @@ func isCountValue(value string) bool {
 // label word or the label itself, such as `token` in `MatchToken: token}` or
 // `tokens` in `token=tokens[i]`. A trailing `}`, `)`, `,` or `;` and an index
 // are not part of the word.
-func isLabelWordValue(value string) bool {
+func isLabelWordValue(value string, info labelInfo) bool {
 	// Only the first token matters, so the check touches a bounded prefix of
 	// a very long value.
-	head := headRunes(value, valuePropertyRunes)
-	word := head
+	word := headRunes(value, valuePropertyRunes)
 	// An index is not part of the word: tokens[i] reads the label word.
 	if open := strings.IndexByte(word, '['); open > 0 {
 		word = word[:open]
@@ -1621,8 +1698,17 @@ func isLabelWordValue(value string) bool {
 	if word == "" || !isOrdinaryWord(word) {
 		return false
 	}
-	_, ok := classifyLabel(word)
-	return ok
+	lowered := strings.ToLower(word)
+	if len(splitLabel(word)) != 1 {
+		return false
+	}
+	if exact, ok := labels[lowered]; ok {
+		return exact.class == info.class
+	}
+	if qual, ok := keyQualifiers[lowered]; ok {
+		return qual.class == info.class
+	}
+	return false
 }
 
 // codeKeywords are the code keywords that must be followed by a space and
@@ -1836,16 +1922,25 @@ func isGenericType(value string) bool {
 		}
 		i += size
 	}
-	if i == 0 || i >= len(value) || value[i] != '[' {
+	if i == 0 || i >= len(value) {
 		return false
 	}
-	closeAt := strings.IndexByte(value[i+1:], ']')
+	close := byte(']')
+	if value[i] == '<' {
+		close = '>'
+	} else if value[i] != '[' {
+		return false
+	}
+	closeAt := strings.IndexByte(value[i+1:], close)
 	if closeAt < 0 {
 		return false
 	}
-	rest := value[i+1+closeAt+1:]
-	rest = strings.TrimLeft(rest, " \t")
-	return rest == "" || isIdentifierChain(rest)
+	inner := value[i+1 : i+1+closeAt]
+	if close == '>' && (inner == "" || strings.ContainsAny(inner, "/<>[]{} ")) {
+		return false
+	}
+	rest := strings.TrimLeft(value[i+1+closeAt+1:], " \t")
+	return rest == "" || isIdentifierChain(rest) || rest[0] == '='
 }
 
 // isFormatVerb reports whether value is only one format verb such as `%v`,
