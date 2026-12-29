@@ -25,8 +25,11 @@ type OptionalTime struct {
 // pointer to the zero value clears an optional field. Content and source
 // cannot be cleared. A nil Entities keeps the complete entity set of the
 // version, a pointer to an empty slice clears it and any other pointer
-// replaces it (D12). Inputs of later slices and changes of scope or project
-// are refused naming the field (D1).
+// replaces it (D12). TopicKey is the topic key of the new version: absent
+// keeps the current one, a pointer sets it (an empty value clears it), and a
+// change creates a new version and answers topic_matches (§11.1). Inputs of
+// later slices and changes of scope or project are refused naming the field
+// (D1).
 type UpdateRequest struct {
 	Actor           domain.Actor
 	IdempotencyKey  string
@@ -47,19 +50,23 @@ type UpdateRequest struct {
 	Entities        *[]EntityInput
 	Scope           *domain.Scope
 	ProjectID       domain.ID
+	TopicKey        *string
 
 	// Inputs of later slices: any value is rejected naming the field and
 	// saying it is not available yet (D1).
-	TopicKey      string
 	Authority     string
 	CodeState     string
 	Evidence      []domain.Evidence
 	Relationships []RelationshipInput
 }
 
-// UpdateResult is the answer of update limited to E1 (D2). UnchangedVersion
-// is true when nothing really changed: no version was created and Version
-// stays the current one.
+// UpdateResult is the answer of update (§15). UnchangedVersion is true when
+// nothing really changed: no version was created and Version stays the current
+// one. DuplicateOf names another currently valid memory the updated version is
+// now an exact duplicate of (§11, §13): the update still creates its version
+// and the duplicate is surfaced, never merged. TopicMatches is answered when
+// the update changes topic_key (§11.1): the currently valid memories of the
+// same project and the global ones that carry the new key.
 type UpdateResult struct {
 	MemoryID               domain.ID
 	Version                int
@@ -74,6 +81,8 @@ type UpdateResult struct {
 	MissingFields          []string
 	EmptyFields            []string
 	SecretMarkers          []secretfilter.Marker
+	DuplicateOf            domain.ID
+	TopicMatches           []SearchResultEntry
 }
 
 // update is the use case behind both entry points. It follows the same order
@@ -114,9 +123,6 @@ func (d Dependencies) update(ctx context.Context, req UpdateRequest) (UpdateResu
 // inputs of later slices (D1), changes of scope or project, and authority as
 // input (§5). Provenance is checked inside the transaction like in save.
 func checkUpdateOutOfScope(req UpdateRequest) error {
-	if err := domain.AdmitAbsent("topic_key", req.TopicKey); err != nil {
-		return err
-	}
 	if err := domain.AdmitAbsent("code_state", req.CodeState); err != nil {
 		return err
 	}
@@ -168,6 +174,9 @@ func (d Dependencies) filterUpdate(req UpdateRequest) (UpdateRequest, []secretfi
 	if req.ScopeComponent != nil {
 		fields["scope_component"] = *req.ScopeComponent
 	}
+	if req.TopicKey != nil {
+		fields["topic_key"] = *req.TopicKey
+	}
 
 	result := d.filter(fields)
 	if req.Content != nil {
@@ -195,6 +204,15 @@ func (d Dependencies) filterUpdate(req UpdateRequest) (UpdateRequest, []secretfi
 	if req.ScopeComponent != nil {
 		value := result.Values["scope_component"]
 		out.ScopeComponent = &value
+	}
+	if req.TopicKey != nil {
+		// A topic_key that normalises to empty after filtering is an explicit
+		// degenerate key: invalid_input on topic_key (D-E2-8c).
+		value := result.Values["topic_key"]
+		if err := domain.ValidateTopicKeyFilter(value); err != nil {
+			return UpdateRequest{}, nil, err
+		}
+		out.TopicKey = &value
 	}
 
 	markers := result.Markers
@@ -314,6 +332,9 @@ func (d Dependencies) applyUpdate(
 	if req.ScopeComponent != nil {
 		next.scopeComponent = strings.TrimSpace(*req.ScopeComponent)
 	}
+	if req.TopicKey != nil {
+		next.topicKey = domain.NormalizeTopicKey(*req.TopicKey)
+	}
 
 	// D3: verified_fact cannot be proved in E1 (no verifiable evidence), so it
 	// is stored lowered and the answer declares it.
@@ -362,7 +383,9 @@ func (d Dependencies) applyUpdate(
 
 	// Nothing really changed: no new version and no memory update; the answer
 	// reports the current version and the key is stored so a retry answers
-	// the same.
+	// the same. The duplicate condition of §11 appears only by an update that
+	// changes the content, the type or the component, so an unchanged version
+	// never surfaces one (§13).
 	if sameVersion(current, newVersion) && sameEntitySet(currentEntities, nextEntities) {
 		completeness := domain.EvaluateCompleteness(current)
 		return UpdateResult{
@@ -380,6 +403,33 @@ func (d Dependencies) applyUpdate(
 			EmptyFields:            completeness.EmptyFields,
 			SecretMarkers:          markers,
 		}, nil
+	}
+
+	// §11.1: the topic matches are the currently valid memories of the new key
+	// of the same project plus the global ones, read before the write and
+	// excluding this memory itself. Only a change of topic_key answers them.
+	topicKeyChanged := newVersion.TopicKey() != current.TopicKey()
+	var topicMatches []SearchResultEntry
+	if topicKeyChanged {
+		topicMatches, err = d.topicMatches(ctx, tx, record.ProjectID, newVersion.TopicKey(), now, req.MemoryID)
+		if err != nil {
+			return UpdateResult{}, err
+		}
+	}
+
+	// §11, §13: an update that changes the content, the type or the component
+	// until the version equals another currently valid memory makes the memory
+	// an exact duplicate. The write is still a new version and the duplicate is
+	// surfaced; the mechanical duplicate case belongs to E3.
+	var duplicateOf domain.ID
+	if newVersion.Content() != current.Content() ||
+		newVersion.MemoryType() != current.MemoryType() ||
+		newVersion.ScopeComponent() != current.ScopeComponent() {
+		duplicateOf, err = d.findExactDuplicate(ctx, tx, record.ProjectID, record.Scope,
+			newVersion.Content(), newVersion.MemoryType(), newVersion.ScopeComponent(), now)
+		if err != nil {
+			return UpdateResult{}, err
+		}
 	}
 
 	completeness := domain.EvaluateCompleteness(newVersion)
@@ -428,6 +478,8 @@ func (d Dependencies) applyUpdate(
 		MissingFields:          completeness.MissingFields,
 		EmptyFields:            completeness.EmptyFields,
 		SecretMarkers:          markers,
+		DuplicateOf:            duplicateOf,
+		TopicMatches:           topicMatches,
 	}, nil
 }
 

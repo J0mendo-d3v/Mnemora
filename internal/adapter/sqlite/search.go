@@ -23,6 +23,9 @@ func (t *msTx) ExactDuplicate(ctx context.Context, query port.DuplicateQuery) (d
 	if !query.Scope.Valid() {
 		return "", false, domain.NewError(domain.CodeInvalidInput, "scope", nil)
 	}
+	if query.MemoryType != "" && !query.MemoryType.Valid() {
+		return "", false, domain.NewError(domain.CodeInvalidInput, "memory_type", nil)
+	}
 	if query.Scope == domain.ScopeProject && query.ProjectID.IsEmpty() {
 		return "", false, domain.NewError(domain.CodeInvalidInput, "project_id", nil)
 	}

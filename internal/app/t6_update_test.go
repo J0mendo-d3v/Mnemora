@@ -787,7 +787,6 @@ func TestT6UpdateRejectsOutOfScopeInputs(t *testing.T) {
 		code  domain.Code
 		field string
 	}{
-		{"topic_key", func(r *UpdateRequest) { r.TopicKey = "base-de-datos/motor" }, domain.CodeInvalidInput, "topic_key"},
 		{"code_state", func(r *UpdateRequest) { r.CodeState = "main.go" }, domain.CodeInvalidInput, "code_state"},
 		{"relationships", func(r *UpdateRequest) {
 			r.Relationships = []RelationshipInput{{Type: "relates_to", ToMemoryID: "m-1"}}

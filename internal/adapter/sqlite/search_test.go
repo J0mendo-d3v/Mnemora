@@ -756,6 +756,64 @@ func TestSearchTextValidatesInput(t *testing.T) {
 	}
 }
 
+// (a) D-E2-8: ExactDuplicate validates memory_type like every other field of
+// the query, so an out-of-set type is invalid_input on memory_type instead of
+// a silent no-duplicate answer.
+func TestExactDuplicateValidatesMemoryType(t *testing.T) {
+	store, _ := newStore(t)
+	p1, _ := twoProjects(t, store)
+	seedSearchMemory(t, store, defaultSearchFixture("memory-1", p1, "El motor usa SQLite."))
+
+	for _, memoryType := range []domain.MemoryType{"working", "Semantic", "semantic "} {
+		t.Run(string(memoryType), func(t *testing.T) {
+			err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+				_, _, err := tx.ExactDuplicate(ctx, port.DuplicateQuery{
+					ProjectID:  p1,
+					Content:    "El motor usa SQLite.",
+					MemoryType: memoryType,
+					Scope:      domain.ScopeProject,
+					At:         searchAt(),
+				})
+				return err
+			})
+			wantCode(t, err, domain.CodeInvalidInput, "memory_type")
+		})
+	}
+
+	// An empty type is valid input and simply matches no memory, and the normal
+	// query still finds the stored one.
+	var found domain.ID
+	err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		id, ok, err := tx.ExactDuplicate(ctx, port.DuplicateQuery{
+			ProjectID: p1, Content: "El motor usa SQLite.", Scope: domain.ScopeProject, At: searchAt(),
+		})
+		if err != nil {
+			return err
+		}
+		if ok {
+			t.Errorf("ExactDuplicate(empty memory_type) = %q, want none", id)
+		}
+		id, ok, err = tx.ExactDuplicate(ctx, port.DuplicateQuery{
+			ProjectID: p1, Content: "El motor usa SQLite.", MemoryType: domain.MemoryTypeSemantic,
+			Scope: domain.ScopeProject, At: searchAt(),
+		})
+		if err != nil {
+			return err
+		}
+		if !ok {
+			t.Error("ExactDuplicate(semantic) = none, want the stored memory")
+		}
+		found = id
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("ExactDuplicate: %v", err)
+	}
+	if found != "memory-1" {
+		t.Errorf("ExactDuplicate = %q, want memory-1", found)
+	}
+}
+
 // --- S6: similar candidates ---
 
 func TestSimilarCandidatesStayInProjectOrGlobalAndValid(t *testing.T) {

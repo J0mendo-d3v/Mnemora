@@ -170,7 +170,6 @@ func TestT5SaveRejectsLaterSliceInputsNamingTheField(t *testing.T) {
 		shape func(*SaveRequest)
 		field string
 	}{
-		{"topic_key", func(r *SaveRequest) { r.TopicKey = "base-de-datos/motor" }, "topic_key"},
 		{"code_state", func(r *SaveRequest) { r.CodeState = "main.go" }, "code_state"},
 		{"relationships", func(r *SaveRequest) {
 			r.Relationships = []RelationshipInput{{Type: "contradicts", ToMemoryID: "m-1", Reason: "porque"}}
@@ -349,7 +348,7 @@ func TestT5SaveDefaultsValidFromToCreatedAt(t *testing.T) {
 
 	// An explicit valid_from in the past is used as given.
 	explicit := time.Date(2025, 3, 4, 5, 6, 7, 0, time.UTC)
-	req := completeSave("t103-explicit", "contenido valido", folder)
+	req := completeSave("t103-explicit", "otro contenido valido", folder)
 	req.ValidFrom = &explicit
 	res, err = h.agentSave(t, req)
 	if err != nil {
@@ -360,7 +359,7 @@ func TestT5SaveDefaultsValidFromToCreatedAt(t *testing.T) {
 	}
 
 	// valid_until equal to or before valid_from is invalid_input.
-	req = completeSave("t103-until", "contenido valido", folder)
+	req = completeSave("t103-until", "un tercer contenido valido", folder)
 	same := explicit
 	req.ValidFrom = &explicit
 	req.ValidUntil = &same
