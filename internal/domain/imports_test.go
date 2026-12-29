@@ -19,6 +19,7 @@ func TestDomainImportsOnlyAllowedPurePackages(t *testing.T) {
 		"errors":                         true,
 		"strings":                        true,
 		"time":                           true,
+		"unicode":                        true,
 		"golang.org/x/text/unicode/norm": true,
 	}
 

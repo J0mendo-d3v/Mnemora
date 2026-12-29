@@ -29,7 +29,7 @@ type MemoryStore interface {
 
 // MemoryTx is the transactional view of the store. It is grouped by
 // responsibility and embeds every group, so a use case receives one value
-// that offers the whole surface it needs for E1.
+// that offers the whole surface E1 and E2 need.
 type MemoryTx interface {
 	MemoryRepository
 	VersionRepository
@@ -37,6 +37,7 @@ type MemoryTx interface {
 	ProjectRepository
 	ConfirmationRepository
 	IdempotencyRepository
+	SearchRepository
 }
 
 // MemoryRepository reads and writes the mutable `memories` row of §3.
@@ -49,11 +50,17 @@ type MemoryRepository interface {
 	PutMemory(ctx context.Context, record MemoryRecord) error
 	// UpdateMemory stores the mutable fields of an existing memory row, which
 	// must name an existing memory; otherwise code NotFound. The caller
-	// carries the row's version forward, and the store never lowers it.
+	// carries the row's version forward, and the store never lowers it. Every
+	// mutable column of the record is written, the §5 proposal columns
+	// included, so a caller must carry them forward from CurrentMemory.
 	UpdateMemory(ctx context.Context, record MemoryRecord) error
 }
 
-// MemoryRecord is the mutable row `memories` of §3, as far as E1 writes it.
+// MemoryRecord is the mutable row `memories` of §3. TopicKey is the
+// normalised key of the current version (§11.1): the mirror always holds the
+// same normalised value as the version it reflects. ProposalState is none for
+// an ordinary memory; a replacement proposal carries the state and the memory
+// version it proposes to replace (§5).
 type MemoryRecord struct {
 	ID                   domain.ID
 	Version              int
@@ -68,6 +75,9 @@ type MemoryRecord struct {
 	TopicKey             string
 	Authority            domain.Authority
 	DecisionConfirmation domain.DecisionConfirmation
+	ProposalState        domain.ProposalState
+	ProposalForMemoryID  domain.ID
+	ProposalForVersion   int
 	ValidFrom            time.Time
 	ValidUntil           *time.Time
 	UpdatedAt            time.Time
@@ -338,6 +348,110 @@ type IdempotencyRepository interface {
 	// key fails with code InvalidInput; the use case decides between returning
 	// the stored result and idempotency_conflict.
 	InsertIdempotencyKey(ctx context.Context, record IdempotencyRecord) error
+}
+
+// ScopeFilter chooses which scopes a text search covers (§15).
+type ScopeFilter string
+
+const (
+	ScopeFilterProject ScopeFilter = "project"
+	ScopeFilterGlobal  ScopeFilter = "global"
+	ScopeFilterBoth    ScopeFilter = "both"
+)
+
+func (f ScopeFilter) Valid() bool {
+	switch f {
+	case ScopeFilterProject, ScopeFilterGlobal, ScopeFilterBoth:
+		return true
+	}
+	return false
+}
+
+// BriefEntry is the brief index of §12: what a text search, a candidate
+// lookup or a topic match returns for one memory. The detail arrives with get.
+// ProposalState and ProposalForMemoryID are set only for a proposal.
+type BriefEntry struct {
+	MemoryID             domain.ID
+	ProjectID            domain.ID
+	Scope                domain.Scope
+	RetrievalCue         string
+	MemoryType           domain.MemoryType
+	TopicKey             string
+	Status               domain.Status
+	ProvenanceLevel      domain.ProvenanceLevel
+	DecisionConfirmation domain.DecisionConfirmation
+	ProposalState        domain.ProposalState
+	ProposalForMemoryID  domain.ID
+	ValidFrom            time.Time
+	ValidUntil           *time.Time
+}
+
+// DuplicateQuery is the exact-duplicate lookup of §11: the same normalised
+// content, memory_type, scope and scope_component, only within the same
+// project or between global memories both, and only among memories valid at
+// At. ProjectID is required for a project-scoped lookup and empty for a
+// global one. Content is the already secret-filtered content; the store
+// normalises it.
+
+type DuplicateQuery struct {
+	ProjectID      domain.ID
+	Content        string
+	MemoryType     domain.MemoryType
+	Scope          domain.Scope
+	ScopeComponent string
+	At             time.Time
+}
+
+// TopicQuery finds the currently valid memories sharing a normalised
+// topic_key: those of ProjectID plus the global ones (§11.1). ProjectID may
+// be empty for a global-only lookup. TopicKey is normalised by the store.
+type TopicQuery struct {
+	ProjectID domain.ID
+	TopicKey  string
+	At        time.Time
+}
+
+// TextQuery is a full-text lookup over the already secret-filtered text of
+// every memory version (§12). Text is the raw user query; the store turns it
+// into a safe full-text expression. ScopeFilter defaults to both when empty;
+// StatusFilter is applied when non-empty; TopicKey is optional and normalised
+// by the store; At is the instant validity is computed at; Limit zero means
+// no limit and a negative limit is invalid input. IncludeProposals admits the
+// proposals with pending_approval or rejected state that a search excludes by
+// default.
+type TextQuery struct {
+	Text             string
+	ProjectID        domain.ID
+	ScopeFilter      ScopeFilter
+	StatusFilter     []domain.Status
+	TopicKey         string
+	At               time.Time
+	IncludeProposals bool
+	Limit            int
+}
+
+// SearchRepository reads memories for the E2 lookup operations: exact
+// duplicate, shared topic, text candidates and the filtered text search.
+type SearchRepository interface {
+	// ExactDuplicate returns the id of a currently valid memory that is an
+	// exact duplicate of the query (§11), or ok false when there is none. It
+	// never crosses to another project: a project lookup sees the same project
+	// and the global memories, and a global lookup sees the global memories
+	// only.
+	ExactDuplicate(ctx context.Context, query DuplicateQuery) (memoryID domain.ID, ok bool, err error)
+	// TopicMatches returns the brief entries of the currently valid memories
+	// that share the normalised topic_key of the query within the same project
+	// plus the global ones (§11.1). It returns an empty slice when the key is
+	// empty or nothing matches.
+	TopicMatches(ctx context.Context, query TopicQuery) ([]BriefEntry, error)
+	// SearchText returns the brief entries of the memories whose text matches
+	// the query, with the filters of §12 applied before ordering. Results are
+	// ordered by relevance and memory id.
+	SearchText(ctx context.Context, query TextQuery) ([]BriefEntry, error)
+	// SimilarCandidates returns the brief entries of the similar memories of
+	// §11: the same text lookup restricted to memories of the same project or
+	// global and currently valid, never a pending or rejected proposal.
+	SimilarCandidates(ctx context.Context, query TextQuery) ([]BriefEntry, error)
 }
 
 // Clock returns the current instant in UTC. The domain never reads the system

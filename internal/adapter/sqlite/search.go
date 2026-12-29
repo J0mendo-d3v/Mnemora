@@ -1,0 +1,348 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+	"unicode"
+
+	"github.com/J0mendo-d3v/Mnemora/internal/domain"
+	"github.com/J0mendo-d3v/Mnemora/internal/port"
+)
+
+// --- SearchRepository ---
+
+// ExactDuplicate implements the exact-duplicate lookup of §11 (S1). The
+// comparison is over the normalised content of the current version, and the
+// row must be valid at the query instant: not superseded, not expired, not a
+// pending or rejected proposal. A project lookup sees the memories of the
+// same project and the global ones; a global lookup sees the global ones
+// only. It never reads, let alone returns, a memory of another project.
+func (t *msTx) ExactDuplicate(ctx context.Context, query port.DuplicateQuery) (domain.ID, bool, error) {
+	if !query.Scope.Valid() {
+		return "", false, domain.NewError(domain.CodeInvalidInput, "scope", nil)
+	}
+	if query.Scope == domain.ScopeProject && query.ProjectID.IsEmpty() {
+		return "", false, domain.NewError(domain.CodeInvalidInput, "project_id", nil)
+	}
+	if query.At.IsZero() {
+		return "", false, domain.NewError(domain.CodeInvalidInput, "at", nil)
+	}
+	at, err := formatTime(query.At, "at")
+	if err != nil {
+		return "", false, err
+	}
+	normalized := domain.NormalizeContent(query.Content)
+	if normalized == "" {
+		return "", false, nil
+	}
+
+	where := []string{
+		"m.current_version = v.version_number",
+		"v.normalized_content = ?",
+		"COALESCE(m.memory_type, '') = ?",
+		"m.scope = ?",
+		"COALESCE(m.scope_component, '') = ?",
+		"m.valid_from <= ?",
+		"(m.valid_until IS NULL OR m.valid_until > ?)",
+		"m.status <> 'superseded'",
+		"m.proposal_state <> 'pending_approval'",
+		"m.proposal_state <> 'rejected'",
+	}
+	args := []any{
+		normalized,
+		string(query.MemoryType),
+		string(query.Scope),
+		query.ScopeComponent,
+		at, at,
+	}
+	if query.Scope == domain.ScopeProject {
+		// The same scope condition already excludes another project's memory;
+		// the project id narrows the project-scoped rows to this project. A
+		// global row matches only a global lookup, so the two global memories
+		// compare against each other and never against a project's.
+		where = append(where, "m.project_id = ?")
+		args = append(args, string(query.ProjectID))
+	}
+	rows, err := t.query(ctx, `SELECT m.id FROM memories m
+		JOIN memory_versions v ON v.memory_id = m.id
+		WHERE `+strings.Join(where, " AND ")+`
+		ORDER BY m.id ASC LIMIT 1`, args...)
+	if err != nil {
+		return "", false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return "", false, fmt.Errorf("sqlite: find exact duplicate: %w", err)
+		}
+		return "", false, nil
+	}
+	var id string
+	if err := rows.Scan(&id); err != nil {
+		return "", false, fmt.Errorf("sqlite: scan exact duplicate: %w", err)
+	}
+	return domain.ID(id), true, nil
+}
+
+// TopicMatches returns the memories valid at the query instant that share the
+// normalised topic_key of the query: those of the same project plus the
+// global ones (§11.1). Another project is never visible, and a memory with no
+// topic key never matches.
+func (t *msTx) TopicMatches(ctx context.Context, query port.TopicQuery) ([]port.BriefEntry, error) {
+	if query.At.IsZero() {
+		return nil, domain.NewError(domain.CodeInvalidInput, "at", nil)
+	}
+	at, err := formatTime(query.At, "at")
+	if err != nil {
+		return nil, err
+	}
+	topicKey := domain.NormalizeTopicKey(query.TopicKey)
+	if topicKey == "" {
+		return make([]port.BriefEntry, 0), nil
+	}
+
+	filter := textFilter{from: briefFromPlain}
+	filter.where = append(filter.where,
+		"m.topic_key = ?",
+		"m.valid_from <= ?",
+		"(m.valid_until IS NULL OR m.valid_until > ?)",
+		"m.status <> 'superseded'",
+		"m.proposal_state <> 'pending_approval'",
+		"m.proposal_state <> 'rejected'",
+	)
+	filter.args = append(filter.args, topicKey, at, at)
+	if query.ProjectID.IsEmpty() {
+		filter.where = append(filter.where, "m.scope = 'global'")
+	} else {
+		filter.where = append(filter.where, "(m.project_id = ? OR m.scope = 'global')")
+		filter.args = append(filter.args, string(query.ProjectID))
+	}
+	return t.listBriefEntries(ctx, filter, ` ORDER BY m.id ASC`)
+}
+
+// SearchText runs the full-text search of §12 with the filters applied before
+// ordering. The query is turned into a safe full-text expression, so a raw
+// query holding quotes or FTS syntax never breaks the statement.
+func (t *msTx) SearchText(ctx context.Context, query port.TextQuery) ([]port.BriefEntry, error) {
+	return t.searchText(ctx, query, false)
+}
+
+// SimilarCandidates returns the similar memories of §11: the same text lookup
+// restricted to the memories of the same project or global, currently valid,
+// and never a pending or rejected proposal. It never merges or writes.
+func (t *msTx) SimilarCandidates(ctx context.Context, query port.TextQuery) ([]port.BriefEntry, error) {
+	query.IncludeProposals = false
+	return t.searchText(ctx, query, true)
+}
+
+// textFilter is the accumulated filter of a brief-entry query. Every condition
+// it holds applies before the ORDER BY, so ranking never resurrects a row the
+// filters excluded (§12).
+type textFilter struct {
+	from  string
+	where []string
+	args  []any
+	limit int
+}
+
+// matchCondition adds the full-text match over the index row. FTS5 requires
+// the match to name the table, so the condition is `memory_search MATCH ?`.
+func (f *textFilter) matchCondition(match string) {
+	f.where = append(f.where, "memory_search MATCH ?")
+	f.args = append(f.args, match)
+}
+
+func (t *msTx) searchText(ctx context.Context, query port.TextQuery, candidates bool) ([]port.BriefEntry, error) {
+	if strings.TrimSpace(query.Text) == "" {
+		return nil, domain.NewError(domain.CodeInvalidInput, "query", nil)
+	}
+	scopeFilter := query.ScopeFilter
+	if scopeFilter == "" {
+		scopeFilter = port.ScopeFilterBoth
+	}
+	if !scopeFilter.Valid() {
+		return nil, domain.NewError(domain.CodeInvalidInput, "scope_filter", nil)
+	}
+	if query.Limit < 0 {
+		return nil, domain.NewError(domain.CodeInvalidInput, "limit", nil)
+	}
+	if query.At.IsZero() {
+		return nil, domain.NewError(domain.CodeInvalidInput, "at", nil)
+	}
+	for _, status := range query.StatusFilter {
+		if !status.Valid() {
+			return nil, domain.NewError(domain.CodeInvalidInput, "status_filter", nil)
+		}
+	}
+	at, err := formatTime(query.At, "at")
+	if err != nil {
+		return nil, err
+	}
+	match := buildFTSExpression(query.Text)
+	if match == "" {
+		return make([]port.BriefEntry, 0), nil
+	}
+
+	filter := textFilter{from: briefFromSearch, limit: query.Limit}
+	filter.matchCondition(match)
+	filter.where = append(filter.where,
+		"m.valid_from <= ?",
+		"(m.valid_until IS NULL OR m.valid_until > ?)",
+		"m.status <> 'superseded'",
+	)
+	filter.args = append(filter.args, at, at)
+
+	switch scopeFilter {
+	case port.ScopeFilterProject:
+		filter.where = append(filter.where, "m.scope = 'project'")
+	case port.ScopeFilterGlobal:
+		filter.where = append(filter.where, "m.scope = 'global'")
+	case port.ScopeFilterBoth:
+		filter.where = append(filter.where, "(m.scope = 'global' OR m.project_id = ?)")
+		filter.args = append(filter.args, string(query.ProjectID))
+	}
+	if len(query.StatusFilter) > 0 {
+		placeholders := make([]string, 0, len(query.StatusFilter))
+		for _, status := range query.StatusFilter {
+			placeholders = append(placeholders, "?")
+			filter.args = append(filter.args, string(status))
+		}
+		filter.where = append(filter.where, "m.status IN ("+strings.Join(placeholders, ", ")+")")
+	}
+	if topicKey := domain.NormalizeTopicKey(query.TopicKey); topicKey != "" {
+		filter.where = append(filter.where, "m.topic_key = ?")
+		filter.args = append(filter.args, topicKey)
+	}
+	// A pending or rejected proposal is excluded unless the caller asked for
+	// proposals; similar candidates never include one (§11, §12).
+	if candidates || !query.IncludeProposals {
+		filter.where = append(filter.where,
+			"m.proposal_state <> 'pending_approval'",
+			"m.proposal_state <> 'rejected'",
+		)
+	}
+	return t.listBriefEntries(ctx, filter, ` ORDER BY bm25(memory_search), m.id ASC`)
+}
+
+// briefFromSearch is the FROM clause of a text query: the full-text index row
+// of the current version of each memory, so MATCH and bm25 apply to it.
+const briefFromSearch = `FROM memory_search
+	JOIN memories m ON m.id = memory_search.memory_id
+	JOIN memory_versions v ON v.memory_id = memory_search.memory_id
+		AND v.version_number = memory_search.version_number
+		AND m.current_version = memory_search.version_number`
+
+// briefFromPlain is the FROM clause of a query driven by a column filter (a
+// topic key) rather than by the text index: the current version of each
+// memory, without touching the full-text table.
+const briefFromPlain = `FROM memories m
+	JOIN memory_versions v ON v.memory_id = m.id AND v.version_number = m.current_version`
+
+// listBriefEntries runs a brief-entry query: the WHERE clause holds the
+// full-text match condition plus every filter, so no filter is applied after
+// ranking.
+func (t *msTx) listBriefEntries(ctx context.Context, filter textFilter, order string) ([]port.BriefEntry, error) {
+	query := `SELECT m.id, COALESCE(m.project_id, ''), m.scope,
+		COALESCE(v.retrieval_cue, ''), COALESCE(m.memory_type, ''), COALESCE(m.topic_key, ''),
+		m.status, v.provenance_level, m.decision_confirmation, m.proposal_state,
+		COALESCE(m.proposal_for_memory_id, ''), m.valid_from, m.valid_until ` +
+		filter.from + `
+		WHERE ` + strings.Join(filter.where, " AND ") + order
+	if filter.limit > 0 {
+		query += fmt.Sprintf(" LIMIT %d", filter.limit)
+	}
+	rows, err := t.query(ctx, query, filter.args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]port.BriefEntry, 0)
+	for rows.Next() {
+		var (
+			entry                        port.BriefEntry
+			id, projectID, scope         string
+			cue, memoryType, topicKey    string
+			status, provenance, decision string
+			proposalState, proposalForID string
+			validFrom                    string
+			validUntil                   sql.NullString
+		)
+		if err := rows.Scan(&id, &projectID, &scope, &cue, &memoryType, &topicKey,
+			&status, &provenance, &decision, &proposalState, &proposalForID, &validFrom, &validUntil); err != nil {
+			return nil, fmt.Errorf("sqlite: scan brief entry: %w", err)
+		}
+		from, err := parseTime(validFrom)
+		if err != nil {
+			return nil, err
+		}
+		entry = port.BriefEntry{
+			MemoryID:             domain.ID(id),
+			ProjectID:            domain.ID(projectID),
+			Scope:                domain.Scope(scope),
+			RetrievalCue:         cue,
+			MemoryType:           domain.MemoryType(memoryType),
+			TopicKey:             topicKey,
+			Status:               domain.Status(status),
+			ProvenanceLevel:      domain.ProvenanceLevel(provenance),
+			DecisionConfirmation: domain.DecisionConfirmation(decision),
+			ProposalState:        domain.ProposalState(proposalState),
+			ProposalForMemoryID:  domain.ID(proposalForID),
+			ValidFrom:            from,
+		}
+		if validUntil.Valid {
+			until, err := parseTime(validUntil.String)
+			if err != nil {
+				return nil, err
+			}
+			entry.ValidUntil = &until
+		}
+		out = append(out, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: list brief entries: %w", err)
+	}
+	return out, nil
+}
+
+// buildFTSExpression turns the raw query of a client into a safe FTS5 match
+// expression: every token of the query is quoted and the tokens are joined as
+// one phrase, so quotes, `OR`, `NOT` or column syntax in the query are read as
+// text instead of FTS syntax. A query such as `db.QueryRowContext` becomes the
+// phrase "db queryrowcontext", which is what the tokenizer stores.
+func buildFTSExpression(raw string) string {
+	tokens := ftsTokens(raw)
+	if len(tokens) == 0 {
+		return ""
+	}
+	quoted := make([]string, 0, len(tokens))
+	for _, token := range tokens {
+		quoted = append(quoted, `"`+token+`"`)
+	}
+	return strings.Join(quoted, " ")
+}
+
+// ftsTokens splits the raw query the way the unicode61 tokenizer does and
+// keeps combining marks, so an accented query still matches the stored text
+// whatever form the accents were typed in.
+func ftsTokens(raw string) []string {
+	var tokens []string
+	var current strings.Builder
+	flush := func() {
+		if current.Len() == 0 {
+			return
+		}
+		tokens = append(tokens, current.String())
+		current.Reset()
+	}
+	for _, r := range raw {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || unicode.Is(unicode.Mn, r) {
+			current.WriteRune(r)
+			continue
+		}
+		flush()
+	}
+	flush()
+	return tokens
+}

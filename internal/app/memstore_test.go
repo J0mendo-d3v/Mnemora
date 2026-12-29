@@ -266,6 +266,21 @@ func (m *memTx) InsertIdempotencyKey(_ context.Context, record port.IdempotencyR
 	return nil
 }
 
+// search is the E2 lookup surface the E1 use cases here never call: the
+// in-memory store keeps just enough of it to satisfy the port.
+func (m *memTx) ExactDuplicate(context.Context, port.DuplicateQuery) (domain.ID, bool, error) {
+	return "", false, nil
+}
+func (m *memTx) TopicMatches(context.Context, port.TopicQuery) ([]port.BriefEntry, error) {
+	return nil, nil
+}
+func (m *memTx) SearchText(context.Context, port.TextQuery) ([]port.BriefEntry, error) {
+	return nil, nil
+}
+func (m *memTx) SimilarCandidates(context.Context, port.TextQuery) ([]port.BriefEntry, error) {
+	return nil, nil
+}
+
 // Helpers used by the tests to inspect stored state through the store itself.
 func (s *memStore) countProjects() int { return len(s.state.projects) }
 

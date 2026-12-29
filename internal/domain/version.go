@@ -179,7 +179,7 @@ func NewVersion(in VersionInput) (MemoryVersion, error) {
 		source:          in.Source,
 		memoryType:      memoryType,
 		scopeComponent:  strings.TrimSpace(in.ScopeComponent),
-		topicKey:        strings.TrimSpace(in.TopicKey),
+		topicKey:        NormalizeTopicKey(in.TopicKey),
 		provenanceLevel: provenance,
 		epistemicStatus: epistemic,
 		retrievalCue:    strings.TrimSpace(in.RetrievalCue),

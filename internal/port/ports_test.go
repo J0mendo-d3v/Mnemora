@@ -111,6 +111,16 @@ func (fakeInspector) MainWorktreeRoot(context.Context, string) (string, error) {
 }
 func (fakeInspector) RemoteHint(context.Context, string) (string, error) { return "", nil }
 
+// search
+func (fakeTx) ExactDuplicate(context.Context, DuplicateQuery) (domain.ID, bool, error) {
+	return "", false, nil
+}
+func (fakeTx) TopicMatches(context.Context, TopicQuery) ([]BriefEntry, error) { return nil, nil }
+func (fakeTx) SearchText(context.Context, TextQuery) ([]BriefEntry, error)    { return nil, nil }
+func (fakeTx) SimilarCandidates(context.Context, TextQuery) ([]BriefEntry, error) {
+	return nil, nil
+}
+
 var (
 	_ MemoryStore         = fakeStore{}
 	_ Clock               = fakeClock{}
