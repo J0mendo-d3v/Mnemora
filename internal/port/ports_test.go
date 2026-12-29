@@ -314,3 +314,12 @@ func TestConfirmProjectLinkRequiresProjectAndLocation(t *testing.T) {
 func asError(err error, target **domain.Error) bool {
 	return errors.As(err, target)
 }
+
+// D12: the entities of a memory are the complete set of EACH version, so a
+// link names the version itself, not the version that added it.
+func TestMemoryEntityLinkNamesTheVersion(t *testing.T) {
+	link := MemoryEntityLink{MemoryID: "memory-1", VersionNumber: 2, EntityID: "entity-1"}
+	if link.VersionNumber != 2 || link.MemoryID != "memory-1" || link.EntityID != "entity-1" {
+		t.Errorf("link = %+v, want the memory, the version and the entity", link)
+	}
+}

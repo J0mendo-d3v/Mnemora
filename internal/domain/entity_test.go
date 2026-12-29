@@ -2,6 +2,7 @@ package domain
 
 import (
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
@@ -57,8 +58,12 @@ func TestNormalizeNameAppliesUnicodeNFC(t *testing.T) {
 	}
 }
 
+func entityTime() time.Time {
+	return time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
+}
+
 func TestNewEntityBuildsNormalizedValue(t *testing.T) {
-	e, err := NewEntity("  Motor  SQL ", "component", ScopeProject)
+	e, err := NewEntity("  Motor  SQL ", "component", ScopeProject, "project-1", entityTime())
 	if err != nil {
 		t.Fatalf("NewEntity() = %v, want nil", err)
 	}
@@ -74,34 +79,67 @@ func TestNewEntityBuildsNormalizedValue(t *testing.T) {
 	if e.Scope() != ScopeProject {
 		t.Errorf("Scope() = %q, want %q", e.Scope(), ScopeProject)
 	}
+	if e.ProjectID() != "project-1" {
+		t.Errorf("ProjectID() = %q, want %q", e.ProjectID(), "project-1")
+	}
+	if !e.CreatedAt().Equal(entityTime()) {
+		t.Errorf("CreatedAt() = %s, want %s", e.CreatedAt(), entityTime())
+	}
 
-	global, err := NewEntity("Redis", "component", ScopeGlobal)
+	global, err := NewEntity("Redis", "component", ScopeGlobal, "", entityTime())
 	if err != nil {
 		t.Fatalf("NewEntity(global) = %v, want nil", err)
 	}
 	if global.Scope() != ScopeGlobal {
 		t.Errorf("Scope() = %q, want %q", global.Scope(), ScopeGlobal)
 	}
+	if global.ProjectID() != "" {
+		t.Errorf("global ProjectID() = %q, want empty", global.ProjectID())
+	}
+}
+
+// The creation instant is normalised to UTC, so two callers in different
+// zones who name the same instant build the same value.
+func TestNewEntityCreationInstantIsUTC(t *testing.T) {
+	zone := time.FixedZone("offset", 3600)
+	inZone := time.Date(2026, 1, 2, 4, 4, 5, 123456789, zone)
+	e, err := NewEntity("Motor", "component", ScopeGlobal, "", inZone)
+	if err != nil {
+		t.Fatalf("NewEntity() = %v", err)
+	}
+	if e.CreatedAt().Location() != time.UTC {
+		t.Errorf("CreatedAt() location = %v, want UTC", e.CreatedAt().Location())
+	}
+	if !e.CreatedAt().Equal(inZone) {
+		t.Errorf("CreatedAt() = %s, want the same instant %s", e.CreatedAt(), inZone)
+	}
 }
 
 func TestNewEntityRejectsMissingParts(t *testing.T) {
+	at := entityTime()
 	cases := []struct {
 		name      string
 		entity    string
 		kind      string
 		scope     Scope
+		projectID ID
+		createdAt time.Time
 		wantField string
 	}{
-		{"empty name", "", "component", ScopeProject, "name"},
-		{"whitespace-only name", "  \t", "component", ScopeProject, "name"},
-		{"empty kind", "Redis", "", ScopeProject, "kind"},
-		{"whitespace-only kind", "Redis", "  ", ScopeProject, "kind"},
-		{"unknown scope", "Redis", "component", Scope("local"), "scope"},
-		{"empty scope", "Redis", "component", Scope(""), "scope"},
+		{"empty name", "", "component", ScopeProject, "project-1", at, "name"},
+		{"whitespace-only name", "  \t", "component", ScopeProject, "project-1", at, "name"},
+		{"empty kind", "Redis", "", ScopeProject, "project-1", at, "kind"},
+		{"whitespace-only kind", "Redis", "  ", ScopeProject, "project-1", at, "kind"},
+		{"unknown scope", "Redis", "component", Scope("local"), "project-1", at, "scope"},
+		{"empty scope", "Redis", "component", Scope(""), "project-1", at, "scope"},
+		{"project scope without project", "Redis", "component", ScopeProject, "", at, "project_id"},
+		{"project scope with blank project", "Redis", "component", ScopeProject, "  ", at, "project_id"},
+		{"global scope with project", "Redis", "component", ScopeGlobal, "project-1", at, "project_id"},
+		{"zero created_at", "Redis", "component", ScopeGlobal, "", time.Time{}, "created_at"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := NewEntity(tc.entity, tc.kind, tc.scope)
+			_, err := NewEntity(tc.entity, tc.kind, tc.scope, tc.projectID, tc.createdAt)
 			validateInvalidInput(t, err, tc.wantField)
 		})
 	}
@@ -124,6 +162,31 @@ func TestZeroEntityIsRecognisableAndRefused(t *testing.T) {
 	}
 }
 
+// Validate re-checks the project and creation instant invariants for a value
+// that did not come from NewEntity.
+func TestEntityValidateRechecksProjectAndCreatedAt(t *testing.T) {
+	valid := mustEntity(t, "Motor", "component", ScopeProject)
+	cases := []struct {
+		name      string
+		mutate    func(*Entity)
+		wantField string
+	}{
+		{"project scope without project", func(e *Entity) { e.projectID = "" }, "project_id"},
+		{"global scope with project", func(e *Entity) {
+			e.scope = ScopeGlobal
+			e.projectID = "project-1"
+		}, "project_id"},
+		{"zero created_at", func(e *Entity) { e.createdAt = time.Time{} }, "created_at"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := valid
+			tc.mutate(&bad)
+			validateInvalidInput(t, bad.Validate(), tc.wantField)
+		})
+	}
+}
+
 func TestEntityWithIDReturnsCopy(t *testing.T) {
 	e := mustEntity(t, "Motor", "component", ScopeProject)
 	withID := e.WithID("entity-1")
@@ -137,7 +200,11 @@ func TestEntityWithIDReturnsCopy(t *testing.T) {
 
 func mustEntity(t *testing.T, name, kind string, scope Scope) Entity {
 	t.Helper()
-	e, err := NewEntity(name, kind, scope)
+	var projectID ID
+	if scope == ScopeProject {
+		projectID = "project-1"
+	}
+	e, err := NewEntity(name, kind, scope, projectID, entityTime())
 	if err != nil {
 		t.Fatalf("NewEntity(%q, %q, %q) = %v", name, kind, scope, err)
 	}

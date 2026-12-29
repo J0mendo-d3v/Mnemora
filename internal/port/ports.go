@@ -104,27 +104,35 @@ type EntityKey struct {
 
 // EntityRepository finds, inserts and links the entities of a memory.
 type EntityRepository interface {
-	// FindEntity returns the entity of the uniqueness key, or code NotFound.
+	// FindEntity returns the complete entity of the uniqueness key, including
+	// its project id and creation instant, or code NotFound.
 	FindEntity(ctx context.Context, key EntityKey) (domain.Entity, error)
-	// InsertEntity stores an entity with its assigned id and returns it. When
-	// an entity with the same uniqueness key already exists it fails with
-	// code InvalidInput and stores nothing; a save that names an existing
-	// entity finds it with FindEntity and reuses it instead (decision D7).
+	// InsertEntity stores an entity with its assigned id, project and creation
+	// instant, and returns it. The store never reads the wall clock: the
+	// instant comes from the caller's Clock. When an entity with the same
+	// uniqueness key already exists it fails with code InvalidInput and stores
+	// nothing; a save that names an existing entity finds it with FindEntity
+	// and reuses it instead (decision D7).
 	InsertEntity(ctx context.Context, entity domain.Entity) (domain.Entity, error)
-	// LinkEntity records that a memory is linked to an entity since a given
-	// version. Linking the same pair twice is not an error.
+	// LinkEntity records that entity is part of the exact set of entities of
+	// the given version of a memory (decision D12). The entities of a version
+	// are its complete set: an update that removes an entity links it to the
+	// new version only if it stays. Linking a version that does not exist, or
+	// linking the same triple twice, fails with code InvalidInput.
 	LinkEntity(ctx context.Context, link MemoryEntityLink) error
-	// EntitiesOfVersion returns the entities linked to a memory at or before
-	// the given version, ordered by normalized name, with each entity's id.
+	// EntitiesOfVersion returns exactly the entities linked to the given
+	// version of a memory, ordered by normalized name, each complete with its
+	// id, project and creation instant. It returns an empty slice for a
+	// version with no entities.
 	EntitiesOfVersion(ctx context.Context, memoryID domain.ID, versionNumber int) ([]domain.Entity, error)
 }
 
-// MemoryEntityLink is the `memory_entities` row of §3.
+// MemoryEntityLink is one `memory_entities` row of §3: an entity belonging to
+// the complete set of entities of one memory version (decision D12).
 type MemoryEntityLink struct {
 	MemoryID      domain.ID
+	VersionNumber int
 	EntityID      domain.ID
-	VersionAdded  int
-	EntityVersion int
 }
 
 // ProjectRecord is the `projects` row of §3: identity and common fields only.
@@ -218,7 +226,9 @@ type ProjectRepository interface {
 	// live in the folder.
 	ProjectLocationByCommonDir(ctx context.Context, gitCommonDir string) (ProjectLocationRecord, error)
 	// ProjectLocationByPath returns the most recent location row of the
-	// absolute path, or code NotFound.
+	// absolute path whatever its kind (git or path), breaking an equal
+	// creation time by insertion order, or code NotFound. It answers whether
+	// a folder that gained or lost a repository still resolves to the project.
 	ProjectLocationByPath(ctx context.Context, path string) (ProjectLocationRecord, error)
 	// ProjectLocations returns every location of the project ordered by
 	// creation time ascending. It returns an empty slice for a project with no
