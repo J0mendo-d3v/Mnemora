@@ -23,7 +23,9 @@ import (
 
 // SchemaVersion is the newest schema this adapter opens, migrates to and
 // reports to status (§3). A file that declares a newer one is refused.
-const SchemaVersion = 1
+// Version 1 is E1; version 2 adds the normalised content and the text index
+// of E2 (§11, §12).
+const SchemaVersion = 2
 
 // applicationID marks a Mnemora database so a foreign SQLite file is refused
 // instead of initialised over. "MNMR".
@@ -344,11 +346,19 @@ func migrate(ctx context.Context, db *sql.DB, busy time.Duration) error {
 		}
 		return nil
 	}
-	for _, statement := range schemaV1 {
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("sqlite: migrate schema: %w", err)
+	// A brand-new or version 0 file needs the whole E1 schema first; a file
+	// created by E1 already has it and only receives what E2 adds.
+	if version == 0 {
+		for _, statement := range schemaV1 {
+			if _, err := tx.ExecContext(ctx, statement); err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("sqlite: migrate schema: %w", err)
+			}
 		}
+	}
+	if err := applyE2Schema(ctx, tx); err != nil {
+		_ = tx.Rollback()
+		return err
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO metadata (key, value) VALUES ('schema_version', ?)

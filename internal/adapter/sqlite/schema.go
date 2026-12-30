@@ -28,6 +28,15 @@ const deletionAuthorizationValue = "authorised"
 
 const deletionAuthorised = `COALESCE((SELECT value FROM metadata WHERE key = '` + deletionAuthorizationKey + `'), '') = '` + deletionAuthorizationValue + `'`
 
+// memoryVersionsImmutableUpdate is the trigger that makes memory_versions
+// append-only. The schema migration of E2 drops it to backfill the normalised
+// content of the rows E1 stored, then recreates it from this same definition.
+const memoryVersionsImmutableUpdate = `CREATE TRIGGER memory_versions_immutable_update
+		BEFORE UPDATE ON memory_versions
+		BEGIN
+			SELECT RAISE(ABORT, 'immutable: memory_versions');
+		END`
+
 // schemaV1 is the complete schema E1 needs (§3, §4, §5, D9). Tables are STRICT,
 // closed value sets are CHECK constraints named ck_<field> so a constraint
 // failure maps to the input field, and immutability is enforced here, in the
@@ -166,11 +175,7 @@ var schemaV1 = []string{
 			SELECT RAISE(ABORT, 'constraint: version_number');
 		END`,
 
-	`CREATE TRIGGER memory_versions_immutable_update
-		BEFORE UPDATE ON memory_versions
-		BEGIN
-			SELECT RAISE(ABORT, 'immutable: memory_versions');
-		END`,
+	memoryVersionsImmutableUpdate,
 
 	`CREATE TRIGGER memory_versions_immutable_delete
 		BEFORE DELETE ON memory_versions
@@ -281,4 +286,31 @@ var schemaV1 = []string{
 		result BLOB NOT NULL,
 		created_at TEXT NOT NULL ` + tsCheck("created_at") + `
 	) STRICT`,
+}
+
+// schemaV2 is what E2 adds to E1 (§11, §11.1, §12): the normalised content of
+// every stored version for exact-duplicate detection, and the full-text index
+// over the already secret-filtered text of every version. The index receives
+// the filtered content the store holds, so the hidden value of a secret never
+// enters it (D-E2-3). The tokenizer is unicode61 with remove_diacritics 2, so a
+// search matches Spanish and English with or without accents and the tokens of
+// a code identifier (D-E2-5).
+var schemaV2 = []string{
+	// The immutability trigger refuses every UPDATE, so the migration drops
+	// it, adds the column and backfills it, then recreates it from
+	// memoryVersionsImmutableUpdate in the same transaction.
+	`DROP TRIGGER memory_versions_immutable_update`,
+	`ALTER TABLE memory_versions ADD COLUMN normalized_content TEXT NOT NULL DEFAULT ''`,
+	`CREATE INDEX memory_versions_normalized_content ON memory_versions(normalized_content)`,
+	`CREATE VIRTUAL TABLE memory_search USING fts5(
+		content, retrieval_cue, memory_id UNINDEXED, version_number UNINDEXED,
+		tokenize = 'unicode61 remove_diacritics 2')`,
+	// A deleted version leaves the index with it (§14). The authorised
+	// deletion of E5 removes the version rows and this trigger removes their
+	// index rows in the same transaction.
+	`CREATE TRIGGER memory_versions_search_cleanup
+		AFTER DELETE ON memory_versions
+		BEGIN
+			DELETE FROM memory_search WHERE memory_id = OLD.memory_id AND version_number = OLD.version_number;
+		END`,
 }

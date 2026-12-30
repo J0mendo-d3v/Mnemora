@@ -36,8 +36,8 @@ func TestOpenCreatesFileWith0600(t *testing.T) {
 		"SELECT value FROM metadata WHERE key = 'schema_version'").Scan(&version); err != nil {
 		t.Fatalf("read schema_version: %v", err)
 	}
-	if version != "1" {
-		t.Errorf("schema_version = %q, want 1", version)
+	if version != fmt.Sprint(SchemaVersion) {
+		t.Errorf("schema_version = %q, want %d", version, SchemaVersion)
 	}
 	var appID int
 	if err := store.write.QueryRowContext(context.Background(), "PRAGMA application_id").Scan(&appID); err != nil {
@@ -254,7 +254,7 @@ func TestSchemaTooNewLeavesFileUnchanged(t *testing.T) {
 		t.Fatalf("Close = %v", err)
 	}
 	raw := rawOpen(t, path, url.Values{"_pragma": {"busy_timeout(1000)"}})
-	execRaw(t, raw, "UPDATE metadata SET value = '2' WHERE key = 'schema_version'")
+	execRaw(t, raw, "UPDATE metadata SET value = ? WHERE key = 'schema_version'", fmt.Sprint(SchemaVersion+1))
 	if err := raw.Close(); err != nil {
 		t.Fatalf("close raw: %v", err)
 	}
@@ -303,8 +303,8 @@ func TestOlderSchemaMigratesInOneTransaction(t *testing.T) {
 			"SELECT value FROM metadata WHERE key = 'schema_version'").Scan(&version); err != nil {
 			t.Fatalf("read schema_version: %v", err)
 		}
-		if version != "1" {
-			t.Errorf("schema_version = %q, want 1", version)
+		if version != fmt.Sprint(SchemaVersion) {
+			t.Errorf("schema_version = %q, want %d", version, SchemaVersion)
 		}
 		if err := store.write.QueryRowContext(context.Background(),
 			"SELECT value FROM metadata WHERE key = 'kept'").Scan(&kept); err != nil {
@@ -467,6 +467,8 @@ func TestRefusesForeignAndCorruptFilesWithoutOverwriting(t *testing.T) {
 	}
 }
 
+// The E2 schema adds one virtual table; the count below covers it because it
+// must stay exactly the tables E1 and E2 need, with no table of a later slice.
 func TestSchemaTablesAreStrictAndOnlyE1TablesExist(t *testing.T) {
 	store, _ := newStore(t)
 	rows, err := store.write.QueryContext(context.Background(), "PRAGMA table_list")
@@ -482,6 +484,10 @@ func TestSchemaTablesAreStrictAndOnlyE1TablesExist(t *testing.T) {
 			t.Fatalf("scan table_list: %v", err)
 		}
 		if schema != "main" || !strings.HasPrefix(kind, "table") || strings.HasPrefix(name, "sqlite_") {
+			continue
+		}
+		// The FTS5 shadow tables are an implementation detail of the index.
+		if strings.HasPrefix(name, "memory_search_") {
 			continue
 		}
 		tables[name] = strict
@@ -525,7 +531,7 @@ func TestSchemaTooNewWithNonEmptyWALLeavesFilesUnchanged(t *testing.T) {
 		t.Fatalf("close prepared store: %v", err)
 	}
 	raw := rawOpen(t, src, url.Values{"_pragma": {"busy_timeout(1000)", "journal_mode(WAL)"}})
-	execRaw(t, raw, "UPDATE metadata SET value = '2' WHERE key = 'schema_version'")
+	execRaw(t, raw, "UPDATE metadata SET value = ? WHERE key = 'schema_version'", fmt.Sprint(SchemaVersion+1))
 	execRaw(t, raw, "PRAGMA wal_checkpoint(TRUNCATE)")
 	execRaw(t, raw, "INSERT INTO metadata(key, value) VALUES('extra', 'value')")
 	execRaw(t, raw, "UPDATE metadata SET value = 'changed' WHERE key = 'extra'")
@@ -612,8 +618,8 @@ func TestOpenCompletesInterruptedCreation(t *testing.T) {
 				"SELECT value FROM metadata WHERE key = 'schema_version'").Scan(&version); err != nil {
 				t.Fatalf("read schema_version: %v", err)
 			}
-			if version != "1" {
-				t.Errorf("schema_version = %q, want 1", version)
+			if version != fmt.Sprint(SchemaVersion) {
+				t.Errorf("schema_version = %q, want %d", version, SchemaVersion)
 			}
 			var tables int
 			if err := store.write.QueryRowContext(context.Background(),
@@ -713,8 +719,8 @@ func TestConcurrentOpensOfNewPathAllSucceed(t *testing.T) {
 				errs <- err
 				return
 			}
-			if version != "1" {
-				errs <- fmt.Errorf("schema_version = %q, want 1", version)
+			if version != fmt.Sprint(SchemaVersion) {
+				errs <- fmt.Errorf("schema_version = %q, want %d", version, SchemaVersion)
 				return
 			}
 			errs <- nil
@@ -867,7 +873,7 @@ func TestOpenHelperProcess(t *testing.T) {
 		os.Exit(3)
 	}
 	_ = store.Close()
-	if version != "1" {
+	if version != fmt.Sprint(SchemaVersion) {
 		fmt.Fprintf(os.Stderr, "child schema_version = %q\n", version)
 		os.Exit(4)
 	}
@@ -915,8 +921,8 @@ func TestOpenAfterChildKilledDuringCreation(t *testing.T) {
 				"SELECT value FROM metadata WHERE key = 'schema_version'").Scan(&version); err != nil {
 				t.Fatalf("read schema_version after recovery: %v", err)
 			}
-			if version != "1" {
-				t.Errorf("schema_version = %q, want 1", version)
+			if version != fmt.Sprint(SchemaVersion) {
+				t.Errorf("schema_version = %q, want %d", version, SchemaVersion)
 			}
 		})
 	}

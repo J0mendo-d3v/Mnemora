@@ -122,6 +122,26 @@ func (d DecisionConfirmation) Valid() bool {
 	return false
 }
 
+// ProposalState is the state of a replacement proposal (§5). A memory that is
+// not a proposal has ProposalNone; a proposal points at the memory and version
+// it proposes to replace.
+type ProposalState string
+
+const (
+	ProposalNone            ProposalState = "none"
+	ProposalPendingApproval ProposalState = "pending_approval"
+	ProposalApproved        ProposalState = "approved"
+	ProposalRejected        ProposalState = "rejected"
+)
+
+func (s ProposalState) Valid() bool {
+	switch s {
+	case ProposalNone, ProposalPendingApproval, ProposalApproved, ProposalRejected:
+		return true
+	}
+	return false
+}
+
 // Authority is computed from the effective provenance level and the
 // confirmations of the user on the exact version. It is never accepted as
 // input.

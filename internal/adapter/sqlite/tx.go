@@ -174,6 +174,11 @@ func scanMemory(row rowScanner) (port.MemoryRecord, error) {
 	record.TopicKey = stringFromNullable(topicKey)
 	record.Authority = domain.Authority(author)
 	record.DecisionConfirmation = domain.DecisionConfirmation(decisionConfirmation)
+	record.ProposalState = domain.ProposalState(proposalState)
+	record.ProposalForMemoryID = idFromNullable(proposalForMemoryID)
+	if proposalForVersion.Valid {
+		record.ProposalForVersion = int(proposalForVersion.Int64)
+	}
 	parsedFrom, err := parseTime(validFrom)
 	if err != nil {
 		return port.MemoryRecord{}, err
@@ -214,12 +219,17 @@ func (t *msTx) PutMemory(ctx context.Context, record port.MemoryRecord) error {
 	if version == 0 {
 		version = 1
 	}
+	proposal, err := proposalColumns(record)
+	if err != nil {
+		return err
+	}
 	_, err = t.exec(ctx, `INSERT INTO memories (`+memoryColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'none', NULL, NULL, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		string(record.ID), version, nullableID(record.ProjectID), nullableID(record.OriginProjectID),
 		string(record.Scope), nullableString(record.ScopeComponent), nullableString(record.WorktreePath),
 		nullableString(string(record.MemoryType)), string(record.Status), record.CurrentVersion,
-		nullableString(record.TopicKey), string(record.Authority), string(record.DecisionConfirmation),
+		nullableString(domain.NormalizeTopicKey(record.TopicKey)), string(record.Authority), string(record.DecisionConfirmation),
+		proposal.state, proposal.forMemoryID, proposal.forVersion,
 		validFrom, validUntil, updatedAt)
 	if err != nil {
 		return err
@@ -247,16 +257,23 @@ func (t *msTx) UpdateMemory(ctx context.Context, record port.MemoryRecord) error
 	if version == 0 {
 		version = 1
 	}
+	proposal, err := proposalColumns(record)
+	if err != nil {
+		return err
+	}
 	// The store never lowers the record version the caller carries forward.
 	result, err := t.exec(ctx, `UPDATE memories SET
 		version = MAX(version, ?), project_id = ?, origin_project_id = ?, scope = ?, scope_component = ?,
 		worktree_path = ?, memory_type = ?, status = ?, current_version = ?, topic_key = ?,
-		authority = ?, decision_confirmation = ?, valid_from = ?, valid_until = ?, updated_at = ?
+		authority = ?, decision_confirmation = ?,
+		proposal_state = ?, proposal_for_memory_id = ?, proposal_for_version = ?,
+		valid_from = ?, valid_until = ?, updated_at = ?
 		WHERE id = ?`,
 		version, nullableID(record.ProjectID), nullableID(record.OriginProjectID),
 		string(record.Scope), nullableString(record.ScopeComponent), nullableString(record.WorktreePath),
 		nullableString(string(record.MemoryType)), string(record.Status), record.CurrentVersion,
-		nullableString(record.TopicKey), string(record.Authority), string(record.DecisionConfirmation),
+		nullableString(domain.NormalizeTopicKey(record.TopicKey)), string(record.Authority), string(record.DecisionConfirmation),
+		proposal.state, proposal.forMemoryID, proposal.forVersion,
 		validFrom, validUntil, updatedAt, string(record.ID))
 	if err != nil {
 		return err
@@ -304,6 +321,9 @@ func validateMemoryRecord(record port.MemoryRecord) error {
 	if !record.DecisionConfirmation.Valid() {
 		return domain.NewError(domain.CodeInvalidInput, "decision_confirmation", nil)
 	}
+	if record.ProposalState != "" && !record.ProposalState.Valid() {
+		return domain.NewError(domain.CodeInvalidInput, "proposal_state", nil)
+	}
 	if record.ValidFrom.IsZero() {
 		return domain.NewError(domain.CodeInvalidInput, "valid_from", nil)
 	}
@@ -314,6 +334,43 @@ func validateMemoryRecord(record port.MemoryRecord) error {
 		return domain.NewError(domain.CodeInvalidInput, "updated_at", nil)
 	}
 	return nil
+}
+
+// proposalValues holds the §5 proposal columns of a memories row. A record
+// whose ProposalState is empty is an ordinary memory; a proposal carries both
+// the memory it proposes to replace and that memory's version, so the pair
+// rule of the schema holds before the write reaches SQLite.
+type proposalValues struct {
+	state       string
+	forMemoryID any
+	forVersion  any
+}
+
+func proposalColumns(record port.MemoryRecord) (proposalValues, error) {
+	state := record.ProposalState
+	if state == "" {
+		state = domain.ProposalNone
+	}
+	if !state.Valid() {
+		return proposalValues{}, domain.NewError(domain.CodeInvalidInput, "proposal_state", nil)
+	}
+	if state == domain.ProposalNone {
+		if !record.ProposalForMemoryID.IsEmpty() || record.ProposalForVersion != 0 {
+			return proposalValues{}, domain.NewError(domain.CodeInvalidInput, "proposal_for_memory_id", nil)
+		}
+		return proposalValues{state: string(state)}, nil
+	}
+	if record.ProposalForMemoryID.IsEmpty() {
+		return proposalValues{}, domain.NewError(domain.CodeInvalidInput, "proposal_for_memory_id", nil)
+	}
+	if record.ProposalForVersion < 1 {
+		return proposalValues{}, domain.NewError(domain.CodeInvalidInput, "proposal_for_version", nil)
+	}
+	return proposalValues{
+		state:       string(state),
+		forMemoryID: string(record.ProposalForMemoryID),
+		forVersion:  record.ProposalForVersion,
+	}, nil
 }
 
 // --- VersionRepository ---
@@ -507,8 +564,8 @@ func (t *msTx) InsertVersion(ctx context.Context, version domain.MemoryVersion) 
 			dirty = 0
 		}
 	}
-	_, err = t.exec(ctx, `INSERT INTO memory_versions (`+versionColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err = t.exec(ctx, `INSERT INTO memory_versions (`+versionColumns+`, normalized_content)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		string(version.ID()), version.Version(), string(actor.Kind),
 		nullableID(actor.PersonID), nullableID(actor.AgentID), string(actor.DeviceID), createdAt,
 		string(version.MemoryID()), version.VersionNumber(), version.Content(), version.Source(),
@@ -516,11 +573,22 @@ func (t *msTx) InsertVersion(ctx context.Context, version domain.MemoryVersion) 
 		nullableString(version.TopicKey()), string(version.ProvenanceLevel()),
 		nullableString(string(version.EpistemicStatus())), nullableString(version.RetrievalCue()),
 		nullableString(version.Relevance()), confidence,
-		validFrom, validUntil, dirty)
+		validFrom, validUntil, dirty, domain.NormalizeContent(version.Content()))
 	if err != nil {
 		return err
 	}
-	return nil
+	// The text index is fed the already secret-filtered content and retrieval
+	// cue the version carries: the hidden value of a secret never enters it
+	// (D-E2-3). It is written in the same transaction as the version.
+	return insertSearchRow(ctx, txExec{t}, string(version.MemoryID()), version.VersionNumber(),
+		version.Content(), version.RetrievalCue())
+}
+
+// txExec adapts the transaction to the executor the index insert expects.
+type txExec struct{ t *msTx }
+
+func (e txExec) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return e.t.exec(ctx, query, args...)
 }
 
 // nextVersionNumber is the number the next version of memoryID must carry.
