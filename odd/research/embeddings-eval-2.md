@@ -451,12 +451,20 @@ RRF con `fts5_or_bm25`).
 
 ## 11. Cambios posteriores al cierre de este plan
 
-Ninguno todavía. Cualquier cambio (corrección de una etiqueta tras la revisión
-del usuario, una consulta nueva del usuario, un modelo añadido) se anota aquí
-con fecha, qué cambia y por qué, para que se pueda distinguir lo pre-registrado
-de lo decidido después de ver cifras.
+Ninguno en las secciones 1–10 ni en sus cifras. Cualquier cambio (corrección de
+una etiqueta tras la revisión del usuario, una consulta nueva del usuario, un
+modelo añadido) se anota aquí con fecha, qué cambia y por qué, para que se
+pueda distinguir lo pre-registrado de lo decidido después de ver cifras.
 
-- (vacío)
+- **2026-12-30 — Adenda 1: competidores léxicos con morfología (A, B y C).**
+  A petición del usuario se añade un competidor léxico que trate plurales,
+  conjugaciones y género en español, para comprobar si parte de la brecha
+  española (0.353 de recall@5 en test frente a 0.769 en inglés) es morfológica
+  y no semántica. Las secciones 3 y 5 no se tocan: sus cifras y sus umbrales
+  siguen como se escribieron. Si el competidor nuevo supera a `fts5_or_bm25`,
+  la barra del criterio (a) sube a esa nueva mejor línea base + 0.15. El
+  diseño completo, fijado antes de ejecutar nada, está en la **Adenda 1** al
+  final de este documento.
 
 ---
 
@@ -526,3 +534,223 @@ go run ./cmd/scanbench -out ../data/scanbench.json
 El harness no escribe en el repositorio salvo el `-out` y el `-dump` que se le
 pasan; sus bases SQLite de trabajo viven en el directorio temporal del sistema
 y se borran al terminar.
+
+---
+
+## Adenda 1 (2026-12-30) — competidores léxicos con morfología
+
+Escrita **antes de ejecutar** ningún competidor nuevo (el diseño, las reglas y
+los nombres de variante de esta sección se fijan primero; los resultados se
+añaden al final de la sección en el apartado «Resultados medidos»). No cambia
+ninguna cifra ni ningún criterio de las secciones 1–10. Añade tres
+competidores léxicos al harness de `odd/research/embeddings-eval-2/harness`,
+sin modelo y sin red (solo el módulo Go del stemmer).
+
+### A1. Reglas de idioma y de tokens (fijadas antes de medir)
+
+Texto indexado por memoria: el mismo que en las líneas base (el harness guarda
+`retrieval_cue` y `content` en dos columnas indexadas y ordena por
+`bm25(memory_search)`); el competidor A guarda esas dos columnas ya
+transformadas por la regla de abajo, y B las guarda tal cual.
+
+**Tokenización** (igual en documento y en consulta): se corta por todo lo que no
+sea letra, dígito, guion bajo o marca combinante (la misma regla que
+`ftsTokens` del harness). Antes de stemizar se **pliegan las tildes** con la
+misma tabla que `foldAccent` del harness, para que `búsqueda` y `busqueda`
+produzcan el mismo stem: el índice base ya es insensible a tildes
+(`remove_diacritics 2`) y el stemmer debe serlo también.
+
+**Tokens que no se tocan (identificadores y código)**: un token se deja sin
+stemizar (solo se pasa a minúsculas; FTS5 pliega tildes con
+`remove_diacritics 2`) si cumple alguna de:
+
+1. contiene `_` o algún dígito (`SQLITE_BUSY`, `buildFTSExpression`, `w_018`,
+   `FTS5`, `T140`);
+2. tiene una mayúscula después de la primera letra (`ExactDuplicate`,
+   `SaveMemory`, `buildFTSExpression`);
+3. es todo mayúsculas y mide 2 o más letras (`WAL`, `RRF`, `E1`).
+
+El resto de tokens (palabras normales, también las capitalizadas al principio
+de frase como `Bloqueo` o `The`) se stemizan.
+
+**Idioma del stemmer**: `github.com/kljensen/snowball` v0.10.0 (MIT,
+Snowball para español e inglés), con `stemStopWords=false` (las palabras vacías
+de su lista se dejan tal cual; la regla es simétrica en documento y consulta).
+
+- Memoria con `language: "es"` → stemmer español.
+- Memoria con `language: "en"` → stemmer inglés.
+- Memoria con `language: "mixed"` → **ambos** stemmers; si los dos stems
+  coinciden se emite una sola vez, si no se emiten los dos.
+- Consulta (cualquiera que sea su `lang`) → **ambos** stemmers; se emiten los
+  dos stems de cada token (deduplicados) y todos los términos se unen con `OR`.
+
+**Token que es identificador**: se emite tal cual (minúsculas) en documento y
+en consulta. Una misma regla para los dos lados, sin excepciones por consulta.
+El índice de A lleva además `tokenchars '_'` en el tokenizador para que el
+guion bajo no parta el identificador en dos tokens (`SQLITE_BUSY` es un token,
+no `sqlite` + `busy`); es la única diferencia de tokenizador frente al índice
+de la línea base.
+
+### A2. Competidores pre-registrados
+
+Todos corren sobre las 1 135 memorias y las 95 consultas, en la misma corrida
+que las tres líneas base de la sección 3 (que se reejecutan sin cambios para
+que todas las cifras salgan de una sola orden).
+
+- **A. `fts5_stem_bm25`**: FTS5 con `tokenize = 'unicode61 remove_diacritics 2
+  tokenchars ''_'''` sobre el texto transformado por las reglas de A1, consulta
+  `OR` de los términos entrecomillados y `ORDER BY bm25` (límite 100).
+- **B. `fts5_trigram_bm25`**: FTS5 con `tokenize = 'trigram remove_diacritics 1'`
+  sobre el texto original (sin stemmer), consulta con los mismos tokens y
+  entrecomillado que `fts5_or_bm25` unidos por `OR`, `ORDER BY bm25` (límite
+  100). Se elige `remove_diacritics 1` porque las líneas base son insensibles a
+  tildes (`remove_diacritics 2`) y así el trigrama mide «sin stemmer» y no
+  «con tildes». El tokenizador `trigram` existe en el SQLite 3.54.1 de
+  `modernc.org/sqlite v1.64.0` (comprobado antes de esta adenda). Un trozo de
+  consulta de menos de 3 caracteres no casa en trigram: forma parte de la
+  variante y se informa. Variante extra pre-registrada:
+  `fts5_trigram_plain_bm25` (tokenizador `trigram` sin `remove_diacritics`),
+  para ver cuánto pesa la tilde.
+- **C. Híbrido léxico**: fusión por rango recíproco (RRF, `k = 60`, rangos
+  1-based sobre el top-100 de cada vía, empate por `memory_id` ascendente)
+  entre `fts5_or_bm25` y el mejor de A y B. El mejor de A y B se decide **en
+  dev** por recall@5 global (empate: recall@10 global en dev; si sigue el
+  empate, orden alfabético del nombre). Variantes pre-registradas:
+  `lexical_hybrid_stem` = RRF(`fts5_or_bm25`, `fts5_stem_bm25`) y
+  `lexical_hybrid_trigram` = RRF(`fts5_or_bm25`, `fts5_trigram_bm25`); el
+  competidor que se designa «híbrido léxico» es el de la pareja ganadora en
+  dev. Se informan las dos.
+
+### A3. Disciplina de medición
+
+- Ninguna variante se elige con el split de test. Las variantes y la regla de
+  desempate están fijadas arriba; el split de test se ejecuta una sola vez al
+  final para todas.
+- Se informa de todas las variantes ejecutadas, también de las que pierden:
+  recall@5, recall@10 y MRR@10 por grupo (español, inglés, identificadores,
+  mixtas, paráfrasis, global) en dev y en test, y qué devuelve cada una en las
+  12 consultas sin respuesta.
+- La barra para un modelo de la sección 5(a) pasa a ser el mayor recall@5 de
+  paráfrasis en test entre todas las líneas base léxicas medidas (las tres de
+  la sección 3 más A, B y C), más 0.15. Las demás condiciones no cambian.
+- Ficheros de salida nuevos: `data/lexical-report.json` y
+  `data/lexical-dump.json`; `data/baseline-report.json` y
+  `data/baseline-dump.json` quedan como estaban.
+
+### A4. Resultados medidos
+
+Corrida única del 2026-12-30 con
+`go run . -data ../data -out ../data/lexical-report.json -dump ../data/lexical-dump.json`
+desde `odd/research/embeddings-eval-2/harness`, sobre las 1 135 memorias y las
+95 consultas. Las tres líneas base de la sección 3 se reejecutaron en la misma
+orden y dan **exactamente** las cifras de la sección 3 (comprobado fila a
+fila). Salida completa en `data/lexical-report.json` y top-5 por consulta en
+`data/lexical-dump.json`; `data/baseline-report.json` no se ha tocado.
+
+Dependencia añadida: `github.com/kljensen/snowball v0.10.0` (MIT, fijada en
+`go.mod` y `go.sum`); es un stemmer Snowball para español e inglés en Go puro.
+El tokenizador `trigram` existe en el SQLite 3.54.1 de
+`modernc.org/sqlite v1.64.0` (comprobado con una consulta previa a la corrida).
+
+**Variantes ejecutadas (todas, también las que pierden).** Además de A, B y las
+dos parejas de C se ejecutó la variante extra pre-registrada
+`fts5_trigram_plain_bm25` (trigram sin plegar tildes). La pareja designada
+como «híbrido léxico» según la regla de dev de A2 es
+**`lexical_hybrid_trigram`** (B ganó dev: 0.760 de recall@5 global frente a
+0.680 de A); se informan las dos parejas.
+
+Resultados (recall@5 / recall@10 / MRR@10):
+
+#### Conjunto de test (66 consultas; 58 con respuesta)
+
+| Ruta | Español (17) | Inglés (13) | Identificadores (16) | Mixtas (12) | Global (58) | Paráfrasis (30) |
+|---|---|---|---|---|---|---|
+| `fts5_conjunction` | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.562 / 0.562 / 0.385 | 0.000 / 0.000 / 0.000 | 0.155 / 0.155 / 0.106 | 0.000 / 0.000 / 0.000 |
+| `fts5_or_bm25` | 0.353 / 0.471 / 0.223 | 0.769 / 0.769 / 0.669 | 0.938 / 0.938 / 0.667 | 1.000 / 1.000 / 0.917 | 0.741 / 0.776 / 0.589 | 0.533 / 0.600 / 0.416 |
+| `go_bm25_full_content` | 0.353 / 0.353 / 0.201 | 0.769 / 0.846 / 0.679 | 0.938 / 0.938 / 0.661 | 1.000 / 1.000 / 0.875 | 0.741 / 0.759 / 0.575 | 0.533 / 0.567 / 0.408 |
+| **A** `fts5_stem_bm25` | 0.412 / 0.529 / 0.286 | 0.769 / 0.846 / 0.782 | 0.812 / 0.875 / 0.715 | 0.917 / 1.000 / 0.864 | 0.707 / 0.793 / 0.635 | 0.567 / 0.667 / 0.501 |
+| **B** `fts5_trigram_bm25` | 0.294 / 0.412 / 0.204 | 0.769 / 0.769 / 0.583 | 0.812 / 0.938 / 0.604 | 1.000 / 1.000 / 0.840 | 0.690 / 0.759 / 0.531 | 0.500 / 0.567 / 0.369 |
+| B extra `fts5_trigram_plain_bm25` | 0.235 / 0.471 / 0.270 | 0.769 / 0.769 / 0.583 | 0.812 / 0.938 / 0.610 | 0.917 / 0.917 / 0.662 | 0.655 / 0.759 / 0.515 | 0.467 / 0.600 / 0.406 |
+| **C** `lexical_hybrid_stem` | 0.412 / 0.471 / 0.235 | 0.846 / 0.846 / 0.708 | 0.938 / 0.938 / 0.695 | 1.000 / 1.000 / 0.903 | **0.776 / 0.793 / 0.606** | **0.600 / 0.633 / 0.440** |
+| **C** `lexical_hybrid_trigram` (designada) | 0.353 / 0.529 / 0.224 | 0.769 / 0.769 / 0.673 | 0.938 / 0.938 / 0.760 | 1.000 / 1.000 / 0.861 | 0.741 / 0.793 / 0.604 | 0.533 / 0.633 / 0.419 |
+
+#### Conjunto de dev (29 consultas; 25 con respuesta)
+
+| Ruta | Español (8) | Inglés (7) | Identificadores (7) | Mixtas (3) | Global (25) | Paráfrasis (15) |
+|---|---|---|---|---|---|---|
+| `fts5_conjunction` | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.429 / 0.429 / 0.357 | 0.000 / 0.000 / 0.000 | 0.120 / 0.120 / 0.100 | 0.000 / 0.000 / 0.000 |
+| `fts5_or_bm25` | 0.750 / 0.750 / 0.667 | 0.571 / 0.571 / 0.476 | 0.714 / 0.714 / 0.571 | 1.000 / 1.000 / 1.000 | 0.720 / 0.720 / 0.627 | 0.667 / 0.667 / 0.578 |
+| `go_bm25_full_content` | 0.750 / 0.875 / 0.682 | 0.571 / 0.571 / 0.476 | 0.714 / 0.714 / 0.571 | 1.000 / 1.000 / 1.000 | 0.720 / 0.760 / 0.632 | 0.667 / 0.733 / 0.586 |
+| **A** `fts5_stem_bm25` | 0.625 / 0.750 / 0.297 | 0.571 / 0.571 / 0.386 | 0.714 / 0.714 / 0.571 | 1.000 / 1.000 / 0.833 | 0.680 / 0.720 / 0.463 | 0.600 / 0.667 / 0.338 |
+| **B** `fts5_trigram_bm25` | 0.875 / 0.875 / 0.646 | 0.429 / 0.571 / 0.446 | 0.857 / 0.857 / 0.540 | 1.000 / 1.000 / 1.000 | 0.760 / 0.800 / 0.603 | 0.667 / 0.733 / 0.553 |
+| B extra `fts5_trigram_plain_bm25` | 0.875 / 0.875 / 0.667 | 0.429 / 0.571 / 0.446 | 0.857 / 0.857 / 0.540 | 1.000 / 1.000 / 1.000 | 0.760 / 0.800 / 0.610 | 0.667 / 0.733 / 0.564 |
+| **C** `lexical_hybrid_stem` | 0.750 / 0.750 / 0.604 | 0.571 / 0.571 / 0.500 | 0.714 / 0.714 / 0.571 | 1.000 / 1.000 / 1.000 | 0.720 / 0.720 / 0.613 | 0.667 / 0.667 / 0.556 |
+| **C** `lexical_hybrid_trigram` | 0.750 / 0.750 / 0.625 | 0.571 / 0.571 / 0.476 | 0.714 / 0.714 / 0.548 | 1.000 / 1.000 / 1.000 | 0.720 / 0.720 / 0.607 | 0.667 / 0.667 / 0.556 |
+
+#### Qué devuelve cada competidor en las 12 consultas sin respuesta
+
+`returned` es cuántas memorias devuelve (límite 100) y `top` son las 5 primeras.
+Ningún competidor devuelve la lista vacía en ninguna de las 12 consultas: la
+regla de «nada relevante» de la sección 6 sigue haciendo falta.
+
+| Consulta | A `fts5_stem_bm25` | B `fts5_trigram_bm25` | B extra `trigram_plain` | C `hybrid_stem` | C `hybrid_trigram` |
+|---|---|---|---|---|---|
+| `na-01` (dev) | 100: w-113, w-015, d-d18, w-105, d-d26 | 70: w-113, d-c-remotehint, w-015, d-t73, d-t79 | 24: w-113, d-c-remotehint, w-174, w-014, w-077 | 100: w-113, w-015, d-d18, w-105, d-d26 | 100: w-113, w-015, w-105, d-d18, d-d26 |
+| `na-06` (dev) | 100: w-021, w-059, w-015, w-172, w-146 | 100: w-105, w-015, d-t38b, w-101, w-172 | 100: w-172, w-110, w-105, w-134, w-092 | 100: w-059, w-021, w-146, w-015, w-172 | 100: w-015, w-146, w-172, w-059, w-101 |
+| `na-09` (dev) | 100: d-c-language, d-f-077, d-c-new, d-f-296, d-c-idgenerator-183 | 100: d-c-language, d-f-178, w-005, d-f-172, w-038 | 100: d-c-language, d-f-178, w-005, d-f-172, w-038 | 100: d-c-language, d-c-new, d-f-077, d-c-idgenerator-183, d-f-296 | 100: d-c-language, d-f-077, d-c-new, d-f-296, w-038 |
+| `na-12` (dev) | 100: w-085, w-050, w-020, w-030, w-015 | 100: w-050, w-030, w-139, w-015, d-t79 | 100: w-139, w-050, w-030, w-174, w-186 | 100: w-050, w-030, w-015, w-085, w-174 | 100: w-050, w-030, w-015, w-105, w-174 |
+| `na-02` (test) | 100: w-113, d-c-caseresolution, d-c-kind, w-102, w-060 | 22: w-113, d-f-301, d-c-caseresolution, d-f-281, d-f-341 | 22: w-113, d-f-301, d-c-caseresolution, d-f-281, d-f-341 | 100: w-113, d-c-caseresolution, d-c-kind, w-102, w-060 | 100: w-113, d-c-caseresolution, d-c-kind, w-060, w-173 |
+| `na-03` (test) | 100: w-113, w-069, w-051, d-t54, d-t61b | 100: w-113, d-t106, d-s-084, d-s-127, w-016 | 100: w-113, w-069, d-t92, w-105, w-152 | 100: w-113, w-051, d-t54, d-t61b, d-s-125 | 100: w-113, w-051, d-t92, w-018, w-172 |
+| `na-04` (test) | 100: w-010, w-059, w-099, d-s-005, w-095 | 100: w-099, w-117, w-095, w-176, w-010 | 100: w-099, w-095, w-176, w-010, w-148 | 100: w-010, w-059, w-099, d-s-005, w-095 | 100: w-099, w-010, w-095, w-110, w-059 |
+| `na-05` (test) | 100: d-c-options, d-s-153, d-c-initialdecisionconfirmation, d-s-152, d-c-open | 100: d-f-088, d-s-153, d-f-084, d-s-152, d-s-149 | 100: d-f-088, d-s-153, d-f-084, d-s-152, d-s-149 | 100: d-s-153, d-s-152, d-c-options, d-s-149, d-s-151 | 100: d-s-153, d-s-152, d-s-149, d-s-151, d-s-154 |
+| `na-07` (test) | 100: w-169, w-011, w-103, d-c-caseresolution, w-102 | 40: d-c-caseresolution, d-f-301, d-d12, d-f-287, d-f-080 | 40: d-c-caseresolution, d-f-301, d-d12, d-f-287, d-f-080 | 100: w-169, w-011, d-c-caseresolution, w-102, d-c-kind | 100: d-c-caseresolution, d-d12, w-169, d-c-kind, d-c-memoryentitylink |
+| `na-08` (test) | 100: w-192, w-112, w-041, d-t111, w-134 | 100: w-134, w-112, w-002, w-054, d-t113 | 100: w-149, w-134, w-112, w-054, w-043 | 100: w-112, w-134, w-041, d-t129, d-t111 | 100: w-134, w-112, w-176, w-063, w-041 |
+| `na-10` (test) | 100: d-s-042, d-s-014, d-s-016, d-s-013, d-t42 | 1: d-s-042 | 1: d-s-042 | 100: d-s-042, d-s-014, d-s-016, d-s-013, d-t42 | 100: d-s-042, d-s-014, d-s-016, d-s-013, d-t42 |
+| `na-11` (test) | 100: d-c-lowerepistemicstatus, d-c-normalizename, w-171, d-c-admitabsent, d-c-repositoryinspector | 100: d-c-lowerepistemicstatus, d-c-normalizename, d-c-neutralize, d-f-301, w-173 | 100: d-c-lowerepistemicstatus, d-c-normalizename, d-c-neutralize, d-f-301, w-173 | 100: w-171, d-c-admitabsent, w-127, d-c-lowerepistemicstatus, w-173 | 100: w-171, w-173, d-c-lowerepistemicstatus, d-c-options, d-c-admitabsent |
+
+#### Lectura
+
+- **La sospecha se cumple solo en parte.** El stemmer (A) sube el español en
+test de 0.353 a 0.412 de recall@5 (+0.059, una consulta de 17) y de 0.471 a
+0.529 de recall@10, y el inglés de 0.669 a 0.782 de MRR@10 con el mismo
+recall@5; la paráfrasis sube de 0.533 a 0.567 y su MRR@10 de 0.416 a 0.501.
+Pero 0.412 sigue muy lejos de 0.769 en inglés, así que **la mayor parte de la
+brecha española no es morfológica**: las paráfrasis españolas comparten casi
+ningún lexema con la memoria, y el techo léxico en español es bajo aunque se
+steme.
+- **A pierde donde no debe**: identificadores 0.938 → 0.812 (−0.125) y mixtas
+1.000 → 0.917. La regla de «identificadores sin stemizar» no basta: al plegar
+tildes y stemizar el resto, los términos de la consulta de identificadores
+compiten con más ruido y el bm25 cambia de orden. El híbrido por RRF recupera
+identificadores (0.938) y mixtas (1.000), a costa de parte de la ganancia en
+recall@5 de paráfrasis (0.600 → 0.533 en la pareja con trigram).
+- **B (trigram) no sirve aquí**: en test cae a 0.294 de español (por debajo de
+la línea base) y 0.500 de paráfrasis; gana dev (0.875 de español, 0.760
+global) y pierde test (0.690 global). Con 8 consultas españolas en dev, dos
+consultas de diferencia cambian el ganador; es exactamente el caso que la
+regla de «decidir en dev» no puede salvar, y se informa el resultado aunque la
+pareja designada por dev (`lexical_hybrid_trigram`) quede igual que la línea
+base en recall@5 (0.741 global, 0.533 paráfrasis) y solo mejore recall@10 y
+MRR@10. El trigram también depende de tokens de 3+ caracteres: en `na-10`
+devuelve 1 fila y en `na-07` 40, y en `na-01` dev 70.
+- **El mejor competidor léxico medido es `lexical_hybrid_stem`**
+  (`fts5_or_bm25` + `fts5_stem_bm25` por RRF k=60): en test da 0.776 de
+  recall@5 global (el mejor de todos), 0.600 de paráfrasis (el mejor), 0.846
+  de inglés, 0.938 de identificadores y 1.000 de mixtas. Frente a
+  `fts5_or_bm25`: +0.035 global, +0.067 de paráfrasis, +0.077 de inglés
+  (0.769 → 0.846), +0.059 de español, +0.017 de MRR@10 global; en
+  identificadores empata en recall@5 y sube MRR@10 (0.667 → 0.695). Aun así,
+  **no se elige por mirar test**: la regla pre-registrada de A2 designa
+  `lexical_hybrid_trigram` porque B ganó en dev.
+- **La barra del criterio (a) sube.** Con la tabla de test, el mayor recall@5 de
+  paráfrasis entre todas las líneas base léxicas es 0.600
+  (`lexical_hybrid_stem`), así que un modelo debe llegar a **≥ 0.750** en las
+  30 paráfrasis de test (antes 0.683 con 0.533). Las condiciones (b) de
+  identificadores (≥ 0.888) y mixtas (≥ 0.950) no cambian: la mejor línea base
+  léxica sigue en 0.938 y 1.000.
+- Nada de esto cambia la decisión de la sección 10: el competidor léxico no
+  sustituye al modelo para paráfrasis españolas; a lo sumo, si un modelo entra,
+  el híbrido léxico que lo acompañe puede ser `lexical_hybrid_stem` en vez de
+  `fts5_or_bm25` (decisión que se tomará en la fase 2 y que exigiría anotarla
+  aquí). El stemmer `github.com/kljensen/snowball` v0.10.0 (MIT) es la única
+  dependencia nueva.

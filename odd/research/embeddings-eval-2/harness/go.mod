@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	github.com/hybridgroup/yzma v1.36.0
+	github.com/kljensen/snowball v0.10.0
 	github.com/trengrj/go-potion v0.2.1
 	modernc.org/sqlite v1.64.0
 )

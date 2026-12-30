@@ -51,6 +51,9 @@ type Report struct {
 	Cores       int                   `json:"cores"`
 	Corpus      CorpusStats           `json:"corpus"`
 	Paths       map[string]PathReport `json:"paths"`
+	// LexicalHybrid is the pair chosen on dev between the stemmed and the
+	// trigram competitor; it names the path that is "the lexical hybrid".
+	LexicalHybrid string `json:"lexical_hybrid,omitempty"`
 }
 
 // quality computes recall@5, recall@10 and MRR@10 for a set of queries over a
@@ -160,13 +163,9 @@ func noAnswerRows(queries []Query, ranked map[string][]string) []NoAnswerRow {
 	return rows
 }
 
-// evaluatePath runs a ranking function over every query and builds the path
-// report for both splits and the whole set.
-func evaluatePath(name string, queries []Query, rank func(query string, limit int) []string, limit int) PathReport {
-	ranked := make(map[string][]string, len(queries))
-	for _, q := range queries {
-		ranked[q.ID] = rank(q.Query, limit)
-	}
+// evaluateRanked builds the path report from rankings already computed per
+// query id.
+func evaluateRanked(name string, queries []Query, ranked map[string][]string) PathReport {
 	rep := PathReport{Path: name}
 	rep.Dev = quality(name, splitOf(queries, "dev"), ranked)
 	rep.Dev.Split = "dev"
