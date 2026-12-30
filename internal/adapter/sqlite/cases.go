@@ -269,6 +269,18 @@ func (t *msTx) ListOpenCases(ctx context.Context, projectID domain.ID, kind doma
 	return t.queryCases(ctx, `WHERE `+strings.Join(where, " AND ")+` ORDER BY created_at ASC, id ASC`, args...)
 }
 
+// CasesOfMemory returns every case that names the memory, open and closed,
+// whether as memory_id or as second_memory_id, ordered by creation time and
+// id. A memory with no cases returns an empty slice.
+func (t *msTx) CasesOfMemory(ctx context.Context, memoryID domain.ID) ([]port.CaseRecord, error) {
+	if memoryID.IsEmpty() {
+		return nil, domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
+	}
+	return t.queryCases(ctx,
+		`WHERE memory_id = ? OR second_memory_id = ? ORDER BY created_at ASC, id ASC`,
+		string(memoryID), string(memoryID))
+}
+
 func (t *msTx) FindOpenCaseByCause(ctx context.Context, projectID domain.ID, cause domain.CaseCause, memoryID domain.ID) (port.CaseRecord, error) {
 	if !cause.Valid() {
 		return port.CaseRecord{}, domain.NewError(domain.CodeInvalidInput, "cause_code", nil)

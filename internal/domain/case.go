@@ -123,6 +123,21 @@ func (r CaseResolution) ValidFor(kind CaseKind) bool {
 	return false
 }
 
+// ActorMayResolveCase reports the actor matrix of §5 for closing a criterion
+// case: a person resolves approval and succession, an agent only a
+// contradiction between memories that are not confirmed (checked by the use
+// case), and nobody resolves a mechanical case because it closes itself when
+// its cause is gone.
+func ActorMayResolveCase(kind CaseKind, actor ActorKind) bool {
+	switch kind {
+	case CaseKindApproval, CaseKindSuccession:
+		return actor == ActorPerson
+	case CaseKindContradiction:
+		return actor == ActorPerson || actor == ActorAgent
+	}
+	return false
+}
+
 // RelationType is the kind of a relation between two memories (§3).
 type RelationType string
 

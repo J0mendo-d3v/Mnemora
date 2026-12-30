@@ -83,6 +83,10 @@ type UpdateResult struct {
 	SecretMarkers          []secretfilter.Marker
 	DuplicateOf            domain.ID
 	TopicMatches           []SearchResultEntry
+	// PendingCaseID is the approval case opened by this write, when the memory
+	// became a complete unconfirmed decision (E3T3, §5). It stays empty on
+	// every other write.
+	PendingCaseID domain.ID
 }
 
 // update is the use case behind both entry points. It follows the same order
@@ -388,13 +392,22 @@ func (d Dependencies) applyUpdate(
 	// never surfaces one (§13).
 	if sameVersion(current, newVersion) && sameEntitySet(currentEntities, nextEntities) {
 		completeness := domain.EvaluateCompleteness(current)
+		// Nothing changed: the confirmation of the exact version is carried
+		// forward untouched, so a confirmed decision stays confirmed and a
+		// declined one stays declined and never reopens a case for that version
+		// (T77).
+		confirmed, err := tx.VersionConfirmed(ctx, req.MemoryID, current.VersionNumber())
+		if err != nil {
+			return UpdateResult{}, err
+		}
+		provenanceLevel, authority := decisionResponse(current, confirmed)
 		return UpdateResult{
 			MemoryID:               req.MemoryID,
 			Version:                current.VersionNumber(),
 			UnchangedVersion:       true,
 			Status:                 record.Status,
-			ProvenanceLevel:        current.EffectiveProvenance(false),
-			Authority:              current.Authority(false),
+			ProvenanceLevel:        provenanceLevel,
+			Authority:              authority,
 			EpistemicStatus:        current.EpistemicStatus(),
 			EpistemicStatusLowered: lowered,
 			DecisionConfirmation:   record.DecisionConfirmation,
@@ -433,7 +446,11 @@ func (d Dependencies) applyUpdate(
 	}
 
 	completeness := domain.EvaluateCompleteness(newVersion)
-	decisionConfirmation := domain.InitialDecisionConfirmation(newVersion.MemoryType())
+	// A new version never inherits a confirmation of the previous one (§5): an
+	// active decision starts pending and opens its case on this exact version,
+	// even when the previous version was confirmed or declined (T147). A
+	// preliminary decision stays pending and opens nothing until it is complete.
+	decisionConfirmation := decisionConfirmationState(newVersion.MemoryType(), completeness.Status, "")
 
 	updated := record
 	updated.Version = record.Version + 1
@@ -463,14 +480,20 @@ func (d Dependencies) applyUpdate(
 	if err := tx.UpdateMemory(ctx, updated); err != nil {
 		return UpdateResult{}, err
 	}
+	pendingCaseID, err := d.openDecisionCase(ctx, tx, req.MemoryID, record.ProjectID,
+		newVersion.VersionNumber(), completeness.Status, decisionConfirmation, req.Actor, now)
+	if err != nil {
+		return UpdateResult{}, err
+	}
 
+	provenanceLevel, authority := decisionResponse(newVersion, false)
 	return UpdateResult{
 		MemoryID:               req.MemoryID,
 		Version:                newVersion.VersionNumber(),
 		UnchangedVersion:       false,
 		Status:                 completeness.Status,
-		ProvenanceLevel:        newVersion.EffectiveProvenance(false),
-		Authority:              newVersion.Authority(false),
+		ProvenanceLevel:        provenanceLevel,
+		Authority:              authority,
 		EpistemicStatus:        newVersion.EpistemicStatus(),
 		EpistemicStatusLowered: lowered,
 		DecisionConfirmation:   decisionConfirmation,
@@ -480,6 +503,7 @@ func (d Dependencies) applyUpdate(
 		SecretMarkers:          markers,
 		DuplicateOf:            duplicateOf,
 		TopicMatches:           topicMatches,
+		PendingCaseID:          pendingCaseID,
 	}, nil
 }
 
