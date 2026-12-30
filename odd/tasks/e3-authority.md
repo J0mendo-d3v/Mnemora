@@ -252,6 +252,7 @@ Documento leído por los escritores: leer hasta `## Log` antes de empezar. Las c
 
 | id | Task | Specs | Tests | Depends | Zona delicada | Route | Status | Commit |
 |---|---|---|---|---|---|---|---|---|
+| E3T0 | Refuerzo de pruebas de E1 y E2 según la auditoría de trazabilidad: T99 (reintento tras `version_conflict`), T41 y T42 (por el caso de uso `search`), T57 (por `save`) y cinco pruebas débiles. T66 espera a E3T1 y T16 y T67 esperan una decisión del usuario | S5 | T99, T41, T42, T57 | — | pruebas | gentle-ai-worker | [ ] | - |
 | E3T1 | Almacenamiento: esquema v3 con `pending_cases`, `relations` y `evidence`, unicidad de casos abiertos, migración desde v2 que abre los casos de decisiones ya guardadas (D-E3-1), y puertos | S1 | — | — | base de datos | gentle-ai-worker | [ ] | - |
 | E3T2 | Evidencia en `save`, `update` y `get`: tipos, origen asignado por el núcleo, `verified_fact` según evidencia, filtro de secretos; evidencia sumada en duplicados | S1, S2, S3, S4, S5 | T16b, T18, T19, T20, T21, T22, T53, T62, T128, T129 | E3T1 | autoridad, secretos | gentle-ai-worker | [ ] | - |
 | E3T3 | Decisiones sin confirmar: caso `unconfirmed_decision`, operaciones `pending` y `resolve`, confirmación por versión | S1, S2, S5, S6 | T23, T49, T70, T75, T76, T77, T80, T147 | E3T2 | autoridad | gentle-ai-worker | [ ] | - |
@@ -279,3 +280,4 @@ Documento leído por los escritores: leer hasta `## Log` antes de empezar. Las c
 
 - **L1 (2026-12-30) — arranque:** el usuario aprobó «si vamos¡¡¡¡» a la propuesta de corregir E2, fusionar y empezar E3, y después ordenó la fusión con «fusionalo». Los 9 PRs de E1 y E2 quedaron en `main` (025cb80) y E3 sale de ahí en la rama `feat/e3-authority`.
 - **L2 (2026-12-30) — trabajo en paralelo:** «podemos avanzar con multiagente, revisa si es viable y haslo». Viable en parte: se organiza en las etapas de D-E3-10.
+- **L3 (2026-12-30) — auditoría de pruebas de E1 y E2:** 42 de 49 cubiertas, 7 parciales, ninguna sin probar. Cinco huecos son de pruebas (E3T0, más T66 en la etapa 2). T16 y T67 divergen de D13: la especificación pide marcar el secreto en una ruta y D13 la rechaza con `invalid_input`; queda a decisión del usuario.
