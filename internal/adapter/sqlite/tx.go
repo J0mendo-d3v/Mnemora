@@ -620,13 +620,21 @@ func (t *msTx) LinkEntity(ctx context.Context, link port.MemoryEntityLink) error
 	}
 	// The version and the entity must exist; the foreign keys enforce it in
 	// the database, and the version is checked here so a missing version is
-	// reported as NotFound on the version, not on an unnamed constraint.
+	// reported as NotFound on the version, not on an unnamed constraint. Only
+	// an actually missing row is not_found: a cancelled context or a busy
+	// database is a real failure and must not look like a missing row.
 	if err := t.exists(ctx, `SELECT 1 FROM memory_versions WHERE memory_id = ? AND version_number = ?`,
 		string(link.MemoryID), link.VersionNumber); err != nil {
-		return domain.NewError(domain.CodeNotFound, "version_number", nil)
+		if domain.IsCode(err, domain.CodeNotFound) {
+			return domain.NewError(domain.CodeNotFound, "version_number", nil)
+		}
+		return err
 	}
 	if err := t.exists(ctx, `SELECT 1 FROM entities WHERE id = ?`, string(link.EntityID)); err != nil {
-		return domain.NewError(domain.CodeNotFound, "entity_id", nil)
+		if domain.IsCode(err, domain.CodeNotFound) {
+			return domain.NewError(domain.CodeNotFound, "entity_id", nil)
+		}
+		return err
 	}
 	if err := t.exists(ctx, `SELECT 1 FROM memory_entities
 		WHERE memory_id = ? AND version_number = ? AND entity_id = ?`,

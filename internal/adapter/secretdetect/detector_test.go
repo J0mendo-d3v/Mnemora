@@ -1591,8 +1591,21 @@ func TestFindParenthesesAndNonASCIILabels(t *testing.T) {
 			continue
 		}
 		assertMatch(t, tc.text, matches[0], tc.want, matches[0].Class)
-		if !strings.Contains(tc.text, "(") {
+	}
+	// The text after each match survives: only the value is hidden.
+	for _, tc := range []struct{ text, tail string }{
+		{"(password=Xk9(mQ2)zLp) tail", ") tail"},
+		{"(password=Abc(123)45) tail", ") tail"},
+		{"--contraseña Abc12345 tail", " tail"},
+		{"| contraseña | Abc12345 | tail", " | tail"},
+	} {
+		matches := d.Find(tc.text)
+		if len(matches) != 1 {
+			t.Errorf("Find(%q) = %+v, want one match", tc.text, matches)
 			continue
+		}
+		if tail := tc.text[matches[0].End:]; tail != tc.tail {
+			t.Errorf("Find(%q): tail = %q, want %q", tc.text, tail, tc.tail)
 		}
 	}
 	// Surrounding text survives and a rejected value never hides the next
@@ -1687,15 +1700,16 @@ func TestFindPassphrasesWithSpaces(t *testing.T) {
 		{"<password>mi clave larga </password", "mi"},
 		{"<password>Abc12345 resto", "Abc12345"},
 	}
-	for _, tc := range unclosed {
+	unclosedTails := []string{" clave larga\nresto sin cierre", " clave larga </password", " resto"}
+	for i, tc := range unclosed {
 		matches := d.Find(tc.text)
 		if len(matches) != 1 {
 			t.Errorf("Find(%q) = %+v, want one match", tc.text, matches)
 			continue
 		}
 		assertMatch(t, tc.text, matches[0], tc.want, port.SecretPassword)
-		if strings.Contains(maskForProperty(tc.text, matches), "clave larga") == false && tc.text != "<password>Abc12345 resto" && strings.Contains(tc.text, "clave larga") && tc.want != "mi" {
-			t.Errorf("Find(%q) masked the prose after the first run", tc.text)
+		if tail := tc.text[matches[0].End:]; tail != unclosedTails[i] {
+			t.Errorf("Find(%q): tail = %q, want %q", tc.text, tail, unclosedTails[i])
 		}
 	}
 	// An unquoted table cell with several words stays as prose.
@@ -1730,6 +1744,62 @@ func TestFindReviewFixes(t *testing.T) {
 	for _, text := range []string{`'password=Abc12345'`, `"run with password=Abc12345 now"`} {
 		if matches := d.Find(text); len(matches) != 1 || text[matches[0].Start:matches[0].End] != "Abc12345" {
 			t.Errorf("Find(%q) = %+v, want Abc12345", text, matches)
+		}
+	}
+}
+
+// TestFindClosingFixes covers the closing review: one type expression, a value
+// identical to its own label, curl --user, and the gaps left documented.
+func TestFindClosingFixes(t *testing.T) {
+	d := secretdetect.New()
+	untouched := []string{
+		`def connect(token: str, region="eu-west-1")`,
+		`accessToken: accessToken`,
+		`access_token = access_token`,
+	}
+	for _, text := range untouched {
+		if matches := d.Find(text); len(matches) != 0 {
+			t.Errorf("Find(%q) = %+v, want none", text, matches)
+		}
+	}
+	regionText := `Password: stored in vault, region=us-east-1`
+	for _, m := range d.Find(regionText) {
+		got := regionText[m.Start:m.End]
+		if strings.Contains(got, "region") || strings.Contains(got, "us-east-1") {
+			t.Errorf("Find(%q) hid %q; region must stay untouched", regionText, got)
+		}
+	}
+	hides := []struct{ text, want, tail string }{
+		{`def login(user: str, password: str = "abc123")`, `"abc123"`, `)`},
+		{`const API_KEY: &str = "Sup3rSecret"`, `"Sup3rSecret"`, ""},
+		{`var password *string = "Sup3rSecret"`, `"Sup3rSecret"`, ""},
+		{`password: Optional[str] = "Sup3rSecret"`, `"Sup3rSecret"`, ""},
+		{`password: dict[str, str] = "Sup3rSecret"`, `"Sup3rSecret"`, ""},
+		{`password: pkg.Type = "Sup3rSecret"`, `"Sup3rSecret"`, ""},
+		{`password: []byte = "Sup3rSecret"`, `"Sup3rSecret"`, ""},
+		{`curl --user ana:Abc12345 https://x.y`, `ana:Abc12345`, ` https://x.y`},
+		{`curl --user 'ana:Abc12345' https://x.y`, `ana:Abc12345`, `' https://x.y`},
+	}
+	for _, tc := range hides {
+		matches := d.Find(tc.text)
+		if len(matches) != 1 {
+			t.Errorf("Find(%q) = %+v, want one match", tc.text, matches)
+			continue
+		}
+		assertMatch(t, tc.text, matches[0], tc.want, matches[0].Class)
+		if tail := tc.text[matches[0].End:]; tail != tc.tail {
+			t.Errorf("Find(%q): tail = %q, want %q", tc.text, tail, tc.tail)
+		}
+	}
+	// The type stays readable: only the value is hidden.
+	for _, tc := range []struct{ text, typeText string }{
+		{`const API_KEY: &str = "Sup3rSecret"`, "&str"},
+		{`var password *string = "Sup3rSecret"`, "*string"},
+		{`def login(user: str, password: str = "abc123")`, "password: str"},
+	} {
+		out := maskForProperty(tc.text, d.Find(tc.text))
+		if !strings.Contains(out, tc.typeText) {
+			t.Errorf("%q -> %q lost the type %q", tc.text, out, tc.typeText)
 		}
 	}
 }

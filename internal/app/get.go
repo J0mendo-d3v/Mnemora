@@ -1,0 +1,302 @@
+package app
+
+import (
+	"context"
+	"time"
+
+	"github.com/J0mendo-d3v/Mnemora/internal/domain"
+	"github.com/J0mendo-d3v/Mnemora/internal/port"
+)
+
+// GetRequest is the input of get (§15). Actor kind is fixed by the entry point
+// (D8). IncludeDeleted belongs to the deletion slice and is rejected with
+// invalid_input naming the field when true (D1).
+type GetRequest struct {
+	Actor          domain.Actor
+	MemoryID       domain.ID
+	IncludeDeleted bool
+}
+
+// GetResult is the current state of a memory with its current version. The
+// origin project is provenance: it is reported, never used to reach a memory
+// of another project.
+type GetResult struct {
+	MemoryID             domain.ID
+	ProjectID            domain.ID
+	OriginProjectID      domain.ID
+	Locations            []port.ProjectLocationRecord
+	WorktreePath         string
+	Scope                domain.Scope
+	ScopeComponent       string
+	Version              int
+	VersionID            domain.ID
+	Status               domain.Status
+	MemoryType           domain.MemoryType
+	Content              string
+	Source               string
+	RetrievalCue         string
+	Relevance            string
+	Confidence           *domain.Confidence
+	EpistemicStatus      domain.EpistemicStatus
+	ProvenanceLevel      domain.ProvenanceLevel
+	Authority            domain.Authority
+	DecisionConfirmation domain.DecisionConfirmation
+	ValidFrom            time.Time
+	ValidUntil           *time.Time
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	Entities             []domain.Entity
+	MissingFields        []string
+}
+
+// HistoryRequest is the input of history (§15).
+type HistoryRequest struct {
+	Actor    domain.Actor
+	MemoryID domain.ID
+}
+
+// VersionEntry is one immutable version as history shows it: its number, date,
+// actor, origin provenance level, snapshot fields and the fields that changed
+// with respect to the previous version. AgentID is informed by the client and
+// is marked as not verified.
+type VersionEntry struct {
+	Number            int
+	VersionID         domain.ID
+	Date              time.Time
+	ActorKind         domain.ActorKind
+	PersonID          domain.ID
+	AgentID           domain.ID
+	DeviceID          domain.ID
+	AgentIDUnverified bool
+	ProvenanceLevel   domain.ProvenanceLevel
+	ChangedFields     []string
+	// Entities is the complete entity set of this version (D12).
+	Entities        []domain.Entity
+	Content         string
+	Source          string
+	MemoryType      domain.MemoryType
+	RetrievalCue    string
+	Relevance       string
+	EpistemicStatus domain.EpistemicStatus
+	Confidence      *domain.Confidence
+	ValidFrom       time.Time
+	ValidUntil      *time.Time
+	ScopeComponent  string
+	TopicKey        string
+}
+
+// HistoryResult is every version of a memory in ascending order.
+type HistoryResult struct {
+	MemoryID domain.ID
+	Versions []VersionEntry
+}
+
+// get reads the current memory and its current version inside a read-only
+// transaction: it never writes.
+func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error) {
+	if err := req.Actor.Validate(); err != nil {
+		return GetResult{}, err
+	}
+	if req.IncludeDeleted {
+		return GetResult{}, domain.NewError(domain.CodeInvalidInput, "include_deleted", map[string]any{"available": false})
+	}
+	if req.MemoryID.IsEmpty() {
+		return GetResult{}, domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
+	}
+
+	var out GetResult
+	err := d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
+		record, err := tx.CurrentMemory(ctx, req.MemoryID)
+		if err != nil {
+			return err
+		}
+		version, err := tx.CurrentVersion(ctx, req.MemoryID)
+		if err != nil {
+			return err
+		}
+		entities, err := tx.EntitiesOfVersion(ctx, req.MemoryID, version.VersionNumber())
+		if err != nil {
+			return err
+		}
+		locations, err := d.visibleLocations(ctx, tx, record)
+		if err != nil {
+			return err
+		}
+		completeness := domain.EvaluateCompleteness(version)
+		out = GetResult{
+			MemoryID:             record.ID,
+			ProjectID:            record.ProjectID,
+			OriginProjectID:      record.OriginProjectID,
+			Locations:            locations,
+			WorktreePath:         record.WorktreePath,
+			Scope:                record.Scope,
+			ScopeComponent:       version.ScopeComponent(),
+			Version:              version.VersionNumber(),
+			VersionID:            version.ID(),
+			Status:               record.Status,
+			MemoryType:           version.MemoryType(),
+			Content:              version.Content(),
+			Source:               version.Source(),
+			RetrievalCue:         version.RetrievalCue(),
+			Relevance:            version.Relevance(),
+			Confidence:           version.Confidence(),
+			EpistemicStatus:      version.EpistemicStatus(),
+			ProvenanceLevel:      version.EffectiveProvenance(false),
+			Authority:            version.Authority(false),
+			DecisionConfirmation: record.DecisionConfirmation,
+			ValidFrom:            version.ValidFrom(),
+			ValidUntil:           version.ValidUntil(),
+			CreatedAt:            version.CreatedAt(),
+			UpdatedAt:            record.UpdatedAt,
+			Entities:             entities,
+			MissingFields:        completeness.MissingFields,
+		}
+		return nil
+	})
+	if err != nil {
+		return GetResult{}, err
+	}
+	return out, nil
+}
+
+// visibleLocations returns the location data of the memory's own project: the
+// locations the caller may see. The origin project of a global memory is
+// provenance to report, not a door to locations of another project (§3).
+func (d Dependencies) visibleLocations(ctx context.Context, tx port.MemoryTx, record port.MemoryRecord) ([]port.ProjectLocationRecord, error) {
+	if record.ProjectID.IsEmpty() {
+		return nil, nil
+	}
+	return tx.ProjectLocations(ctx, record.ProjectID)
+}
+
+// history reads every version of the memory in ascending order with the
+// fields that changed against the previous one. It never writes.
+func (d Dependencies) history(ctx context.Context, req HistoryRequest) (HistoryResult, error) {
+	if err := req.Actor.Validate(); err != nil {
+		return HistoryResult{}, err
+	}
+	if req.MemoryID.IsEmpty() {
+		return HistoryResult{}, domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
+	}
+
+	var out HistoryResult
+	err := d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
+		if _, err := tx.CurrentMemory(ctx, req.MemoryID); err != nil {
+			return err
+		}
+		versions, err := tx.Versions(ctx, req.MemoryID)
+		if err != nil {
+			return err
+		}
+		out = HistoryResult{MemoryID: req.MemoryID, Versions: make([]VersionEntry, 0, len(versions))}
+		var previous *domain.MemoryVersion
+		var previousEntities []domain.Entity
+		for i := range versions {
+			version := versions[i]
+			entities, err := tx.EntitiesOfVersion(ctx, req.MemoryID, version.VersionNumber())
+			if err != nil {
+				return err
+			}
+			entry := historyEntry(version, entities, previous, previousEntities)
+			out.Versions = append(out.Versions, entry)
+			copyOf := version
+			previous = &copyOf
+			previousEntities = entities
+		}
+		return nil
+	})
+	if err != nil {
+		return HistoryResult{}, err
+	}
+	return out, nil
+}
+
+func historyEntry(v domain.MemoryVersion, entities []domain.Entity, previous *domain.MemoryVersion, previousEntities []domain.Entity) VersionEntry {
+	actor := v.Actor()
+	return VersionEntry{
+		Number:            v.VersionNumber(),
+		VersionID:         v.ID(),
+		Date:              v.CreatedAt(),
+		ActorKind:         actor.Kind,
+		PersonID:          actor.PersonID,
+		AgentID:           actor.AgentID,
+		DeviceID:          actor.DeviceID,
+		AgentIDUnverified: actor.Kind == domain.ActorAgent,
+		ProvenanceLevel:   v.ProvenanceLevel(),
+		ChangedFields:     changedFields(previous, previousEntities, v, entities),
+		Entities:          entities,
+		Content:           v.Content(),
+		Source:            v.Source(),
+		MemoryType:        v.MemoryType(),
+		RetrievalCue:      v.RetrievalCue(),
+		Relevance:         v.Relevance(),
+		EpistemicStatus:   v.EpistemicStatus(),
+		Confidence:        v.Confidence(),
+		ValidFrom:         v.ValidFrom(),
+		ValidUntil:        v.ValidUntil(),
+		ScopeComponent:    v.ScopeComponent(),
+		TopicKey:          v.TopicKey(),
+	}
+}
+
+// changedFields lists, in the order of §5, the versioned fields whose value
+// differs from the previous version, plus confidence and the complete entity
+// set of the version (D12). Every change of a memory leaves a visible trace: a
+// field that changed is named here. A first version lists nothing changed
+// because there is nothing before it.
+func changedFields(previous *domain.MemoryVersion, previousEntities []domain.Entity, current domain.MemoryVersion, currentEntities []domain.Entity) []string {
+	if previous == nil {
+		return nil
+	}
+	var out []string
+	if previous.Content() != current.Content() {
+		out = append(out, "content")
+	}
+	if previous.RetrievalCue() != current.RetrievalCue() {
+		out = append(out, "retrieval_cue")
+	}
+	if previous.Relevance() != current.Relevance() {
+		out = append(out, "relevance")
+	}
+	if previous.MemoryType() != current.MemoryType() {
+		out = append(out, "memory_type")
+	}
+	if previous.Source() != current.Source() {
+		out = append(out, "source")
+	}
+	if previous.EpistemicStatus() != current.EpistemicStatus() {
+		out = append(out, "epistemic_status")
+	}
+	if !sameOptionalConfidence(previous.Confidence(), current.Confidence()) {
+		out = append(out, "confidence")
+	}
+	if previous.ProvenanceLevel() != current.ProvenanceLevel() {
+		out = append(out, "provenance_level")
+	}
+	if !previous.ValidFrom().Equal(current.ValidFrom()) {
+		out = append(out, "valid_from")
+	}
+	if !sameOptionalTime(previous.ValidUntil(), current.ValidUntil()) {
+		out = append(out, "valid_until")
+	}
+	if previous.TopicKey() != current.TopicKey() {
+		out = append(out, "topic_key")
+	}
+	if previous.ScopeComponent() != current.ScopeComponent() {
+		out = append(out, "scope_component")
+	}
+	if !sameEntitySet(previousEntities, currentEntities) {
+		out = append(out, "entities")
+	}
+	return out
+}
+
+func sameOptionalTime(a, b *time.Time) bool {
+	if (a == nil) != (b == nil) {
+		return false
+	}
+	if a == nil {
+		return true
+	}
+	return a.Equal(*b)
+}

@@ -229,7 +229,7 @@ El **LLM del harness** decidirá qué merece conservarse y lo enviará a Mnemora
 
 **Decisión confirmada.** El guardado es híbrido: el agente que trabaja con el usuario guarda decisiones y hallazgos a medida que ocurren, y un agente curador (sección 10.6) atiende lo que quedó sin guardar en la cola y enriquece las memorias existentes.
 
-**Decisión confirmada.** Mnemora rechaza una memoria solo si falta el contenido, el ámbito o la procedencia. Si falta algún otro campo esperado, la guarda como preliminar; si está completa, la guarda normalmente. El filtro de secretos nunca deja un secreto guardado; si vacía el contenido, la memoria se rechaza por falta de contenido (sección 14). El LLM no debe inventar campos para completarla.
+**Decisión confirmada.** Mnemora rechaza una memoria solo si falta el contenido, el ámbito o la procedencia. Si falta algún otro campo esperado, la guarda como preliminar; si está completa, la guarda normalmente. El filtro de secretos se ejecuta antes de guardar nada: reduce el riesgo de guardar un secreto y no lo elimina, porque la detección por patrones puede no detectarlo; si vacía el contenido, la memoria se rechaza por falta de contenido (sección 14). El LLM no debe inventar campos para completarla.
 
 *(propuesta)* Una memoria preliminar usa `status`; aparece en la lista de pendientes hasta que se completa y entonces queda activa. Se entrega etiquetada como preliminar.
 
@@ -459,7 +459,9 @@ Aparte de esas dos vías, el agente curador (sección 10.6) es un cliente más d
 
 **Decisión confirmada.** Cuando el filtro detecta un secreto, oculta el secreto y conserva el resto de la memoria; solo la rechaza si no queda nada útil.
 
-- **Filtro de secretos:** se ejecuta antes de escribir nada, incluida la cola.
+**Decisión confirmada** *(2026-12-29)*. Ante la duda, el filtro oculta: tras un nombre de credencial con asignación oculta casi todo el valor, aceptando que a veces tape una palabra inocente y que el resto de la memoria se conserve.
+
+- **Filtro de secretos:** se ejecuta antes de escribir nada, incluida la cola. Reduce el riesgo de guardar un secreto; no lo elimina: la detección por patrones puede no detectarlo y puede marcar texto inocente.
 - **Contenido recuperado:** se entrega como dato, con su procedencia, nunca como instrucción. Esto reduce, pero no elimina, el riesgo de instrucciones maliciosas almacenadas.
 - **Borrado definitivo:** cubre las versiones de la memoria, sus embeddings, el índice de texto, la cola, el registro local de entregas y las copias bajo control de Mnemora, incluidas las de la nube; del borrado solo se conservan sus datos esenciales, nunca el contenido (sección 11.4); las copias del proveedor pueden conservar datos ya borrados durante un tiempo (sección 13.2).
 - **Telemetría:** ninguna por defecto; el registro local de entregas (sección 11.5) no sale de la máquina. La sincronización en la nube (sección 13.2) es una elección explícita del usuario y no cuenta como telemetría. Las consultas del agente curador a Context7 son otra elección explícita, por proyecto (sección 10.6); según la propuesta de esa sección, un componente intermedio deja salir solo el nombre de la biblioteca, la versión y un tema breve, rechaza el resto y registra la consulta en local. Límite asumido: el núcleo no puede verificar lo que envíe otro curador u otro cliente que lo reemplace, y un tema breve podría llevar todavía algo de información. Publicar un reporte de errores o carencias (sección 13.4) es también una acción explícita del usuario, que ve antes el texto exacto y decide si lo publica, lo guarda o lo descarta.
@@ -505,7 +507,6 @@ Quedan fuera de la primera versión:
 
 - Modelo de embeddings local, que funcione bien en español y con código, y cómo calcular los embeddings en local desde Go.
 - Si el grafo de símbolos y código debe analizar también Go, ahora que Mnemora está escrito en Go.
-- Qué patrones de secretos se detectan.
 - Protocolo de comunicación entre los clientes y el núcleo.
 - Identificación de clientes y permisos.
 - Casos límite de la identidad de proyecto: carpetas sin Git, movimientos y clones.

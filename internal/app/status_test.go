@@ -13,6 +13,7 @@ import (
 	"time"
 
 	gitadapter "github.com/J0mendo-d3v/Mnemora/internal/adapter/git"
+	"github.com/J0mendo-d3v/Mnemora/internal/adapter/secretdetect"
 	"github.com/J0mendo-d3v/Mnemora/internal/domain"
 	"github.com/J0mendo-d3v/Mnemora/internal/port"
 )
@@ -89,7 +90,7 @@ func newHarness(t *testing.T) *harness {
 	store := newMemStore()
 	clock := newStepClock()
 	ids := &seqIDGen{}
-	deps := Dependencies{Store: store, Inspector: inspector, Clock: clock, IDs: ids, SchemaVersion: 1}
+	deps := Dependencies{Store: store, Inspector: inspector, Clock: clock, IDs: ids, Detector: secretdetect.New(), SchemaVersion: 1}
 	return &harness{
 		store:     store,
 		inspector: inspector,
@@ -108,14 +109,20 @@ func personActor() domain.Actor {
 	return domain.Actor{Kind: domain.ActorPerson, PersonID: "person-1", DeviceID: "device-1"}
 }
 
-// createProject calls the function T5 will call inside its transaction.
+// createProject stores a project for path the way the first save does: it
+// inspects the folder outside the transaction and creates the project with
+// its first location inside it.
 func (h *harness) createProject(t *testing.T, path string) (port.ProjectRecord, port.ProjectLocationRecord) {
 	t.Helper()
+	resolved, err := h.agent.deps.inspect(context.Background(), path)
+	if err != nil {
+		t.Fatalf("Inspect(%s): %v", path, err)
+	}
 	var project port.ProjectRecord
 	var location port.ProjectLocationRecord
-	err := h.store.WithinTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+	err = h.store.WithinTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
 		var err error
-		project, location, err = CreateProjectForPath(ctx, tx, h.inspector, h.clock, h.ids, path)
+		project, location, err = createProjectForResolved(ctx, tx, resolved, h.clock.Now().UTC(), h.ids)
 		return err
 	})
 	if err != nil {
@@ -156,11 +163,11 @@ func TestStatusReportsVersionsAndCapabilities(t *testing.T) {
 	if result.SchemaVersion != 1 {
 		t.Errorf("SchemaVersion = %d, want the store schema version 1 from the composition", result.SchemaVersion)
 	}
-	wantCaps := []string{"status", "confirm_project_link"}
+	wantCaps := []string{"status", "confirm_project_link", "save", "get", "history", "update"}
 	if !reflect.DeepEqual(result.Capabilities, wantCaps) {
 		t.Errorf("Capabilities = %v, want %v", result.Capabilities, wantCaps)
 	}
-	for _, later := range []string{"search", "get", "history", "update", "link", "supersede", "pending", "resolve", "delete", "curate", "cleanup"} {
+	for _, later := range []string{"search", "link", "supersede", "pending", "resolve", "delete", "curate", "cleanup"} {
 		for _, cap := range result.Capabilities {
 			if cap == later {
 				t.Errorf("Capabilities contains %q which does not exist yet", later)
@@ -189,7 +196,7 @@ func TestStatusReportsStoreSchemaVersion(t *testing.T) {
 	store := newMemStore()
 	deps := Dependencies{
 		Store: store, Inspector: h.inspector, Clock: newStepClock(), IDs: &seqIDGen{},
-		SchemaVersion: 7,
+		Detector: secretdetect.New(), SchemaVersion: 7,
 	}
 	other, err := NewAgentEntry(deps).Status(context.Background(), StatusRequest{Actor: agentActor()})
 	if err != nil {
@@ -968,6 +975,7 @@ func TestInspectorFailureIsNotReportedAsNotARepository(t *testing.T) {
 		Inspector: errInspector{RepositoryInspector: nil, err: refusal},
 		Clock:     newStepClock(),
 		IDs:       &seqIDGen{},
+		Detector:  secretdetect.New(),
 	}
 	entry := NewAgentEntry(deps)
 	_, err := entry.Status(context.Background(), StatusRequest{Actor: agentActor(), Path: folder})
@@ -1079,7 +1087,8 @@ func TestMatchTokenSurvivesProcessChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	otherProcess := NewTrustedClientEntry(Dependencies{
-		Store: h.store, Inspector: inspector, Clock: newStepClock(), IDs: &seqIDGen{}, SchemaVersion: 1,
+		Store: h.store, Inspector: inspector, Clock: newStepClock(), IDs: &seqIDGen{},
+		Detector: secretdetect.New(), SchemaVersion: 1,
 	})
 	confirmed, err := otherProcess.Status(context.Background(), StatusRequest{
 		Actor: personActor(),
@@ -1435,7 +1444,8 @@ func TestIdempotencyInsertFailureRollsBackTheWrite(t *testing.T) {
 	}
 	store := failingKeyStore{memStore: h.store}
 	entry := NewTrustedClientEntry(Dependencies{
-		Store: store, Inspector: h.inspector, Clock: newStepClock(), IDs: &seqIDGen{}, SchemaVersion: 1,
+		Store: store, Inspector: h.inspector, Clock: newStepClock(), IDs: &seqIDGen{},
+		Detector: secretdetect.New(), SchemaVersion: 1,
 	})
 	before := h.store.countLocations()
 	_, err = entry.Status(context.Background(), StatusRequest{

@@ -19,6 +19,7 @@ type Dependencies struct {
 	Inspector     port.RepositoryInspector
 	Clock         port.Clock
 	IDs           port.IDGenerator
+	Detector      port.SecretDetector
 	SchemaVersion int
 }
 
@@ -45,6 +46,30 @@ func (e *AgentEntry) Status(ctx context.Context, req StatusRequest) (StatusResul
 	return e.deps.status(ctx, req, false)
 }
 
+// Save runs the save use case for an agent.
+func (e *AgentEntry) Save(ctx context.Context, req SaveRequest) (SaveResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.save(ctx, req)
+}
+
+// Get runs the get use case for an agent.
+func (e *AgentEntry) Get(ctx context.Context, req GetRequest) (GetResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.get(ctx, req)
+}
+
+// History runs the history use case for an agent.
+func (e *AgentEntry) History(ctx context.Context, req HistoryRequest) (HistoryResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.history(ctx, req)
+}
+
+// Update runs the update use case for an agent.
+func (e *AgentEntry) Update(ctx context.Context, req UpdateRequest) (UpdateResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.update(ctx, req)
+}
+
 // TrustedClientEntry is the entry point of the trusted local client (§16): the
 // only one that can act as a person and confirm a project link.
 type TrustedClientEntry struct {
@@ -65,6 +90,30 @@ func (e *TrustedClientEntry) actor(given domain.Actor) domain.Actor {
 func (e *TrustedClientEntry) Status(ctx context.Context, req StatusRequest) (StatusResult, error) {
 	req.Actor = e.actor(req.Actor)
 	return e.deps.status(ctx, req, true)
+}
+
+// Save runs the save use case for the trusted client.
+func (e *TrustedClientEntry) Save(ctx context.Context, req SaveRequest) (SaveResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.save(ctx, req)
+}
+
+// Get runs the get use case for the trusted client.
+func (e *TrustedClientEntry) Get(ctx context.Context, req GetRequest) (GetResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.get(ctx, req)
+}
+
+// History runs the history use case for the trusted client.
+func (e *TrustedClientEntry) History(ctx context.Context, req HistoryRequest) (HistoryResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.history(ctx, req)
+}
+
+// Update runs the update use case for the trusted client.
+func (e *TrustedClientEntry) Update(ctx context.Context, req UpdateRequest) (UpdateResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.update(ctx, req)
 }
 
 // now returns the clock instant in UTC; every stored date comes from here.

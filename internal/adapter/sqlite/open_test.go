@@ -1051,3 +1051,54 @@ func TestProbeWithZeroLengthWALAndSharedMemory(t *testing.T) {
 		t.Errorf("probe kind with a zero-length WAL = %v, want probeReady", state.kind)
 	}
 }
+
+// Advisory 2: Open takes no write lock when the database is already at the
+// current schema and has no deletion authorisation to clear, so it succeeds
+// at once while another connection holds a write transaction open.
+func TestOpenTakesNoWriteLockWhenNothingToDo(t *testing.T) {
+	store, path := newStore(t)
+	at := fixedTime()
+	seedProject(t, store, "p1", "/work/repo")
+
+	// Another connection holds the write lock open.
+	release := make(chan struct{})
+	locked := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- store.WithinTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+			_, _, err := tx.InsertProject(ctx, projectRecord("p2", at),
+				pathLocation("p2", "l2", "/work/other", at))
+			close(locked)
+			<-release
+			return err
+		})
+	}()
+	<-locked
+	defer func() {
+		close(release)
+		if err := <-done; err != nil {
+			t.Errorf("writer transaction: %v", err)
+		}
+	}()
+
+	// A short busy timeout would fail if Open needed the write lock.
+	options := Options{BusyTimeout: 250 * time.Millisecond}
+	started := time.Now()
+	reopened, err := Open(context.Background(), path, options)
+	elapsed := time.Since(started)
+	if err != nil {
+		t.Fatalf("Open while a writer holds the lock = %v", err)
+	}
+	defer reopened.Close()
+	if elapsed >= options.BusyTimeout {
+		t.Errorf("Open took %s; it waited for the writer's lock instead of taking no write lock", elapsed)
+	}
+	if err := reopened.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		_, err := tx.CurrentMemory(ctx, "none")
+		return err
+	}); !domain.IsCode(err, domain.CodeNotFound) {
+		t.Errorf("read after Open = %v, want not_found for a missing memory", err)
+	}
+	// Concurrent creation keeps working: the other writer's transaction is
+	// still in flight and commits after release.
+}
