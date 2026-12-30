@@ -275,9 +275,11 @@ Documento leído por los escritores: leer hasta `## Log` antes de empezar. Las c
 - D-E3-8. Las tareas con zona delicada (base de datos, autoridad, secretos) llevan revisión independiente antes de fusionarse, según la regla del usuario (L6 de E1).
 - D-E3-9. Convenio vigente de E1 y E2: código, pruebas y commits en inglés; documentos en español; prueba primero; `gofmt`, `go vet` y `go test ./...` en verde.
 - D-E3-10. Trabajo en paralelo pedido por el usuario (L2), por etapas y con cada escritor en su propio worktree y rama: (1) E3T1 y E3T8a; (2) E3T2 y E3T3; (3) E3T4 y E3T7; (4) E3T5; (5) E3T6 y E3T8b. Una etapa empieza cuando la anterior está integrada y en verde en `feat/e3-authority`. T23 y T80 necesitan E3T2 y E3T3 juntas, así que se prueban al integrar la etapa 2. Nunca hay más de dos escritores a la vez, porque casi todas las tareas tocan `save` y `update`.
+- D-E3-11. Una ruta con un secreto se rechaza con `invalid_input` sobre `path` y nunca se guarda tapada (D13 de E1), porque la ruta es identidad. El usuario eligió esta opción el 2026-12-30. Las filas T16 y T67 de `docs/especificacion-nucleo.md` y cualquier texto de §7 y §8 que diga «marcar» para una ruta se corrigen en un escritor de solo documentación cuando quede un hueco (máximo dos escritores, D-E3-10); después T16 y T67 quedan cubiertas por `internal/app/t5_d13_test.go`.
 
 ## Log
 
 - **L1 (2026-12-30) — arranque:** el usuario aprobó «si vamos¡¡¡¡» a la propuesta de corregir E2, fusionar y empezar E3, y después ordenó la fusión con «fusionalo». Los 9 PRs de E1 y E2 quedaron en `main` (025cb80) y E3 sale de ahí en la rama `feat/e3-authority`.
 - **L2 (2026-12-30) — trabajo en paralelo:** «podemos avanzar con multiagente, revisa si es viable y haslo». Viable en parte: se organiza en las etapas de D-E3-10.
 - **L3 (2026-12-30) — auditoría de pruebas de E1 y E2:** 42 de 49 cubiertas, 7 parciales, ninguna sin probar. Cinco huecos son de pruebas (E3T0, más T66 en la etapa 2). T16 y T67 divergen de D13: la especificación pide marcar el secreto en una ruta y D13 la rechaza con `invalid_input`; queda a decisión del usuario.
+- **L4 (2026-12-30) — decisión sobre rutas con secretos:** el usuario eligió «Rechazar y corregir la especificación». Ver D-E3-11.
