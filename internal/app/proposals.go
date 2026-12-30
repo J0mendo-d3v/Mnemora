@@ -156,8 +156,10 @@ func protectedDecisionChange(current domain.MemoryVersion, next nextVersionField
 
 // updateProposalChanges builds the approval proposals an agent update implies
 // instead of applying them: a change of scope to global (T52) and a protected
-// change on a confirmed decision (T51, T127). Anything else keeps its ordinary
-// update path.
+// change on a confirmed decision (T51, T127). Only an agent proposes: a person
+// modifies a confirmed decision directly (S2 actor matrix), so the
+// trusted-client path keeps its ordinary update path. Anything else keeps its
+// ordinary update path too.
 func (d Dependencies) updateProposalChanges(
 	ctx context.Context,
 	tx port.MemoryTx,
@@ -166,6 +168,9 @@ func (d Dependencies) updateProposalChanges(
 	current domain.MemoryVersion,
 	next nextVersionFields,
 ) ([]proposalChange, error) {
+	if req.Actor.Kind != domain.ActorAgent {
+		return nil, nil
+	}
 	var changes []proposalChange
 	if req.Scope != nil && *req.Scope == domain.ScopeGlobal && record.Scope != domain.ScopeGlobal {
 		changes = append(changes, proposalChange{
@@ -183,7 +188,58 @@ func (d Dependencies) updateProposalChanges(
 			changes = append(changes, change)
 		}
 	}
+	if len(changes) > 0 {
+		if unapplied := unappliedOrdinaryFields(req, current, next, changes); len(unapplied) > 0 {
+			// A mixed request applies nothing: the case records that these
+			// ordinary edits were not applied (R3-001).
+			note := "not_applied=" + strings.Join(unapplied, ",")
+			for i := range changes {
+				if strings.TrimSpace(changes[i].Change) == "" {
+					changes[i].Change = note
+				} else {
+					changes[i].Change += "\n" + note
+				}
+			}
+		}
+	}
 	return changes, nil
+}
+
+// unappliedOrdinaryFields lists, in the order of §5, the fields the request
+// would change that no proposal covers, plus entities and evidence when the
+// request carries them.
+func unappliedOrdinaryFields(
+	req UpdateRequest,
+	current domain.MemoryVersion,
+	next nextVersionFields,
+	changes []proposalChange,
+) []string {
+	proposed := map[string]bool{}
+	for _, change := range changes {
+		for _, field := range change.Fields {
+			proposed[field] = true
+		}
+	}
+	var out []string
+	add := func(name string, changed bool) {
+		if changed && !proposed[name] {
+			out = append(out, name)
+		}
+	}
+	add("content", next.content != current.Content())
+	add("source", next.source != current.Source())
+	add("memory_type", next.memoryType != current.MemoryType())
+	add("retrieval_cue", next.retrievalCue != current.RetrievalCue())
+	add("relevance", next.relevance != current.Relevance())
+	add("epistemic_status", next.epistemicStatus != current.EpistemicStatus())
+	add("confidence", !sameOptionalConfidence(next.confidence, current.Confidence()))
+	add("valid_from", !next.validFrom.Equal(current.ValidFrom()))
+	add("valid_until", !sameOptionalTime(next.validUntil, current.ValidUntil()))
+	add("topic_key", domain.NormalizeTopicKey(next.topicKey) != current.TopicKey())
+	add("scope_component", next.scopeComponent != current.ScopeComponent())
+	add("entities", req.Entities != nil)
+	add("evidence", len(req.Evidence) > 0)
+	return out
 }
 
 var proposalFieldOrder = []string{
