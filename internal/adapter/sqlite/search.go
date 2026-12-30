@@ -261,9 +261,17 @@ const briefFromPlain = `FROM memories m
 // full-text match condition plus every filter, so no filter is applied after
 // ranking.
 func (t *msTx) listBriefEntries(ctx context.Context, filter textFilter, order string) ([]port.BriefEntry, error) {
+	// The brief index reports the effective provenance level of the current
+	// version (§5): a confirmation of the user on that exact version raises it
+	// to selected without ever rewriting the stored origin level.
 	query := `SELECT m.id, COALESCE(m.project_id, ''), m.scope,
 		COALESCE(v.retrieval_cue, ''), COALESCE(m.memory_type, ''), COALESCE(m.topic_key, ''),
-		m.status, v.provenance_level, m.decision_confirmation, m.proposal_state,
+		m.status, CASE WHEN v.provenance_level = 'selected' OR EXISTS (
+			SELECT 1 FROM user_confirmations uc
+			WHERE uc.memory_id = m.id AND uc.memory_version = v.version_number
+				AND uc.action IN ('approve_decision', 'approve_memory', 'approve_change', 'confirm_global')
+		) THEN 'selected' ELSE v.provenance_level END,
+		m.decision_confirmation, m.proposal_state,
 		COALESCE(m.proposal_for_memory_id, ''), m.valid_from, m.valid_until ` +
 		filter.from + `
 		WHERE ` + strings.Join(filter.where, " AND ") + order

@@ -21,7 +21,7 @@ const matchTokenVersion = 1
 
 // Capabilities lists the operations that exist in this slice, in the order of
 // §15. Operations of later slices are absent, not returned empty (D2).
-var Capabilities = []string{"status", "confirm_project_link", "save", "search", "get", "history", "update"}
+var Capabilities = []string{"status", "confirm_project_link", "save", "search", "get", "history", "update", "pending", "resolve"}
 
 // ProjectState is the answer status gives for a path (§8).
 type ProjectState string

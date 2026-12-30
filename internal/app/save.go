@@ -81,6 +81,10 @@ type SaveResult struct {
 	DuplicateOf            domain.ID
 	Candidates             []SearchResultEntry
 	TopicMatches           []SearchResultEntry
+	// PendingCaseID is the approval case opened by this write, when the
+	// memory is a complete unconfirmed decision (E3T3, §5). It stays empty on
+	// every other write.
+	PendingCaseID domain.ID
 }
 
 // save is the use case behind both entry points.
@@ -361,6 +365,7 @@ func (d Dependencies) applySave(
 	}
 	completeness := domain.EvaluateCompleteness(version)
 
+	decisionConfirmation := decisionConfirmationState(version.MemoryType(), completeness.Status, "")
 	record := port.MemoryRecord{
 		ID:                   memoryID,
 		Version:              1,
@@ -373,7 +378,7 @@ func (d Dependencies) applySave(
 		CurrentVersion:       1,
 		TopicKey:             version.TopicKey(),
 		Authority:            version.Authority(false),
-		DecisionConfirmation: domain.InitialDecisionConfirmation(version.MemoryType()),
+		DecisionConfirmation: decisionConfirmation,
 		ValidFrom:            version.ValidFrom(),
 		ValidUntil:           version.ValidUntil(),
 		UpdatedAt:            now,
@@ -393,6 +398,11 @@ func (d Dependencies) applySave(
 			return SaveResult{}, err
 		}
 	}
+	pendingCaseID, err := d.openDecisionCase(ctx, tx, memoryID, projectID, version.VersionNumber(),
+		completeness.Status, decisionConfirmation, req.Actor, now)
+	if err != nil {
+		return SaveResult{}, err
+	}
 
 	// §11.1: the topic matches and the similar candidates of the saved memory
 	// are read after the write, inside the same transaction, and never carry
@@ -406,12 +416,13 @@ func (d Dependencies) applySave(
 		return SaveResult{}, err
 	}
 
+	provenanceLevel, authority := decisionResponse(version, false)
 	return SaveResult{
 		MemoryID:               memoryID,
 		Version:                1,
 		Status:                 completeness.Status,
-		ProvenanceLevel:        version.EffectiveProvenance(false),
-		Authority:              version.Authority(false),
+		ProvenanceLevel:        provenanceLevel,
+		Authority:              authority,
 		EpistemicStatus:        version.EpistemicStatus(),
 		EpistemicStatusLowered: lowered,
 		DecisionConfirmation:   record.DecisionConfirmation,
@@ -422,6 +433,7 @@ func (d Dependencies) applySave(
 		ProjectCreated:         projectCreated,
 		Candidates:             candidates,
 		TopicMatches:           topicMatches,
+		PendingCaseID:          pendingCaseID,
 	}, nil
 }
 

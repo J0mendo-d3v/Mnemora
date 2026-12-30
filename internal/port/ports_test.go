@@ -95,6 +95,9 @@ func (fakeTx) GetCase(context.Context, domain.ID, domain.ID) (CaseRecord, error)
 func (fakeTx) ListOpenCases(context.Context, domain.ID, domain.CaseKind) ([]CaseRecord, error) {
 	return nil, nil
 }
+func (fakeTx) CasesOfMemory(context.Context, domain.ID) ([]CaseRecord, error) {
+	return nil, nil
+}
 func (fakeTx) FindOpenCaseByCause(context.Context, domain.ID, domain.CaseCause, domain.ID) (CaseRecord, error) {
 	return CaseRecord{}, domain.ErrNotFound
 }
@@ -102,6 +105,9 @@ func (fakeTx) FindOpenCaseByPair(context.Context, domain.ID, domain.ID, domain.I
 	return CaseRecord{}, domain.ErrNotFound
 }
 func (fakeTx) CloseCase(context.Context, CaseClosure) (CaseRecord, error) {
+	return CaseRecord{}, nil
+}
+func (fakeTx) MoveOpenCaseVersion(context.Context, domain.ID, int) (CaseRecord, error) {
 	return CaseRecord{}, nil
 }
 func (fakeTx) InsertRelation(context.Context, RelationRecord) error { return nil }

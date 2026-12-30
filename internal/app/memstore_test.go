@@ -266,6 +266,9 @@ func (m *memTx) GetCase(context.Context, domain.ID, domain.ID) (port.CaseRecord,
 func (m *memTx) ListOpenCases(context.Context, domain.ID, domain.CaseKind) ([]port.CaseRecord, error) {
 	return nil, nil
 }
+func (m *memTx) CasesOfMemory(context.Context, domain.ID) ([]port.CaseRecord, error) {
+	return nil, nil
+}
 func (m *memTx) FindOpenCaseByCause(context.Context, domain.ID, domain.CaseCause, domain.ID) (port.CaseRecord, error) {
 	return port.CaseRecord{}, domain.ErrNotFound
 }
@@ -273,6 +276,9 @@ func (m *memTx) FindOpenCaseByPair(context.Context, domain.ID, domain.ID, domain
 	return port.CaseRecord{}, domain.ErrNotFound
 }
 func (m *memTx) CloseCase(context.Context, port.CaseClosure) (port.CaseRecord, error) {
+	return port.CaseRecord{}, nil
+}
+func (m *memTx) MoveOpenCaseVersion(context.Context, domain.ID, int) (port.CaseRecord, error) {
 	return port.CaseRecord{}, nil
 }
 func (m *memTx) InsertRelation(context.Context, port.RelationRecord) error { return nil }
