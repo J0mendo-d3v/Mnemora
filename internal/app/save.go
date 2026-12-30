@@ -171,7 +171,14 @@ func checkSaveLaterInputs(req SaveRequest) error {
 	}
 	scope := domain.Scope(strings.TrimSpace(string(req.Scope)))
 	if scope == domain.ScopeGlobal {
-		return domain.NewError(domain.CodeInvalidInput, "scope", map[string]any{"available": false})
+		// §5: an agent cannot create a global memory; it proposes and the
+		// memory stays in its project (T07). The trusted client's direct
+		// global save belongs to the trusted path (E3T5) and is still refused
+		// here naming the field.
+		if req.Actor.Kind != domain.ActorAgent {
+			return domain.NewError(domain.CodeInvalidInput, "scope", map[string]any{"available": false})
+		}
+		return nil
 	}
 	if scope != domain.ScopeProject {
 		return domain.NewError(domain.CodeInvalidInput, "scope", nil)
@@ -317,6 +324,19 @@ func (d Dependencies) applySave(
 		worktreePath = ""
 	}
 
+	// §5: an agent asking global scope creates the memory in its project and
+	// proposes the move in an approval case (T07).
+	var proposed []proposalChange
+	effectiveScope := req.Scope
+	if req.Actor.Kind == domain.ActorAgent && req.Scope == domain.ScopeGlobal {
+		effectiveScope = domain.ScopeProject
+		proposed = append(proposed, proposalChange{
+			Cause:  domain.CaseCauseGlobalScope,
+			Fields: []string{"scope"},
+			Change: "scope=global",
+		})
+	}
+
 	// §6, S3: verified_fact needs verifiable evidence for this version. A
 	// command_result from the trusted client, or a file_excerpt that matches
 	// its file, proves it; without verifiable evidence it is lowered to
@@ -335,7 +355,7 @@ func (d Dependencies) applySave(
 	// duplicate leaves no entity, project row or memory behind; the answer
 	// describes the refusal only, so no field of a memory that was not created
 	// is reported.
-	if duplicateOf, err := d.findExactDuplicate(ctx, tx, projectID, req.Scope, req.Content, memoryType, req.ScopeComponent, now, ""); err != nil {
+	if duplicateOf, err := d.findExactDuplicate(ctx, tx, projectID, effectiveScope, req.Content, memoryType, req.ScopeComponent, now, ""); err != nil {
 		return SaveResult{}, err
 	} else if !duplicateOf.IsEmpty() {
 		// §11, S4, D-E3-5: the evidence of the duplicate save is added to the
@@ -411,7 +431,7 @@ func (d Dependencies) applySave(
 		ID:                   memoryID,
 		Version:              1,
 		ProjectID:            projectID,
-		Scope:                req.Scope,
+		Scope:                effectiveScope,
 		ScopeComponent:       version.ScopeComponent(),
 		WorktreePath:         worktreePath,
 		MemoryType:           version.MemoryType(),
@@ -447,6 +467,15 @@ func (d Dependencies) applySave(
 	if _, err := d.insertEvidence(ctx, tx, evidence, memoryID, 1, req.Actor, now); err != nil {
 		return SaveResult{}, err
 	}
+	// §5: the proposals this save implies are opened on the same transaction,
+	// the exact version and the actor that wrote the memory.
+	proposalCaseID, markers, err := d.openProposalCases(ctx, tx, memoryID, projectID, 1, proposed, req.Actor, now, markers)
+	if err != nil {
+		return SaveResult{}, err
+	}
+	if pendingCaseID.IsEmpty() {
+		pendingCaseID = proposalCaseID
+	}
 
 	// §11.1: the topic matches and the similar candidates of the saved memory
 	// are read after the write, inside the same transaction, and never carry
@@ -455,7 +484,7 @@ func (d Dependencies) applySave(
 	if err != nil {
 		return SaveResult{}, err
 	}
-	candidates, err := d.similarCandidates(ctx, tx, projectID, req.Scope, version.Content(), now, memoryID)
+	candidates, err := d.similarCandidates(ctx, tx, projectID, effectiveScope, version.Content(), now, memoryID)
 	if err != nil {
 		return SaveResult{}, err
 	}

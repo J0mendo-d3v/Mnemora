@@ -871,7 +871,6 @@ func TestT6UpdateRejectsOutOfScopeInputs(t *testing.T) {
 		{"relationships", func(r *UpdateRequest) {
 			r.Relationships = []RelationshipInput{{Type: "relates_to", ToMemoryID: "m-1"}}
 		}, domain.CodeInvalidInput, "relationships"},
-		{"scope global", func(r *UpdateRequest) { r.Scope = ptr(domain.ScopeGlobal) }, domain.CodeInvalidInput, "scope"},
 		{"scope project", func(r *UpdateRequest) { r.Scope = ptr(domain.ScopeProject) }, domain.CodeInvalidInput, "scope"},
 		{"project change", func(r *UpdateRequest) { r.ProjectID = "another-project" }, domain.CodeInvalidInput, "project_id"},
 		{"authority", func(r *UpdateRequest) { r.Authority = "user_confirmed" }, domain.CodeInvalidInput, "authority"},
@@ -904,9 +903,20 @@ func TestT6UpdateRejectsOutOfScopeInputs(t *testing.T) {
 	if after := tableCounts(t, h.dbPath); !reflect.DeepEqual(after, before) {
 		t.Errorf("rejected updates wrote: %v -> %v", before, after)
 	}
+	// An agent asking global scope proposes the move instead of writing it
+	// (E3T4, T52); the trusted client's direct global update is still refused
+	// naming the field until its own path exists (E3T5).
+	_, err := h.trustedUpdate(t, UpdateRequest{
+		IdempotencyKey: "scope-global-trusted", MemoryID: saved.MemoryID,
+		ExpectedVersion: 1, Scope: ptr(domain.ScopeGlobal),
+	})
+	requireCode(t, err, domain.CodeInvalidInput, "scope")
+	if after := tableCounts(t, h.dbPath); !reflect.DeepEqual(after, before) {
+		t.Errorf("a refused trusted global update wrote: %v -> %v", before, after)
+	}
 	// Unknown memory is not_found; an empty update with a valid key and
 	// version is unchanged_version, not an error.
-	_, err := h.agentUpdate(t, UpdateRequest{IdempotencyKey: "scope-unknown", MemoryID: "no-such-memory", ExpectedVersion: 1})
+	_, err = h.agentUpdate(t, UpdateRequest{IdempotencyKey: "scope-unknown", MemoryID: "no-such-memory", ExpectedVersion: 1})
 	requireCode(t, err, domain.CodeNotFound, "memory_id")
 	res, err := h.agentUpdate(t, UpdateRequest{IdempotencyKey: "scope-noop", MemoryID: saved.MemoryID, ExpectedVersion: 1})
 	if err != nil {

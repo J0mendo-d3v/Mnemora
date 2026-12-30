@@ -272,7 +272,13 @@ func (t *msTx) listBriefEntries(ctx context.Context, filter textFilter, order st
 				AND uc.action IN ('approve_decision', 'approve_memory', 'approve_change', 'confirm_global')
 		) THEN 'selected' ELSE v.provenance_level END,
 		m.decision_confirmation, m.proposal_state,
-		COALESCE(m.proposal_for_memory_id, ''), m.valid_from, m.valid_until ` +
+		COALESCE(m.proposal_for_memory_id, ''),
+		EXISTS (
+			SELECT 1 FROM pending_cases pc
+			WHERE pc.memory_id = m.id AND pc.status = 'open' AND pc.kind = 'approval'
+				AND pc.cause_code IN ('confirmed_decision_change', 'global_scope', 'voluntary_proposal')
+		),
+		m.valid_from, m.valid_until ` +
 		filter.from + `
 		WHERE ` + strings.Join(filter.where, " AND ") + order
 	if filter.limit > 0 {
@@ -291,11 +297,13 @@ func (t *msTx) listBriefEntries(ctx context.Context, filter textFilter, order st
 			cue, memoryType, topicKey    string
 			status, provenance, decision string
 			proposalState, proposalForID string
+			pendingProposal              bool
 			validFrom                    string
 			validUntil                   sql.NullString
 		)
 		if err := rows.Scan(&id, &projectID, &scope, &cue, &memoryType, &topicKey,
-			&status, &provenance, &decision, &proposalState, &proposalForID, &validFrom, &validUntil); err != nil {
+			&status, &provenance, &decision, &proposalState, &proposalForID, &pendingProposal,
+			&validFrom, &validUntil); err != nil {
 			return nil, fmt.Errorf("sqlite: scan brief entry: %w", err)
 		}
 		from, err := parseTime(validFrom)
@@ -314,6 +322,7 @@ func (t *msTx) listBriefEntries(ctx context.Context, filter textFilter, order st
 			DecisionConfirmation: domain.DecisionConfirmation(decision),
 			ProposalState:        domain.ProposalState(proposalState),
 			ProposalForMemoryID:  domain.ID(proposalForID),
+			PendingProposal:      pendingProposal,
 			ValidFrom:            from,
 		}
 		if validUntil.Valid {

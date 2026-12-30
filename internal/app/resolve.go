@@ -42,6 +42,9 @@ type ResolveResult struct {
 	ProvenanceLevel      domain.ProvenanceLevel
 	Authority            domain.Authority
 	SecretMarkers        []secretfilter.Marker
+	// DuplicateOf names, for an approved global_scope case, the existing
+	// exact global duplicate the approval leaves untouched (§5, §11, T101).
+	DuplicateOf domain.ID
 }
 
 // resolve is the use case behind both entry points. It validates the input,
@@ -137,10 +140,12 @@ func (d Dependencies) applyResolve(
 	if !domain.ActorMayResolveCase(record.Kind, req.Actor.Kind) {
 		return ResolveResult{}, domain.NewError(domain.CodeForbidden, "case_id", nil)
 	}
-	// Only approval cases caused by an unconfirmed decision are resolvable in
-	// this slice; every other cause answers invalid_input naming the field and
-	// saying it is not available yet (D1).
-	if record.CauseCode != domain.CaseCauseUnconfirmedDecision {
+	// Causes of later slices answer invalid_input naming the field and saying
+	// it is not available yet (D1); the three causes of this slice dispatch to
+	// their own path.
+	switch record.CauseCode {
+	case domain.CaseCauseUnconfirmedDecision, domain.CaseCauseConfirmedDecisionChange, domain.CaseCauseGlobalScope:
+	default:
 		return ResolveResult{}, domain.NewError(domain.CodeInvalidInput, "cause_code", map[string]any{"available": false})
 	}
 	switch req.Resolution {
@@ -174,71 +179,25 @@ func (d Dependencies) applyResolve(
 	}
 	result.Version = version.VersionNumber()
 
-	switch req.Resolution {
-	case domain.CaseResolutionApproved:
-		// §15: an approval requires expected_version and it must match both the
-		// version the case proposed for and the memory's current version; a
-		// stale version is version_conflict and the case stays open (§5,
-		// T136).
-		if req.ExpectedVersion < 1 {
-			return ResolveResult{}, domain.NewError(domain.CodeInvalidInput, "expected_version", nil)
-		}
-		if req.ExpectedVersion != record.ProposedForVersion || req.ExpectedVersion != memory.CurrentVersion {
-			return ResolveResult{}, domain.NewError(domain.CodeVersionConflict, "expected_version",
-				map[string]any{"current_version": memory.CurrentVersion})
-		}
-		// §5: approving never rewrites the version. The confirmation row names
-		// the exact memory and version, the memory row records the confirmed
-		// decision and the effective authority, and the stored origin level of
-		// the version stays as it was.
-		if err := tx.PutConfirmation(ctx, port.ConfirmationRecord{
-			ID:            d.IDs.NewID(),
-			Version:       1,
-			MemoryID:      result.MemoryID,
-			MemoryVersion: version.VersionNumber(),
-			CaseID:        record.ID,
-			Action:        port.ActionApproveDecision,
-			PersonID:      req.Actor.PersonID,
-			DeviceID:      req.Actor.DeviceID,
-			CapturedAt:    now,
-			CreatedAt:     now,
-		}); err != nil {
+	switch record.CauseCode {
+	case domain.CaseCauseConfirmedDecisionChange:
+		// §5: approving a proposed change only closes the case and records who
+		// resolved it; the change itself is re-applied by the user through
+		// update, so approving inserts no version and no confirmation.
+		result, err = d.resolveConfirmedDecisionChange(ctx, tx, record, req, memory, version, now, result)
+		if err != nil {
 			return ResolveResult{}, err
 		}
-		updated := memory
-		updated.Version = memory.Version + 1
-		updated.DecisionConfirmation = domain.DecisionConfirmed
-		updated.Authority = version.Authority(true)
-		updated.UpdatedAt = now
-		if err := tx.UpdateMemory(ctx, updated); err != nil {
+	case domain.CaseCauseGlobalScope:
+		result, err = d.resolveGlobalScope(ctx, tx, record, req, memory, version, now, result)
+		if err != nil {
 			return ResolveResult{}, err
 		}
-		result.DecisionConfirmation = domain.DecisionConfirmed
-		result.ProvenanceLevel = version.EffectiveProvenance(true)
-		result.Authority = version.Authority(true)
-	case domain.CaseResolutionRejected:
-		// §15: when the caller states the version it saw it must still be the
-		// current one and the one the case proposes for, or the resolve is
-		// version_conflict and closes nothing.
-		if req.ExpectedVersion != 0 &&
-			(req.ExpectedVersion != record.ProposedForVersion || req.ExpectedVersion != memory.CurrentVersion) {
-			return ResolveResult{}, domain.NewError(domain.CodeVersionConflict, "expected_version",
-				map[string]any{"current_version": memory.CurrentVersion})
-		}
-		// §5: a rejected decision stays unconfirmed and is never asked about
-		// again for that exact version; its authority follows the stored origin
-		// level, and no new case is opened here.
-		updated := memory
-		updated.Version = memory.Version + 1
-		updated.DecisionConfirmation = domain.DecisionDeclined
-		updated.Authority = version.Authority(false)
-		updated.UpdatedAt = now
-		if err := tx.UpdateMemory(ctx, updated); err != nil {
+	case domain.CaseCauseUnconfirmedDecision:
+		result, err = d.resolveUnconfirmedDecision(ctx, tx, record, req, memory, version, now, result)
+		if err != nil {
 			return ResolveResult{}, err
 		}
-		result.DecisionConfirmation = domain.DecisionDeclined
-		result.ProvenanceLevel = version.EffectiveProvenance(false)
-		result.Authority = version.Authority(false)
 	}
 
 	closed, err := tx.CloseCase(ctx, port.CaseClosure{
