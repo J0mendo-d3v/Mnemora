@@ -316,12 +316,17 @@ func TestT5SaveWithoutConfidenceReportsEmptyEntitiesAndEvidence(t *testing.T) {
 		t.Errorf("idempotency_keys = %d, want 1", n)
 	}
 
-	// confidence invalid is invalid_input naming confidence.
+	// confidence invalid is invalid_input naming confidence and leaves the store
+	// unchanged: no memory and no idempotency key are written.
+	countsBefore := tableCounts(t, h.dbPath)
 	bad := domain.Confidence("very high")
 	req = completeSave("t66-bad-confidence", "contenido valido", folder)
 	req.Confidence = &bad
 	_, err = h.agentSave(t, req)
 	requireCode(t, err, domain.CodeInvalidInput, "confidence")
+	if after := tableCounts(t, h.dbPath); !reflect.DeepEqual(after, countsBefore) {
+		t.Errorf("invalid confidence wrote to the store: %v -> %v", countsBefore, after)
+	}
 }
 
 // T103: save without valid_from uses created_at; valid_until must be after it
@@ -835,6 +840,26 @@ func TestT5SaveDecisionConfirmation(t *testing.T) {
 	}
 	if pres.DecisionConfirmation != domain.DecisionPending {
 		t.Errorf("trusted DecisionConfirmation = %q, want pending in E1", pres.DecisionConfirmation)
+	}
+	// The stored memory itself carries the decision and its pending
+	// confirmation, with the person recorded as the actor of version 1.
+	personGot := h.get(t, pres.MemoryID)
+	if personGot.MemoryType != domain.MemoryTypeDecision {
+		t.Errorf("get MemoryType = %q, want decision", personGot.MemoryType)
+	}
+	if personGot.DecisionConfirmation != domain.DecisionPending {
+		t.Errorf("get DecisionConfirmation = %q, want pending", personGot.DecisionConfirmation)
+	}
+	if personGot.Content != personDecision.Content {
+		t.Errorf("get Content = %q, want %q", personGot.Content, personDecision.Content)
+	}
+	if personGot.ProvenanceLevel != domain.ProvenanceDeclared || personGot.Authority != domain.AuthorityAgentDeclared {
+		t.Errorf("get provenance/authority = %q/%q, want declared/agent_declared", personGot.ProvenanceLevel, personGot.Authority)
+	}
+	if hist := h.history(t, pres.MemoryID); len(hist.Versions) != 1 ||
+		hist.Versions[0].ActorKind != domain.ActorPerson || hist.Versions[0].PersonID != "person-1" ||
+		hist.Versions[0].AgentID != "" || hist.Versions[0].DeviceID != "device-1" {
+		t.Errorf("trusted decision history = %+v, want one version recorded for the person", hist.Versions)
 	}
 }
 

@@ -277,6 +277,57 @@ func TestT43SearchIsolatesProjectsAndAppliesScopeFilter(t *testing.T) {
 	}
 }
 
+// T41: search matches Spanish and English text with and without accents
+// through its use case; T42: an exact code identifier in the content is found.
+func TestT41T42SearchMatchesAccentsInBothLanguagesAndCodeIdentifiers(t *testing.T) {
+	h := newT5(t)
+
+	spanishFolder := h.folder(t, "spanish")
+	spanish := h.saveSearch(t, "search-t41-spanish", "La sesión expira tras treinta minutos de inactividad.", spanishFolder)
+	if spanish.Status != domain.StatusActive {
+		t.Fatalf("Spanish save status = %q, want active", spanish.Status)
+	}
+	unaccentedFolder := h.folder(t, "unaccented")
+	unaccented := h.saveSearch(t, "search-t41-unaccented", "La sesion expira tras treinta minutos de inactividad.", unaccentedFolder)
+	englishFolder := h.folder(t, "english")
+	english := h.saveSearch(t, "search-t41-english", "The naïve session expires after thirty minutes of inactivity.", englishFolder)
+	codeFolder := h.folder(t, "code")
+	code := h.saveSearch(t, "search-t42-code", "Si SQLITE_BUSY aparece, llama a get_or_create_user y db.QueryRowContext.", codeFolder)
+
+	cases := []struct {
+		name    string
+		query   string
+		project domain.ID
+		want    domain.ID
+	}{
+		{"T41 accented query on accented Spanish memory", "sesión", spanish.ProjectID, spanish.MemoryID},
+		{"T41 unaccented query on accented Spanish memory", "sesion", spanish.ProjectID, spanish.MemoryID},
+		{"T41 accented query on unaccented Spanish memory", "sesión", unaccented.ProjectID, unaccented.MemoryID},
+		{"T41 unaccented query on unaccented Spanish memory", "sesion", unaccented.ProjectID, unaccented.MemoryID},
+		{"T41 Spanish word without accents", "inactividad", spanish.ProjectID, spanish.MemoryID},
+		{"T41 English accented query", "naïve", english.ProjectID, english.MemoryID},
+		{"T41 English unaccented query", "naive", english.ProjectID, english.MemoryID},
+		{"T41 English word", "inactivity", english.ProjectID, english.MemoryID},
+		{"T42 screaming snake identifier", "SQLITE_BUSY", code.ProjectID, code.MemoryID},
+		{"T42 function identifier", "get_or_create_user", code.ProjectID, code.MemoryID},
+		{"T42 method identifier", "db.QueryRowContext", code.ProjectID, code.MemoryID},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := h.search(t, SearchRequest{
+				Query: tc.query, ProjectID: tc.project, ScopeFilter: port.ScopeFilterProject,
+			})
+			if err != nil {
+				t.Fatalf("Search(%q) = %v", tc.query, err)
+			}
+			ids := searchEntryIDs(res)
+			if len(ids) != 1 || ids[0] != tc.want {
+				t.Errorf("Search(%q) ids = %v, want [%s]", tc.query, ids, tc.want)
+			}
+		})
+	}
+}
+
 // T74, D-E2-4: include_proposals is accepted and, before proposals exist, it
 // does not change the result: a normal memory saved with proposal_state none
 // appears without it, and asking for proposals still returns the same memory.
@@ -463,6 +514,7 @@ func TestSearchValidatesInputsAndActor(t *testing.T) {
 	})
 
 	t.Run("actor rules apply to every entry point", func(t *testing.T) {
+		before := tableCounts(t, h.dbPath)
 		// The agent entry point forces actor_kind agent and never trusts a
 		// person id from the data; it still requires an agent_id and device_id.
 		_, err := h.agent.Search(context.Background(), SearchRequest{
@@ -470,28 +522,47 @@ func TestSearchValidatesInputsAndActor(t *testing.T) {
 			Query: "sqlite", ProjectID: saved.ProjectID,
 		})
 		requireCode(t, err, domain.CodeInvalidInput, "agent_id")
-		if _, err := h.agent.Search(context.Background(), SearchRequest{
+		agentRes, err := h.agent.Search(context.Background(), SearchRequest{
 			Actor: domain.Actor{Kind: domain.ActorPerson, PersonID: "person-1", AgentID: "agent-1", DeviceID: "device-1"},
 			Query: "sqlite", ProjectID: saved.ProjectID,
-		}); err != nil {
+		})
+		if err != nil {
 			t.Fatalf("agent entry with agent_id = %v", err)
+		}
+		if len(agentRes.Entries) != 1 || agentRes.Entries[0].MemoryID != saved.MemoryID {
+			t.Fatalf("agent entry result = %v, want [%s]", searchEntryIDs(agentRes), saved.MemoryID)
+		}
+		entry := agentRes.Entries[0]
+		if entry.MemoryType != domain.MemoryTypeSemantic || entry.Status != domain.StatusActive ||
+			entry.ProvenanceLevel != domain.ProvenanceDeclared || entry.Preliminary || entry.NotConfirmed {
+			t.Errorf("agent entry = %+v, want the active declared semantic memory with both flags false", entry)
 		}
 		_, err = h.trusted.Search(context.Background(), SearchRequest{
 			Actor: domain.Actor{Kind: domain.ActorAgent, AgentID: "agent-1", DeviceID: "device-1"},
 			Query: "sqlite", ProjectID: saved.ProjectID,
 		})
 		requireCode(t, err, domain.CodeInvalidInput, "person_id")
-		if _, err := h.trusted.Search(context.Background(), SearchRequest{
+		trustedRes, err := h.trusted.Search(context.Background(), SearchRequest{
 			Actor: domain.Actor{Kind: domain.ActorAgent, PersonID: "person-1", AgentID: "agent-1", DeviceID: "device-1"},
 			Query: "sqlite", ProjectID: saved.ProjectID,
-		}); err != nil {
+		})
+		if err != nil {
 			t.Fatalf("trusted entry with person_id = %v", err)
+		}
+		if len(trustedRes.Entries) != 1 || trustedRes.Entries[0].MemoryID != saved.MemoryID {
+			t.Errorf("trusted entry result = %v, want [%s]", searchEntryIDs(trustedRes), saved.MemoryID)
+		}
+		if !reflect.DeepEqual(trustedRes, agentRes) {
+			t.Errorf("trusted entry result = %+v, want the same result as the agent entry %+v", trustedRes, agentRes)
 		}
 		_, err = h.agent.Search(context.Background(), SearchRequest{
 			Actor: domain.Actor{AgentID: "agent-1"},
 			Query: "sqlite", ProjectID: saved.ProjectID,
 		})
 		requireCode(t, err, domain.CodeInvalidInput, "device_id")
+		if after := tableCounts(t, h.dbPath); !reflect.DeepEqual(after, before) {
+			t.Errorf("search wrote to the store: %v -> %v", before, after)
+		}
 	})
 }
 
