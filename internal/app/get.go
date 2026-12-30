@@ -46,6 +46,7 @@ type GetResult struct {
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
 	Entities             []domain.Entity
+	Evidence             []EvidenceView
 	MissingFields        []string
 	// OpenCases are the open cases of the memory as data; NotConfirmed carries
 	// the label no confirmada when a decision is pending or declined (§12,
@@ -149,7 +150,16 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 			openCases = append(openCases, caseEntry(c))
 		}
 		provenanceLevel, authority := decisionResponse(version, confirmed)
-		completeness := domain.EvaluateCompleteness(version)
+		evidence, err := tx.ListEvidence(ctx, req.MemoryID, evidenceVisibilityProject(record))
+		if err != nil {
+			return err
+		}
+		baseDir, err := memoryEvidenceBaseDir(ctx, tx, record)
+		if err != nil {
+			return err
+		}
+		epistemic, _ := effectiveEpistemicStatus(version.EpistemicStatus(), evidence, version.VersionNumber(), baseDir, nil)
+		completeness := domain.EvaluateCompletenessWithEvidence(version, hasEvidenceAtVersion(evidence, version.VersionNumber()))
 		out = GetResult{
 			MemoryID:             record.ID,
 			ProjectID:            record.ProjectID,
@@ -167,7 +177,7 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 			RetrievalCue:         version.RetrievalCue(),
 			Relevance:            version.Relevance(),
 			Confidence:           version.Confidence(),
-			EpistemicStatus:      version.EpistemicStatus(),
+			EpistemicStatus:      epistemic,
 			ProvenanceLevel:      provenanceLevel,
 			Authority:            authority,
 			DecisionConfirmation: record.DecisionConfirmation,
@@ -176,6 +186,7 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 			CreatedAt:            version.CreatedAt(),
 			UpdatedAt:            record.UpdatedAt,
 			Entities:             entities,
+			Evidence:             evidenceViews(evidence),
 			MissingFields:        completeness.MissingFields,
 			OpenCases:            openCases,
 			NotConfirmed:         record.DecisionConfirmation == domain.DecisionPending || record.DecisionConfirmation == domain.DecisionDeclined,
