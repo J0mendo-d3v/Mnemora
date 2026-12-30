@@ -245,6 +245,9 @@ type CaseRepository interface {
 	// a resolution that does not belong to the case kind with code
 	// InvalidInput. A memory_deleted closure clears the case load and reason.
 	CloseCase(ctx context.Context, closure CaseClosure) (CaseRecord, error)
+	// MoveOpenCaseVersion moves an open case's proposed_for_version forward to
+	// a newer version of the same memory; see the use case for the error contract.
+	MoveOpenCaseVersion(ctx context.Context, caseID domain.ID, version int) (CaseRecord, error)
 }
 
 // RelationRecord is one immutable `relations` row of §3. Supersedes points

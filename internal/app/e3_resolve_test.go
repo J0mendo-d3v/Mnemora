@@ -343,7 +343,7 @@ func TestE3ResolveApprovedRejectsStaleExpectedVersionAndKeepsCaseOpen(t *testing
 	saved := h.saveDecision(t, "stale", "Decidimos usar SQLite como motor.", folder)
 
 	// A second version is created by an agent update while the case stays open
-	// (T70); the case still proposes for version 1.
+	// (T70); the single open case follows the current version 2.
 	updated, err := h.agentUpdate(t, UpdateRequest{
 		IdempotencyKey:  "stale-update",
 		MemoryID:        saved.MemoryID,
@@ -399,17 +399,18 @@ func TestE3ResolveApprovedRejectsStaleExpectedVersionAndKeepsCaseOpen(t *testing
 		t.Errorf("authority/provenance = %q/%q, want declared before any approval", got.ProvenanceLevel, got.Authority)
 	}
 
-	// Neither version_conflict stored its key: a retry with the same key and a
-	// matching request is evaluated again. The case proposes for version 1 so
-	// even version 2 conflicts; no approval applies until the case is re-read.
-	_, err = h.trustedResolve(t, ResolveRequest{
+	// Neither version_conflict stored its key: a retry is evaluated again. The
+	// case follows the current version 2, so approving at 2 succeeds.
+	res, err := h.trustedResolve(t, ResolveRequest{
 		IdempotencyKey:   "stale-stale version one",
 		CaseID:           saved.PendingCaseID,
 		Resolution:       domain.CaseResolutionApproved,
 		ResolutionReason: "la persona lo aprueba",
 		ExpectedVersion:  2,
 	})
-	requireCode(t, err, domain.CodeVersionConflict, "expected_version")
+	if err != nil || res.Version != 2 || res.DecisionConfirmation != domain.DecisionConfirmed {
+		t.Fatalf("approve at the current version 2 = %+v, %v; want version 2 confirmed", res, err)
+	}
 }
 
 // Only approval cases with cause unconfirmed_decision are resolvable in this

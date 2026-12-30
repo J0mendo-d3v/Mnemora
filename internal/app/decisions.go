@@ -62,11 +62,15 @@ func (d Dependencies) openDecisionCase(
 	if status != domain.StatusActive || confirmation != domain.DecisionPending {
 		return "", nil
 	}
-	// An existing open case for the same cause and memory is reused instead of
-	// failing: the migration (D-E3-1) and a retried write must never produce a
-	// second one, and the uniqueness index refuses it anyway.
+	// An open case is reused, never duplicated (D-E3-1), and follows the current
+	// unconfirmed version: it moves to it in the same transaction (T70).
 	existing, err := tx.FindOpenCaseByCause(ctx, projectID, domain.CaseCauseUnconfirmedDecision, memoryID)
 	if err == nil {
+		if existing.ProposedForVersion < versionNumber {
+			// The single open case follows the current unconfirmed version (T70).
+			_, err = tx.MoveOpenCaseVersion(ctx, existing.ID, versionNumber)
+			return existing.ID, err
+		}
 		return existing.ID, nil
 	}
 	if !domain.IsCode(err, domain.CodeNotFound) {

@@ -359,6 +359,32 @@ func (t *msTx) queryOneCase(ctx context.Context, suffix string, args ...any) (po
 	return scanCase(rows)
 }
 
+// MoveOpenCaseVersion moves an open case's proposed_for_version forward to a
+// newer version of the same memory, leaving every other field fixed.
+func (t *msTx) MoveOpenCaseVersion(ctx context.Context, caseID domain.ID, version int) (port.CaseRecord, error) {
+	record, err := t.GetCase(ctx, caseID, "")
+	if err != nil {
+		return port.CaseRecord{}, err
+	}
+	var field string
+	switch {
+	case record.Status != domain.CaseStatusOpen:
+		field = "status"
+	case record.ProposedForMemoryID.IsEmpty():
+		field = "proposed_for_memory_id"
+	case version <= record.ProposedForVersion:
+		field = "proposed_for_version"
+	}
+	if field != "" {
+		return port.CaseRecord{}, domain.NewError(domain.CodeInvalidInput, field, nil)
+	}
+	record.Version++
+	record.ProposedForVersion = version
+	_, err = t.exec(ctx, `UPDATE pending_cases SET version = ?, proposed_for_version = ? WHERE id = ?`,
+		record.Version, version, string(record.ID))
+	return record, err
+}
+
 // CloseCase closes one open case. It reads the case first so a missing case is
 // not_found, a closed one is invalid_input on status and a resolution that
 // does not belong to the kind is invalid_input on resolution; the update then

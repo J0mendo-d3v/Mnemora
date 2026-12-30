@@ -107,6 +107,9 @@ func (fakeTx) FindOpenCaseByPair(context.Context, domain.ID, domain.ID, domain.I
 func (fakeTx) CloseCase(context.Context, CaseClosure) (CaseRecord, error) {
 	return CaseRecord{}, nil
 }
+func (fakeTx) MoveOpenCaseVersion(context.Context, domain.ID, int) (CaseRecord, error) {
+	return CaseRecord{}, nil
+}
 func (fakeTx) InsertRelation(context.Context, RelationRecord) error { return nil }
 func (fakeTx) ListRelations(context.Context, domain.ID, domain.ID) ([]RelationRecord, error) {
 	return nil, nil
