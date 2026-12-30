@@ -457,15 +457,12 @@ func TestE3ResolveRefusesLaterKindsAndCausesNamingTheField(t *testing.T) {
 		t.Fatalf("seed cases: %v", err)
 	}
 
-	// The person asking to close a contradiction or an unavailable approval
-	// cause is invalid_input naming the field, and the case stays open.
+	// Resolving a contradiction and a global_scope case is admitted since E3T4
+	// and E3T7 (covered by T85-T90 and the proposal tests). The voluntary
+	// proposal cause is still a later-slice input: invalid_input naming the
+	// field, and the case stays open.
 	_, err := h.trustedResolve(t, ResolveRequest{
-		IdempotencyKey: "later-contradiction", CaseID: contradictionID,
-		Resolution: domain.CaseResolutionDissolved, ResolutionReason: "no hay conflicto",
-	})
-	requireCode(t, err, domain.CodeInvalidInput, "kind")
-	_, err = h.trustedResolve(t, ResolveRequest{
-		IdempotencyKey: "later-proposal", CaseID: proposalCaseID,
+		IdempotencyKey: "later-voluntary", CaseID: proposalCaseID,
 		Resolution: domain.CaseResolutionApproved, ResolutionReason: "aprobado",
 		ExpectedVersion: 1,
 	})

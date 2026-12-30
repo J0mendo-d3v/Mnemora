@@ -738,3 +738,64 @@ func (t *msTx) VersionConfirmed(ctx context.Context, memoryID domain.ID, memoryV
 	}
 	return found, nil
 }
+
+// OpenContradictionLabels returns the open contradiction cases touching one of
+// the memories, as visible from projectID. A case belongs to the project of
+// its project-side memory (or to no project when both memories are global), so
+// a non-empty projectID sees its own cases and the cases that belong to no
+// project, and an empty projectID (the visibility of a global memory) sees only
+// the cases that belong to no project: another project's case is never
+// returned. The pair comes back as stored, so the caller sees the unordered
+// pair the case carries.
+func (t *msTx) OpenContradictionLabels(ctx context.Context, projectID domain.ID, memoryIDs []domain.ID) ([]port.ContradictionLabel, error) {
+	out := make([]port.ContradictionLabel, 0)
+	ids := make([]string, 0, len(memoryIDs))
+	for _, id := range memoryIDs {
+		if !id.IsEmpty() {
+			ids = append(ids, string(id))
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(ids)), ", ")
+	where := []string{"status = 'open'", "kind = 'contradiction'"}
+	args := make([]any, 0, 2*len(ids)+1)
+	if projectID.IsEmpty() {
+		where = append(where, "project_id IS NULL")
+	} else {
+		where = append(where, "(project_id = ? OR project_id IS NULL)")
+		args = append(args, string(projectID))
+	}
+	where = append(where, "(memory_id IN ("+placeholders+") OR second_memory_id IN ("+placeholders+"))")
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	rows, err := t.query(ctx, `SELECT id, memory_id, second_memory_id, COALESCE(reason, '')
+		FROM pending_cases
+		WHERE `+strings.Join(where, " AND ")+`
+		ORDER BY created_at ASC, id ASC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var caseID, memoryID, secondMemoryID, reason string
+		if err := rows.Scan(&caseID, &memoryID, &secondMemoryID, &reason); err != nil {
+			return nil, fmt.Errorf("sqlite: scan contradiction label: %w", err)
+		}
+		out = append(out, port.ContradictionLabel{
+			CaseID:         domain.ID(caseID),
+			MemoryID:       domain.ID(memoryID),
+			SecondMemoryID: domain.ID(secondMemoryID),
+			Reason:         reason,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: list contradiction labels: %w", err)
+	}
+	return out, nil
+}

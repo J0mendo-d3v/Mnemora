@@ -123,6 +123,24 @@ func (r CaseResolution) ValidFor(kind CaseKind) bool {
 	return false
 }
 
+// IsConfirmedDecision reports whether a memory is a confirmed decision (§5): a
+// decision whose exact current version the user confirmed, either by its
+// confirmation state or by a confirmation row, or because the user saved that
+// version with origin level selected. The stored status of the memory does not
+// matter: a decision that was later superseded or expired is still a decision
+// the user confirmed.
+func IsConfirmedDecision(
+	kind MemoryType,
+	confirmation DecisionConfirmation,
+	versionConfirmed bool,
+	origin ProvenanceLevel,
+) bool {
+	if kind != MemoryTypeDecision {
+		return false
+	}
+	return confirmation == DecisionConfirmed || versionConfirmed || origin == ProvenanceSelected
+}
+
 // ActorMayResolveCase reports the actor matrix of §5 for closing a criterion
 // case: a person resolves approval and succession, an agent only a
 // contradiction between memories that are not confirmed (checked by the use

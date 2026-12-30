@@ -60,6 +60,13 @@ func (t *sqliteFailingTx) InsertIdempotencyKey(ctx context.Context, record port.
 var _ port.MemoryStore = (*sqliteFailingStore)(nil)
 var _ port.MemoryTx = (*sqliteFailingTx)(nil)
 
+func (t *sqliteFailingTx) InsertRelation(ctx context.Context, record port.RelationRecord) error {
+	if t.failOn == "InsertRelation" {
+		return errInjected
+	}
+	return t.MemoryTx.InsertRelation(ctx, record)
+}
+
 func (t *sqliteFailingTx) InsertCase(ctx context.Context, record port.CaseRecord) error {
 	if t.failOn == "InsertCase" {
 		return errInjected

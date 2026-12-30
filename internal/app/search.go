@@ -56,6 +56,9 @@ type SearchResultEntry struct {
 	// PendingProposal marks a memory that has an open approval proposal
 	// (§12, §5).
 	PendingProposal bool
+	// Contradictions are the open contradiction cases of the memory visible
+	// from the search project, with the pair and the reason (§5, §12).
+	Contradictions []ContradictionLabel
 }
 
 // SearchResult is the answer of search: the brief index in relevance order.
@@ -91,6 +94,7 @@ func (d Dependencies) search(ctx context.Context, req SearchRequest) (SearchResu
 	}
 
 	var entries []port.BriefEntry
+	var labels []port.ContradictionLabel
 	err := d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
 		// An unknown project is not_found before the query runs: search never
 		// answers an empty list for a project nobody knows.
@@ -99,15 +103,37 @@ func (d Dependencies) search(ctx context.Context, req SearchRequest) (SearchResu
 		}
 		var err error
 		entries, err = tx.SearchText(ctx, query)
+		if err != nil {
+			return err
+		}
+		// §5, §12: the open contradiction cases of the entries, as visible from
+		// the searching project: another project's case is never read, and a
+		// case never leaks through a global memory.
+		ids := make([]domain.ID, 0, len(entries))
+		for _, entry := range entries {
+			ids = append(ids, entry.MemoryID)
+		}
+		labels, err = tx.OpenContradictionLabels(ctx, req.ProjectID, ids)
 		return err
 	})
 	if err != nil {
 		return SearchResult{}, err
 	}
 
+	byMemory := make(map[domain.ID][]ContradictionLabel)
+	for _, label := range labels {
+		view := contradictionLabelOf(label)
+		for _, id := range []domain.ID{label.MemoryID, label.SecondMemoryID} {
+			byMemory[id] = append(byMemory[id], view)
+		}
+	}
 	out := SearchResult{Entries: make([]SearchResultEntry, 0, len(entries))}
 	for _, entry := range entries {
-		out.Entries = append(out.Entries, searchResultEntry(entry))
+		item := searchResultEntry(entry)
+		if found := byMemory[entry.MemoryID]; len(found) > 0 {
+			item.Contradictions = found
+		}
+		out.Entries = append(out.Entries, item)
 	}
 	return out, nil
 }

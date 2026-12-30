@@ -110,6 +110,9 @@ func (fakeTx) CloseCase(context.Context, CaseClosure) (CaseRecord, error) {
 func (fakeTx) MoveOpenCaseVersion(context.Context, domain.ID, int) (CaseRecord, error) {
 	return CaseRecord{}, nil
 }
+func (fakeTx) OpenContradictionLabels(context.Context, domain.ID, []domain.ID) ([]ContradictionLabel, error) {
+	return nil, nil
+}
 func (fakeTx) InsertRelation(context.Context, RelationRecord) error { return nil }
 func (fakeTx) ListRelations(context.Context, domain.ID, domain.ID) ([]RelationRecord, error) {
 	return nil, nil
