@@ -53,6 +53,9 @@ type SearchResultEntry struct {
 	ProposalForMemoryID  domain.ID
 	Preliminary          bool
 	NotConfirmed         bool
+	// PendingProposal marks a memory that has an open approval proposal
+	// (§12, §5).
+	PendingProposal bool
 }
 
 // SearchResult is the answer of search: the brief index in relevance order.
@@ -158,5 +161,6 @@ func searchResultEntry(entry port.BriefEntry) SearchResultEntry {
 		ProposalForMemoryID:  entry.ProposalForMemoryID,
 		Preliminary:          entry.Status == domain.StatusPreliminary,
 		NotConfirmed:         entry.DecisionConfirmation == domain.DecisionPending || entry.DecisionConfirmation == domain.DecisionDeclined,
+		PendingProposal:      entry.PendingProposal,
 	}
 }

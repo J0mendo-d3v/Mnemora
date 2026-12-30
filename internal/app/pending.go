@@ -38,6 +38,9 @@ type PendingCase struct {
 	// NotConfirmed carries the label no confirmada for an open approval case
 	// caused by an unconfirmed decision (§5); it is data, never prose (§15).
 	NotConfirmed bool
+	// DuplicateOf names, for an open global_scope proposal, the exact global
+	// duplicate the user sees before approving (§5, §11, T101).
+	DuplicateOf domain.ID
 }
 
 // PendingResult is the answer of pending: the open cases ordered by creation
@@ -58,24 +61,28 @@ func (d Dependencies) pending(ctx context.Context, req PendingRequest) (PendingR
 		return PendingResult{}, domain.NewError(domain.CodeInvalidInput, "kind", nil)
 	}
 
-	var records []port.CaseRecord
+	var out PendingResult
 	err := d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
 		if !req.ProjectID.IsEmpty() {
 			if _, err := tx.ProjectByID(ctx, req.ProjectID); err != nil {
 				return err
 			}
 		}
-		var err error
-		records, err = tx.ListOpenCases(ctx, req.ProjectID, req.Kind)
+		records, err := tx.ListOpenCases(ctx, req.ProjectID, req.Kind)
+		if err != nil {
+			return err
+		}
+		out.Cases = make([]PendingCase, 0, len(records))
+		for _, record := range records {
+			out.Cases = append(out.Cases, pendingCase(record))
+		}
+		// A global_scope proposal shows the user the exact global duplicate it
+		// would meet before deciding (T101); the enrichment only reads.
+		out.Cases, err = d.pendingProposalCaseEnrich(ctx, tx, out.Cases, d.now())
 		return err
 	})
 	if err != nil {
 		return PendingResult{}, err
-	}
-
-	out := PendingResult{Cases: make([]PendingCase, 0, len(records))}
-	for _, record := range records {
-		out.Cases = append(out.Cases, pendingCase(record))
 	}
 	return out, nil
 }

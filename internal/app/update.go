@@ -150,7 +150,15 @@ func checkUpdateOutOfScope(req UpdateRequest) error {
 		return domain.NewError(domain.CodeInvalidInput, "authority", nil)
 	}
 	if req.Scope != nil {
-		return domain.NewError(domain.CodeInvalidInput, "scope", map[string]any{"available": false})
+		scope := *req.Scope
+		// §5: an agent asking global scope proposes the move in an approval
+		// case and the memory stays in its project (T52). Changing to project
+		// or an unknown scope, and the trusted client's direct global update
+		// until its own path exists (E3T5), stay refused naming the field.
+		agentGlobal := req.Actor.Kind == domain.ActorAgent && scope == domain.ScopeGlobal
+		if !agentGlobal {
+			return domain.NewError(domain.CodeInvalidInput, "scope", map[string]any{"available": false})
+		}
 	}
 	if !req.ProjectID.IsEmpty() {
 		return domain.NewError(domain.CodeInvalidInput, "project_id", map[string]any{"available": false})
@@ -359,6 +367,18 @@ func (d Dependencies) applyUpdate(
 	}
 	if req.TopicKey != nil {
 		next.topicKey = domain.NormalizeTopicKey(*req.TopicKey)
+	}
+
+	// §5: an agent update that would move the memory to global (T52) or change
+	// a protected field of a confirmed decision (T51, T127) writes nothing:
+	// the memory stays as it is and the change is proposed in an approval case
+	// on the current version.
+	proposals, err := d.updateProposalChanges(ctx, tx, req, record, current, next)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+	if len(proposals) > 0 {
+		return d.proposeUpdate(ctx, tx, req, record, current, proposals, markers, now)
 	}
 
 	// §6, S3: verified_fact needs verifiable evidence for the new version.

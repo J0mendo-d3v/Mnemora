@@ -447,9 +447,9 @@ func TestE3ResolveRefusesLaterKindsAndCausesNamingTheField(t *testing.T) {
 		}
 		return tx.InsertCase(ctx, port.CaseRecord{
 			ID: proposalCaseID, Version: 1, Actor: agentActor(), CreatedAt: time.Now().UTC(),
-			Kind: domain.CaseKindApproval, CauseCode: domain.CaseCauseGlobalScope,
+			Kind: domain.CaseKindApproval, CauseCode: domain.CaseCauseVoluntaryProposal,
 			ProjectID: saved.ProjectID, MemoryID: saved.MemoryID,
-			ProposedChange: "scope global", ProposedFields: []string{"scope"},
+			ProposedChange: "replacement proposal", ProposedFields: []string{"content"},
 			ProposedForMemoryID: saved.MemoryID, ProposedForVersion: 1,
 			Status: domain.CaseStatusOpen,
 		})
@@ -465,7 +465,7 @@ func TestE3ResolveRefusesLaterKindsAndCausesNamingTheField(t *testing.T) {
 	})
 	requireCode(t, err, domain.CodeInvalidInput, "kind")
 	_, err = h.trustedResolve(t, ResolveRequest{
-		IdempotencyKey: "later-global", CaseID: proposalCaseID,
+		IdempotencyKey: "later-proposal", CaseID: proposalCaseID,
 		Resolution: domain.CaseResolutionApproved, ResolutionReason: "aprobado",
 		ExpectedVersion: 1,
 	})

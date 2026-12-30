@@ -53,6 +53,9 @@ type GetResult struct {
 	// §15).
 	OpenCases    []CaseEntry
 	NotConfirmed bool
+	// PendingProposal marks a memory that has an open approval proposal
+	// (§12, §15, §5).
+	PendingProposal bool
 }
 
 // HistoryRequest is the input of history (§15).
@@ -130,6 +133,18 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 		if err != nil {
 			return err
 		}
+		if record.Scope == domain.ScopeGlobal {
+			// D-E3-2: after a global_scope approval the project links of the
+			// version stay as history and are not shown outside their project;
+			// a global memory reports its global entities.
+			visible := make([]domain.Entity, 0, len(entities))
+			for _, entity := range entities {
+				if entity.Scope() == domain.ScopeGlobal {
+					visible = append(visible, entity)
+				}
+			}
+			entities = visible
+		}
 		locations, err := d.visibleLocations(ctx, tx, record)
 		if err != nil {
 			return err
@@ -143,9 +158,13 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 			return err
 		}
 		openCases := make([]CaseEntry, 0)
+		pendingProposal := false
 		for _, c := range cases {
 			if c.Status != domain.CaseStatusOpen {
 				continue
+			}
+			if c.Kind == domain.CaseKindApproval && isProposalCause(c.CauseCode) {
+				pendingProposal = true
 			}
 			openCases = append(openCases, caseEntry(c))
 		}
@@ -190,6 +209,7 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 			MissingFields:        completeness.MissingFields,
 			OpenCases:            openCases,
 			NotConfirmed:         record.DecisionConfirmation == domain.DecisionPending || record.DecisionConfirmation == domain.DecisionDeclined,
+			PendingProposal:      pendingProposal,
 		}
 		return nil
 	})
