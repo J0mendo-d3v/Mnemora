@@ -245,6 +245,45 @@ func (m *memTx) ConfirmationsOfProjectLink(_ context.Context, projectID domain.I
 	return out, nil
 }
 
+func (m *memTx) VersionConfirmed(_ context.Context, memoryID domain.ID, memoryVersion int) (bool, error) {
+	for _, rec := range m.state.confirmations {
+		if rec.MemoryID == memoryID && rec.MemoryVersion == memoryVersion &&
+			(rec.Action == port.ActionApproveDecision || rec.Action == port.ActionApproveMemory ||
+				rec.Action == port.ActionApproveChange || rec.Action == port.ActionConfirmGlobal) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Pending cases, relations and evidence are outside T4 and T5's in-memory
+// surface: the use cases here never call them. They exist so memStore keeps
+// satisfying port.MemoryTx after E3T1 widened it; E3T2 and later fill them.
+func (m *memTx) InsertCase(context.Context, port.CaseRecord) error { return nil }
+func (m *memTx) GetCase(context.Context, domain.ID, domain.ID) (port.CaseRecord, error) {
+	return port.CaseRecord{}, domain.ErrNotFound
+}
+func (m *memTx) ListOpenCases(context.Context, domain.ID, domain.CaseKind) ([]port.CaseRecord, error) {
+	return nil, nil
+}
+func (m *memTx) FindOpenCaseByCause(context.Context, domain.ID, domain.CaseCause, domain.ID) (port.CaseRecord, error) {
+	return port.CaseRecord{}, domain.ErrNotFound
+}
+func (m *memTx) FindOpenCaseByPair(context.Context, domain.ID, domain.ID, domain.ID) (port.CaseRecord, error) {
+	return port.CaseRecord{}, domain.ErrNotFound
+}
+func (m *memTx) CloseCase(context.Context, port.CaseClosure) (port.CaseRecord, error) {
+	return port.CaseRecord{}, nil
+}
+func (m *memTx) InsertRelation(context.Context, port.RelationRecord) error { return nil }
+func (m *memTx) ListRelations(context.Context, domain.ID, domain.ID) ([]port.RelationRecord, error) {
+	return nil, nil
+}
+func (m *memTx) InsertEvidence(context.Context, port.EvidenceRecord) error { return nil }
+func (m *memTx) ListEvidence(context.Context, domain.ID, domain.ID) ([]port.EvidenceRecord, error) {
+	return nil, nil
+}
+
 func (m *memTx) FindIdempotencyKey(_ context.Context, key string) (port.IdempotencyRecord, error) {
 	rec, ok := m.state.idempotency[key]
 	if !ok {

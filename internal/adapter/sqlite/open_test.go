@@ -467,9 +467,10 @@ func TestRefusesForeignAndCorruptFilesWithoutOverwriting(t *testing.T) {
 	}
 }
 
-// The E2 schema adds one virtual table; the count below covers it because it
-// must stay exactly the tables E1 and E2 need, with no table of a later slice.
-func TestSchemaTablesAreStrictAndOnlyE1TablesExist(t *testing.T) {
+// The E2 schema adds one virtual table and E3 adds the three tables of §3; the
+// count below covers them because it must stay exactly the tables E1, E2 and
+// E3 need, with no table of a later slice.
+func TestSchemaTablesAreStrictAndOnlyE1ToE3TablesExist(t *testing.T) {
 	store, _ := newStore(t)
 	rows, err := store.write.QueryContext(context.Background(), "PRAGMA table_list")
 	if err != nil {
@@ -499,6 +500,7 @@ func TestSchemaTablesAreStrictAndOnlyE1TablesExist(t *testing.T) {
 		"metadata": true, "projects": true, "project_locations": true,
 		"memories": true, "memory_versions": true, "entities": true,
 		"memory_entities": true, "user_confirmations": true, "idempotency_keys": true,
+		"pending_cases": true, "relations": true, "evidence": true,
 	}
 	if len(tables) != len(want) {
 		t.Errorf("tables = %v, want %v", tables, want)
@@ -1130,9 +1132,14 @@ func TestProbeSeesOneSnapshotWhenAnotherOpenCommitsDuringIt(t *testing.T) {
 		t.Fatalf("test setup: no -shm while a connection holds the database: %v", statErr)
 	}
 
+	type openResult struct {
+		store *Store
+		err   error
+	}
+	results := make(chan openResult, 1)
 	var opened *Store
 	var openErr error
-	openDone := make(chan struct{})
+	timedOut := false
 	hooked := false
 	ctx := withAfterProbeApplicationID(context.Background(), func() {
 		if hooked {
@@ -1140,21 +1147,34 @@ func TestProbeSeesOneSnapshotWhenAnotherOpenCommitsDuringIt(t *testing.T) {
 		}
 		hooked = true
 		go func() {
-			defer close(openDone)
-			opened, openErr = Open(context.Background(), path, testOptions())
+			store, err := Open(context.Background(), path, testOptions())
+			results <- openResult{store: store, err: err}
 		}()
 		// Wait until the other Open has committed its schema (or given up),
 		// so the next probe statement runs after that commit, with no sleep.
 		select {
-		case <-openDone:
+		case result := <-results:
+			opened, openErr = result.store, result.err
 		case <-time.After(5 * time.Second):
-			t.Error("the concurrent Open did not finish in time")
+			// Fail cleanly: the concurrent Open may still be running, so its
+			// result is drained and closed by a helper instead of being read
+			// here, where nothing races on opened/openErr and no nil store is
+			// closed.
+			timedOut = true
+			go func() {
+				if result := <-results; result.store != nil {
+					_ = result.store.Close()
+				}
+			}()
 		}
 	})
 
 	probed, err := probeFile(ctx, path, 2*time.Second)
 	if !hooked {
 		t.Fatal("test setup: the probe seam was never called")
+	}
+	if timedOut {
+		t.Fatal("the concurrent Open did not finish in time")
 	}
 	if openErr != nil {
 		t.Fatalf("concurrent Open = %v", openErr)

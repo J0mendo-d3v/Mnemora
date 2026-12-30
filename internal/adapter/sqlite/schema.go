@@ -157,11 +157,11 @@ var schemaV1 = []string{
 		valid_until TEXT ` + tsCheckOptional("valid_until") + `,
 		dirty INTEGER CONSTRAINT ck_dirty CHECK (dirty IS NULL OR dirty IN (0, 1)),
 		CONSTRAINT ck_valid_until CHECK (valid_until IS NULL OR valid_until > valid_from),
-		CONSTRAINT ck_person_id CHECK (
+		CONSTRAINT ck_person_id_pair CHECK (
 			(actor_kind = 'person' AND person_id IS NOT NULL AND person_id <> '') OR
 			(actor_kind <> 'person' AND person_id IS NULL)
 		),
-		CONSTRAINT ck_agent_id CHECK (
+		CONSTRAINT ck_agent_id_pair CHECK (
 			(actor_kind = 'agent' AND agent_id IS NOT NULL AND agent_id <> '') OR
 			(actor_kind <> 'agent' AND agent_id IS NULL)
 		),

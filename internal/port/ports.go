@@ -38,6 +38,9 @@ type MemoryTx interface {
 	ConfirmationRepository
 	IdempotencyRepository
 	SearchRepository
+	CaseRepository
+	RelationRepository
+	EvidenceRepository
 }
 
 // MemoryRepository reads and writes the mutable `memories` row of §3.
@@ -325,6 +328,13 @@ type ConfirmationRepository interface {
 	// ConfirmationsOfProjectLink returns the confirmations of the given
 	// project link action, ordered by capture time ascending.
 	ConfirmationsOfProjectLink(ctx context.Context, projectID domain.ID) ([]ConfirmationRecord, error)
+	// VersionConfirmed reports whether the user confirmed that exact memory
+	// version, that is, whether a confirmation of one of the version actions
+	// (approve_decision, approve_memory, approve_change, confirm_global) names
+	// the memory and that version (§5). A confirmation of another action, of
+	// another version or of another memory does not count; an unknown memory
+	// or version is false, not an error.
+	VersionConfirmed(ctx context.Context, memoryID domain.ID, memoryVersion int) (bool, error)
 }
 
 // IdempotencyRecord is the `idempotency_keys` row of §3: the key, the
