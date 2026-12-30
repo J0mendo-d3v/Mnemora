@@ -457,14 +457,10 @@ func TestE3ResolveRefusesLaterKindsAndCausesNamingTheField(t *testing.T) {
 		t.Fatalf("seed cases: %v", err)
 	}
 
-	// The person asking to close a contradiction or an unavailable approval
-	// cause is invalid_input naming the field, and the case stays open.
+	// The person asking to close an unavailable approval cause is invalid_input
+	// naming the field, and the case stays open. (Resolving a contradiction is
+	// admitted since E3T7 and is covered by T85-T90.)
 	_, err := h.trustedResolve(t, ResolveRequest{
-		IdempotencyKey: "later-contradiction", CaseID: contradictionID,
-		Resolution: domain.CaseResolutionDissolved, ResolutionReason: "no hay conflicto",
-	})
-	requireCode(t, err, domain.CodeInvalidInput, "kind")
-	_, err = h.trustedResolve(t, ResolveRequest{
 		IdempotencyKey: "later-global", CaseID: proposalCaseID,
 		Resolution: domain.CaseResolutionApproved, ResolutionReason: "aprobado",
 		ExpectedVersion: 1,

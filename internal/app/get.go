@@ -50,9 +50,13 @@ type GetResult struct {
 	MissingFields        []string
 	// OpenCases are the open cases of the memory as data; NotConfirmed carries
 	// the label no confirmada when a decision is pending or declined (§12,
-	// §15).
-	OpenCases    []CaseEntry
-	NotConfirmed bool
+	// §15). Contradictions are the open contradiction cases of the memory as
+	// visible from its project, and Relations the relations touching it, so a
+	// project never sees another project's case or relation (§5).
+	OpenCases      []CaseEntry
+	Contradictions []ContradictionLabel
+	Relations      []RelationView
+	NotConfirmed   bool
 }
 
 // HistoryRequest is the input of history (§15).
@@ -142,12 +146,21 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 		if err != nil {
 			return err
 		}
+		visibleCases := contradictionVisibleCases(cases, record)
 		openCases := make([]CaseEntry, 0)
-		for _, c := range cases {
+		for _, c := range visibleCases {
 			if c.Status != domain.CaseStatusOpen {
 				continue
 			}
 			openCases = append(openCases, caseEntry(c))
+		}
+		labels, err := tx.OpenContradictionLabels(ctx, visibilityProject(record), []domain.ID{req.MemoryID})
+		if err != nil {
+			return err
+		}
+		relations, err := tx.ListRelations(ctx, req.MemoryID, visibilityProject(record))
+		if err != nil {
+			return err
 		}
 		provenanceLevel, authority := decisionResponse(version, confirmed)
 		evidence, err := tx.ListEvidence(ctx, req.MemoryID, evidenceVisibilityProject(record))
@@ -189,6 +202,8 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 			Evidence:             evidenceViews(evidence),
 			MissingFields:        completeness.MissingFields,
 			OpenCases:            openCases,
+			Contradictions:       contradictionLabelsOf(labels),
+			Relations:            relationViews(relations),
 			NotConfirmed:         record.DecisionConfirmation == domain.DecisionPending || record.DecisionConfirmation == domain.DecisionDeclined,
 		}
 		return nil
@@ -221,7 +236,8 @@ func (d Dependencies) history(ctx context.Context, req HistoryRequest) (HistoryR
 
 	var out HistoryResult
 	err := d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
-		if _, err := tx.CurrentMemory(ctx, req.MemoryID); err != nil {
+		record, err := tx.CurrentMemory(ctx, req.MemoryID)
+		if err != nil {
 			return err
 		}
 		versions, err := tx.Versions(ctx, req.MemoryID)
@@ -232,6 +248,10 @@ func (d Dependencies) history(ctx context.Context, req HistoryRequest) (HistoryR
 		if err != nil {
 			return err
 		}
+		// §5: the history of a memory shows its cases as visible from the
+		// memory itself, so a global memory never reveals another project's
+		// contradiction case.
+		cases = contradictionVisibleCases(cases, record)
 		out = HistoryResult{
 			MemoryID: req.MemoryID,
 			Versions: make([]VersionEntry, 0, len(versions)),

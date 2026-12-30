@@ -37,6 +37,7 @@ type ResolveResult struct {
 	ResolvedBy           domain.Actor
 	ResolvedAt           time.Time
 	MemoryID             domain.ID
+	SecondMemoryID       domain.ID
 	Version              int
 	DecisionConfirmation domain.DecisionConfirmation
 	ProvenanceLevel      domain.ProvenanceLevel
@@ -125,13 +126,16 @@ func (d Dependencies) applyResolve(
 	// resolves a mechanical case (it closes itself when its cause is gone). The
 	// entry point already fixed the actor kind, so no request data can grant
 	// an agent the person's authority (T49).
+	if record.Kind == domain.CaseKindContradiction {
+		return d.applyResolveContradiction(ctx, tx, record, req, markers)
+	}
+	if req.Actor.Kind == domain.ActorAgent {
+		return ResolveResult{}, domain.NewError(domain.CodeForbidden, "case_id", nil)
+	}
 	if record.Kind != domain.CaseKindApproval {
-		if req.Actor.Kind == domain.ActorAgent && record.Kind != domain.CaseKindContradiction {
-			return ResolveResult{}, domain.NewError(domain.CodeForbidden, "case_id", nil)
-		}
-		// Only approval cases are resolvable in this slice (D1): every other
-		// kind answers invalid_input naming the kind and saying it is not
-		// available yet.
+		// Only approval and contradiction cases are resolvable in this slice
+		// (D1): every other kind answers invalid_input naming the kind and
+		// saying it is not available yet.
 		return ResolveResult{}, domain.NewError(domain.CodeInvalidInput, "kind", map[string]any{"available": false})
 	}
 	if !domain.ActorMayResolveCase(record.Kind, req.Actor.Kind) {
@@ -256,4 +260,75 @@ func (d Dependencies) applyResolve(
 	result.ResolutionReason = closed.ResolutionReason
 	result.ResolvedBy = closed.ResolvedBy
 	return result, nil
+}
+
+// applyResolveContradiction closes a contradiction case (§5). A person may
+// always resolve it; an agent only when neither memory is a confirmed decision,
+// whatever the decision's stored status now is, so a decision that was
+// superseded or expired still protects its case (T89). The resolution records
+// the outcome with the non-empty secret-filtered reason in the same
+// transaction as the closure: dissolved, replaced and corrected only record
+// that outcome here (D-E3-7); the supersede or update that would carry it out
+// belongs to a later slice, and writing to the memories never closes the case
+// on its own. memory_deleted is reserved to the core (§14). The memories
+// themselves are never modified.
+func (d Dependencies) applyResolveContradiction(
+	ctx context.Context,
+	tx port.MemoryTx,
+	record port.CaseRecord,
+	req ResolveRequest,
+	markers []secretfilter.Marker,
+) (ResolveResult, error) {
+	if !domain.ActorMayResolveCase(record.Kind, req.Actor.Kind) {
+		return ResolveResult{}, domain.NewError(domain.CodeForbidden, "case_id", nil)
+	}
+	// The contradiction itself must be consistent: memory_id and
+	// second_memory_id are required and distinct, which CaseRecord validated.
+	first, err := tx.CurrentMemory(ctx, record.MemoryID)
+	if err != nil {
+		return ResolveResult{}, notFoundField(err, "memory_id")
+	}
+	second, err := tx.CurrentMemory(ctx, record.SecondMemoryID)
+	if err != nil {
+		return ResolveResult{}, notFoundField(err, "second_memory_id")
+	}
+	if req.Actor.Kind == domain.ActorAgent {
+		for _, memory := range []port.MemoryRecord{first, second} {
+			confirmed, err := isConfirmedDecisionMemory(ctx, tx, memory)
+			if err != nil {
+				return ResolveResult{}, err
+			}
+			if confirmed {
+				return ResolveResult{}, domain.NewError(domain.CodeForbidden, "case_id", nil)
+			}
+		}
+	}
+	switch req.Resolution {
+	case domain.CaseResolutionDissolved, domain.CaseResolutionReplaced, domain.CaseResolutionCorrected:
+	default:
+		return ResolveResult{}, domain.NewError(domain.CodeInvalidInput, "resolution", nil)
+	}
+
+	now := d.now()
+	closed, err := tx.CloseCase(ctx, port.CaseClosure{
+		CaseID:           record.ID,
+		Resolution:       req.Resolution,
+		ResolutionReason: req.ResolutionReason,
+		Actor:            req.Actor,
+		ResolvedAt:       now,
+	})
+	if err != nil {
+		return ResolveResult{}, err
+	}
+	return ResolveResult{
+		CaseID:           closed.ID,
+		Status:           closed.Status,
+		Resolution:       closed.Resolution,
+		ResolutionReason: closed.ResolutionReason,
+		ResolvedBy:       closed.ResolvedBy,
+		ResolvedAt:       now,
+		MemoryID:         record.MemoryID,
+		SecondMemoryID:   record.SecondMemoryID,
+		SecretMarkers:    markers,
+	}, nil
 }

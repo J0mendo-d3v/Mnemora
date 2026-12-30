@@ -171,9 +171,6 @@ func TestT5SaveRejectsLaterSliceInputsNamingTheField(t *testing.T) {
 		field string
 	}{
 		{"code_state", func(r *SaveRequest) { r.CodeState = "main.go" }, "code_state"},
-		{"relationships", func(r *SaveRequest) {
-			r.Relationships = []RelationshipInput{{Type: "contradicts", ToMemoryID: "m-1", Reason: "porque"}}
-		}, "relationships"},
 		{"scope global", func(r *SaveRequest) { r.Scope = domain.ScopeGlobal }, "scope"},
 	}
 	for _, tc := range cases {

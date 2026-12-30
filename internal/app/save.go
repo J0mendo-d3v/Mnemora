@@ -17,8 +17,10 @@ type EntityInput struct {
 	Kind string
 }
 
-// RelationshipInput belongs to later slices: a non-empty list is rejected
-// with invalid_input naming the field (D1).
+// RelationshipInput is one relationship a save asks for (§15). Type is
+// relates_to or contradicts; contradicts requires a non-empty reason, which
+// passes the secret filter. Relationships of later slices (supersedes) are
+// refused naming the field (D-E3-7).
 type RelationshipInput struct {
 	Type       string
 	ToMemoryID domain.ID
@@ -162,8 +164,8 @@ func checkSaveLaterInputs(req SaveRequest) error {
 	if err := domain.AdmitAbsent("code_state", req.CodeState); err != nil {
 		return err
 	}
-	if len(req.Relationships) > 0 {
-		return domain.NewError(domain.CodeInvalidInput, "relationships", map[string]any{"available": false})
+	if err := checkRelationshipsShape(req.Relationships); err != nil {
+		return err
 	}
 	// authority is computed (§5): sending it is always invalid input.
 	if strings.TrimSpace(req.Authority) != "" {
@@ -224,6 +226,24 @@ func (d Dependencies) filterSave(req SaveRequest) (SaveRequest, []secretfilter.M
 	// (D-E2-8c).
 	if err := domain.ValidateTopicKeyFilter(out.TopicKey); err != nil {
 		return SaveRequest{}, nil, err
+	}
+
+	// §3, §5: a relationship reason is free text too. Each reason is filtered
+	// on its own and its markers are reported under the input field.
+	if len(req.Relationships) > 0 {
+		relationships := make([]RelationshipInput, 0, len(req.Relationships))
+		for _, rel := range req.Relationships {
+			required := domain.RelationType(rel.Type) == domain.RelationTypeContradicts
+			reason, reasonMarkers, err := d.filterContradictionReason(rel.Reason, required)
+			if err != nil {
+				return SaveRequest{}, nil, err
+			}
+			markers = mergeMarkers(markers, renameMarkers(reasonMarkers, "relationships"))
+			next := rel
+			next.Reason = reason
+			relationships = append(relationships, next)
+		}
+		out.Relationships = relationships
 	}
 
 	// Entity names and kinds are free text too (§7). Each part is filtered on
@@ -443,6 +463,26 @@ func (d Dependencies) applySave(
 		completeness.Status, decisionConfirmation, req.Actor, now)
 	if err != nil {
 		return SaveResult{}, err
+	}
+	// §5: the relationships of the save are stored in the same transaction,
+	// after the memory and its version exist. A contradicts opens its
+	// contradiction case; a relates_to is stored without a case. A failure
+	// rolls the whole save back, the memory included.
+	if len(req.Relationships) > 0 {
+		saved, err := tx.CurrentMemory(ctx, memoryID)
+		if err != nil {
+			return SaveResult{}, err
+		}
+		for _, rel := range req.Relationships {
+			target, err := tx.CurrentMemory(ctx, rel.ToMemoryID)
+			if err != nil {
+				return SaveResult{}, notFoundField(err, "relationships")
+			}
+			if _, _, err := d.createContradiction(ctx, tx, saved, target,
+				domain.RelationType(rel.Type), rel.Reason, req.Actor, now, "relationships"); err != nil {
+				return SaveResult{}, err
+			}
+		}
 	}
 	if _, err := d.insertEvidence(ctx, tx, evidence, memoryID, 1, req.Actor, now); err != nil {
 		return SaveResult{}, err
