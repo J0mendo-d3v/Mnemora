@@ -179,6 +179,24 @@ func TestCaseRecordValidate(t *testing.T) {
 			t.Fatalf("Validate = %v, want nil", err)
 		}
 	})
+
+	// A contradiction closed by deletion keeps its pair and its actor but its
+	// reason is cleared (§14): the reason requirement applies to an open
+	// contradiction and to a closed one not closed by deletion.
+	t.Run("contradiction closed by deletion without reason", func(t *testing.T) {
+		record := CaseRecord{
+			ID: "case-1", Version: 1, Actor: portActorAgent(), CreatedAt: portFixedTime(),
+			Kind: domain.CaseKindContradiction, CauseCode: domain.CaseCauseContradiction,
+			ProjectID: "project-1", MemoryID: "memory-1", SecondMemoryID: "memory-2",
+			Reason: "a reason the deletion clears", Status: domain.CaseStatusOpen,
+		}
+		at := portFixedTime()
+		record.Status, record.Resolution, record.Reason = domain.CaseStatusClosed, domain.CaseResolutionMemoryDeleted, ""
+		record.ResolvedBy, record.ResolvedAt = portActorPerson(), &at
+		if err := record.Validate(); err != nil {
+			t.Fatalf("Validate = %v, want nil", err)
+		}
+	})
 }
 
 func TestCaseClosureValidate(t *testing.T) {

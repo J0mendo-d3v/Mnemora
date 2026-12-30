@@ -269,6 +269,124 @@ func TestCaseClosedByDeletionKeepsOnlyEssentialData(t *testing.T) {
 	}
 }
 
+// A contradiction case carries a reason while open, but closing it by
+// deletion clears the reason and the rest of the case load (§14), keeping
+// only ids, kind, cause_code, dates and actor. The port must allow it.
+func TestContradictionCaseClosesByDeletion(t *testing.T) {
+	store, _ := newStore(t)
+	at := fixedTime()
+	seedProjectMemory(t, store, "p1", "memory-1", domain.MemoryTypeSemantic,
+		domain.StatusActive, domain.DecisionNotApplicable, at)
+	seedProjectMemory(t, store, "p1", "memory-2", domain.MemoryTypeSemantic,
+		domain.StatusActive, domain.DecisionNotApplicable, at)
+	record := newContradictionCase("case-contra-1", "p1", "memory-1", "memory-2", at)
+	inTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+		return tx.InsertCase(ctx, record)
+	})
+	atDelete := at.Add(time.Hour)
+	var closed port.CaseRecord
+	inTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+		var err error
+		closed, err = tx.CloseCase(ctx, port.CaseClosure{
+			CaseID: record.ID, Resolution: domain.CaseResolutionMemoryDeleted,
+			Actor: actorPerson(), ResolvedAt: atDelete,
+		})
+		return err
+	})
+	if closed.Status != domain.CaseStatusClosed || closed.Resolution != domain.CaseResolutionMemoryDeleted ||
+		closed.Reason != "" || closed.ResolutionReason != "" {
+		t.Errorf("deleted contradiction closure = %+v", closed)
+	}
+	if closed.MemoryID != "memory-1" || closed.SecondMemoryID != "memory-2" ||
+		closed.Kind != domain.CaseKindContradiction || closed.CauseCode != domain.CaseCauseContradiction ||
+		closed.ResolvedBy != actorPerson() || closed.ResolvedAt == nil {
+		t.Errorf("deleted contradiction closure lost its essential data: %+v", closed)
+	}
+	assertTime(t, "resolved_at", *closed.ResolvedAt, atDelete)
+	var stored port.CaseRecord
+	inReadTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+		var err error
+		stored, err = tx.GetCase(ctx, record.ID, "p1")
+		return err
+	})
+	if stored.Status != domain.CaseStatusClosed || stored.Resolution != domain.CaseResolutionMemoryDeleted ||
+		stored.Reason != "" || stored.ResolutionReason != "" || stored.SecondMemoryID != "memory-2" {
+		t.Errorf("stored contradiction after deletion = %+v", stored)
+	}
+}
+
+// Closing an open case of every kind by deletion must work: no kind has a
+// validation trap of its own.
+func TestEveryKindClosesByDeletion(t *testing.T) {
+	seed := func(t *testing.T, store *Store, at time.Time) {
+		t.Helper()
+		seedProjectMemory(t, store, "p1", "memory-1", domain.MemoryTypeSemantic,
+			domain.StatusActive, domain.DecisionNotApplicable, at)
+		seedProjectMemory(t, store, "p1", "memory-2", domain.MemoryTypeSemantic,
+			domain.StatusActive, domain.DecisionNotApplicable, at)
+	}
+	makeCase := func(kind domain.CaseKind, at time.Time) port.CaseRecord {
+		id := domain.ID("case-" + string(kind))
+		switch kind {
+		case domain.CaseKindApproval:
+			record := newApprovalCase("memory-1", "p1", at)
+			record.ID = id
+			record.ProposedChange, record.ProposedFields = "new content", []string{"content"}
+			return record
+		case domain.CaseKindContradiction:
+			return newContradictionCase(id, "p1", "memory-1", "memory-2", at)
+		case domain.CaseKindMechanical:
+			return port.CaseRecord{
+				ID: id, Version: 1, Actor: actorMnemora(), CreatedAt: at,
+				Kind: domain.CaseKindMechanical, CauseCode: domain.CaseCauseIncompleteMemory,
+				ProjectID: "p1", MemoryID: "memory-1", MissingFields: []string{"relevance"},
+				Status: domain.CaseStatusOpen,
+			}
+		}
+		return port.CaseRecord{
+			ID: id, Version: 1, Actor: actorAgent(), CreatedAt: at,
+			Kind: domain.CaseKindSuccession, CauseCode: domain.CaseCauseDeletionSuccession,
+			ProjectID: "p1", MemoryID: "memory-1", Reason: "the replacement was deleted",
+			Status: domain.CaseStatusOpen,
+		}
+	}
+	for _, kind := range []domain.CaseKind{
+		domain.CaseKindApproval, domain.CaseKindContradiction,
+		domain.CaseKindMechanical, domain.CaseKindSuccession,
+	} {
+		t.Run(string(kind), func(t *testing.T) {
+			store, _ := newStore(t)
+			at := fixedTime()
+			seed(t, store, at)
+			record := makeCase(kind, at)
+			inTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+				return tx.InsertCase(ctx, record)
+			})
+			atDelete := at.Add(time.Hour)
+			var closed port.CaseRecord
+			inTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+				var err error
+				closed, err = tx.CloseCase(ctx, port.CaseClosure{
+					CaseID: record.ID, Resolution: domain.CaseResolutionMemoryDeleted,
+					Actor: actorPerson(), ResolvedAt: atDelete,
+				})
+				return err
+			})
+			if closed.Status != domain.CaseStatusClosed || closed.Resolution != domain.CaseResolutionMemoryDeleted ||
+				closed.Kind != record.Kind || closed.CauseCode != record.CauseCode || closed.MemoryID != "memory-1" ||
+				closed.ResolvedBy != actorPerson() || closed.ResolvedAt == nil {
+				t.Errorf("closed %s case = %+v", kind, closed)
+			}
+			if closed.Reason != "" || closed.ResolutionReason != "" || closed.ProposedChange != "" ||
+				len(closed.ProposedFields) != 0 || len(closed.MissingFields) != 0 ||
+				closed.ProposedForMemoryID != "" || closed.ProposedForVersion != 0 {
+				t.Errorf("closed %s case kept its case load: %+v", kind, closed)
+			}
+			assertTime(t, "resolved_at", *closed.ResolvedAt, atDelete)
+		})
+	}
+}
+
 func TestCaseUniquenessAndFindOpenCase(t *testing.T) {
 	store, _ := newStore(t)
 	at := fixedTime()

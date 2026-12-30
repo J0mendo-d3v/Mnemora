@@ -82,7 +82,11 @@ func (r CaseRecord) Validate() error {
 		if r.SecondMemoryID == r.MemoryID {
 			return domain.NewError(domain.CodeInvalidInput, "second_memory_id", nil)
 		}
-		if strings.TrimSpace(r.Reason) == "" {
+		// A contradiction needs the reason the client declared, except when it
+		// is closed by deletion: memory_deleted clears the reason and keeps
+		// only ids, dates, kind, cause_code and actor (§14), as the schema does.
+		deleted := r.Status == domain.CaseStatusClosed && r.Resolution == domain.CaseResolutionMemoryDeleted
+		if !deleted && strings.TrimSpace(r.Reason) == "" {
 			return domain.NewError(domain.CodeInvalidInput, "reason", nil)
 		}
 	}
