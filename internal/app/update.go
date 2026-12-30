@@ -56,7 +56,7 @@ type UpdateRequest struct {
 	// saying it is not available yet (D1).
 	Authority     string
 	CodeState     string
-	Evidence      []domain.Evidence
+	Evidence      []EvidenceInput
 	Relationships []RelationshipInput
 }
 
@@ -88,7 +88,7 @@ type UpdateResult struct {
 // update is the use case behind both entry points. It follows the same order
 // as save (§7): validate, filter every free-text field, fingerprint the
 // filtered request, then decide inside one write transaction over fresh reads.
-func (d Dependencies) update(ctx context.Context, req UpdateRequest) (UpdateResult, error) {
+func (d Dependencies) update(ctx context.Context, req UpdateRequest, trusted bool) (UpdateResult, error) {
 	if err := req.Actor.Validate(); err != nil {
 		return UpdateResult{}, err
 	}
@@ -109,13 +109,26 @@ func (d Dependencies) update(ctx context.Context, req UpdateRequest) (UpdateResu
 	if err != nil {
 		return UpdateResult{}, err
 	}
+	evidence, err := prepareEvidence(filtered.Evidence, trusted)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+
+	// The evidence files are checked before the write transaction opens, like
+	// save does, so no transaction waits on the file system. The stored memory,
+	// its folder and the current version's evidence are read outside for that
+	// check only; the transaction decides everything else over fresh reads.
+	flags, existingFlags, err := d.evidenceChecksOutsideTx(ctx, req.MemoryID, evidence)
+	if err != nil {
+		return UpdateResult{}, err
+	}
 
 	fingerprintRequest := filtered
 	fingerprintRequest.Actor = req.Actor
 
 	return withIdempotency(ctx, d, "update", req.IdempotencyKey, fingerprintRequest,
 		func(ctx context.Context, tx port.MemoryTx) (UpdateResult, error) {
-			return d.applyUpdate(ctx, tx, fingerprintRequest, req.IdempotencyKey, markers)
+			return d.applyUpdate(ctx, tx, fingerprintRequest, req.IdempotencyKey, markers, evidence, flags, existingFlags)
 		})
 }
 
@@ -128,9 +141,6 @@ func checkUpdateOutOfScope(req UpdateRequest) error {
 	}
 	if len(req.Relationships) > 0 {
 		return domain.NewError(domain.CodeInvalidInput, "relationships", map[string]any{"available": false})
-	}
-	if len(req.Evidence) > 0 {
-		return domain.NewError(domain.CodeInvalidInput, "evidence", map[string]any{"available": false})
 	}
 	if strings.TrimSpace(req.Authority) != "" {
 		return domain.NewError(domain.CodeInvalidInput, "authority", nil)
@@ -228,6 +238,14 @@ func (d Dependencies) filterUpdate(req UpdateRequest) (UpdateRequest, []secretfi
 		}
 		out.Entities = &entities
 	}
+	// Evidence excerpt, command and url text are free text too (§7): each part
+	// is filtered on its own and every marker is reported under the evidence
+	// field the client sent.
+	if len(req.Evidence) > 0 {
+		evidence, evidenceMarkers := d.filterEvidence(req.Evidence)
+		markers = mergeMarkers(markers, evidenceMarkers)
+		out.Evidence = evidence
+	}
 	return out, markers, nil
 }
 
@@ -240,6 +258,9 @@ func (d Dependencies) applyUpdate(
 	req UpdateRequest,
 	idempotencyKey string,
 	markers []secretfilter.Marker,
+	evidence []evidenceRow,
+	evidenceFlags []bool,
+	existingFlags map[domain.ID]bool,
 ) (UpdateResult, error) {
 	// The idempotency key is free text too (§7); checked inside the
 	// transaction so a retry of a stored key answers the same as the first call.
@@ -336,10 +357,17 @@ func (d Dependencies) applyUpdate(
 		next.topicKey = domain.NormalizeTopicKey(*req.TopicKey)
 	}
 
-	// D3: verified_fact cannot be proved in E1 (no verifiable evidence), so it
-	// is stored lowered and the answer declares it.
-	requestedEpistemic, lowered := domain.LowerEpistemicStatus(next.epistemicStatus, false, false)
-	next.epistemicStatus = requestedEpistemic
+	// §6, S3: verified_fact needs verifiable evidence for the new version.
+	// Evidence already stored belongs to the version it was added at, so only
+	// the evidence this update carries can prove the new version; without it
+	// the new version is lowered and the answer declares it.
+	baseDir, err := memoryEvidenceBaseDir(ctx, tx, record)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+	verifiable := anyVerifiable(evidenceFlags)
+	hasEvidence := len(evidence) > 0
+	loweredEpistemic, lowered := domain.LowerEpistemicStatus(next.epistemicStatus, verifiable, hasEvidence)
 
 	// The complete entity set of the new version (D12): absent keeps the set
 	// of the current version, given replaces it (reusing or creating each
@@ -356,27 +384,30 @@ func (d Dependencies) applyUpdate(
 		nextEntities = created
 	}
 
-	newVersion, err := domain.NewVersion(domain.VersionInput{
-		ID:              d.IDs.NewID(),
-		Version:         1,
-		Actor:           req.Actor,
-		CreatedAt:       now,
-		MemoryID:        req.MemoryID,
-		VersionNumber:   record.CurrentVersion + 1,
-		Content:         next.content,
-		Source:          next.source,
-		MemoryType:      next.memoryType,
-		ScopeComponent:  next.scopeComponent,
-		TopicKey:        next.topicKey,
-		ProvenanceLevel: provenance,
-		EpistemicStatus: next.epistemicStatus,
-		RetrievalCue:    next.retrievalCue,
-		Relevance:       next.relevance,
-		Confidence:      next.confidence,
-		ValidFrom:       next.validFrom,
-		ValidUntil:      next.validUntil,
-		Entities:        nextEntities,
-	})
+	buildVersion := func(epistemic domain.EpistemicStatus) (domain.MemoryVersion, error) {
+		return domain.NewVersion(domain.VersionInput{
+			ID:              d.IDs.NewID(),
+			Version:         1,
+			Actor:           req.Actor,
+			CreatedAt:       now,
+			MemoryID:        req.MemoryID,
+			VersionNumber:   record.CurrentVersion + 1,
+			Content:         next.content,
+			Source:          next.source,
+			MemoryType:      next.memoryType,
+			ScopeComponent:  next.scopeComponent,
+			TopicKey:        next.topicKey,
+			ProvenanceLevel: provenance,
+			EpistemicStatus: epistemic,
+			RetrievalCue:    next.retrievalCue,
+			Relevance:       next.relevance,
+			Confidence:      next.confidence,
+			ValidFrom:       next.validFrom,
+			ValidUntil:      next.validUntil,
+			Entities:        nextEntities,
+		})
+	}
+	newVersion, err := buildVersion(next.epistemicStatus)
 	if err != nil {
 		return UpdateResult{}, err
 	}
@@ -387,7 +418,30 @@ func (d Dependencies) applyUpdate(
 	// changes the content, the type or the component, so an unchanged version
 	// never surfaces one (§13).
 	if sameVersion(current, newVersion) && sameEntitySet(currentEntities, nextEntities) {
-		completeness := domain.EvaluateCompleteness(current)
+		// §3, S3: evidence creates no version. It is added at the current
+		// version and, if that version declares verified_fact, it is
+		// re-evaluated against the verifiable evidence of the version.
+		known := make(map[domain.ID]bool, len(existingFlags)+len(evidence))
+		for id, verifiable := range existingFlags {
+			known[id] = verifiable
+		}
+		if len(evidence) > 0 {
+			ids, err := d.insertEvidence(ctx, tx, evidence, req.MemoryID, record.CurrentVersion, req.Actor, now)
+			if err != nil {
+				return UpdateResult{}, err
+			}
+			for i, id := range ids {
+				if i < len(evidenceFlags) {
+					known[id] = evidenceFlags[i]
+				}
+			}
+		}
+		records, err := tx.ListEvidence(ctx, req.MemoryID, evidenceVisibilityProject(record))
+		if err != nil {
+			return UpdateResult{}, err
+		}
+		effective, reevaluatedLowered := effectiveEpistemicStatus(current.EpistemicStatus(), records, current.VersionNumber(), baseDir, known)
+		completeness := domain.EvaluateCompletenessWithEvidence(current, hasEvidenceAtVersion(records, current.VersionNumber()))
 		return UpdateResult{
 			MemoryID:               req.MemoryID,
 			Version:                current.VersionNumber(),
@@ -395,8 +449,8 @@ func (d Dependencies) applyUpdate(
 			Status:                 record.Status,
 			ProvenanceLevel:        current.EffectiveProvenance(false),
 			Authority:              current.Authority(false),
-			EpistemicStatus:        current.EpistemicStatus(),
-			EpistemicStatusLowered: lowered,
+			EpistemicStatus:        effective,
+			EpistemicStatusLowered: lowered || reevaluatedLowered,
 			DecisionConfirmation:   record.DecisionConfirmation,
 			ChangedFields:          nil,
 			MissingFields:          completeness.MissingFields,
@@ -432,7 +486,15 @@ func (d Dependencies) applyUpdate(
 		}
 	}
 
-	completeness := domain.EvaluateCompleteness(newVersion)
+	// A new version must satisfy §6 for itself: if it requests verified_fact
+	// without verifiable evidence it is stored lowered, and the answer says so.
+	if lowered {
+		newVersion, err = buildVersion(loweredEpistemic)
+		if err != nil {
+			return UpdateResult{}, err
+		}
+	}
+	completeness := domain.EvaluateCompletenessWithEvidence(newVersion, len(evidence) > 0)
 	decisionConfirmation := domain.InitialDecisionConfirmation(newVersion.MemoryType())
 
 	updated := record
@@ -459,6 +521,9 @@ func (d Dependencies) applyUpdate(
 		}); err != nil {
 			return UpdateResult{}, err
 		}
+	}
+	if _, err := d.insertEvidence(ctx, tx, evidence, req.MemoryID, newVersion.VersionNumber(), req.Actor, now); err != nil {
+		return UpdateResult{}, err
 	}
 	if err := tx.UpdateMemory(ctx, updated); err != nil {
 		return UpdateResult{}, err

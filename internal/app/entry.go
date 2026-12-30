@@ -49,7 +49,7 @@ func (e *AgentEntry) Status(ctx context.Context, req StatusRequest) (StatusResul
 // Save runs the save use case for an agent.
 func (e *AgentEntry) Save(ctx context.Context, req SaveRequest) (SaveResult, error) {
 	req.Actor = e.actor(req.Actor)
-	return e.deps.save(ctx, req)
+	return e.deps.save(ctx, req, false)
 }
 
 // Get runs the get use case for an agent.
@@ -73,7 +73,7 @@ func (e *AgentEntry) History(ctx context.Context, req HistoryRequest) (HistoryRe
 // Update runs the update use case for an agent.
 func (e *AgentEntry) Update(ctx context.Context, req UpdateRequest) (UpdateResult, error) {
 	req.Actor = e.actor(req.Actor)
-	return e.deps.update(ctx, req)
+	return e.deps.update(ctx, req, false)
 }
 
 // TrustedClientEntry is the entry point of the trusted local client (§16): the
@@ -101,7 +101,7 @@ func (e *TrustedClientEntry) Status(ctx context.Context, req StatusRequest) (Sta
 // Save runs the save use case for the trusted client.
 func (e *TrustedClientEntry) Save(ctx context.Context, req SaveRequest) (SaveResult, error) {
 	req.Actor = e.actor(req.Actor)
-	return e.deps.save(ctx, req)
+	return e.deps.save(ctx, req, true)
 }
 
 // Get runs the get use case for the trusted client.
@@ -125,7 +125,7 @@ func (e *TrustedClientEntry) History(ctx context.Context, req HistoryRequest) (H
 // Update runs the update use case for the trusted client.
 func (e *TrustedClientEntry) Update(ctx context.Context, req UpdateRequest) (UpdateResult, error) {
 	req.Actor = e.actor(req.Actor)
-	return e.deps.update(ctx, req)
+	return e.deps.update(ctx, req, true)
 }
 
 // now returns the clock instant in UTC; every stored date comes from here.

@@ -17,6 +17,14 @@ type Completeness struct {
 // is not expected. Entities and evidence may be empty; they are reported, not
 // required. Whitespace-only values count as absent.
 func EvaluateCompleteness(v MemoryVersion) Completeness {
+	return EvaluateCompletenessWithEvidence(v, len(v.Evidence()) > 0)
+}
+
+// EvaluateCompletenessWithEvidence is EvaluateCompleteness with an explicit
+// answer to whether the memory has evidence, because evidence lives in its own
+// table and never creates a version (§3): a saved version does not carry the
+// rows yet when completeness is checked.
+func EvaluateCompletenessWithEvidence(v MemoryVersion, hasEvidence bool) Completeness {
 	c := Completeness{Status: StatusActive}
 
 	if v.MemoryType() == "" {
@@ -34,7 +42,7 @@ func EvaluateCompleteness(v MemoryVersion) Completeness {
 	if len(v.Entities()) == 0 {
 		c.EmptyFields = append(c.EmptyFields, "entities")
 	}
-	if len(v.Evidence()) == 0 {
+	if !hasEvidence {
 		c.EmptyFields = append(c.EmptyFields, "evidence")
 	}
 

@@ -46,6 +46,7 @@ type GetResult struct {
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
 	Entities             []domain.Entity
+	Evidence             []EvidenceView
 	MissingFields        []string
 }
 
@@ -122,7 +123,16 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 		if err != nil {
 			return err
 		}
-		completeness := domain.EvaluateCompleteness(version)
+		evidence, err := tx.ListEvidence(ctx, req.MemoryID, evidenceVisibilityProject(record))
+		if err != nil {
+			return err
+		}
+		baseDir, err := memoryEvidenceBaseDir(ctx, tx, record)
+		if err != nil {
+			return err
+		}
+		epistemic, _ := effectiveEpistemicStatus(version.EpistemicStatus(), evidence, version.VersionNumber(), baseDir, nil)
+		completeness := domain.EvaluateCompletenessWithEvidence(version, hasEvidenceAtVersion(evidence, version.VersionNumber()))
 		out = GetResult{
 			MemoryID:             record.ID,
 			ProjectID:            record.ProjectID,
@@ -140,7 +150,7 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 			RetrievalCue:         version.RetrievalCue(),
 			Relevance:            version.Relevance(),
 			Confidence:           version.Confidence(),
-			EpistemicStatus:      version.EpistemicStatus(),
+			EpistemicStatus:      epistemic,
 			ProvenanceLevel:      version.EffectiveProvenance(false),
 			Authority:            version.Authority(false),
 			DecisionConfirmation: record.DecisionConfirmation,
@@ -149,6 +159,7 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 			CreatedAt:            version.CreatedAt(),
 			UpdatedAt:            record.UpdatedAt,
 			Entities:             entities,
+			Evidence:             evidenceViews(evidence),
 			MissingFields:        completeness.MissingFields,
 		}
 		return nil

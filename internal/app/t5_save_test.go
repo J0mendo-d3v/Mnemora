@@ -174,13 +174,6 @@ func TestT5SaveRejectsLaterSliceInputsNamingTheField(t *testing.T) {
 		{"relationships", func(r *SaveRequest) {
 			r.Relationships = []RelationshipInput{{Type: "contradicts", ToMemoryID: "m-1", Reason: "porque"}}
 		}, "relationships"},
-		{"evidence", func(r *SaveRequest) {
-			e, err := domain.NewEvidence("evidence-1", domain.EvidenceReport)
-			if err != nil {
-				t.Fatal(err)
-			}
-			r.Evidence = []domain.Evidence{e}
-		}, "evidence"},
 		{"scope global", func(r *SaveRequest) { r.Scope = domain.ScopeGlobal }, "scope"},
 	}
 	for _, tc := range cases {
@@ -838,9 +831,10 @@ func TestT5SaveDecisionConfirmation(t *testing.T) {
 	}
 }
 
-// D3: verified_fact cannot be proved in E1 (evidence is rejected by D1), so it
-// is stored as inference and the answer declares the lowering.
-func TestT5SaveVerifiedFactIsLoweredInE1(t *testing.T) {
+// §6, S3 (T19): verified_fact with no evidence at all is stored as inference
+// and the answer declares the lowering. Evidence is accepted since E3T2; this
+// case is the no-evidence one.
+func TestT5SaveVerifiedFactWithNoEvidenceIsLowered(t *testing.T) {
 	h := newT5(t)
 	folder := h.folder(t, "notes")
 	req := completeSave("verified", "El motor es SQLite verificado.", folder)

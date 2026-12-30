@@ -54,7 +54,7 @@ type SaveRequest struct {
 	// field and saying it is not available yet (D1).
 	Authority     string
 	CodeState     string
-	Evidence      []domain.Evidence
+	Evidence      []EvidenceInput
 	Relationships []RelationshipInput
 }
 
@@ -90,7 +90,7 @@ type SaveResult struct {
 // asked about the folder before the write transaction opens; the transaction
 // then decides over fresh reads and rolls back everything, the idempotency key
 // included, on any error.
-func (d Dependencies) save(ctx context.Context, req SaveRequest) (SaveResult, error) {
+func (d Dependencies) save(ctx context.Context, req SaveRequest, trusted bool) (SaveResult, error) {
 	if err := req.Actor.Validate(); err != nil {
 		return SaveResult{}, err
 	}
@@ -102,6 +102,10 @@ func (d Dependencies) save(ctx context.Context, req SaveRequest) (SaveResult, er
 	}
 
 	filtered, markers, err := d.filterSave(req)
+	if err != nil {
+		return SaveResult{}, err
+	}
+	evidence, err := prepareEvidence(filtered.Evidence, trusted)
 	if err != nil {
 		return SaveResult{}, err
 	}
@@ -128,12 +132,19 @@ func (d Dependencies) save(ctx context.Context, req SaveRequest) (SaveResult, er
 		}
 	}
 
+	// The files an evidence file_excerpt names are checked before the write
+	// transaction opens, so no transaction waits on the file system and no
+	// refusal of the check escapes as an error: a file that cannot be checked
+	// makes its evidence not verifiable.
+	base := saveEvidenceBase(resolved)
+	flags := verifiableFlags(evidence, base)
+
 	fingerprintRequest := filtered
 	fingerprintRequest.Actor = req.Actor
 
 	result, err := withIdempotency(ctx, d, "save", req.IdempotencyKey, fingerprintRequest,
 		func(ctx context.Context, tx port.MemoryTx) (SaveResult, error) {
-			return d.applySave(ctx, tx, fingerprintRequest, req.IdempotencyKey, resolved, resolvedReady, pathGone, markers)
+			return d.applySave(ctx, tx, fingerprintRequest, req.IdempotencyKey, resolved, resolvedReady, pathGone, markers, evidence, flags, base)
 		})
 	if err != nil {
 		return SaveResult{}, err
@@ -149,9 +160,6 @@ func checkSaveLaterInputs(req SaveRequest) error {
 	}
 	if len(req.Relationships) > 0 {
 		return domain.NewError(domain.CodeInvalidInput, "relationships", map[string]any{"available": false})
-	}
-	if len(req.Evidence) > 0 {
-		return domain.NewError(domain.CodeInvalidInput, "evidence", map[string]any{"available": false})
 	}
 	// authority is computed (§5): sending it is always invalid input.
 	if strings.TrimSpace(req.Authority) != "" {
@@ -230,6 +238,15 @@ func (d Dependencies) filterSave(req SaveRequest) (SaveRequest, []secretfilter.M
 			Kind: parts.Values["kind"],
 		})
 	}
+
+	// Evidence excerpt, command and url text are free text too (§7): each part
+	// is filtered on its own and every marker is reported under the evidence
+	// field the client sent.
+	if len(req.Evidence) > 0 {
+		evidence, evidenceMarkers := d.filterEvidence(req.Evidence)
+		markers = mergeMarkers(markers, evidenceMarkers)
+		out.Evidence = evidence
+	}
 	return out, markers, nil
 }
 
@@ -266,6 +283,9 @@ func (d Dependencies) applySave(
 	resolvedReady bool,
 	pathGone error,
 	markers []secretfilter.Marker,
+	evidence []evidenceRow,
+	evidenceFlags []bool,
+	evidenceBase string,
 ) (SaveResult, error) {
 	// The idempotency key is free text too (§7): a secret in it makes the
 	// request invalid_input and the key is not stored. It is checked inside
@@ -293,9 +313,15 @@ func (d Dependencies) applySave(
 		worktreePath = ""
 	}
 
-	// §6, D3: verified_fact cannot be proved in E1 (no verifiable evidence),
-	// so it is stored lowered and the answer declares it.
-	epistemic, lowered := domain.LowerEpistemicStatus(domain.EpistemicStatus(strings.TrimSpace(string(req.EpistemicStatus))), false, false)
+	// §6, S3: verified_fact needs verifiable evidence for this version. A
+	// command_result from the trusted client, or a file_excerpt that matches
+	// its file, proves it; without verifiable evidence it is lowered to
+	// observation when some evidence exists and to inference when none does,
+	// and the answer declares the lowering.
+	verifiable := anyVerifiable(evidenceFlags)
+	hasEvidence := len(evidence) > 0
+	epistemic, lowered := domain.LowerEpistemicStatus(
+		domain.EpistemicStatus(strings.TrimSpace(string(req.EpistemicStatus))), verifiable, hasEvidence)
 
 	memoryType := domain.MemoryType(strings.TrimSpace(string(req.MemoryType)))
 
@@ -308,6 +334,21 @@ func (d Dependencies) applySave(
 	if duplicateOf, err := d.findExactDuplicate(ctx, tx, projectID, req.Scope, req.Content, memoryType, req.ScopeComponent, now, ""); err != nil {
 		return SaveResult{}, err
 	} else if !duplicateOf.IsEmpty() {
+		// §11, S4, D-E3-5: the evidence of the duplicate save is added to the
+		// existing memory at its current version. No memory and no version are
+		// created, and provenance_level and authority do not change.
+		if len(evidence) > 0 {
+			existing, err := tx.CurrentMemory(ctx, duplicateOf)
+			if err != nil {
+				return SaveResult{}, err
+			}
+			if _, err := d.insertEvidence(ctx, tx, evidence, duplicateOf, existing.CurrentVersion, req.Actor, now); err != nil {
+				return SaveResult{}, err
+			}
+		}
+		// The answer describes the refusal only: the existing memory is never
+		// revealed beyond its id, and no field of a memory that was not
+		// created is reported.
 		return SaveResult{
 			ProjectID:      projectID,
 			ProjectCreated: projectCreated,
@@ -359,7 +400,7 @@ func (d Dependencies) applySave(
 	if err != nil {
 		return SaveResult{}, err
 	}
-	completeness := domain.EvaluateCompleteness(version)
+	completeness := domain.EvaluateCompletenessWithEvidence(version, len(evidence) > 0)
 
 	record := port.MemoryRecord{
 		ID:                   memoryID,
@@ -392,6 +433,9 @@ func (d Dependencies) applySave(
 		}); err != nil {
 			return SaveResult{}, err
 		}
+	}
+	if _, err := d.insertEvidence(ctx, tx, evidence, memoryID, 1, req.Actor, now); err != nil {
+		return SaveResult{}, err
 	}
 
 	// §11.1: the topic matches and the similar candidates of the saved memory

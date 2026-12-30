@@ -791,13 +791,6 @@ func TestT6UpdateRejectsOutOfScopeInputs(t *testing.T) {
 		{"relationships", func(r *UpdateRequest) {
 			r.Relationships = []RelationshipInput{{Type: "relates_to", ToMemoryID: "m-1"}}
 		}, domain.CodeInvalidInput, "relationships"},
-		{"evidence", func(r *UpdateRequest) {
-			e, err := domain.NewEvidence("evidence-1", domain.EvidenceReport)
-			if err != nil {
-				t.Fatal(err)
-			}
-			r.Evidence = []domain.Evidence{e}
-		}, domain.CodeInvalidInput, "evidence"},
 		{"scope global", func(r *UpdateRequest) { r.Scope = ptr(domain.ScopeGlobal) }, domain.CodeInvalidInput, "scope"},
 		{"scope project", func(r *UpdateRequest) { r.Scope = ptr(domain.ScopeProject) }, domain.CodeInvalidInput, "scope"},
 		{"project change", func(r *UpdateRequest) { r.ProjectID = "another-project" }, domain.CodeInvalidInput, "project_id"},
