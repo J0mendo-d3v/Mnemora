@@ -214,6 +214,24 @@ type probeState struct {
 	err                   error
 }
 
+// probeHookKey carries a test-only seam in the context of one probe call: the
+// hook runs right after the probe reads application_id and before it reads
+// sqlite_schema. It is per-call instead of a package variable, so parallel
+// tests cannot race on it.
+type probeHookKey struct{}
+
+// withAfterProbeApplicationID returns a context whose probe calls fn once,
+// right after reading application_id.
+func withAfterProbeApplicationID(ctx context.Context, fn func()) context.Context {
+	return context.WithValue(ctx, probeHookKey{}, fn)
+}
+
+func afterProbeApplicationID(ctx context.Context) {
+	if fn, ok := ctx.Value(probeHookKey{}).(func()); ok {
+		fn()
+	}
+}
+
 // probeFile reads a file without changing it: a read-only connection, and
 // immutable only when neither -wal nor -shm exists. With a WAL or its -shm,
 // SQLite needs the shared-memory index and an immutable read would be unsafe
@@ -246,10 +264,21 @@ func probeFile(ctx context.Context, path string, busy time.Duration) (probeState
 	if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&applicationIDValue); err != nil {
 		return probeState{}, corruptOrWrap("probe "+path, err)
 	}
+	afterProbeApplicationID(ctx)
 	var objects int
 	if err := db.QueryRowContext(ctx,
 		"SELECT count(*) FROM sqlite_schema WHERE type IN ('table', 'index', 'view', 'trigger')").Scan(&objects); err != nil {
 		return probeState{}, corruptOrWrap("probe "+path, err)
+	}
+	if objects > 0 && applicationIDValue == 0 {
+		// The two reads are separate snapshots: another process opening the
+		// same path may have committed its first migration (which sets
+		// application_id, the schema and metadata in one transaction) between
+		// them. Re-read application_id once; a genuinely foreign database
+		// still reports 0 and is refused below.
+		if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&applicationIDValue); err != nil {
+			return probeState{}, corruptOrWrap("probe "+path, err)
+		}
 	}
 	if objects == 0 {
 		if applicationIDValue == 0 {
@@ -294,7 +323,9 @@ func probeFile(ctx context.Context, path string, busy time.Duration) (probeState
 }
 
 // probeDeletionAuthorisation reports whether the metadata holds the deletion
-// authorisation key, read from the same read-only snapshot as the probe.
+// authorisation key. It runs as its own read-only statement, not in a shared
+// snapshot with the rest of the probe; a stale answer only makes Open run the
+// idempotent cleanup transaction again.
 func probeDeletionAuthorisation(ctx context.Context, db *sql.DB) (bool, error) {
 	var value string
 	err := db.QueryRowContext(ctx, "SELECT value FROM metadata WHERE key = ?", deletionAuthorizationKey).Scan(&value)

@@ -1108,3 +1108,67 @@ func TestOpenTakesNoWriteLockWhenNothingToDo(t *testing.T) {
 	// Concurrent creation keeps working: the other writer's transaction is
 	// still in flight and commits after release.
 }
+
+// Risk 4, deterministic: a full Open of the same path commits between the
+// probe's application_id read and its sqlite_schema read. The probe must see
+// one consistent database, not application_id 0 with tables present.
+func TestProbeSeesOneSnapshotWhenAnotherOpenCommitsDuringIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mnemora.db")
+	// An interrupted creation: a valid SQLite file with an empty schema and
+	// application_id 0, which the probe classifies as empty.
+	raw := rawOpen(t, path, url.Values{"_pragma": {"journal_mode(WAL)"}})
+	if err := raw.Ping(); err != nil {
+		t.Fatalf("ping empty sqlite: %v", err)
+	}
+	// Keep the WAL and its -shm present so the probe reads the live database
+	// instead of an immutable snapshot of the main file.
+	keeper := rawOpen(t, path, url.Values{"_pragma": {"journal_mode(WAL)", "busy_timeout(1000)"}})
+	if err := keeper.Ping(); err != nil {
+		t.Fatalf("ping keeper sqlite: %v", err)
+	}
+	if _, statErr := os.Stat(path + "-shm"); statErr != nil {
+		t.Fatalf("test setup: no -shm while a connection holds the database: %v", statErr)
+	}
+
+	var opened *Store
+	var openErr error
+	openDone := make(chan struct{})
+	hooked := false
+	ctx := withAfterProbeApplicationID(context.Background(), func() {
+		if hooked {
+			return
+		}
+		hooked = true
+		go func() {
+			defer close(openDone)
+			opened, openErr = Open(context.Background(), path, testOptions())
+		}()
+		// Wait until the other Open has committed its schema (or given up),
+		// so the next probe statement runs after that commit, with no sleep.
+		select {
+		case <-openDone:
+		case <-time.After(5 * time.Second):
+			t.Error("the concurrent Open did not finish in time")
+		}
+	})
+
+	probed, err := probeFile(ctx, path, 2*time.Second)
+	if !hooked {
+		t.Fatal("test setup: the probe seam was never called")
+	}
+	if openErr != nil {
+		t.Fatalf("concurrent Open = %v", openErr)
+	}
+	if err := opened.Close(); err != nil {
+		t.Errorf("close concurrent store: %v", err)
+	}
+	if err != nil {
+		t.Fatalf("probeFile while another Open committed during it = %v", err)
+	}
+	if probed.kind != probeReady {
+		t.Fatalf("probe while another Open committed during it = kind %v, err %v; want probeReady", probed.kind, probed.err)
+	}
+	if probed.schemaVersion != SchemaVersion {
+		t.Errorf("probe schema_version = %d, want %d", probed.schemaVersion, SchemaVersion)
+	}
+}
