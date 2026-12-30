@@ -85,7 +85,11 @@ func (d Dependencies) filterEvidence(items []EvidenceInput) ([]EvidenceInput, []
 			"excerpt": item.Excerpt,
 			"url":     item.URL,
 		})
-		markers = mergeMarkers(markers, renameMarkers(result.Markers, "evidence"))
+		extra := d.filter(map[string]string{
+			"source_name": item.SourceName, "source_version": item.SourceVersion,
+			"commit": item.Commit, "file_path": item.FilePath, "fingerprint": item.Fingerprint,
+		})
+		markers = mergeMarkers(markers, renameMarkers(mergeMarkers(result.Markers, extra.Markers), "evidence"))
 		filtered := item
 		// Origin is assigned by the core from the entry point and never read
 		// from the client, so it is dropped here (§6, T62).
@@ -93,6 +97,8 @@ func (d Dependencies) filterEvidence(items []EvidenceInput) ([]EvidenceInput, []
 		filtered.Command = result.Values["command"]
 		filtered.Excerpt = result.Values["excerpt"]
 		filtered.URL = result.Values["url"]
+		filtered.SourceName, filtered.SourceVersion = extra.Values["source_name"], extra.Values["source_version"]
+		filtered.Commit, filtered.FilePath, filtered.Fingerprint = extra.Values["commit"], extra.Values["file_path"], extra.Values["fingerprint"]
 		out = append(out, filtered)
 	}
 	return out, markers
@@ -261,11 +267,18 @@ func fileExcerptMatches(row evidenceRow, baseDir string) bool {
 	if row.Kind != domain.EvidenceFileExcerpt {
 		return false
 	}
+	if strings.Contains(row.FilePath, "[secret:") || strings.Contains(row.Fingerprint, "[secret:") {
+		return false // a masked path is never read, a masked fingerprint never verifies
+	}
 	full, ok := resolveEvidenceFile(baseDir, row.FilePath)
 	if !ok {
 		return false
 	}
-	return fileMatchesExcerpt(full, row.Fingerprint, row.Excerpt)
+	base, err := filepath.EvalSymlinks(filepath.Clean(baseDir))
+	if err != nil {
+		return false
+	}
+	return fileMatchesExcerpt(base, full, row.Fingerprint, row.Excerpt)
 }
 
 // fileMatchesExcerpt opens the resolved target without following a final
@@ -273,7 +286,7 @@ func fileExcerptMatches(row evidenceRow, baseDir string) bool {
 // file within the size limit, and only then reads and hashes it. Checking the
 // descriptor instead of the path keeps the check and the read on the same
 // file.
-func fileMatchesExcerpt(path, fingerprint, excerpt string) bool {
+func fileMatchesExcerpt(base, path, fingerprint, excerpt string) bool {
 	excerpt = strings.TrimSuffix(excerpt, "\r\n")
 	if excerpt == "" {
 		return false
@@ -285,6 +298,9 @@ func fileMatchesExcerpt(path, fingerprint, excerpt string) bool {
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	if !descriptorWithinBase(file, base, path) {
 		return false
 	}
 	if info.Size() > evidenceMaxFileBytes {

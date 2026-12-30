@@ -3,7 +3,9 @@
 package app
 
 import (
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -53,5 +55,39 @@ func TestE3EvidenceFileExcerptFIFODoesNotVerifyAndReturnsPromptly(t *testing.T) 
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("save with a FIFO evidence file did not return within 10s: it blocked while holding the write transaction")
+	}
+}
+
+// R1-002, R3-007: containment uses the opened descriptor's own path (through
+// /proc/self/fd/N), not the pathname; the concurrent swap is covered by that
+// design. This unit test checks the function with an outside descriptor handed
+// an opened path that looks inside base.
+func TestE3EvidenceDescriptorWithinBaseUsesDescriptorPath(t *testing.T) {
+	h := newT5(t)
+	base, outsideDir := h.folder(t, "notes"), h.folder(t, "outside")
+	inside, outside := filepath.Join(base, "doc.txt"), filepath.Join(outsideDir, "doc.txt")
+	for _, p := range []string{inside, outside} {
+		if err := os.WriteFile(p, []byte(p+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in, err := os.Open(inside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	out, err := os.Open(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	if _, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(int(in.Fd()))); err != nil {
+		t.Skip("/proc/self/fd is not available on this platform")
+	}
+	if !descriptorWithinBase(in, base, inside) {
+		t.Error("descriptorWithinBase(inside descriptor) = false, want true")
+	}
+	if descriptorWithinBase(out, base, inside) {
+		t.Error("descriptorWithinBase(outside descriptor, path inside) = true, want false")
 	}
 }

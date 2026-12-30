@@ -450,7 +450,7 @@ func (d Dependencies) applyUpdate(
 			ProvenanceLevel:        current.EffectiveProvenance(false),
 			Authority:              current.Authority(false),
 			EpistemicStatus:        effective,
-			EpistemicStatusLowered: lowered || reevaluatedLowered,
+			EpistemicStatusLowered: reevaluatedLowered,
 			DecisionConfirmation:   record.DecisionConfirmation,
 			ChangedFields:          nil,
 			MissingFields:          completeness.MissingFields,
