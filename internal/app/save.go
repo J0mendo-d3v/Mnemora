@@ -233,13 +233,17 @@ func (d Dependencies) filterSave(req SaveRequest) (SaveRequest, []secretfilter.M
 	if len(req.Relationships) > 0 {
 		relationships := make([]RelationshipInput, 0, len(req.Relationships))
 		for _, rel := range req.Relationships {
-			required := domain.RelationType(rel.Type) == domain.RelationTypeContradicts
+			// The type is trimmed exactly like link trims it, so a padded
+			// contradicts requires and filters the reason the same way.
+			relationType := domain.RelationType(strings.TrimSpace(rel.Type))
+			required := relationType == domain.RelationTypeContradicts
 			reason, reasonMarkers, err := d.filterContradictionReason(rel.Reason, required)
 			if err != nil {
 				return SaveRequest{}, nil, err
 			}
 			markers = mergeMarkers(markers, renameMarkers(reasonMarkers, "relationships"))
 			next := rel
+			next.Type = string(relationType)
 			next.Reason = reason
 			relationships = append(relationships, next)
 		}

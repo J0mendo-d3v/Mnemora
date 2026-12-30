@@ -491,7 +491,9 @@ func TestT87LinkContradictsRequiresReasonAndWritesNothing(t *testing.T) {
 			name: "unknown from memory",
 			req: LinkRequest{IdempotencyKey: "t87-7", FromMemoryID: "no-such-memory", ToMemoryID: second.MemoryID,
 				RelationType: domain.RelationTypeRelatesTo},
-			code: domain.CodeNotFound, field: "from_memory_id",
+			// T148: a missing memory always answers on to_memory_id so a
+			// foreign id and a nonexistent id are indistinguishable.
+			code: domain.CodeNotFound, field: "to_memory_id",
 		},
 		{
 			name: "missing idempotency key",

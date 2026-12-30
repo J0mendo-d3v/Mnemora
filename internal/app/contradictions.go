@@ -178,12 +178,13 @@ func (d Dependencies) createContradiction(
 }
 
 // memoryPair reads both memories of a relation and reports a missing one as
-// not_found naming the field the caller sent, never revealing whether another
-// project holds the id (T148).
+// not_found on to_memory_id whatever memory is missing, never revealing
+// whether an id exists in another project (T148): a nonexistent id and a
+// foreign-project id produce the same answer.
 func memoryPair(ctx context.Context, tx port.MemoryTx, fromID, toID domain.ID) (port.MemoryRecord, port.MemoryRecord, error) {
 	from, err := tx.CurrentMemory(ctx, fromID)
 	if err != nil {
-		return port.MemoryRecord{}, port.MemoryRecord{}, notFoundField(err, "from_memory_id")
+		return port.MemoryRecord{}, port.MemoryRecord{}, notFoundField(err, "to_memory_id")
 	}
 	to, err := tx.CurrentMemory(ctx, toID)
 	if err != nil {
