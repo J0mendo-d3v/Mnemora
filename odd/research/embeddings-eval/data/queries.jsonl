@@ -1,0 +1,29 @@
+{"id": "esq01", "lang": "es", "kind": "paraphrase", "query": "dos escrituras al mismo tiempo chocan contra el fichero de la base", "expected": ["es01"]}
+{"id": "esq03", "lang": "es", "kind": "paraphrase", "query": "copié el repositorio en otra carpeta y ahora no sé si es el mismo proyecto", "expected": ["es03"]}
+{"id": "esq05", "lang": "es", "kind": "paraphrase", "query": "si cambio de modelo de vectores hay que rehacer todo el índice", "expected": ["es05"]}
+{"id": "esq07", "lang": "es", "kind": "paraphrase", "query": "enmendar el texto de una nota frente a sustituirla por otra nueva", "expected": ["es07"]}
+{"id": "esq09", "lang": "es", "kind": "paraphrase", "query": "una nota que no apunta a nada ni se relaciona con nada", "expected": ["es09"]}
+{"id": "esq11", "lang": "es", "kind": "paraphrase", "query": "el código fuente que citaba esa nota ya no es el mismo", "expected": ["es11"]}
+{"id": "esq13", "lang": "es", "kind": "paraphrase", "query": "confirmar desde la consola antes de tener el plugin del entorno", "expected": ["es13"]}
+{"id": "esq15", "lang": "es", "kind": "paraphrase", "query": "que una consulta nunca muestre lo que pertenece a otro espacio de trabajo", "expected": ["es15"]}
+{"id": "esq17", "lang": "es", "kind": "paraphrase", "query": "si el asistente reescribe algo que dijo la persona pierde el respaldo", "expected": ["es17"]}
+{"id": "esq19", "lang": "es", "kind": "paraphrase", "query": "una referencia que apunta a algo que ya no está", "expected": ["es19"]}
+{"id": "enq02", "lang": "en", "kind": "paraphrase", "query": "what survives an irreversible erasure besides the thing itself", "expected": ["en02"]}
+{"id": "enq04", "lang": "en", "kind": "paraphrase", "query": "the short line that says when a note should surface versus why it was kept", "expected": ["en04"]}
+{"id": "enq06", "lang": "en", "kind": "paraphrase", "query": "what always fits in the prompt at the start of a session", "expected": ["en06"]}
+{"id": "enq08", "lang": "en", "kind": "paraphrase", "query": "what the background helper may do alone and what it may only suggest", "expected": ["en08"]}
+{"id": "enq10", "lang": "en", "kind": "paraphrase", "query": "restricting a note to one module inside the same workspace", "expected": ["en10"]}
+{"id": "enq12", "lang": "en", "kind": "paraphrase", "query": "the summary list a query hands back before the full text is fetched", "expected": ["en12"]}
+{"id": "enq14", "lang": "en", "kind": "paraphrase", "query": "why error strings live outside the domain layer", "expected": ["en14"]}
+{"id": "enq16", "lang": "en", "kind": "paraphrase", "query": "recording that two notes disagree without settling which is right", "expected": ["en16"]}
+{"id": "enq18", "lang": "en", "kind": "paraphrase", "query": "which searches returned nothing, left for a future release", "expected": ["en18"]}
+{"id": "enq20", "lang": "en", "kind": "paraphrase", "query": "nobody can fake an approval coming from another device", "expected": ["en20"]}
+{"id": "idq01", "lang": "code", "kind": "identifier_exact", "query": "ExactDuplicate", "expected": ["code01"]}
+{"id": "idq02", "lang": "code", "kind": "identifier_exact", "query": "buildFTSExpression", "expected": ["code02"]}
+{"id": "idq03", "lang": "code", "kind": "identifier_variant", "query": "sqlite busy", "expected": ["es01", "code10"]}
+{"id": "idq04", "lang": "code", "kind": "identifier_variant", "query": "normalize topic key", "expected": ["code08"]}
+{"id": "idq05", "lang": "code", "kind": "identifier_description", "query": "the function that decides the effective authority of a memory version", "expected": ["code07"]}
+{"id": "idq06", "lang": "code", "kind": "identifier_description", "query": "the table that keeps a record after a memory is deleted forever", "expected": ["es04", "code11"]}
+{"id": "noans01", "lang": "es", "kind": "no_answer", "query": "cómo se configura la replicación de PostgreSQL en Kubernetes", "expected": []}
+{"id": "noans02", "lang": "en", "kind": "no_answer", "query": "how to configure PostgreSQL replication on Kubernetes", "expected": []}
+{"id": "noans03", "lang": "en", "kind": "no_answer", "query": "cuál es la política de vacaciones del equipo de ventas", "expected": []}
