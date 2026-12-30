@@ -232,6 +232,86 @@ func TestT6UpdateExpectedVersionConflict(t *testing.T) {
 	}
 }
 
+// T99: a rejected write stores no idempotency key, so a retry with the same
+// key is evaluated afresh. Correcting expected_version after a version_conflict
+// and keeping the key succeeds and creates exactly one new version; the
+// rejected attempt stored no key and changed nothing.
+func TestT99UpdateRetryAfterVersionConflictWithSameKeyIsEvaluatedAfresh(t *testing.T) {
+	h := newT5(t)
+	saved := h.saveOne(t, "t99", "El motor de base de datos es SQLite.")
+
+	first, err := h.agentUpdate(t, UpdateRequest{
+		IdempotencyKey:  "t99-first",
+		MemoryID:        saved.MemoryID,
+		ExpectedVersion: 1,
+		Content:         ptr("El motor de base de datos es SQLite 3."),
+	})
+	if err != nil {
+		t.Fatalf("first Update = %v", err)
+	}
+	if first.Version != 2 {
+		t.Fatalf("first Version = %d, want 2", first.Version)
+	}
+
+	before := tableCounts(t, h.dbPath)
+	rejected := UpdateRequest{
+		IdempotencyKey:  "t99-retry",
+		MemoryID:        saved.MemoryID,
+		ExpectedVersion: 1,
+		Content:         ptr("El motor de base de datos es SQLite 4."),
+	}
+	_, err = h.agentUpdate(t, rejected)
+	requireCode(t, err, domain.CodeVersionConflict, "expected_version")
+	if after := tableCounts(t, h.dbPath); !reflect.DeepEqual(after, before) {
+		t.Errorf("a conflicting update wrote: %v -> %v", before, after)
+	}
+	if got := h.get(t, saved.MemoryID); got.Version != 2 || got.Content != "El motor de base de datos es SQLite 3." {
+		t.Errorf("get after conflict = version %d content %q, want version 2 unchanged", got.Version, got.Content)
+	}
+
+	// Retrying with the same key but the corrected expected_version is a fresh
+	// write: it succeeds and creates exactly one new version.
+	retried := rejected
+	retried.ExpectedVersion = 2
+	res, err := h.agentUpdate(t, retried)
+	if err != nil {
+		t.Fatalf("retry with corrected expected_version = %v", err)
+	}
+	if res.UnchangedVersion || res.Version != 3 {
+		t.Errorf("retry = %+v, want a new version 3", res)
+	}
+	if res.MemoryID != saved.MemoryID {
+		t.Errorf("retry MemoryID = %q, want %q", res.MemoryID, saved.MemoryID)
+	}
+	hist := h.history(t, saved.MemoryID)
+	if len(hist.Versions) != 3 {
+		t.Fatalf("history versions = %d, want 3", len(hist.Versions))
+	}
+	if hist.Versions[2].Number != 3 || hist.Versions[2].Content != "El motor de base de datos es SQLite 4." {
+		t.Errorf("version 3 = %+v, want the retried content", hist.Versions[2])
+	}
+	if got := h.get(t, saved.MemoryID); got.Version != 3 || got.Content != "El motor de base de datos es SQLite 4." {
+		t.Errorf("get = version %d content %q, want version 3 with the retried content", got.Version, got.Content)
+	}
+	after := tableCounts(t, h.dbPath)
+	if after["memory_versions"] != before["memory_versions"]+1 || after["idempotency_keys"] != before["idempotency_keys"]+1 {
+		t.Errorf("counts after retry = %v, want one new version and one stored key over %v", after, before)
+	}
+
+	// The key now belongs to the successful retry: repeating it answers the
+	// same result and creates no further version.
+	again, err := h.agentUpdate(t, retried)
+	if err != nil {
+		t.Fatalf("retry of the successful request = %v", err)
+	}
+	if !reflect.DeepEqual(again, res) {
+		t.Errorf("idempotent retry = %+v, want the first %+v", again, res)
+	}
+	if final := tableCounts(t, h.dbPath); !reflect.DeepEqual(final, after) {
+		t.Errorf("idempotent retry wrote: %v -> %v", after, final)
+	}
+}
+
 // Two concurrent updates with the same expected version: exactly one wins.
 func TestT6ConcurrentUpdatesWithSameExpectedVersionOneWins(t *testing.T) {
 	h := newT5(t)
