@@ -426,7 +426,7 @@ func (d Dependencies) applyUpdate(
 		newVersion.MemoryType() != current.MemoryType() ||
 		newVersion.ScopeComponent() != current.ScopeComponent() {
 		duplicateOf, err = d.findExactDuplicate(ctx, tx, record.ProjectID, record.Scope,
-			newVersion.Content(), newVersion.MemoryType(), newVersion.ScopeComponent(), now)
+			newVersion.Content(), newVersion.MemoryType(), newVersion.ScopeComponent(), now, req.MemoryID)
 		if err != nil {
 			return UpdateResult{}, err
 		}

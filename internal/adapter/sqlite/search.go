@@ -18,7 +18,9 @@ import (
 // row must be valid at the query instant: not superseded, not expired, not a
 // pending or rejected proposal. A project lookup sees the memories of the
 // same project and the global ones; a global lookup sees the global ones
-// only. It never reads, let alone returns, a memory of another project.
+// only. A query with ExcludeMemoryID keeps that memory out of the answer, so
+// an update never matches its own still-current version. It never reads, let
+// alone returns, a memory of another project.
 func (t *msTx) ExactDuplicate(ctx context.Context, query port.DuplicateQuery) (domain.ID, bool, error) {
 	if !query.Scope.Valid() {
 		return "", false, domain.NewError(domain.CodeInvalidInput, "scope", nil)
@@ -59,6 +61,11 @@ func (t *msTx) ExactDuplicate(ctx context.Context, query port.DuplicateQuery) (d
 		string(query.Scope),
 		query.ScopeComponent,
 		at, at,
+	}
+	if !query.ExcludeMemoryID.IsEmpty() {
+		// The memory being updated is never its own duplicate (§11, §13).
+		where = append(where, "m.id <> ?")
+		args = append(args, string(query.ExcludeMemoryID))
 	}
 	if query.Scope == domain.ScopeProject {
 		// The same scope condition already excludes another project's memory;

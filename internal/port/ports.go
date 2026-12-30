@@ -391,15 +391,18 @@ type BriefEntry struct {
 // project or between global memories both, and only among memories valid at
 // At. ProjectID is required for a project-scoped lookup and empty for a
 // global one. Content is the already secret-filtered content; the store
-// normalises it.
-
+// normalises it. ExcludeMemoryID, when set, keeps that memory out of the
+// answer: an update asks for duplicates of its own new version and the memory
+// being updated keeps its current version valid until the write lands, so it
+// must never match itself.
 type DuplicateQuery struct {
-	ProjectID      domain.ID
-	Content        string
-	MemoryType     domain.MemoryType
-	Scope          domain.Scope
-	ScopeComponent string
-	At             time.Time
+	ProjectID       domain.ID
+	Content         string
+	MemoryType      domain.MemoryType
+	Scope           domain.Scope
+	ScopeComponent  string
+	At              time.Time
+	ExcludeMemoryID domain.ID
 }
 
 // TopicQuery finds the currently valid memories sharing a normalised

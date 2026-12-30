@@ -329,6 +329,50 @@ func TestExactDuplicateGlobalMatchesGlobalOnly(t *testing.T) {
 	}
 }
 
+// An update asks for duplicates of its own new version while the memory keeps
+// its current version valid: ExcludeMemoryID keeps the memory being updated
+// out of the answer and still finds another memory, whichever id is smaller
+// (R3-update-self-duplicate, §11, §13).
+func TestExactDuplicateHonoursExcludeMemoryID(t *testing.T) {
+	store, _ := newStore(t)
+	p1, _ := twoProjects(t, store)
+	seedSearchMemory(t, store, defaultSearchFixture("memory-1", p1, "El motor usa SQLite."))
+	seedSearchMemory(t, store, defaultSearchFixture("memory-2", p1, "El motor usa SQLite."))
+
+	cases := []struct {
+		name    string
+		exclude domain.ID
+		want    domain.ID
+	}{
+		{"exclude the smaller id", "memory-1", "memory-2"},
+		{"exclude the larger id", "memory-2", "memory-1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+				id, ok, err := tx.ExactDuplicate(ctx, port.DuplicateQuery{
+					ProjectID:       p1,
+					Content:         "El motor usa SQLite.",
+					MemoryType:      domain.MemoryTypeSemantic,
+					Scope:           domain.ScopeProject,
+					At:              searchAt(),
+					ExcludeMemoryID: tc.exclude,
+				})
+				if err != nil {
+					return err
+				}
+				if !ok || id != tc.want {
+					t.Errorf("ExactDuplicate(excluding %s) = (%q, %v), want (%q, true)", tc.exclude, id, ok, tc.want)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatalf("ExactDuplicate: %v", err)
+			}
+		})
+	}
+}
+
 // --- S2, T112/T113/T118: topic matches ---
 
 func TestTopicMatchesSameProjectPlusGlobals(t *testing.T) {

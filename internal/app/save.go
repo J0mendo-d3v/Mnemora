@@ -305,7 +305,7 @@ func (d Dependencies) applySave(
 	// duplicate leaves no entity, project row or memory behind; the answer
 	// describes the refusal only, so no field of a memory that was not created
 	// is reported.
-	if duplicateOf, err := d.findExactDuplicate(ctx, tx, projectID, req.Scope, req.Content, memoryType, req.ScopeComponent, now); err != nil {
+	if duplicateOf, err := d.findExactDuplicate(ctx, tx, projectID, req.Scope, req.Content, memoryType, req.ScopeComponent, now, ""); err != nil {
 		return SaveResult{}, err
 	} else if !duplicateOf.IsEmpty() {
 		return SaveResult{
@@ -428,7 +428,9 @@ func (d Dependencies) applySave(
 // findExactDuplicate asks the store for a currently valid memory that is an
 // exact duplicate of the given version fields (§11). It never crosses to
 // another project: the query of a project sees that project's memories and
-// the global ones. It returns an empty id when there is none.
+// the global ones. It returns an empty id when there is none. exclude, when
+// set, keeps the memory being updated out of the answer: its current version
+// is still valid until the write lands.
 func (d Dependencies) findExactDuplicate(
 	ctx context.Context,
 	tx port.MemoryTx,
@@ -438,13 +440,15 @@ func (d Dependencies) findExactDuplicate(
 	memoryType domain.MemoryType,
 	scopeComponent string,
 	at time.Time,
+	exclude domain.ID,
 ) (domain.ID, error) {
 	query := port.DuplicateQuery{
-		Content:        content,
-		MemoryType:     memoryType,
-		Scope:          scope,
-		ScopeComponent: scopeComponent,
-		At:             at,
+		Content:         content,
+		MemoryType:      memoryType,
+		Scope:           scope,
+		ScopeComponent:  scopeComponent,
+		At:              at,
+		ExcludeMemoryID: exclude,
 	}
 	if scope == domain.ScopeProject {
 		query.ProjectID = projectID
