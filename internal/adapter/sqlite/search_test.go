@@ -329,6 +329,50 @@ func TestExactDuplicateGlobalMatchesGlobalOnly(t *testing.T) {
 	}
 }
 
+// An update asks for duplicates of its own new version while the memory keeps
+// its current version valid: ExcludeMemoryID keeps the memory being updated
+// out of the answer and still finds another memory, whichever id is smaller
+// (R3-update-self-duplicate, §11, §13).
+func TestExactDuplicateHonoursExcludeMemoryID(t *testing.T) {
+	store, _ := newStore(t)
+	p1, _ := twoProjects(t, store)
+	seedSearchMemory(t, store, defaultSearchFixture("memory-1", p1, "El motor usa SQLite."))
+	seedSearchMemory(t, store, defaultSearchFixture("memory-2", p1, "El motor usa SQLite."))
+
+	cases := []struct {
+		name    string
+		exclude domain.ID
+		want    domain.ID
+	}{
+		{"exclude the smaller id", "memory-1", "memory-2"},
+		{"exclude the larger id", "memory-2", "memory-1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+				id, ok, err := tx.ExactDuplicate(ctx, port.DuplicateQuery{
+					ProjectID:       p1,
+					Content:         "El motor usa SQLite.",
+					MemoryType:      domain.MemoryTypeSemantic,
+					Scope:           domain.ScopeProject,
+					At:              searchAt(),
+					ExcludeMemoryID: tc.exclude,
+				})
+				if err != nil {
+					return err
+				}
+				if !ok || id != tc.want {
+					t.Errorf("ExactDuplicate(excluding %s) = (%q, %v), want (%q, true)", tc.exclude, id, ok, tc.want)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatalf("ExactDuplicate: %v", err)
+			}
+		})
+	}
+}
+
 // --- S2, T112/T113/T118: topic matches ---
 
 func TestTopicMatchesSameProjectPlusGlobals(t *testing.T) {
@@ -756,6 +800,64 @@ func TestSearchTextValidatesInput(t *testing.T) {
 	}
 }
 
+// (a) D-E2-8: ExactDuplicate validates memory_type like every other field of
+// the query, so an out-of-set type is invalid_input on memory_type instead of
+// a silent no-duplicate answer.
+func TestExactDuplicateValidatesMemoryType(t *testing.T) {
+	store, _ := newStore(t)
+	p1, _ := twoProjects(t, store)
+	seedSearchMemory(t, store, defaultSearchFixture("memory-1", p1, "El motor usa SQLite."))
+
+	for _, memoryType := range []domain.MemoryType{"working", "Semantic", "semantic "} {
+		t.Run(string(memoryType), func(t *testing.T) {
+			err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+				_, _, err := tx.ExactDuplicate(ctx, port.DuplicateQuery{
+					ProjectID:  p1,
+					Content:    "El motor usa SQLite.",
+					MemoryType: memoryType,
+					Scope:      domain.ScopeProject,
+					At:         searchAt(),
+				})
+				return err
+			})
+			wantCode(t, err, domain.CodeInvalidInput, "memory_type")
+		})
+	}
+
+	// An empty type is valid input and simply matches no memory, and the normal
+	// query still finds the stored one.
+	var found domain.ID
+	err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		id, ok, err := tx.ExactDuplicate(ctx, port.DuplicateQuery{
+			ProjectID: p1, Content: "El motor usa SQLite.", Scope: domain.ScopeProject, At: searchAt(),
+		})
+		if err != nil {
+			return err
+		}
+		if ok {
+			t.Errorf("ExactDuplicate(empty memory_type) = %q, want none", id)
+		}
+		id, ok, err = tx.ExactDuplicate(ctx, port.DuplicateQuery{
+			ProjectID: p1, Content: "El motor usa SQLite.", MemoryType: domain.MemoryTypeSemantic,
+			Scope: domain.ScopeProject, At: searchAt(),
+		})
+		if err != nil {
+			return err
+		}
+		if !ok {
+			t.Error("ExactDuplicate(semantic) = none, want the stored memory")
+		}
+		found = id
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("ExactDuplicate: %v", err)
+	}
+	if found != "memory-1" {
+		t.Errorf("ExactDuplicate = %q, want memory-1", found)
+	}
+}
+
 // --- S6: similar candidates ---
 
 func TestSimilarCandidatesStayInProjectOrGlobalAndValid(t *testing.T) {
@@ -862,4 +964,88 @@ func containsID(ids []domain.ID, want domain.ID) bool {
 		}
 	}
 	return false
+}
+
+// (b) D-E2-8: a multi-token query is a conjunction of its tokens, not a
+// phrase. A memory holding every token matches in any order even when other
+// words sit between them, and a memory missing one token does not. This pins
+// the deliberate AND semantics of buildFTSExpression so switching to a phrase
+// would fail here.
+func TestSearchTextMultiTokenQueryIsConjunctionNotPhrase(t *testing.T) {
+	store, _ := newStore(t)
+	p1, _ := twoProjects(t, store)
+	seedSearchMemory(t, store, defaultSearchFixture("memory-apart", p1, "El motor de base de datos usa SQLite."))
+	seedSearchMemory(t, store, defaultSearchFixture("memory-only-motor", p1, "El motor usa PostgreSQL."))
+	seedSearchMemory(t, store, defaultSearchFixture("memory-only-sqlite", p1, "El servidor usa SQLite."))
+
+	for _, text := range []string{"motor sqlite", "sqlite motor"} {
+		t.Run(text, func(t *testing.T) {
+			var got []port.BriefEntry
+			err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+				var err error
+				got, err = tx.SearchText(ctx, port.TextQuery{
+					Text: text, ProjectID: p1, ScopeFilter: port.ScopeFilterProject, At: searchAt(),
+				})
+				return err
+			})
+			if err != nil {
+				t.Fatalf("SearchText(%q): %v", text, err)
+			}
+			ids := briefIDs(got)
+			if len(ids) != 1 || ids[0] != "memory-apart" {
+				t.Errorf("SearchText(%q) = %v, want [memory-apart]: tokens are a conjunction, not a phrase, so they may be apart and in any order", text, ids)
+			}
+		})
+	}
+}
+
+// (c) D-E2-8: an explicit topic_key that normalises to empty (only separators
+// such as "-" or "///") is invalid_input on topic_key instead of being
+// silently ignored; an absent or whitespace-only key still means no filter.
+func TestSearchRejectsDegenerateTopicKeyFilter(t *testing.T) {
+	store, _ := newStore(t)
+	p1, _ := twoProjects(t, store)
+	seedSearchMemory(t, store, defaultSearchFixture("memory-1", p1, "El motor usa SQLite."))
+
+	for _, key := range []string{"-", "///", " / "} {
+		err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+			_, err := tx.SearchText(ctx, port.TextQuery{
+				Text: "sqlite", ProjectID: p1, ScopeFilter: port.ScopeFilterProject, TopicKey: key, At: searchAt(),
+			})
+			return err
+		})
+		wantCode(t, err, domain.CodeInvalidInput, "topic_key")
+	}
+
+	// Whitespace-only is absent: it filters nothing.
+	var got []port.BriefEntry
+	err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		var err error
+		got, err = tx.SearchText(ctx, port.TextQuery{
+			Text: "sqlite", ProjectID: p1, ScopeFilter: port.ScopeFilterProject, TopicKey: "   ", At: searchAt(),
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("SearchText(whitespace topic_key): %v", err)
+	}
+	if len(got) != 1 || got[0].MemoryID != "memory-1" {
+		t.Errorf("SearchText(whitespace topic_key) = %v, want [memory-1]", briefIDs(got))
+	}
+}
+
+func TestTopicMatchesRejectsDegenerateTopicKey(t *testing.T) {
+	store, _ := newStore(t)
+	p1, _ := twoProjects(t, store)
+	f := defaultSearchFixture("memory-1", p1, "El motor es SQLite.")
+	f.TopicKey = "base-de-datos/motor"
+	seedSearchMemory(t, store, f)
+
+	for _, key := range []string{"-", "///", " / "} {
+		err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+			_, err := tx.TopicMatches(ctx, port.TopicQuery{ProjectID: p1, TopicKey: key, At: searchAt()})
+			return err
+		})
+		wantCode(t, err, domain.CodeInvalidInput, "topic_key")
+	}
 }

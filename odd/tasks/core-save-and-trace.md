@@ -209,12 +209,12 @@ Tests: none in E1; the protection rule applies from E1 (S13) and its conformance
 
 | id | Task | Specs | Tests | Route | Status | Commit |
 |---|---|---|---|---|---|---|
-| T1 | Module scaffold and domain rules: `go.mod` (module `github.com/J0mendo-d3v/Mnemora`, `go 1.27.5`, the installed toolchain), package layout, pure domain types, states, typed errors with stable codes, authority and completeness rules, ports | S1, S2, S3, S5, S6, S7, S11, S13, S14 | T09, T11 | gentle-ai-worker | [x] | 156de72 |
-| T2 | SQLite adapter: schema of the tables E1 needs, transactions, WAL, schema version and refusal of a newer one, immutability of versions enforced by the database | S3, S4, S5, S11 | T46 | gentle-ai-worker | [x] | 38050c7 |
-| T3 | Secret filter: detector by patterns for the five kinds, typed marker, every free-text field, nothing useful left | S1, S8, S11 | T14, T15, T16, T17, T67 | gentle-ai-worker | [x] | e20552e, c018472, 56348c4, aa658f3 |
-| T4 | Project identity: Git common directory, worktrees, folder without Git, same folder name, clone as possible match, moved project, confirmation reserved to the person; `status` | S1, S4, S9, S12 | T24, T25, T26, T27, T27b, T84c | gentle-ai-worker | [x] | 852864c |
-| T5 | `save`, `get`, `history`: idempotency, preliminary, empty fields, entities, actors, rejected writes | S2, S4, S5, S6, S7, S8, S10, S11, S12, S13, S14 | T01, T02, T03, T12, T52b, T66, T83, T99, T103 | gentle-ai-worker | [x] | 5018874, beda39d |
-| T6 | `update`: expected version, new immutable version, completing a preliminary memory | S4, S5, S6, S7, S11, S12 | T04, T13, T47 | gentle-ai-worker | [x] | 5018874 |
+| T1 | Module scaffold and domain rules: `go.mod` (module `github.com/J0mendo-d3v/Mnemora`, `go 1.27.5`, the installed toolchain), package layout, pure domain types, states, typed errors with stable codes, authority and completeness rules, ports | S1, S2, S3, S5, S6, S7, S11, S13, S14 | T09, T11 | gentle-ai-worker | [x] | 47fd87a |
+| T2 | SQLite adapter: schema of the tables E1 needs, transactions, WAL, schema version and refusal of a newer one, immutability of versions enforced by the database | S3, S4, S5, S11 | T46 | gentle-ai-worker | [x] | 9ba6f28 |
+| T3 | Secret filter: detector by patterns for the five kinds, typed marker, every free-text field, nothing useful left | S1, S8, S11 | T14, T15, T16, T17, T67 | gentle-ai-worker | [x] | 11663b9, 42dfda8, 70bd7e1, c91a3cc |
+| T4 | Project identity: Git common directory, worktrees, folder without Git, same folder name, clone as possible match, moved project, confirmation reserved to the person; `status` | S1, S4, S9, S12 | T24, T25, T26, T27, T27b, T84c | gentle-ai-worker | [x] | 30dc916 |
+| T5 | `save`, `get`, `history`: idempotency, preliminary, empty fields, entities, actors, rejected writes | S2, S4, S5, S6, S7, S8, S10, S11, S12, S13, S14 | T01, T02, T03, T12, T52b, T66, T83, T99, T103 | gentle-ai-worker | [x] | 6677969, 5384471 |
+| T6 | `update`: expected version, new immutable version, completing a preliminary memory | S4, S5, S6, S7, S11, S12 | T04, T13, T47 | gentle-ai-worker | [x] | 6677969 |
 
 Dependencies: T1 first. T2, T3 and T4 after T1. T5 after T2, T3 and T4. T6 after T5.
 
@@ -254,4 +254,4 @@ Dependencies: T1 first. T2, T3 and T4 after T1. T5 after T2, T3 and T4. T6 after
 - **L4 (2026-12-28) — decisión D9 del padre sobre identidad de proyecto:** un proyecto pasa a tener una o más ubicaciones en `project_locations`; `projects` queda con id y campos comunes; confirmar un clon o una carpeta movida añade ubicación y ambas resuelven al mismo proyecto; un remoto cambiado no resuelve en silencio; los puertos de proyecto, confirmación e inspección de repositorio se ajustan a ello.
 - **L5 (2026-12-29) — decisión D11 sobre el filtro de secretos:** Pregunta: «Cuando no esté claro si algo es un secreto, ¿qué debe hacer Mnemora?» Respuesta: «Ocultar ante la duda (recomendado)» — «Tras «password», «token» y similares oculta casi todo; a veces tapará una palabra inocente.»
 - **L6 (2026-12-29) — decisiones del usuario sobre el filtro y la revisión:** el filtro se cierra tras un último arreglo pequeño sin otra revisión completa; la revisión independiente queda solo para las partes delicadas (base de datos, autoridad, borrado, secretos). Se registran además D12 (las entidades son el conjunto completo de cada versión) y D13 (una ruta con secreto se rechaza, nunca se enmascara).
-- **L7 (2026-12-29) — cierre de E1:** `go vet ./...` y `go test ./...` pasan en la copia limpia (cabeza aa658f3). T3, T5 y T6 quedan marcadas terminadas en la tabla con sus commits; E1 «Guardar y trazar» está cerrada. Siguiente entrega: E2.
+- **L7 (2026-12-29) — cierre de E1:** `go vet ./...` y `go test ./...` pasan en la copia limpia (cabeza c91a3cc). T3, T5 y T6 quedan marcadas terminadas en la tabla con sus commits; E1 «Guardar y trazar» está cerrada. Siguiente entrega: E2.

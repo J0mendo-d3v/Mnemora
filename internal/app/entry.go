@@ -58,6 +58,12 @@ func (e *AgentEntry) Get(ctx context.Context, req GetRequest) (GetResult, error)
 	return e.deps.get(ctx, req)
 }
 
+// Search runs the search use case for an agent.
+func (e *AgentEntry) Search(ctx context.Context, req SearchRequest) (SearchResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.search(ctx, req)
+}
+
 // History runs the history use case for an agent.
 func (e *AgentEntry) History(ctx context.Context, req HistoryRequest) (HistoryResult, error) {
 	req.Actor = e.actor(req.Actor)
@@ -102,6 +108,12 @@ func (e *TrustedClientEntry) Save(ctx context.Context, req SaveRequest) (SaveRes
 func (e *TrustedClientEntry) Get(ctx context.Context, req GetRequest) (GetResult, error) {
 	req.Actor = e.actor(req.Actor)
 	return e.deps.get(ctx, req)
+}
+
+// Search runs the search use case for the trusted client.
+func (e *TrustedClientEntry) Search(ctx context.Context, req SearchRequest) (SearchResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.search(ctx, req)
 }
 
 // History runs the history use case for the trusted client.

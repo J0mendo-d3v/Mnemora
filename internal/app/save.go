@@ -47,18 +47,23 @@ type SaveRequest struct {
 	ValidUntil      *time.Time
 	ScopeComponent  string
 	Entities        []EntityInput
+	// TopicKey is an optional shared topic (§11.1): it is normalised, filtered
+	// and validated, and its absence is fine.
+	TopicKey string
 	// Inputs of later slices: any non-empty value is rejected naming the
 	// field and saying it is not available yet (D1).
-	TopicKey      string
 	Authority     string
 	CodeState     string
 	Evidence      []domain.Evidence
 	Relationships []RelationshipInput
 }
 
-// SaveResult is the answer of save limited to E1 (D2). Later-slice outputs
-// (duplicate_of, candidates, topic_matches, pending_case_id) are absent, not
-// returned empty.
+// SaveResult is the answer of save (§15). DuplicateOf names the existing
+// memory when the content is an exact duplicate (§11): no memory is created
+// then, MemoryID stays empty and nothing of the existing memory is modified or
+// revealed beyond its id. Candidates and TopicMatches are the brief index of
+// §12 for the similar memories and the memories sharing the topic key. The
+// E3 output pending_case_id is absent, not returned empty.
 type SaveResult struct {
 	MemoryID               domain.ID
 	Version                int
@@ -73,6 +78,9 @@ type SaveResult struct {
 	SecretMarkers          []secretfilter.Marker
 	ProjectID              domain.ID
 	ProjectCreated         bool
+	DuplicateOf            domain.ID
+	Candidates             []SearchResultEntry
+	TopicMatches           []SearchResultEntry
 }
 
 // save is the use case behind both entry points.
@@ -136,9 +144,6 @@ func (d Dependencies) save(ctx context.Context, req SaveRequest) (SaveResult, er
 // checkSaveLaterInputs refuses every input of a later slice, naming the field
 // and saying it is not available yet (D1).
 func checkSaveLaterInputs(req SaveRequest) error {
-	if err := domain.AdmitAbsent("topic_key", req.TopicKey); err != nil {
-		return err
-	}
 	if err := domain.AdmitAbsent("code_state", req.CodeState); err != nil {
 		return err
 	}
@@ -181,6 +186,7 @@ func (d Dependencies) filterSave(req SaveRequest) (SaveRequest, []secretfilter.M
 		"retrieval_cue":   req.RetrievalCue,
 		"relevance":       req.Relevance,
 		"scope_component": req.ScopeComponent,
+		"topic_key":       req.TopicKey,
 	}
 	result := d.filter(fields)
 	if !result.Useful {
@@ -199,6 +205,13 @@ func (d Dependencies) filterSave(req SaveRequest) (SaveRequest, []secretfilter.M
 	out.ScopeComponent = result.Values["scope_component"]
 	if value, ok := result.Values["path"]; ok {
 		out.Path = value
+	}
+	out.TopicKey = result.Values["topic_key"]
+	// A topic_key that normalises to empty (an explicit degenerate key such as
+	// "-" or "///") is invalid_input on topic_key, not a silent empty key
+	// (D-E2-8c).
+	if err := domain.ValidateTopicKeyFilter(out.TopicKey); err != nil {
+		return SaveRequest{}, nil, err
 	}
 
 	// Entity names and kinds are free text too (§7). Each part is filtered on
@@ -284,6 +297,25 @@ func (d Dependencies) applySave(
 	// so it is stored lowered and the answer declares it.
 	epistemic, lowered := domain.LowerEpistemicStatus(domain.EpistemicStatus(strings.TrimSpace(string(req.EpistemicStatus))), false, false)
 
+	memoryType := domain.MemoryType(strings.TrimSpace(string(req.MemoryType)))
+
+	// §11, S1: an exact duplicate of a currently valid memory of the same
+	// project or of the global ones creates no memory and writes nothing but
+	// the idempotency key of this answer. The check runs before any write so a
+	// duplicate leaves no entity, project row or memory behind; the answer
+	// describes the refusal only, so no field of a memory that was not created
+	// is reported.
+	if duplicateOf, err := d.findExactDuplicate(ctx, tx, projectID, req.Scope, req.Content, memoryType, req.ScopeComponent, now, ""); err != nil {
+		return SaveResult{}, err
+	} else if !duplicateOf.IsEmpty() {
+		return SaveResult{
+			ProjectID:      projectID,
+			ProjectCreated: projectCreated,
+			SecretMarkers:  markers,
+			DuplicateOf:    duplicateOf,
+		}, nil
+	}
+
 	// Entities are resolved before the version is built so it carries its
 	// complete entity set and an entity that cannot be created leaves no
 	// memory behind.
@@ -312,8 +344,9 @@ func (d Dependencies) applySave(
 		VersionNumber:   1,
 		Content:         req.Content,
 		Source:          req.Source,
-		MemoryType:      domain.MemoryType(strings.TrimSpace(string(req.MemoryType))),
+		MemoryType:      memoryType,
 		ScopeComponent:  req.ScopeComponent,
+		TopicKey:        req.TopicKey,
 		ProvenanceLevel: provenance,
 		EpistemicStatus: epistemic,
 		RetrievalCue:    req.RetrievalCue,
@@ -361,6 +394,18 @@ func (d Dependencies) applySave(
 		}
 	}
 
+	// §11.1: the topic matches and the similar candidates of the saved memory
+	// are read after the write, inside the same transaction, and never carry
+	// the saved memory itself.
+	topicMatches, err := d.topicMatches(ctx, tx, projectID, version.TopicKey(), now, memoryID)
+	if err != nil {
+		return SaveResult{}, err
+	}
+	candidates, err := d.similarCandidates(ctx, tx, projectID, req.Scope, version.Content(), now, memoryID)
+	if err != nil {
+		return SaveResult{}, err
+	}
+
 	return SaveResult{
 		MemoryID:               memoryID,
 		Version:                1,
@@ -375,7 +420,105 @@ func (d Dependencies) applySave(
 		SecretMarkers:          markers,
 		ProjectID:              projectID,
 		ProjectCreated:         projectCreated,
+		Candidates:             candidates,
+		TopicMatches:           topicMatches,
 	}, nil
+}
+
+// findExactDuplicate asks the store for a currently valid memory that is an
+// exact duplicate of the given version fields (§11). It never crosses to
+// another project: the query of a project sees that project's memories and
+// the global ones. It returns an empty id when there is none. exclude, when
+// set, keeps the memory being updated out of the answer: its current version
+// is still valid until the write lands.
+func (d Dependencies) findExactDuplicate(
+	ctx context.Context,
+	tx port.MemoryTx,
+	projectID domain.ID,
+	scope domain.Scope,
+	content string,
+	memoryType domain.MemoryType,
+	scopeComponent string,
+	at time.Time,
+	exclude domain.ID,
+) (domain.ID, error) {
+	query := port.DuplicateQuery{
+		Content:         content,
+		MemoryType:      memoryType,
+		Scope:           scope,
+		ScopeComponent:  scopeComponent,
+		At:              at,
+		ExcludeMemoryID: exclude,
+	}
+	if scope == domain.ScopeProject {
+		query.ProjectID = projectID
+	}
+	id, ok, err := tx.ExactDuplicate(ctx, query)
+	if err != nil || !ok {
+		return "", err
+	}
+	return id, nil
+}
+
+// topicMatches returns the currently valid memories that share the normalised
+// topic key of the query: the same project plus the global ones, never another
+// project and never the memory itself (§11.1). An empty key matches nothing
+// and runs no query.
+func (d Dependencies) topicMatches(
+	ctx context.Context,
+	tx port.MemoryTx,
+	projectID domain.ID,
+	topicKey string,
+	at time.Time,
+	self domain.ID,
+) ([]SearchResultEntry, error) {
+	if strings.TrimSpace(topicKey) == "" {
+		return nil, nil
+	}
+	entries, err := tx.TopicMatches(ctx, port.TopicQuery{ProjectID: projectID, TopicKey: topicKey, At: at})
+	if err != nil {
+		return nil, err
+	}
+	return briefEntries(entries, self), nil
+}
+
+// similarCandidates returns the currently valid memories similar to content by
+// the text lookup: the same project plus the global ones, never another
+// project and never the memory itself (§11, S6). It only reads: a similar
+// memory is never merged.
+func (d Dependencies) similarCandidates(
+	ctx context.Context,
+	tx port.MemoryTx,
+	projectID domain.ID,
+	scope domain.Scope,
+	content string,
+	at time.Time,
+	self domain.ID,
+) ([]SearchResultEntry, error) {
+	query := port.TextQuery{Text: content, ScopeFilter: port.ScopeFilterBoth, At: at}
+	if scope == domain.ScopeGlobal {
+		query.ScopeFilter = port.ScopeFilterGlobal
+	} else {
+		query.ProjectID = projectID
+	}
+	entries, err := tx.SimilarCandidates(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	return briefEntries(entries, self), nil
+}
+
+// briefEntries turns stored brief entries into the brief index of §12,
+// dropping the memory a write is about.
+func briefEntries(entries []port.BriefEntry, exclude domain.ID) []SearchResultEntry {
+	out := make([]SearchResultEntry, 0, len(entries))
+	for _, entry := range entries {
+		if !exclude.IsEmpty() && entry.MemoryID == exclude {
+			continue
+		}
+		out = append(out, searchResultEntry(entry))
+	}
+	return out
 }
 
 // resolveSaveProject decides the project of the save inside the transaction
