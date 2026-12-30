@@ -259,7 +259,8 @@ Documento leído por los escritores: leer hasta `## Log` antes de empezar. Las c
 | E3T5 | Vía de confianza del usuario: `selected`, `cited`, ámbito global y confirmaciones en `save` y `update` | S2, S4, S5, S6 | T08, T10, T45, T54, T58, T61, T61b, T104, T141 | E3T4 | autoridad | gentle-ai-worker | [ ] | - |
 | E3T6 | Herencia de procedencia cuando un agente cambia una memoria `cited` o `selected` | S2 | T50, T123, T124, T125, T137 | E3T5 | autoridad | gentle-ai-worker | [ ] | - |
 | E3T7 | Relaciones y contradicciones: `link`, `relationships`, etiquetas y resolución | S1, S2, S5 | T85, T86, T87, T88, T89, T90, T107, T148 | E3T4 | autoridad | gentle-ai-worker | [ ] | - |
-| E3T8 | Comando de terminal `cmd/mnemora`: listar, resolver y confirmar vínculos, con salida neutralizada | S5, S6 | T71, T72, T73, T73b, T81, T142 | E3T5, E3T7 | vía de confirmación del usuario | gentle-ai-worker | [ ] | - |
+| E3T8a | Presentación en terminal: textos en español e inglés a partir de códigos y neutralización de caracteres de control | S5, S6 | T81 (función), T142 (textos) | — | — | gentle-ai-worker | [ ] | - |
+| E3T8b | Comando de terminal `cmd/mnemora`: listar, resolver y confirmar vínculos, con salida neutralizada | S5, S6 | T71, T72, T73, T73b, T81, T142 | E3T5, E3T7, E3T8a | vía de confirmación del usuario | gentle-ai-worker | [ ] | - |
 
 ## Decisions
 
@@ -272,7 +273,9 @@ Documento leído por los escritores: leer hasta `## Log` antes de empezar. Las c
 - D-E3-7. Siguen fuera de E3: el caso mecánico `duplicate` (E6), `supersede`, `as_of` y las propuestas de reemplazo (E4), y `delete` (E5). Sus entradas se rechazan con `invalid_input`. T73b siembra el caso mecánico a través del almacén.
 - D-E3-8. Las tareas con zona delicada (base de datos, autoridad, secretos) llevan revisión independiente antes de fusionarse, según la regla del usuario (L6 de E1).
 - D-E3-9. Convenio vigente de E1 y E2: código, pruebas y commits en inglés; documentos en español; prueba primero; `gofmt`, `go vet` y `go test ./...` en verde.
+- D-E3-10. Trabajo en paralelo pedido por el usuario (L2), por etapas y con cada escritor en su propio worktree y rama: (1) E3T1 y E3T8a; (2) E3T2 y E3T3; (3) E3T4 y E3T7; (4) E3T5; (5) E3T6 y E3T8b. Una etapa empieza cuando la anterior está integrada y en verde en `feat/e3-authority`. T23 y T80 necesitan E3T2 y E3T3 juntas, así que se prueban al integrar la etapa 2. Nunca hay más de dos escritores a la vez, porque casi todas las tareas tocan `save` y `update`.
 
 ## Log
 
 - **L1 (2026-12-30) — arranque:** el usuario aprobó «si vamos¡¡¡¡» a la propuesta de corregir E2, fusionar y empezar E3, y después ordenó la fusión con «fusionalo». Los 9 PRs de E1 y E2 quedaron en `main` (025cb80) y E3 sale de ahí en la rama `feat/e3-authority`.
+- **L2 (2026-12-30) — trabajo en paralelo:** «podemos avanzar con multiagente, revisa si es viable y haslo». Viable en parte: se organiza en las etapas de D-E3-10.
