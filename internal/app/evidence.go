@@ -104,6 +104,29 @@ func (d Dependencies) filterEvidence(items []EvidenceInput) ([]EvidenceInput, []
 	return out, markers
 }
 
+// hasReportEvidence reports whether the evidence of a write already brings a
+// report, the kind D-E3-4 stores the original message or choice in.
+func hasReportEvidence(items []EvidenceInput) bool {
+	for _, item := range items {
+		if item.Kind == domain.EvidenceReport {
+			return true
+		}
+	}
+	return false
+}
+
+// citedProofEvidence builds the report evidence that backs a cited memory when
+// the client did not send one (D-E3-4): the original message or choice, kept
+// as a report from the trusted client and never verifiable. The excerpt is the
+// content of the memory itself, which is already secret-filtered.
+func citedProofEvidence(content string) EvidenceInput {
+	excerpt := content
+	return EvidenceInput{
+		Kind:    domain.EvidenceReport,
+		Excerpt: excerpt,
+	}
+}
+
 // prepareEvidence assigns the origin of every item from the entry point and
 // validates the fields each kind requires (§3, §6). It runs before the write
 // transaction and writes nothing; an item that breaks a rule is invalid_input

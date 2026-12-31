@@ -164,7 +164,7 @@ func TestCaseCauseAndResolutionBelongToTheirKind(t *testing.T) {
 		resolution CaseResolution
 		kinds      []CaseKind
 	}{
-		{CaseResolutionCauseGone, []CaseKind{CaseKindMechanical}},
+		{CaseResolutionCauseGone, []CaseKind{CaseKindMechanical, CaseKindApproval}},
 		{CaseResolutionMemoryDeleted, []CaseKind{CaseKindMechanical, CaseKindApproval, CaseKindSuccession, CaseKindContradiction}},
 		{CaseResolutionApproved, []CaseKind{CaseKindApproval, CaseKindSuccession}},
 		{CaseResolutionRejected, []CaseKind{CaseKindApproval, CaseKindSuccession}},

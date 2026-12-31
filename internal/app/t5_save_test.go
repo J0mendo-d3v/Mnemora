@@ -193,38 +193,48 @@ func TestT5SaveRejectsLaterSliceInputsNamingTheField(t *testing.T) {
 		})
 	}
 	// An agent asking global scope proposes the move and keeps the memory in
-	// its project (E3T4, T07); the trusted client's direct global save is still
-	// refused naming the field until its own path exists (E3T5).
+	// its project (E3T4, T07). Since E3T5 the trusted client saves directly in
+	// global scope with its own confirm_global (T08); that path is covered by
+	// TestT08TrustedSaveGlobalScopeConfirmsAndIsVisible.
 	global := completeSave("later-scope-global", "contenido valido", folder)
 	global.Scope = domain.ScopeGlobal
-	_, err := h.trustedSave(t, global)
-	requireCode(t, err, domain.CodeInvalidInput, "scope")
-	assertStoreEmpty(t, h.dbPath)
+	_, err := h.agentSave(t, global)
+	if err != nil {
+		t.Fatalf("agent Save(global) = %v, want a proposal in its project", err)
+	}
+	if countRows(t, openRawDB(t, h.dbPath), "memories") != 1 {
+		t.Fatalf("agent global save stored %d memories, want the one in its project", countRows(t, openRawDB(t, h.dbPath), "memories"))
+	}
 }
 
-// D4: provenance_level selected or cited is forbidden in E1 for every caller;
-// only declared (or absent) is accepted (S11, S14).
+// D4, §15: provenance_level selected or cited are accepted as input only
+// through the trusted client, the only path that confirms or cites; the agent
+// entry point gets forbidden for both (T10). Only declared (or absent) is
+// accepted for an agent.
 func TestT5SaveRefusesSelectedAndCitedProvenance(t *testing.T) {
 	h := newT5(t)
 	folder := h.folder(t, "notes")
 	for _, level := range []domain.ProvenanceLevel{domain.ProvenanceSelected, domain.ProvenanceCited} {
-		for _, trusted := range []bool{false, true} {
-			req := completeSave("prov-"+string(level), "contenido valido", folder)
-			req.ProvenanceLevel = level
-			var err error
-			if trusted {
-				_, err = h.trustedSave(t, req)
-			} else {
-				_, err = h.agentSave(t, req)
-			}
-			if trusted {
-				requireCode(t, err, domain.CodeForbidden, "provenance_level")
-			} else {
-				requireCode(t, err, domain.CodeForbidden, "provenance_level")
-			}
-		}
+		req := completeSave("prov-agent-"+string(level), "contenido valido", folder)
+		req.ProvenanceLevel = level
+		_, err := h.agentSave(t, req)
+		requireCode(t, err, domain.CodeForbidden, "provenance_level")
 	}
 	assertStoreEmpty(t, h.dbPath)
+
+	// The trusted path accepts both: selected stores its own origin, cited is
+	// stored as a citation (T45, T141).
+	for _, level := range []domain.ProvenanceLevel{domain.ProvenanceSelected, domain.ProvenanceCited} {
+		req := completeSave("prov-trusted-"+string(level), "contenido valido numero "+string(level), folder)
+		req.ProvenanceLevel = level
+		res, err := h.trustedSave(t, req)
+		if err != nil {
+			t.Fatalf("trusted Save(%s) = %v", level, err)
+		}
+		if res.ProvenanceLevel != level {
+			t.Errorf("trusted Save(%s) provenance = %q, want %q", level, res.ProvenanceLevel, level)
+		}
+	}
 
 	// declared is accepted and stays declared.
 	req := completeSave("prov-declared", "contenido valido", folder)
@@ -854,31 +864,32 @@ func TestT5SaveDecisionConfirmation(t *testing.T) {
 	if cases != 1 {
 		t.Errorf("pending_cases rows after saving a non-decision = %d, want 1", cases)
 	}
-	// A personal decision from the trusted client keeps pending too in E1:
-	// only the Mnemora confirmation path confirms, and that path is E3.
+	// A personal decision saved by the trusted client is confirmed at birth
+	// (§5, §16): since E3T5 the trusted path is Mnemora's own confirmation, so
+	// it is stored confirmed with origin selected and opens no case.
 	personDecision := completeSave("dec-3", "La persona decide usar tablas normales.", folder)
 	personDecision.MemoryType = domain.MemoryTypeDecision
 	pres, err := h.trustedSave(t, personDecision)
 	if err != nil {
 		t.Fatalf("trusted Save decision = %v", err)
 	}
-	if pres.DecisionConfirmation != domain.DecisionPending {
-		t.Errorf("trusted DecisionConfirmation = %q, want pending in E1", pres.DecisionConfirmation)
+	if pres.DecisionConfirmation != domain.DecisionConfirmed {
+		t.Errorf("trusted DecisionConfirmation = %q, want confirmed", pres.DecisionConfirmation)
 	}
-	// The stored memory itself carries the decision and its pending
-	// confirmation, with the person recorded as the actor of version 1.
+	// The stored memory itself carries the decision and its confirmation, with
+	// the person recorded as the actor of version 1.
 	personGot := h.get(t, pres.MemoryID)
 	if personGot.MemoryType != domain.MemoryTypeDecision {
 		t.Errorf("get MemoryType = %q, want decision", personGot.MemoryType)
 	}
-	if personGot.DecisionConfirmation != domain.DecisionPending {
-		t.Errorf("get DecisionConfirmation = %q, want pending", personGot.DecisionConfirmation)
+	if personGot.DecisionConfirmation != domain.DecisionConfirmed {
+		t.Errorf("get DecisionConfirmation = %q, want confirmed", personGot.DecisionConfirmation)
 	}
 	if personGot.Content != personDecision.Content {
 		t.Errorf("get Content = %q, want %q", personGot.Content, personDecision.Content)
 	}
-	if personGot.ProvenanceLevel != domain.ProvenanceDeclared || personGot.Authority != domain.AuthorityAgentDeclared {
-		t.Errorf("get provenance/authority = %q/%q, want declared/agent_declared", personGot.ProvenanceLevel, personGot.Authority)
+	if personGot.ProvenanceLevel != domain.ProvenanceSelected || personGot.Authority != domain.AuthorityUserConfirmed {
+		t.Errorf("get provenance/authority = %q/%q, want selected/user_confirmed", personGot.ProvenanceLevel, personGot.Authority)
 	}
 	if hist := h.history(t, pres.MemoryID); len(hist.Versions) != 1 ||
 		hist.Versions[0].ActorKind != domain.ActorPerson || hist.Versions[0].PersonID != "person-1" ||

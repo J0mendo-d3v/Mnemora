@@ -2,12 +2,11 @@ package domain
 
 import "strings"
 
-// AdmitProvenanceLevel applies the E1 rule of §15 and §14: an absent level
-// defaults to declared, and cited or selected are refused with forbidden
-// because E1 has no trusted-client path that can justify them. An unknown
-// literal is invalid input. E3 lifts the refusal of cited/selected when the
-// confirmation path exists.
-func AdmitProvenanceLevel(level ProvenanceLevel) (ProvenanceLevel, error) {
+// AdmitProvenanceLevel applies the rule of §15 and §5: an absent level defaults
+// to declared; an unknown literal is invalid input. `selected` and `cited` are
+// accepted as input only through the trusted client, the only path that can
+// confirm or cite; an agent sending either gets forbidden (T10, T104).
+func AdmitProvenanceLevel(level ProvenanceLevel, trusted bool) (ProvenanceLevel, error) {
 	level = ProvenanceLevel(strings.TrimSpace(string(level)))
 	if level == "" {
 		return ProvenanceDeclared, nil
@@ -15,8 +14,8 @@ func AdmitProvenanceLevel(level ProvenanceLevel) (ProvenanceLevel, error) {
 	if !level.Valid() {
 		return "", NewError(CodeInvalidInput, "provenance_level", nil)
 	}
-	if level != ProvenanceDeclared {
+	if level != ProvenanceDeclared && !trusted {
 		return "", NewError(CodeForbidden, "provenance_level", nil)
 	}
-	return ProvenanceDeclared, nil
+	return level, nil
 }

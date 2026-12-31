@@ -570,15 +570,9 @@ func TestT52AgentUpdateGlobalScopeProposesAndKeepsProject(t *testing.T) {
 		t.Errorf("proposal_exists wrote to the store: %v -> %v", countsBefore, afterCounts)
 	}
 
-	// The trusted client asking global is still refused until its own path
-	// exists (E3T5): invalid_input on scope with available=false.
-	_, err = h.trustedUpdate(t, UpdateRequest{
-		IdempotencyKey:  "t52-trusted-global",
-		MemoryID:        saved.MemoryID,
-		ExpectedVersion: 1,
-		Scope:           ptr(domain.ScopeGlobal),
-	})
-	requireCode(t, err, domain.CodeInvalidInput, "scope")
+	// The trusted client asking global applies directly with its own
+	// confirm_global confirmation and no approval case since E3T5 (T08); that
+	// path is covered by TestE3TrustedUpdateGlobalScopeConfirmsAndOpensNoCase.
 }
 
 // T07 (§9.2, §5): an agent save asking global scope stores the memory in its
@@ -626,11 +620,8 @@ func TestT07AgentSaveGlobalScopeStaysProjectAndOpensCase(t *testing.T) {
 		t.Errorf("global search from another project = %+v, want none", found.Entries)
 	}
 
-	// The trusted client asking global stays refused in this slice.
-	trusted := completeSave("t07-trusted", "El zafiro de base de datos usa SQLite.", folder)
-	trusted.Scope = domain.ScopeGlobal
-	_, err = h.trustedSave(t, trusted)
-	requireCode(t, err, domain.CodeInvalidInput, "scope")
+	// The trusted client asking global applies directly since E3T5 (T08); the
+	// agent path keeps the memory in its project and opens the case.
 }
 
 // T100, T126 (§5, §17, D-E3-2): the person approves a global_scope case. The

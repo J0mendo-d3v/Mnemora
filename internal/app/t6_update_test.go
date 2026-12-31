@@ -677,9 +677,9 @@ func TestT6UpdateComputesAuthorityAndDecisionConfirmation(t *testing.T) {
 	h := newT5(t)
 	saved := h.saveOne(t, "auth", "El motor de base de datos es SQLite.")
 
-	// Update as the trusted client: the new version is declared and the
-	// authority is agent_declared, because the version's origin is declared
-	// and no confirmation of that exact version exists.
+	// Update as the trusted client: since E3T5 the trusted path is Mnemora's
+	// own confirmation, so the new version is born selected and confirmed
+	// (T54, §5, §16).
 	res, err := h.trustedUpdate(t, UpdateRequest{
 		IdempotencyKey:  "auth-person",
 		MemoryID:        saved.MemoryID,
@@ -689,12 +689,15 @@ func TestT6UpdateComputesAuthorityAndDecisionConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("trusted Update = %v", err)
 	}
-	if res.ProvenanceLevel != domain.ProvenanceDeclared || res.Authority != domain.AuthorityAgentDeclared {
-		t.Errorf("provenance/authority = %q/%q, want declared/agent_declared", res.ProvenanceLevel, res.Authority)
+	if res.ProvenanceLevel != domain.ProvenanceSelected || res.Authority != domain.AuthorityUserConfirmed {
+		t.Errorf("provenance/authority = %q/%q, want selected/user_confirmed", res.ProvenanceLevel, res.Authority)
 	}
 	v2 := h.history(t, saved.MemoryID).Versions[1]
 	if v2.ActorKind != domain.ActorPerson || v2.PersonID != "person-1" || v2.AgentID != "" {
 		t.Errorf("version 2 actor = %+v, want the person", v2)
+	}
+	if v2.ProvenanceLevel != domain.ProvenanceSelected || !v2.Confirmed {
+		t.Errorf("version 2 origin/confirmed = %q/%v, want selected and confirmed", v2.ProvenanceLevel, v2.Confirmed)
 	}
 
 	// verified_fact is lowered in the new version.
@@ -874,7 +877,9 @@ func TestT6UpdateRejectsOutOfScopeInputs(t *testing.T) {
 		{"scope project", func(r *UpdateRequest) { r.Scope = ptr(domain.ScopeProject) }, domain.CodeInvalidInput, "scope"},
 		{"project change", func(r *UpdateRequest) { r.ProjectID = "another-project" }, domain.CodeInvalidInput, "project_id"},
 		{"authority", func(r *UpdateRequest) { r.Authority = "user_confirmed" }, domain.CodeInvalidInput, "authority"},
-		{"provenance selected", func(r *UpdateRequest) { r.ProvenanceLevel = domain.ProvenanceSelected }, domain.CodeForbidden, "provenance_level"},
+		// provenance selected is accepted only on the trusted path (T104), so
+		// the agent entry point of the loop below refuses it with forbidden; the
+		// trusted entry point is checked apart below.
 		{"provenance cited", func(r *UpdateRequest) { r.ProvenanceLevel = domain.ProvenanceCited }, domain.CodeForbidden, "provenance_level"},
 		{"provenance unknown", func(r *UpdateRequest) { r.ProvenanceLevel = "chosen" }, domain.CodeInvalidInput, "provenance_level"},
 		{"missing memory id", func(r *UpdateRequest) { r.MemoryID = "" }, domain.CodeInvalidInput, "memory_id"},
@@ -889,34 +894,35 @@ func TestT6UpdateRejectsOutOfScopeInputs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			req := UpdateRequest{IdempotencyKey: "scope-" + tc.name, MemoryID: saved.MemoryID, ExpectedVersion: 1}
 			tc.shape(&req)
-			for _, trusted := range []bool{false, true} {
-				var err error
-				if trusted {
-					_, err = h.trustedUpdate(t, req)
-				} else {
-					_, err = h.agentUpdate(t, req)
-				}
-				requireCode(t, err, tc.code, tc.field)
+			_, err := h.agentUpdate(t, req)
+			requireCode(t, err, tc.code, tc.field)
+			// A trusted update of the same shape is refused the same way, except
+			// for the cited provenance, which only the trusted path accepts.
+			if tc.field == "provenance_level" && tc.code == domain.CodeForbidden {
+				return
 			}
+			_, err = h.trustedUpdate(t, req)
+			requireCode(t, err, tc.code, tc.field)
 		})
+	}
+	// The two entry points refusing selected and cited: the agent gets
+	// forbidden (T104) and the trusted path accepts both as input.
+	for _, level := range []domain.ProvenanceLevel{domain.ProvenanceSelected, domain.ProvenanceCited} {
+		_, err := h.agentUpdate(t, UpdateRequest{
+			IdempotencyKey: "scope-provenance-" + string(level), MemoryID: saved.MemoryID,
+			ExpectedVersion: 1, ProvenanceLevel: level,
+		})
+		requireCode(t, err, domain.CodeForbidden, "provenance_level")
 	}
 	if after := tableCounts(t, h.dbPath); !reflect.DeepEqual(after, before) {
 		t.Errorf("rejected updates wrote: %v -> %v", before, after)
 	}
-	// An agent asking global scope proposes the move instead of writing it
-	// (E3T4, T52); the trusted client's direct global update is still refused
-	// naming the field until its own path exists (E3T5).
-	_, err := h.trustedUpdate(t, UpdateRequest{
-		IdempotencyKey: "scope-global-trusted", MemoryID: saved.MemoryID,
-		ExpectedVersion: 1, Scope: ptr(domain.ScopeGlobal),
-	})
-	requireCode(t, err, domain.CodeInvalidInput, "scope")
-	if after := tableCounts(t, h.dbPath); !reflect.DeepEqual(after, before) {
-		t.Errorf("a refused trusted global update wrote: %v -> %v", before, after)
-	}
+	// The trusted client's update asking for global scope applies directly with
+	// its own confirm_global confirmation and no approval case (E3T5, T08); the
+	// scenario is covered by TestE3TrustedUpdateGlobalScopeConfirmsAndOpensNoCase.
 	// Unknown memory is not_found; an empty update with a valid key and
 	// version is unchanged_version, not an error.
-	_, err = h.agentUpdate(t, UpdateRequest{IdempotencyKey: "scope-unknown", MemoryID: "no-such-memory", ExpectedVersion: 1})
+	_, err := h.agentUpdate(t, UpdateRequest{IdempotencyKey: "scope-unknown", MemoryID: "no-such-memory", ExpectedVersion: 1})
 	requireCode(t, err, domain.CodeNotFound, "memory_id")
 	res, err := h.agentUpdate(t, UpdateRequest{IdempotencyKey: "scope-noop", MemoryID: saved.MemoryID, ExpectedVersion: 1})
 	if err != nil {

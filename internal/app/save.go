@@ -111,7 +111,14 @@ func (d Dependencies) save(ctx context.Context, req SaveRequest, trusted bool) (
 	if err != nil {
 		return SaveResult{}, err
 	}
-	evidence, err := prepareEvidence(filtered.Evidence, trusted)
+	// §5, D-E3-4: a cited memory carries its original message or choice as
+	// proof, stored as a report from the trusted client when the request does
+	// not already bring one (T45, T141).
+	evidenceInput := filtered.Evidence
+	if trusted && filtered.ProvenanceLevel == domain.ProvenanceCited && !hasReportEvidence(evidenceInput) {
+		evidenceInput = append(append([]EvidenceInput(nil), evidenceInput...), citedProofEvidence(filtered.Content))
+	}
+	evidence, err := prepareEvidence(evidenceInput, trusted)
 	if err != nil {
 		return SaveResult{}, err
 	}
@@ -150,7 +157,7 @@ func (d Dependencies) save(ctx context.Context, req SaveRequest, trusted bool) (
 
 	result, err := withIdempotency(ctx, d, "save", req.IdempotencyKey, fingerprintRequest,
 		func(ctx context.Context, tx port.MemoryTx) (SaveResult, error) {
-			return d.applySave(ctx, tx, fingerprintRequest, req.IdempotencyKey, resolved, resolvedReady, pathGone, markers, evidence, flags, base)
+			return d.applySave(ctx, tx, fingerprintRequest, req.IdempotencyKey, trusted, resolved, resolvedReady, pathGone, markers, evidence, flags, base)
 		})
 	if err != nil {
 		return SaveResult{}, err
@@ -171,18 +178,11 @@ func checkSaveLaterInputs(req SaveRequest) error {
 	if strings.TrimSpace(req.Authority) != "" {
 		return domain.NewError(domain.CodeInvalidInput, "authority", nil)
 	}
+	// Both scopes are admitted here: the trusted client saves globally with its
+	// own confirmation (T08) and the agent's global save becomes a proposal in
+	// its project inside the transaction (T07); any other value is invalid.
 	scope := domain.Scope(strings.TrimSpace(string(req.Scope)))
-	if scope == domain.ScopeGlobal {
-		// §5: an agent cannot create a global memory; it proposes and the
-		// memory stays in its project (T07). The trusted client's direct
-		// global save belongs to the trusted path (E3T5) and is still refused
-		// here naming the field.
-		if req.Actor.Kind != domain.ActorAgent {
-			return domain.NewError(domain.CodeInvalidInput, "scope", map[string]any{"available": false})
-		}
-		return nil
-	}
-	if scope != domain.ScopeProject {
+	if scope != domain.ScopeProject && scope != domain.ScopeGlobal {
 		return domain.NewError(domain.CodeInvalidInput, "scope", nil)
 	}
 	return nil
@@ -314,6 +314,7 @@ func (d Dependencies) applySave(
 	tx port.MemoryTx,
 	req SaveRequest,
 	idempotencyKey string,
+	trusted bool,
 	resolved ResolvedPath,
 	resolvedReady bool,
 	pathGone error,
@@ -330,12 +331,18 @@ func (d Dependencies) applySave(
 		return SaveResult{}, domain.NewError(domain.CodeInvalidInput, "idempotency_key", nil)
 	}
 	now := d.now()
-	// §15, D4, S14: provenance_level selected or cited is forbidden in E1 for
-	// every caller; it is checked inside the transaction so a retry of a stored
-	// key answers the same, and nothing is written on refusal.
-	provenance, err := domain.AdmitProvenanceLevel(req.ProvenanceLevel)
+	// §15, §5: selected and cited are accepted as input only through the trusted
+	// client path; an agent sending either gets forbidden (T10). It is checked
+	// inside the transaction so a retry of a stored key answers the same, and
+	// nothing is written on refusal. A trusted save without a stated level is
+	// the user's own selection, so its version carries origin selected; a cited
+	// save keeps cited as its origin.
+	provenance, err := domain.AdmitProvenanceLevel(req.ProvenanceLevel, trusted)
 	if err != nil {
 		return SaveResult{}, err
+	}
+	if trusted && provenance == domain.ProvenanceDeclared {
+		provenance = domain.ProvenanceSelected
 	}
 	projectID, projectCreated, locationMarkers, err := d.resolveSaveProject(ctx, tx, req, resolved, resolvedReady, pathGone, now)
 	if err != nil {
@@ -385,12 +392,20 @@ func (d Dependencies) applySave(
 		// §11, S4, D-E3-5: the evidence of the duplicate save is added to the
 		// existing memory at its current version. No memory and no version are
 		// created, and provenance_level and authority do not change.
+		existing, err := tx.CurrentMemory(ctx, duplicateOf)
+		if err != nil {
+			return SaveResult{}, err
+		}
 		if len(evidence) > 0 {
-			existing, err := tx.CurrentMemory(ctx, duplicateOf)
-			if err != nil {
+			if _, err := d.insertEvidence(ctx, tx, evidence, duplicateOf, existing.CurrentVersion, req.Actor, now); err != nil {
 				return SaveResult{}, err
 			}
-			if _, err := d.insertEvidence(ctx, tx, evidence, duplicateOf, existing.CurrentVersion, req.Actor, now); err != nil {
+		}
+		// §11, S4, T58: a trusted-client save of an exact duplicate registers the
+		// user's confirmation on the existing memory and its current version:
+		// approve_decision when it is a decision, approve_memory otherwise.
+		if trusted {
+			if err := d.confirmExistingVersion(ctx, tx, existing, req.Actor, now); err != nil {
 				return SaveResult{}, err
 			}
 		}
@@ -450,7 +465,18 @@ func (d Dependencies) applySave(
 	}
 	completeness := domain.EvaluateCompletenessWithEvidence(version, len(evidence) > 0)
 
+	// §5, §15, §16: a save through the trusted client carries the user's
+	// confirmation of the version it creates. A complete decision is therefore
+	// born confirmed (S2: a decision opens its approval case only when it is not
+	// confirmed at save), and a global save carries its own confirm_global
+	// (T08) instead of an approval case. A cited memory is never confirmed by
+	// its own save: it is a citation with proof and stays pending until the user
+	// approves it through Mnemora's own path (T45, T141).
+	confirmedAtBirth := trusted && provenance != domain.ProvenanceCited
 	decisionConfirmation := decisionConfirmationState(version.MemoryType(), completeness.Status, "")
+	if confirmedAtBirth && version.MemoryType() == domain.MemoryTypeDecision && completeness.Status == domain.StatusActive {
+		decisionConfirmation = domain.DecisionConfirmed
+	}
 	record := port.MemoryRecord{
 		ID:                   memoryID,
 		Version:              1,
@@ -462,17 +488,29 @@ func (d Dependencies) applySave(
 		Status:               completeness.Status,
 		CurrentVersion:       1,
 		TopicKey:             version.TopicKey(),
-		Authority:            version.Authority(false),
+		Authority:            version.Authority(confirmedAtBirth),
 		DecisionConfirmation: decisionConfirmation,
 		ValidFrom:            version.ValidFrom(),
 		ValidUntil:           version.ValidUntil(),
 		UpdatedAt:            now,
+	}
+	// §5, §3: a global memory has project_id null and keeps the source project
+	// as origin_project_id, which is provenance and never a door to another
+	// project.
+	if effectiveScope == domain.ScopeGlobal {
+		record.OriginProjectID = projectID
+		record.ProjectID = ""
 	}
 	if err := tx.PutMemory(ctx, record); err != nil {
 		return SaveResult{}, err
 	}
 	if err := tx.InsertVersion(ctx, version); err != nil {
 		return SaveResult{}, err
+	}
+	if confirmedAtBirth {
+		if err := d.confirmNewVersion(ctx, tx, memoryID, 1, version, effectiveScope, req.Actor, now); err != nil {
+			return SaveResult{}, err
+		}
 	}
 	for _, entity := range entities {
 		if err := tx.LinkEntity(ctx, port.MemoryEntityLink{
@@ -533,7 +571,7 @@ func (d Dependencies) applySave(
 		return SaveResult{}, err
 	}
 
-	provenanceLevel, authority := decisionResponse(version, false)
+	provenanceLevel, authority := decisionResponse(version, confirmedAtBirth)
 	return SaveResult{
 		MemoryID:               memoryID,
 		Version:                1,
@@ -665,6 +703,17 @@ func (d Dependencies) resolveSaveProject(
 ) (domain.ID, bool, []secretfilter.Marker, error) {
 	hasProject := !req.ProjectID.IsEmpty()
 	hasPath := resolvedReady || pathGone != nil
+
+	if req.Scope == domain.ScopeGlobal && !hasPath {
+		// §8.1, §5: a global memory has no project; its origin project is kept
+		// only as provenance (T08). A path is still resolved below when given.
+		if hasProject {
+			if _, err := tx.ProjectByID(ctx, req.ProjectID); err != nil {
+				return "", false, nil, err
+			}
+		}
+		return req.ProjectID, false, nil, nil
+	}
 
 	if !hasProject && !hasPath {
 		// §15 names project_id as required for a project memory: absent both
