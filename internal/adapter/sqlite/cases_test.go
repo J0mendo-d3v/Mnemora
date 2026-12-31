@@ -1627,11 +1627,11 @@ func TestMissingCaseAndClosedCaseLookup(t *testing.T) {
 	})
 	wantCode(t, err, domain.CodeInvalidInput, "kind")
 
-	// Closing an approval with a mechanical resolution is refused.
+	// Closing an approval with a contradiction resolution is refused.
 	err = store.WithinTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
 		_, err := tx.CloseCase(ctx, port.CaseClosure{
-			CaseID: approval.ID, Resolution: domain.CaseResolutionCauseGone,
-			ResolutionReason: "gone", Actor: actorAgent(), ResolvedAt: at.Add(time.Hour),
+			CaseID: approval.ID, Resolution: domain.CaseResolutionDissolved,
+			ResolutionReason: "dissolved", Actor: actorPerson(), ResolvedAt: at.Add(time.Hour),
 		})
 		return err
 	})

@@ -107,11 +107,18 @@ func (r CaseResolution) Valid() bool {
 }
 
 // ValidFor reports whether the resolution may close a case of the given kind.
+// `cause_gone` closes a mechanical case when its cause disappears (§13) and an
+// approval case when its cause is absorbed, as the specification's absorption
+// of an `unconfirmed_decision` case requires (§5); the use case decides which
+// approval cases may be absorbed, never a client's `resolve`.
 func (r CaseResolution) ValidFor(kind CaseKind) bool {
 	switch kind {
 	case CaseKindMechanical:
 		return r == CaseResolutionCauseGone || r == CaseResolutionMemoryDeleted
-	case CaseKindApproval, CaseKindSuccession:
+	case CaseKindApproval:
+		return r == CaseResolutionApproved || r == CaseResolutionRejected ||
+			r == CaseResolutionMemoryDeleted || r == CaseResolutionCauseGone
+	case CaseKindSuccession:
 		return r == CaseResolutionApproved || r == CaseResolutionRejected || r == CaseResolutionMemoryDeleted
 	case CaseKindContradiction:
 		switch r {

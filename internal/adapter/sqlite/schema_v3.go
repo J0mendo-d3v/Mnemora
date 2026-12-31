@@ -78,12 +78,15 @@ var schemaV3 = []string{
 			(proposed_for_memory_id IS NOT NULL AND proposed_for_version IS NOT NULL AND proposed_for_version >= 1)
 		),
 		-- An open case carries no closure and a closed one carries the
-		-- resolution of its kind (§3).
+		-- resolution of its kind (§3). cause_gone closes a mechanical case when
+		-- its cause disappears and an approval case when its cause is absorbed
+		-- (§5), as the absorption of an unconfirmed_decision case requires.
 		CONSTRAINT ck_resolution_pair CHECK (
 			(status = 'open' AND resolution IS NULL) OR
 			(status = 'closed' AND resolution IS NOT NULL AND (
 				(kind = 'mechanical' AND resolution IN ('cause_gone', 'memory_deleted')) OR
-				(kind IN ('approval', 'succession') AND resolution IN ('approved', 'rejected', 'memory_deleted')) OR
+				(kind = 'approval' AND resolution IN ('approved', 'rejected', 'memory_deleted', 'cause_gone')) OR
+				(kind = 'succession' AND resolution IN ('approved', 'rejected', 'memory_deleted')) OR
 				(kind = 'contradiction' AND resolution IN ('dissolved', 'replaced', 'corrected', 'memory_deleted'))
 			))
 		),
