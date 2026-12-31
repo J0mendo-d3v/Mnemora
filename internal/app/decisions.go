@@ -97,6 +97,31 @@ func (d Dependencies) openDecisionCase(
 	return caseID, nil
 }
 
+// caseProjectID is the project an approval case belongs to (§3, §5).
+func caseProjectID(record port.MemoryRecord) domain.ID {
+	if !record.ProjectID.IsEmpty() {
+		return record.ProjectID
+	}
+	return record.OriginProjectID
+}
+
+// trustedConfirmsContent reports whether a trusted write confirms the version
+// content it creates: never cited (T45, T141), never preliminary (§5).
+func trustedConfirmsContent(
+	trusted bool,
+	provenance domain.ProvenanceLevel,
+	kind domain.MemoryType,
+	status domain.Status,
+) bool {
+	if !trusted || provenance == domain.ProvenanceCited {
+		return false
+	}
+	if kind == domain.MemoryTypeDecision && status != domain.StatusActive {
+		return false
+	}
+	return true
+}
+
 // confirmNewVersion writes the user confirmation of a version the trusted
 // client creates (S2, §16): a global save or update carries its own
 // confirm_global, and any other write through that path confirms its version
@@ -149,6 +174,11 @@ func (d Dependencies) confirmExistingVersion(
 	actor domain.Actor,
 	now time.Time,
 ) error {
+	// §5: a preliminary decision cannot be confirmed until it is complete, so
+	// a duplicate save of one registers no confirmation and leaves it pending.
+	if existing.MemoryType == domain.MemoryTypeDecision && existing.Status != domain.StatusActive {
+		return nil
+	}
 	action := port.ActionApproveMemory
 	if existing.MemoryType == domain.MemoryTypeDecision {
 		action = port.ActionApproveDecision
@@ -169,34 +199,56 @@ func (d Dependencies) confirmExistingVersion(
 	if existing.MemoryType != domain.MemoryTypeDecision {
 		return nil
 	}
-	if err := d.absorbUnconfirmedDecisionCase(ctx, tx, existing, now); err != nil {
-		return err
-	}
 	version, err := tx.Version(ctx, existing.ID, existing.CurrentVersion)
 	if err != nil {
 		return err
 	}
-	updated := existing
-	updated.Version = existing.Version + 1
-	updated.DecisionConfirmation = domain.DecisionConfirmed
-	updated.Authority = version.Authority(true)
-	updated.UpdatedAt = now
+	updated, err := d.confirmDecisionRecord(ctx, tx, existing, version, now)
+	if err != nil {
+		return err
+	}
 	return tx.UpdateMemory(ctx, updated)
 }
 
-// absorbUnconfirmedDecisionCase closes the open approval case of the cause
-// unconfirmed_decision of a memory whose exact current version the user has
-// just confirmed (§5, T58). The core closes it with resolution='cause_gone'
-// and the core actor, the convention of the automatic closures of §13, while
-// the confirmation row of this write records the user who confirmed.
-func (d Dependencies) absorbUnconfirmedDecisionCase(
+// confirmDecisionRecord records that the exact version of a decision is
+// confirmed: the memory row becomes confirmed with the authority of the
+// confirmed version and the open unconfirmed_decision case, whose cause is
+// gone, is absorbed by the core (D-E3-13, §5, §13). It returns the updated
+// record; the caller stores it. A non-decision is returned unchanged.
+func (d Dependencies) confirmDecisionRecord(
 	ctx context.Context,
 	tx port.MemoryTx,
 	memory port.MemoryRecord,
+	version domain.MemoryVersion,
+	now time.Time,
+) (port.MemoryRecord, error) {
+	if memory.MemoryType != domain.MemoryTypeDecision {
+		return memory, nil
+	}
+	if err := d.absorbCase(ctx, tx, caseProjectID(memory), memory.ID, domain.CaseCauseUnconfirmedDecision, now); err != nil {
+		return memory, err
+	}
+	updated := memory
+	updated.Version = memory.Version + 1
+	updated.DecisionConfirmation = domain.DecisionConfirmed
+	updated.Authority = version.Authority(true)
+	updated.UpdatedAt = now
+	return updated, nil
+}
+
+// absorbCase closes the open approval case of the given cause of a memory when
+// the user's own confirmation has made its cause disappear (§5, §13, D-E3-13).
+// The core closes it with resolution='cause_gone' and the stable reason
+// confirmed_by_user; an absent open case is not an error.
+func (d Dependencies) absorbCase(
+	ctx context.Context,
+	tx port.MemoryTx,
+	projectID domain.ID,
+	memoryID domain.ID,
+	cause domain.CaseCause,
 	now time.Time,
 ) error {
-	projectID := memory.ProjectID
-	open, err := tx.FindOpenCaseByCause(ctx, projectID, domain.CaseCauseUnconfirmedDecision, memory.ID)
+	open, err := tx.FindOpenCaseByCause(ctx, projectID, cause, memoryID)
 	switch {
 	case err == nil:
 	case domain.IsCode(err, domain.CodeNotFound):

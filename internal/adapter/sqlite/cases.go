@@ -724,9 +724,11 @@ func (t *msTx) VersionConfirmed(ctx context.Context, memoryID domain.ID, memoryV
 	if memoryID.IsEmpty() || memoryVersion < 1 {
 		return false, nil
 	}
-	rows, err := t.query(ctx, `SELECT 1 FROM user_confirmations
-		WHERE memory_id = ? AND memory_version = ?
-			AND action IN ('approve_decision', 'approve_memory', 'approve_change', 'confirm_global')
+	rows, err := t.query(ctx, `SELECT 1 FROM user_confirmations uc
+		JOIN memory_versions v ON v.memory_id = uc.memory_id AND v.version_number = uc.memory_version
+		WHERE uc.memory_id = ? AND uc.memory_version = ?
+			AND (uc.action IN ('approve_decision', 'approve_memory', 'approve_change')
+				OR (uc.action = 'confirm_global' AND v.provenance_level <> 'cited'))
 		LIMIT 1`, string(memoryID), memoryVersion)
 	if err != nil {
 		return false, err

@@ -469,12 +469,15 @@ func (d Dependencies) applySave(
 	// confirmation of the version it creates. A complete decision is therefore
 	// born confirmed (S2: a decision opens its approval case only when it is not
 	// confirmed at save), and a global save carries its own confirm_global
-	// (T08) instead of an approval case. A cited memory is never confirmed by
-	// its own save: it is a citation with proof and stays pending until the user
-	// approves it through Mnemora's own path (T45, T141).
-	confirmedAtBirth := trusted && provenance != domain.ProvenanceCited
+	// (T08) instead of an approval case, even when the memory is cited. A cited
+	// memory is never confirmed by its own save: it is a citation with proof
+	// and stays pending until the user approves it through Mnemora's own path
+	// (T45, T141). A preliminary decision cannot be confirmed until complete (§5).
+	contentConfirmed := trustedConfirmsContent(trusted, provenance,
+		version.MemoryType(), completeness.Status)
+	scopeConfirmed := trusted && effectiveScope == domain.ScopeGlobal
 	decisionConfirmation := decisionConfirmationState(version.MemoryType(), completeness.Status, "")
-	if confirmedAtBirth && version.MemoryType() == domain.MemoryTypeDecision && completeness.Status == domain.StatusActive {
+	if contentConfirmed && version.MemoryType() == domain.MemoryTypeDecision && completeness.Status == domain.StatusActive {
 		decisionConfirmation = domain.DecisionConfirmed
 	}
 	record := port.MemoryRecord{
@@ -488,7 +491,7 @@ func (d Dependencies) applySave(
 		Status:               completeness.Status,
 		CurrentVersion:       1,
 		TopicKey:             version.TopicKey(),
-		Authority:            version.Authority(confirmedAtBirth),
+		Authority:            version.Authority(contentConfirmed),
 		DecisionConfirmation: decisionConfirmation,
 		ValidFrom:            version.ValidFrom(),
 		ValidUntil:           version.ValidUntil(),
@@ -507,7 +510,7 @@ func (d Dependencies) applySave(
 	if err := tx.InsertVersion(ctx, version); err != nil {
 		return SaveResult{}, err
 	}
-	if confirmedAtBirth {
+	if scopeConfirmed || contentConfirmed {
 		if err := d.confirmNewVersion(ctx, tx, memoryID, 1, version, effectiveScope, req.Actor, now); err != nil {
 			return SaveResult{}, err
 		}
@@ -571,7 +574,7 @@ func (d Dependencies) applySave(
 		return SaveResult{}, err
 	}
 
-	provenanceLevel, authority := decisionResponse(version, confirmedAtBirth)
+	provenanceLevel, authority := decisionResponse(version, contentConfirmed)
 	return SaveResult{
 		MemoryID:               memoryID,
 		Version:                1,

@@ -313,9 +313,11 @@ func equalCounts(a, b map[string]int) bool {
 	return true
 }
 
-// T70 (§5, §13): while an approval case is open, a later write to the memory
-// never closes it; only a resolve does. The agent update that changes the
-// version leaves the case open, and the open case is still the one listed.
+// T70 (§5, §13, D-E3-12, D-E3-13): while an approval case is open, a later
+// write that does not confirm the memory never closes it; the agent update
+// that changes the version leaves the case open and still the one listed.
+// Only the user's own confirmation of the exact version removes the cause and
+// the core absorbs the case with cause_gone (R4-001).
 func TestT70LaterWritesNeverCloseAnOpenApprovalCase(t *testing.T) {
 	h := newT5(t)
 	folder := h.folder(t, "notes")
@@ -336,16 +338,6 @@ func TestT70LaterWritesNeverCloseAnOpenApprovalCase(t *testing.T) {
 	}
 	if updated.Version != 2 {
 		t.Errorf("Version = %d, want 2", updated.Version)
-	}
-
-	// The trusted client's write does not close it either.
-	if _, err := h.trustedUpdate(t, UpdateRequest{
-		IdempotencyKey:  "t70-person",
-		MemoryID:        saved.MemoryID,
-		ExpectedVersion: 2,
-		Relevance:       ptr("guia las decisiones del proyecto"),
-	}); err != nil {
-		t.Fatalf("trusted Update = %v", err)
 	}
 
 	got := h.get(t, saved.MemoryID)
@@ -377,6 +369,22 @@ func TestT70LaterWritesNeverCloseAnOpenApprovalCase(t *testing.T) {
 	}
 	if cases != 1 {
 		t.Errorf("pending_cases rows = %d, want 1", cases)
+	}
+
+	// The trusted client's update confirms version 3, so the cause of the
+	// unconfirmed_decision case is gone and the core absorbs it (§5, D-E3-13).
+	if _, err := h.trustedUpdate(t, UpdateRequest{
+		IdempotencyKey:  "t70-person",
+		MemoryID:        saved.MemoryID,
+		ExpectedVersion: 2,
+		Relevance:       ptr("guia las decisiones del proyecto"),
+	}); err != nil {
+		t.Fatalf("trusted Update = %v", err)
+	}
+	after := h.get(t, saved.MemoryID)
+	if after.DecisionConfirmation != domain.DecisionConfirmed || len(after.OpenCases) != 0 {
+		t.Errorf("after trusted confirmation = decision %q cases %+v, want confirmed and none open",
+			after.DecisionConfirmation, after.OpenCases)
 	}
 }
 
