@@ -96,6 +96,13 @@ func (e *AgentEntry) Resolve(ctx context.Context, req ResolveRequest) (ResolveRe
 	return e.deps.resolve(ctx, req)
 }
 
+// Traverse runs the read-only graph walk for an agent. Reading the graph is
+// open to every actor (§15).
+func (e *AgentEntry) Traverse(ctx context.Context, req TraverseRequest) (TraverseResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.traverse(ctx, req)
+}
+
 // TrustedClientEntry is the entry point of the trusted local client (§16): the
 // only one that can act as a person and confirm a project link.
 type TrustedClientEntry struct {
@@ -165,6 +172,12 @@ func (e *TrustedClientEntry) Link(ctx context.Context, req LinkRequest) (LinkRes
 func (e *TrustedClientEntry) Resolve(ctx context.Context, req ResolveRequest) (ResolveResult, error) {
 	req.Actor = e.actor(req.Actor)
 	return e.deps.resolve(ctx, req)
+}
+
+// Traverse runs the read-only graph walk for the trusted client.
+func (e *TrustedClientEntry) Traverse(ctx context.Context, req TraverseRequest) (TraverseResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.traverse(ctx, req)
 }
 
 // now returns the clock instant in UTC; every stored date comes from here.

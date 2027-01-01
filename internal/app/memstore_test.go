@@ -292,6 +292,9 @@ func (m *memTx) InsertEvidence(context.Context, port.EvidenceRecord) error { ret
 func (m *memTx) ListEvidence(context.Context, domain.ID, domain.ID) ([]port.EvidenceRecord, error) {
 	return nil, nil
 }
+func (m *memTx) TraverseRelations(context.Context, port.TraverseQuery) (port.TraverseResult, error) {
+	return port.TraverseResult{}, domain.ErrNotFound
+}
 
 func (m *memTx) FindIdempotencyKey(_ context.Context, key string) (port.IdempotencyRecord, error) {
 	rec, ok := m.state.idempotency[key]
