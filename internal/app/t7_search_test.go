@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -487,9 +486,9 @@ func TestSearchLimitSemantics(t *testing.T) {
 }
 
 // Contract validation: mandatory query and project_id, degraded inputs,
-// as_of rejected with the field named and marked unavailable (D-E2-2), the
-// other filters validated, an unknown project not_found and actor fields
-// enforced the same way as the other use cases.
+// as_of accepted from E4 (§10, §15), the other filters validated, an unknown
+// project not_found and actor fields enforced the same way as the other use
+// cases.
 func TestSearchValidatesInputsAndActor(t *testing.T) {
 	h := newT5(t)
 	folder := h.folder(t, "notes")
@@ -502,16 +501,18 @@ func TestSearchValidatesInputsAndActor(t *testing.T) {
 		requireCode(t, err, domain.CodeInvalidInput, "project_id")
 	})
 
-	t.Run("as_of is not available yet", func(t *testing.T) {
-		at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-		_, err := h.search(t, SearchRequest{Query: "sqlite", ProjectID: saved.ProjectID, AsOf: &at})
-		requireCode(t, err, domain.CodeInvalidInput, "as_of")
-		var e *domain.Error
-		if !errors.As(err, &e) {
-			t.Fatalf("err = %v, want *domain.Error", err)
+	// as_of is accepted from E4 (§10, §15): a query at an instant before the
+	// memory existed returns nothing instead of refusing the field. The
+	// replacement labels of as_of are covered by search_as_of_test.go (T63,
+	// T153, T152, T32b).
+	t.Run("as_of is accepted", func(t *testing.T) {
+		at := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+		res, err := h.search(t, SearchRequest{Query: "sqlite", ProjectID: saved.ProjectID, AsOf: &at})
+		if err != nil {
+			t.Fatalf("Search(as_of in the past) = %v, want no error", err)
 		}
-		if available, ok := e.Data["available"]; !ok || available != false {
-			t.Errorf("data = %v, want available=false so the client can say it is not available yet", e.Data)
+		if len(res.Entries) != 0 {
+			t.Errorf("entries = %v, want none before the memory existed", searchEntryIDs(res))
 		}
 	})
 

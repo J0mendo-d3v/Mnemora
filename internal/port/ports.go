@@ -395,8 +395,13 @@ type BriefEntry struct {
 	// PendingProposal marks a memory that has an open approval proposal
 	// (§12, §5).
 	PendingProposal bool
-	ValidFrom       time.Time
-	ValidUntil      *time.Time
+	// ReplacementLabel is derived from the stored supersedes relations and
+	// validity (§10, §12): "superseded" for a replaced memory listed under
+	// as_of inside its validity, and "scheduled_replacement" while its
+	// replacement starts in the future and the default search still returns it.
+	ReplacementLabel domain.ReplacementLabel
+	ValidFrom        time.Time
+	ValidUntil       *time.Time
 }
 
 // DuplicateQuery is the exact-duplicate lookup of §11: the same normalised
@@ -436,12 +441,17 @@ type TopicQuery struct {
 // proposals with pending_approval or rejected state that a search excludes by
 // default.
 type TextQuery struct {
-	Text             string
-	ProjectID        domain.ID
-	ScopeFilter      ScopeFilter
-	StatusFilter     []domain.Status
-	TopicKey         string
-	At               time.Time
+	Text         string
+	ProjectID    domain.ID
+	ScopeFilter  ScopeFilter
+	StatusFilter []domain.Status
+	TopicKey     string
+	At           time.Time
+	// AsOf, when set, is the instant validity is computed at instead of At
+	// (§10): the replaced memories still valid at that instant are returned
+	// labelled superseded. Without it, validity is computed at At and a
+	// replaced memory is excluded unless its replacement starts in the future.
+	AsOf             *time.Time
 	IncludeProposals bool
 	Limit            int
 }

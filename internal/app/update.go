@@ -298,6 +298,14 @@ func (d Dependencies) applyUpdate(
 		return UpdateResult{}, domain.NewError(domain.CodeVersionConflict, "expected_version",
 			map[string]any{"current_version": record.CurrentVersion})
 	}
+	// §4: the only exit from superseded is an approved succession case; an
+	// update never resurrects a replaced memory, from either entry and
+	// including an evidence-only change, also during the scheduled window
+	// while the replaced memory is still in force.
+	if record.Status == domain.StatusSuperseded {
+		return UpdateResult{}, domain.NewError(domain.CodeVersionConflict, "memory_id",
+			map[string]any{"current_version": record.CurrentVersion})
+	}
 	current, err := tx.Version(ctx, req.MemoryID, record.CurrentVersion)
 	if err != nil {
 		return UpdateResult{}, err
@@ -358,6 +366,19 @@ func (d Dependencies) applyUpdate(
 	}
 	if req.ValidFrom != nil {
 		next.validFrom = req.ValidFrom.UTC()
+	}
+	// §10: the start date of a memory that replaces another one fixes when the
+	// replaced memory's validity ends; changing it would open a gap or an
+	// overlap, so it is refused and nothing is written. Its other fields stay
+	// editable.
+	if req.ValidFrom != nil && !next.validFrom.Equal(current.ValidFrom()) {
+		outgoing, err := replacementStartLocked(ctx, tx, record)
+		if err != nil {
+			return UpdateResult{}, err
+		}
+		if outgoing {
+			return UpdateResult{}, domain.NewError(domain.CodeInvalidInput, "valid_from", nil)
+		}
 	}
 	if req.ValidUntil.Present {
 		if req.ValidUntil.At == nil {
@@ -796,4 +817,20 @@ func sameEntitySet(a, b []domain.Entity) bool {
 		}
 	}
 	return true
+}
+
+// replacementStartLocked reports whether the memory has an outgoing supersedes
+// relation, so it is the replacement of another memory and its start date is
+// bound to the closing instant fixed on that memory (§10).
+func replacementStartLocked(ctx context.Context, tx port.MemoryTx, record port.MemoryRecord) (bool, error) {
+	relations, err := tx.ListRelations(ctx, record.ID, visibilityProject(record))
+	if err != nil {
+		return false, err
+	}
+	for _, rel := range relations {
+		if rel.RelationType == domain.RelationTypeSupersedes && rel.FromMemoryID == record.ID {
+			return true, nil
+		}
+	}
+	return false, nil
 }

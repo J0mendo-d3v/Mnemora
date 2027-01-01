@@ -1,7 +1,6 @@
 package app
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -211,45 +210,4 @@ func TestE4FixSupersedeGlobalAuthority(t *testing.T) {
 	if !found {
 		t.Errorf("confirmations = %+v, want a confirm_global on the new version 1", rows)
 	}
-}
-
-// Observation for E4T4, not a fix: resolve approved on an open
-// unconfirmed_decision case whose memory was superseded directly. The
-// superseded memory keeps its version, so resolve confirms the version and
-// closes the case; the memory stays superseded but becomes confirmed.
-func TestE4ObserveResolveApprovedOnSupersededUnconfirmedDecision(t *testing.T) {
-	h := newT5(t)
-	folder := h.folder(t, "notes")
-	saved := h.saveDecision(t, "obs-dec", "Decidimos usar SQLite como motor.", folder)
-	if saved.PendingCaseID.IsEmpty() {
-		t.Fatal("fixture has no unconfirmed_decision case")
-	}
-	if _, err := h.agentSupersede(t, supersedeNewContent("obs-sup", saved.MemoryID, 1,
-		"Decidimos usar PostgreSQL como motor.")); err != nil {
-		t.Fatalf("Supersede decision = %v", err)
-	}
-	before := h.get(t, saved.MemoryID)
-	if before.Status != domain.StatusSuperseded {
-		t.Fatalf("superseded decision status = %q, want superseded", before.Status)
-	}
-	res, err := h.trustedResolve(t, ResolveRequest{
-		IdempotencyKey:   "obs-resolve",
-		CaseID:           saved.PendingCaseID,
-		Resolution:       domain.CaseResolutionApproved,
-		ResolutionReason: "la persona aprueba",
-		ExpectedVersion:  1,
-	})
-	if err != nil {
-		t.Logf("OBSERVATION: resolve approved on superseded unconfirmed decision returned error: %v", err)
-		got := h.get(t, saved.MemoryID)
-		t.Logf("OBSERVATION: memory after resolve = status %q confirmation %q open cases %+v",
-			got.Status, got.DecisionConfirmation, got.OpenCases)
-		return
-	}
-	got := h.get(t, saved.MemoryID)
-	t.Logf("OBSERVATION: resolve succeeded: version=%d confirmation=%q status=%q valid_until=%v authority=%q",
-		got.Version, got.DecisionConfirmation, got.Status, got.ValidUntil, got.Authority)
-	t.Logf("OBSERVATION: resolve result = %+v", res)
-	var de *domain.Error
-	_ = errors.As(err, &de)
 }

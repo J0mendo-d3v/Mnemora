@@ -13,6 +13,16 @@ import (
 
 // --- SearchRepository ---
 
+// inForceCondition is the single "in force" predicate of §10, §11 and §12 at a
+// query instant: the validity interval contains the instant, and a replaced
+// memory is in force while its closed valid_until is after that instant. A
+// superseded row with NULL valid_until never is.
+func inForceCondition(alias string) string {
+	return "(" + alias + ".valid_from <= ? AND (" + alias + ".valid_until IS NULL OR " +
+		alias + ".valid_until > ?) AND (" + alias + ".status <> 'superseded' OR " +
+		alias + ".valid_until IS NOT NULL))"
+}
+
 // ExactDuplicate implements the exact-duplicate lookup of §11 (S1). The
 // comparison is over the normalised content of the current version, and the
 // row must be valid at the query instant: not superseded, not expired, not a
@@ -49,9 +59,7 @@ func (t *msTx) ExactDuplicate(ctx context.Context, query port.DuplicateQuery) (d
 		"COALESCE(m.memory_type, '') = ?",
 		"m.scope = ?",
 		"COALESCE(m.scope_component, '') = ?",
-		"m.valid_from <= ?",
-		"(m.valid_until IS NULL OR m.valid_until > ?)",
-		"m.status <> 'superseded'",
+		inForceCondition("m"),
 		"m.proposal_state <> 'pending_approval'",
 		"m.proposal_state <> 'rejected'",
 	}
@@ -119,9 +127,7 @@ func (t *msTx) TopicMatches(ctx context.Context, query port.TopicQuery) ([]port.
 	filter := textFilter{from: briefFromPlain}
 	filter.where = append(filter.where,
 		"m.topic_key = ?",
-		"m.valid_from <= ?",
-		"(m.valid_until IS NULL OR m.valid_until > ?)",
-		"m.status <> 'superseded'",
+		inForceCondition("m"),
 		"m.proposal_state <> 'pending_approval'",
 		"m.proposal_state <> 'rejected'",
 	)
@@ -161,6 +167,10 @@ type textFilter struct {
 	where []string
 	args  []any
 	limit int
+	// asOf marks a query run under an explicit as_of instant: a replaced
+	// memory returned then is labelled superseded instead of
+	// scheduled_replacement (§10, §12).
+	asOf bool
 }
 
 // matchCondition adds the full-text match over the index row. FTS5 requires
@@ -192,7 +202,11 @@ func (t *msTx) searchText(ctx context.Context, query port.TextQuery, candidates 
 			return nil, domain.NewError(domain.CodeInvalidInput, "status_filter", nil)
 		}
 	}
-	at, err := formatTime(query.At, "at")
+	instant := query.At
+	if query.AsOf != nil {
+		instant = *query.AsOf
+	}
+	at, err := formatTime(instant, "at")
 	if err != nil {
 		return nil, err
 	}
@@ -201,13 +215,22 @@ func (t *msTx) searchText(ctx context.Context, query port.TextQuery, candidates 
 		return make([]port.BriefEntry, 0), nil
 	}
 
-	filter := textFilter{from: briefFromSearch, limit: query.Limit}
+	filter := textFilter{from: briefFromSearch, limit: query.Limit, asOf: query.AsOf != nil}
 	filter.matchCondition(match)
-	filter.where = append(filter.where,
-		"m.valid_from <= ?",
-		"(m.valid_until IS NULL OR m.valid_until > ?)",
-		"m.status <> 'superseded'",
-	)
+	// §10, §12: with as_of any memory whose validity contains that instant is
+	// returned (a replaced one labelled superseded). Without as_of, the one
+	// in-force predicate applies: a replaced memory is in force while its
+	// closed valid_until is after the instant, which covers the scheduled
+	// window, where the default search returns it labelled
+	// scheduled_replacement. A superseded row with NULL valid_until stays out.
+	if query.AsOf != nil {
+		filter.where = append(filter.where,
+			"m.valid_from <= ?",
+			"(m.valid_until IS NULL OR m.valid_until > ?)",
+		)
+	} else {
+		filter.where = append(filter.where, inForceCondition("m"))
+	}
 	filter.args = append(filter.args, at, at)
 
 	switch scopeFilter {
@@ -282,7 +305,11 @@ func (t *msTx) listBriefEntries(ctx context.Context, filter textFilter, order st
 			WHERE pc.memory_id = m.id AND pc.status = 'open' AND pc.kind = 'approval'
 				AND pc.cause_code IN ('confirmed_decision_change', 'global_scope', 'voluntary_proposal')
 		),
-		m.valid_from, m.valid_until ` +
+		m.valid_from, m.valid_until,
+		EXISTS (
+			SELECT 1 FROM relations r
+			WHERE r.relation_type = 'supersedes' AND r.to_memory_id = m.id
+		) ` +
 		filter.from + `
 		WHERE ` + strings.Join(filter.where, " AND ") + order
 	if filter.limit > 0 {
@@ -304,10 +331,11 @@ func (t *msTx) listBriefEntries(ctx context.Context, filter textFilter, order st
 			pendingProposal              bool
 			validFrom                    string
 			validUntil                   sql.NullString
+			replaced                     bool
 		)
 		if err := rows.Scan(&id, &projectID, &scope, &cue, &memoryType, &topicKey,
 			&status, &provenance, &decision, &proposalState, &proposalForID, &pendingProposal,
-			&validFrom, &validUntil); err != nil {
+			&validFrom, &validUntil, &replaced); err != nil {
 			return nil, fmt.Errorf("sqlite: scan brief entry: %w", err)
 		}
 		from, err := parseTime(validFrom)
@@ -328,6 +356,17 @@ func (t *msTx) listBriefEntries(ctx context.Context, filter textFilter, order st
 			ProposalForMemoryID:  domain.ID(proposalForID),
 			PendingProposal:      pendingProposal,
 			ValidFrom:            from,
+		}
+		// §10, §12: the replacement label is derived from stored relations and
+		// validity: superseded when the memory is replaced (listed under as_of
+		// inside its validity), scheduled_replacement while its replacement
+		// starts in the future.
+		if replaced {
+			if filter.asOf {
+				entry.ReplacementLabel = domain.ReplacementSuperseded
+			} else {
+				entry.ReplacementLabel = domain.ReplacementScheduled
+			}
 		}
 		if validUntil.Valid {
 			until, err := parseTime(validUntil.String)

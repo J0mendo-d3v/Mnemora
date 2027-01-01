@@ -361,6 +361,13 @@ func (d Dependencies) applySupersede(
 	if err := tx.UpdateMemory(ctx, updated); err != nil {
 		return SupersedeResult{}, err
 	}
+	// §5, §13: replacing a memory whose decision was still pending closes its
+	// open unconfirmed_decision case with cause_gone and a recorded reason;
+	// its other open cases stay open.
+	if err := d.absorbCaseWithReason(ctx, tx, caseProjectID(old), old.ID,
+		domain.CaseCauseUnconfirmedDecision, "superseded", now); err != nil {
+		return SupersedeResult{}, err
+	}
 
 	return SupersedeResult{
 		MemoryID:      newID,

@@ -248,6 +248,21 @@ func (d Dependencies) absorbCase(
 	cause domain.CaseCause,
 	now time.Time,
 ) error {
+	return d.absorbCaseWithReason(ctx, tx, projectID, memoryID, cause, "confirmed_by_user", now)
+}
+
+// absorbCaseWithReason closes the open case of the given cause of a memory
+// with resolution='cause_gone' and the given recorded reason. An absent open
+// case is not an error.
+func (d Dependencies) absorbCaseWithReason(
+	ctx context.Context,
+	tx port.MemoryTx,
+	projectID domain.ID,
+	memoryID domain.ID,
+	cause domain.CaseCause,
+	reason string,
+	now time.Time,
+) error {
 	open, err := tx.FindOpenCaseByCause(ctx, projectID, cause, memoryID)
 	switch {
 	case err == nil:
@@ -259,7 +274,7 @@ func (d Dependencies) absorbCase(
 	_, err = tx.CloseCase(ctx, port.CaseClosure{
 		CaseID:           open.ID,
 		Resolution:       domain.CaseResolutionCauseGone,
-		ResolutionReason: "confirmed_by_user",
+		ResolutionReason: reason,
 		Actor:            domain.Actor{Kind: domain.ActorMnemora, DeviceID: "mnemora"},
 		ResolvedAt:       now,
 	})
