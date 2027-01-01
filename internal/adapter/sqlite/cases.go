@@ -269,6 +269,18 @@ func (t *msTx) ListOpenCases(ctx context.Context, projectID domain.ID, kind doma
 	return t.queryCases(ctx, `WHERE `+strings.Join(where, " AND ")+` ORDER BY created_at ASC, id ASC`, args...)
 }
 
+// CasesOfMemory returns every case that names the memory, open and closed,
+// whether as memory_id or as second_memory_id, ordered by creation time and
+// id. A memory with no cases returns an empty slice.
+func (t *msTx) CasesOfMemory(ctx context.Context, memoryID domain.ID) ([]port.CaseRecord, error) {
+	if memoryID.IsEmpty() {
+		return nil, domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
+	}
+	return t.queryCases(ctx,
+		`WHERE memory_id = ? OR second_memory_id = ? ORDER BY created_at ASC, id ASC`,
+		string(memoryID), string(memoryID))
+}
+
 func (t *msTx) FindOpenCaseByCause(ctx context.Context, projectID domain.ID, cause domain.CaseCause, memoryID domain.ID) (port.CaseRecord, error) {
 	if !cause.Valid() {
 		return port.CaseRecord{}, domain.NewError(domain.CodeInvalidInput, "cause_code", nil)
@@ -345,6 +357,32 @@ func (t *msTx) queryOneCase(ctx context.Context, suffix string, args ...any) (po
 		return port.CaseRecord{}, domain.NewError(domain.CodeNotFound, "", nil)
 	}
 	return scanCase(rows)
+}
+
+// MoveOpenCaseVersion moves an open case's proposed_for_version forward to a
+// newer version of the same memory, leaving every other field fixed.
+func (t *msTx) MoveOpenCaseVersion(ctx context.Context, caseID domain.ID, version int) (port.CaseRecord, error) {
+	record, err := t.GetCase(ctx, caseID, "")
+	if err != nil {
+		return port.CaseRecord{}, err
+	}
+	var field string
+	switch {
+	case record.Status != domain.CaseStatusOpen:
+		field = "status"
+	case record.ProposedForMemoryID.IsEmpty():
+		field = "proposed_for_memory_id"
+	case version <= record.ProposedForVersion:
+		field = "proposed_for_version"
+	}
+	if field != "" {
+		return port.CaseRecord{}, domain.NewError(domain.CodeInvalidInput, field, nil)
+	}
+	record.Version++
+	record.ProposedForVersion = version
+	_, err = t.exec(ctx, `UPDATE pending_cases SET version = ?, proposed_for_version = ? WHERE id = ?`,
+		record.Version, version, string(record.ID))
+	return record, err
 }
 
 // CloseCase closes one open case. It reads the case first so a missing case is

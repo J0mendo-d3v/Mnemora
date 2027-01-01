@@ -154,7 +154,18 @@ var schemaV3 = []string{
 	`CREATE TRIGGER pending_cases_open_immutable_update
 		BEFORE UPDATE ON pending_cases
 		WHEN OLD.status = 'open' AND NOT (
-			NEW.status = 'closed'
+			(NEW.status = 'closed' OR (NEW.status = 'open'
+				AND OLD.proposed_for_memory_id IS NOT NULL AND OLD.proposed_for_version IS NOT NULL
+				AND NEW.proposed_for_version > OLD.proposed_for_version AND NEW.version > OLD.version
+				AND NEW.proposed_for_memory_id IS OLD.proposed_for_memory_id
+				AND NEW.reason IS OLD.reason AND NEW.proposed_change IS OLD.proposed_change
+				AND NEW.proposed_fields IS OLD.proposed_fields AND NEW.missing_fields IS OLD.missing_fields
+				AND NEW.resolution IS OLD.resolution AND NEW.resolution_reason IS OLD.resolution_reason
+				AND NEW.resolved_by_actor_kind IS OLD.resolved_by_actor_kind
+				AND NEW.resolved_by_person_id IS OLD.resolved_by_person_id
+				AND NEW.resolved_by_agent_id IS OLD.resolved_by_agent_id
+				AND NEW.resolved_by_device_id IS OLD.resolved_by_device_id
+				AND NEW.resolved_at IS OLD.resolved_at))
 			AND NEW.id = OLD.id AND NEW.kind = OLD.kind AND NEW.cause_code = OLD.cause_code
 			AND COALESCE(NEW.project_id, '') = COALESCE(OLD.project_id, '')
 			AND COALESCE(NEW.memory_id, '') = COALESCE(OLD.memory_id, '')

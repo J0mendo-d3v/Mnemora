@@ -174,13 +174,6 @@ func TestT5SaveRejectsLaterSliceInputsNamingTheField(t *testing.T) {
 		{"relationships", func(r *SaveRequest) {
 			r.Relationships = []RelationshipInput{{Type: "contradicts", ToMemoryID: "m-1", Reason: "porque"}}
 		}, "relationships"},
-		{"evidence", func(r *SaveRequest) {
-			e, err := domain.NewEvidence("evidence-1", domain.EvidenceReport)
-			if err != nil {
-				t.Fatal(err)
-			}
-			r.Evidence = []domain.Evidence{e}
-		}, "evidence"},
 		{"scope global", func(r *SaveRequest) { r.Scope = domain.ScopeGlobal }, "scope"},
 	}
 	for _, tc := range cases {
@@ -782,8 +775,9 @@ func TestT5EntitiesBelongToVersionOne(t *testing.T) {
 	}
 }
 
-// D5 and §3: a decision is stored with decision_confirmation pending and no
-// case in E1; a non-decision is not_applicable (D2 keeps cases absent).
+// D5 and §3, updated by E3T3 (§5, T75): a complete decision is stored with
+// decision_confirmation pending and opens its approval/unconfirmed_decision
+// case; a non-decision is not_applicable and opens none.
 func TestT5SaveDecisionConfirmation(t *testing.T) {
 	h := newT5(t)
 	folder := h.folder(t, "notes")
@@ -803,9 +797,8 @@ func TestT5SaveDecisionConfirmation(t *testing.T) {
 	if got := h.get(t, res.MemoryID); got.DecisionConfirmation != domain.DecisionPending {
 		t.Errorf("get DecisionConfirmation = %q, want pending", got.DecisionConfirmation)
 	}
-	// E3 creates the pending_cases table, but no use case opens a case yet in
-	// this slice: saving a decision still leaves the table empty until E3T3
-	// opens the cases of the decisions stored before it.
+	// E3T3 (§5, T75): the complete decision opens one approval case with
+	// cause unconfirmed_decision on version 1; D5's empty table is superseded.
 	db := openRawDB(t, h.dbPath)
 	var count int
 	if err := db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name = 'pending_cases'").Scan(&count); err != nil {
@@ -818,8 +811,28 @@ func TestT5SaveDecisionConfirmation(t *testing.T) {
 	if err := db.QueryRow("SELECT count(*) FROM pending_cases").Scan(&cases); err != nil {
 		t.Fatalf("count pending_cases: %v", err)
 	}
-	if cases != 0 {
-		t.Errorf("pending_cases rows after save = %d, want 0: no use case opens cases yet", cases)
+	if cases != 1 {
+		t.Errorf("pending_cases rows after save of a decision = %d, want 1", cases)
+	}
+	var kind, cause, memoryID, proposedFor, caseStatus string
+	var proposedVersion, openCases int
+	if err := db.QueryRow("SELECT count(*) FROM pending_cases WHERE status = 'open'").Scan(&openCases); err != nil {
+		t.Fatalf("count open cases: %v", err)
+	}
+	if openCases != 1 {
+		t.Errorf("open cases after save of a decision = %d, want 1", openCases)
+	}
+	if err := db.QueryRow("SELECT kind, cause_code, memory_id, proposed_for_memory_id, proposed_for_version, status FROM pending_cases LIMIT 1").Scan(&kind, &cause, &memoryID, &proposedFor, &proposedVersion, &caseStatus); err != nil {
+		t.Fatalf("read opened case: %v", err)
+	}
+	if caseStatus != string(domain.CaseStatusOpen) {
+		t.Errorf("opened case status = %q, want open", caseStatus)
+	}
+	if kind != string(domain.CaseKindApproval) || cause != string(domain.CaseCauseUnconfirmedDecision) {
+		t.Errorf("opened case = %s/%s, want approval/unconfirmed_decision", kind, cause)
+	}
+	if domain.ID(memoryID) != res.MemoryID || domain.ID(proposedFor) != res.MemoryID || proposedVersion != 1 {
+		t.Errorf("opened case points at %q/%q v%d, want the decision %q v1", memoryID, proposedFor, proposedVersion, res.MemoryID)
 	}
 
 	other := completeSave("dec-2", "Usamos FTS5 para buscar.", folder)
@@ -829,6 +842,13 @@ func TestT5SaveDecisionConfirmation(t *testing.T) {
 	}
 	if res.DecisionConfirmation != domain.DecisionNotApplicable {
 		t.Errorf("DecisionConfirmation = %q, want not_applicable", res.DecisionConfirmation)
+	}
+	// A non-decision opens no case: still one open case after dec-2.
+	if err := db.QueryRow("SELECT count(*) FROM pending_cases").Scan(&cases); err != nil {
+		t.Fatalf("count pending_cases: %v", err)
+	}
+	if cases != 1 {
+		t.Errorf("pending_cases rows after saving a non-decision = %d, want 1", cases)
 	}
 	// A personal decision from the trusted client keeps pending too in E1:
 	// only the Mnemora confirmation path confirms, and that path is E3.
@@ -863,9 +883,10 @@ func TestT5SaveDecisionConfirmation(t *testing.T) {
 	}
 }
 
-// D3: verified_fact cannot be proved in E1 (evidence is rejected by D1), so it
-// is stored as inference and the answer declares the lowering.
-func TestT5SaveVerifiedFactIsLoweredInE1(t *testing.T) {
+// §6, S3 (T19): verified_fact with no evidence at all is stored as inference
+// and the answer declares the lowering. Evidence is accepted since E3T2; this
+// case is the no-evidence one.
+func TestT5SaveVerifiedFactWithNoEvidenceIsLowered(t *testing.T) {
 	h := newT5(t)
 	folder := h.folder(t, "notes")
 	req := completeSave("verified", "El motor es SQLite verificado.", folder)

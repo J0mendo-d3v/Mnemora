@@ -225,6 +225,12 @@ type CaseRepository interface {
 	// project's; an empty projectID lists the open cases of every project
 	// (pending with no project filter). An empty kind applies no kind filter.
 	ListOpenCases(ctx context.Context, projectID domain.ID, kind domain.CaseKind) ([]CaseRecord, error)
+	// CasesOfMemory returns every case that names the memory, open and closed,
+	// whether as memory_id or as second_memory_id, ordered by creation time and
+	// id. It returns an empty slice for a memory with no cases. It is the read
+	// behind the open cases of get and the cases of history; the memory itself
+	// already limits visibility, so there is no project filter.
+	CasesOfMemory(ctx context.Context, memoryID domain.ID) ([]CaseRecord, error)
 	// FindOpenCaseByCause returns the open case of the given cause over the
 	// memory, or code NotFound. An empty projectID looks only among cases with
 	// no project; a non-empty one never returns another project's case.
@@ -239,6 +245,9 @@ type CaseRepository interface {
 	// a resolution that does not belong to the case kind with code
 	// InvalidInput. A memory_deleted closure clears the case load and reason.
 	CloseCase(ctx context.Context, closure CaseClosure) (CaseRecord, error)
+	// MoveOpenCaseVersion moves an open case's proposed_for_version forward to
+	// a newer version of the same memory; see the use case for the error contract.
+	MoveOpenCaseVersion(ctx context.Context, caseID domain.ID, version int) (CaseRecord, error)
 }
 
 // RelationRecord is one immutable `relations` row of §3. Supersedes points

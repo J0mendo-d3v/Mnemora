@@ -46,7 +46,13 @@ type GetResult struct {
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
 	Entities             []domain.Entity
+	Evidence             []EvidenceView
 	MissingFields        []string
+	// OpenCases are the open cases of the memory as data; NotConfirmed carries
+	// the label no confirmada when a decision is pending or declined (§12,
+	// §15).
+	OpenCases    []CaseEntry
+	NotConfirmed bool
 }
 
 // HistoryRequest is the input of history (§15).
@@ -68,8 +74,12 @@ type VersionEntry struct {
 	AgentID           domain.ID
 	DeviceID          domain.ID
 	AgentIDUnverified bool
-	ProvenanceLevel   domain.ProvenanceLevel
-	ChangedFields     []string
+	// ProvenanceLevel is the stored origin level of the version; Confirmed
+	// reports whether the user confirmed that exact version, so history shows
+	// both the origin and the confirmation (§5).
+	ProvenanceLevel domain.ProvenanceLevel
+	Confirmed       bool
+	ChangedFields   []string
 	// Entities is the complete entity set of this version (D12).
 	Entities        []domain.Entity
 	Content         string
@@ -85,10 +95,12 @@ type VersionEntry struct {
 	TopicKey        string
 }
 
-// HistoryResult is every version of a memory in ascending order.
+// HistoryResult is every version of a memory in ascending order, together
+// with every case of the memory and its closure (§15).
 type HistoryResult struct {
 	MemoryID domain.ID
 	Versions []VersionEntry
+	Cases    []CaseEntry
 }
 
 // get reads the current memory and its current version inside a read-only
@@ -122,7 +134,32 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 		if err != nil {
 			return err
 		}
-		completeness := domain.EvaluateCompleteness(version)
+		confirmed, err := tx.VersionConfirmed(ctx, req.MemoryID, version.VersionNumber())
+		if err != nil {
+			return err
+		}
+		cases, err := tx.CasesOfMemory(ctx, req.MemoryID)
+		if err != nil {
+			return err
+		}
+		openCases := make([]CaseEntry, 0)
+		for _, c := range cases {
+			if c.Status != domain.CaseStatusOpen {
+				continue
+			}
+			openCases = append(openCases, caseEntry(c))
+		}
+		provenanceLevel, authority := decisionResponse(version, confirmed)
+		evidence, err := tx.ListEvidence(ctx, req.MemoryID, evidenceVisibilityProject(record))
+		if err != nil {
+			return err
+		}
+		baseDir, err := memoryEvidenceBaseDir(ctx, tx, record)
+		if err != nil {
+			return err
+		}
+		epistemic, _ := effectiveEpistemicStatus(version.EpistemicStatus(), evidence, version.VersionNumber(), baseDir, nil)
+		completeness := domain.EvaluateCompletenessWithEvidence(version, hasEvidenceAtVersion(evidence, version.VersionNumber()))
 		out = GetResult{
 			MemoryID:             record.ID,
 			ProjectID:            record.ProjectID,
@@ -140,16 +177,19 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 			RetrievalCue:         version.RetrievalCue(),
 			Relevance:            version.Relevance(),
 			Confidence:           version.Confidence(),
-			EpistemicStatus:      version.EpistemicStatus(),
-			ProvenanceLevel:      version.EffectiveProvenance(false),
-			Authority:            version.Authority(false),
+			EpistemicStatus:      epistemic,
+			ProvenanceLevel:      provenanceLevel,
+			Authority:            authority,
 			DecisionConfirmation: record.DecisionConfirmation,
 			ValidFrom:            version.ValidFrom(),
 			ValidUntil:           version.ValidUntil(),
 			CreatedAt:            version.CreatedAt(),
 			UpdatedAt:            record.UpdatedAt,
 			Entities:             entities,
+			Evidence:             evidenceViews(evidence),
 			MissingFields:        completeness.MissingFields,
+			OpenCases:            openCases,
+			NotConfirmed:         record.DecisionConfirmation == domain.DecisionPending || record.DecisionConfirmation == domain.DecisionDeclined,
 		}
 		return nil
 	})
@@ -188,7 +228,18 @@ func (d Dependencies) history(ctx context.Context, req HistoryRequest) (HistoryR
 		if err != nil {
 			return err
 		}
-		out = HistoryResult{MemoryID: req.MemoryID, Versions: make([]VersionEntry, 0, len(versions))}
+		cases, err := tx.CasesOfMemory(ctx, req.MemoryID)
+		if err != nil {
+			return err
+		}
+		out = HistoryResult{
+			MemoryID: req.MemoryID,
+			Versions: make([]VersionEntry, 0, len(versions)),
+			Cases:    make([]CaseEntry, 0, len(cases)),
+		}
+		for _, c := range cases {
+			out.Cases = append(out.Cases, caseEntry(c))
+		}
 		var previous *domain.MemoryVersion
 		var previousEntities []domain.Entity
 		for i := range versions {
@@ -197,7 +248,12 @@ func (d Dependencies) history(ctx context.Context, req HistoryRequest) (HistoryR
 			if err != nil {
 				return err
 			}
+			confirmed, err := tx.VersionConfirmed(ctx, req.MemoryID, version.VersionNumber())
+			if err != nil {
+				return err
+			}
 			entry := historyEntry(version, entities, previous, previousEntities)
+			entry.Confirmed = confirmed
 			out.Versions = append(out.Versions, entry)
 			copyOf := version
 			previous = &copyOf
