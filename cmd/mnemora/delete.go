@@ -342,11 +342,17 @@ func (u *ui) runStatusCleanup(ctx context.Context, client *app.TrustedClientEntr
 	if opts.actorKind == "agent" {
 		return u.fail(domain.NewError(domain.CodeForbidden, "cleanup", nil))
 	}
-	// status --cleanup does not mix with the options of the path status; a
-	// flag supplied with an empty value (--path "") is refused too, so the
-	// check is on the flag having been given, not on its trimmed value.
-	if opts.pathGiven || opts.confirm || strings.TrimSpace(opts.projectID) != "" || strings.TrimSpace(opts.matchToken) != "" {
-		return u.fail(domain.NewError(domain.CodeInvalidInput, "cleanup", nil))
+	// status --cleanup accepts only the global options and the idempotency
+	// key: an allow-list, so a future option is refused by default and a flag
+	// supplied with an empty value (--path "") is refused too.
+	allowed := map[string]bool{
+		"cleanup": true, "db": true, "lang": true, "person": true,
+		"device": true, "actor-kind": true, "idempotency-key": true,
+	}
+	for name := range opts.given {
+		if !allowed[name] {
+			return u.fail(domain.NewError(domain.CodeInvalidInput, "cleanup", nil))
+		}
 	}
 	actor := u.personActor(opts)
 	res, err := client.Status(ctx, app.StatusRequest{

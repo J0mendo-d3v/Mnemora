@@ -677,17 +677,33 @@ func TestStatusCleanupRefusesExtraOptions(t *testing.T) {
 	path := f.folder("notes")
 	cases := []struct {
 		name string
+		flag string
 		args []string
 	}{
-		{"path", []string{"status", "--cleanup", "--path", path}},
-		{"confirm", []string{"status", "--cleanup", "--confirm"}},
-		{"project id", []string{"status", "--cleanup", "--project-id", "project-1"}},
-		{"match token", []string{"status", "--cleanup", "--match-token", "token-1"}},
+		{"path", "path", []string{"status", "--cleanup", "--path", path}},
+		{"confirm", "confirm", []string{"status", "--cleanup", "--confirm"}},
+		{"project id", "project-id", []string{"status", "--cleanup", "--project-id", "project-1"}},
+		{"match token", "match-token", []string{"status", "--cleanup", "--match-token", "token-1"}},
+		{"memory", "memory", []string{"status", "--cleanup", "--memory", "memory-1"}},
+		{"also", "also", []string{"status", "--cleanup", "--also", "memory-1:mark-1"}},
+		{"reason", "reason", []string{"status", "--cleanup", "--reason", "other"}},
+		{"resolution", "resolution", []string{"status", "--cleanup", "--resolution", "rejected"}},
+		{"expected version", "expected-version", []string{"status", "--cleanup", "--expected-version", "1"}},
+		{"mark", "mark", []string{"status", "--cleanup", "--mark", "mark-1"}},
+		{"case", "case", []string{"status", "--cleanup", "--case", "case-1"}},
+		{"kind", "kind", []string{"status", "--cleanup", "--kind", "approval"}},
 		// A flag given with an empty value is refused too: the check is on the
 		// flag being supplied, not on its trimmed value.
-		{"empty path", []string{"status", "--cleanup", "--path", ""}},
+		{"empty path", "path", []string{"status", "--cleanup", "--path", ""}},
+		{"empty project id", "project-id", []string{"status", "--cleanup", "--project-id", ""}},
 	}
 	for _, tc := range cases {
+		// Every flag named here must be a real option of parseArgs, so a name
+		// missing from it is noticed instead of passing as an unknown flag.
+		parsed, _, parseErr := parseArgs(tc.args)
+		if parseErr != nil || !parsed.given[tc.flag] {
+			t.Fatalf("%s: parseArgs(%v) given %v err %v; the table must name a real option", tc.name, tc.args, parsed.given, parseErr)
+		}
 		code, out, errOut := f.runCommand("", tc.args...)
 		if code != 1 || !strings.Contains(errOut, "[invalid_input]") || strings.TrimSpace(out) != "" {
 			t.Errorf("%s exit = %d, want 1 with invalid_input and no output; stdout %q stderr %q", tc.name, code, out, errOut)

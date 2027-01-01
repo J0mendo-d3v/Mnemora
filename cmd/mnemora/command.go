@@ -39,7 +39,7 @@ type options struct {
 	resolution     string
 	expected       int
 	path           string
-	pathGiven      bool
+	given          map[string]bool
 	confirm        bool
 	projectID      string
 	matchToken     string
@@ -143,6 +143,10 @@ func parseArgs(args []string) (options, []string, error) {
 			name = name[:idx]
 			hasValue = true
 		}
+		if opts.given == nil {
+			opts.given = make(map[string]bool)
+		}
+		opts.given[name] = true
 		switch name {
 		case "help", "h":
 			flag, err := boolFlag(name, value, hasValue)
@@ -206,7 +210,6 @@ func parseArgs(args []string) (options, []string, error) {
 			opts.expected = n
 		case "path":
 			opts.path = value
-			opts.pathGiven = true
 		case "project-id":
 			opts.projectID = value
 		case "match-token":

@@ -61,7 +61,7 @@ Documento leído por los escritores: leer hasta `## Log` antes de empezar. Las c
 
 ### S5. Comando de terminal (§16)
 
-> - Para el borrado, el comando de terminal muestra primero la vista previa de `delete_preview`, incluidas las memorias enlazadas que pueden contener casi el mismo texto, y solo borra con motivo de la lista fija y marca de estado; las enlazadas llevan su propia marca, todas se comprueban y se borran juntas en una sola operación y transacción, las enlazadas primero y la principal al final; en español o inglés, sin necesitar entrada interactiva por stdin; cada memoria marcada se borra con su propio `delete`, su confirmación y su registro (§14). La limpieza física se pide con `status --cleanup`.
+> - Para el borrado, el comando de terminal muestra primero la vista previa de `delete_preview`, incluidas las memorias enlazadas que pueden contener casi el mismo texto, y solo borra con motivo de la lista fija y marca de estado; las enlazadas llevan su propia marca, todas se comprueban y se borran juntas en una sola operación y transacción, las enlazadas primero y la principal al final; en español o inglés, sin necesitar entrada interactiva por stdin; una sola confirmación cubre el conjunto marcado y cada memoria conserva su propio registro (§14). La limpieza física se pide con `status --cleanup`.
 
 ### S6. Casos de prueba (C17)
 
