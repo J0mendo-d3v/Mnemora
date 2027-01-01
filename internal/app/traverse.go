@@ -35,8 +35,9 @@ type TraverseEntry struct {
 }
 
 // TraverseEdge is one relation the walk followed: the stored relation and,
-// when it reaches a memory the traversal leaves out (preliminary, superseded or
-// expired), the status that excluded that memory.
+// when it reaches a memory the traversal leaves out (preliminary, superseded,
+// expired or a replacement candidate under proposal), the status that excluded
+// that memory.
 type TraverseEdge struct {
 	RelationID   domain.ID
 	RelationType domain.RelationType
@@ -49,7 +50,7 @@ type TraverseEdge struct {
 // TraverseResult is the answer of traverse: the reached memories in
 // breadth-first order, the relation edges followed (marked with the status
 // that excluded a non-traversable stop) and whether the row limit cut the
-// answer short.
+// nodes or the edges short.
 type TraverseResult struct {
 	Entries   []TraverseEntry
 	Edges     []TraverseEdge
