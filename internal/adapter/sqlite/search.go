@@ -269,7 +269,8 @@ func (t *msTx) listBriefEntries(ctx context.Context, filter textFilter, order st
 		m.status, CASE WHEN v.provenance_level = 'selected' OR EXISTS (
 			SELECT 1 FROM user_confirmations uc
 			WHERE uc.memory_id = m.id AND uc.memory_version = v.version_number
-				AND uc.action IN ('approve_decision', 'approve_memory', 'approve_change', 'confirm_global')
+				AND (uc.action IN ('approve_decision', 'approve_memory', 'approve_change')
+					OR (uc.action = 'confirm_global' AND v.provenance_level <> 'cited'))
 		) THEN 'selected' ELSE v.provenance_level END,
 		m.decision_confirmation, m.proposal_state,
 		COALESCE(m.proposal_for_memory_id, ''),

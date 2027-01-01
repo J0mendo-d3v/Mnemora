@@ -46,7 +46,8 @@ func (d Dependencies) promoteGlobalScope(
 	if err != nil {
 		return "", err
 	}
-	if _, err := d.moveToGlobal(ctx, tx, memory, version, true, now); err != nil {
+	contentConfirmed := version.ProvenanceLevel() != domain.ProvenanceCited
+	if _, err := d.moveToGlobal(ctx, tx, memory, version, contentConfirmed, now); err != nil {
 		return "", err
 	}
 	if err := tx.PutConfirmation(ctx, port.ConfirmationRecord{

@@ -510,8 +510,12 @@ func (d Dependencies) resolveGlobalScope(
 		}
 		result.Version = version.VersionNumber()
 		result.DecisionConfirmation = memory.DecisionConfirmation
-		result.ProvenanceLevel = version.EffectiveProvenance(true)
-		result.Authority = version.Authority(true)
+		confirmed, err := tx.VersionConfirmed(ctx, memory.ID, version.VersionNumber())
+		if err != nil {
+			return ResolveResult{}, err
+		}
+		result.ProvenanceLevel = version.EffectiveProvenance(confirmed)
+		result.Authority = version.Authority(confirmed)
 		result.DuplicateOf = duplicateOf
 	case domain.CaseResolutionRejected:
 		if req.ExpectedVersion != 0 &&
