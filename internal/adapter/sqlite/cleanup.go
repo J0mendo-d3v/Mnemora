@@ -72,10 +72,12 @@ func (s *Store) PhysicalCleanup(ctx context.Context) (port.PhysicalCleanupResult
 		return "", err
 	}
 	if !pending {
-		// Without a pending flag status still runs and answers complete
-		// (§15, E5T4): the checkpoint is attempted as a best-effort tidy-up
-		// and never reported as pending work.
-		_ = s.checkpointTruncate(ctx)
+		// Without a pending flag status still runs and answers complete only
+		// on proof: a successful truncate checkpoint and an empty WAL. A busy
+		// reader leaves frames in the WAL, so the answer is incomplete.
+		if err := s.checkpointTruncate(ctx); err != nil || !s.walEmpty() {
+			return port.PhysicalCleanupIncomplete, nil
+		}
 		return port.PhysicalCleanupComplete, nil
 	}
 
@@ -89,21 +91,16 @@ func (s *Store) PhysicalCleanup(ctx context.Context) (port.PhysicalCleanupResult
 	}
 	if !cleared {
 		// A deletion committed between the read and the clear set a new
-		// token: its bytes are in the WAL and its flag stays. Retry once; a
-		// further deletion keeps it pending and reported incomplete.
+		// token: its bytes are in the WAL and its flag stays.
 		return port.PhysicalCleanupIncomplete, nil
 	}
 
-	// The clear's own transaction added frames to the WAL. Truncate again so
-	// no deleted bytes remain there; the flag is already gone, so an empty
-	// proof holds even when this second truncate is busy.
-	if err := s.checkpointTruncate(ctx); err == nil && s.walEmpty() {
-		return port.PhysicalCleanupComplete, nil
+	// The clear's own transaction added frames to the WAL: truncate again and
+	// report complete only on proof of an empty WAL.
+	if err := s.checkpointTruncate(ctx); err != nil || !s.walEmpty() {
+		return port.PhysicalCleanupIncomplete, nil
 	}
-	if s.walEmpty() {
-		return port.PhysicalCleanupComplete, nil
-	}
-	return port.PhysicalCleanupIncomplete, nil
+	return port.PhysicalCleanupComplete, nil
 }
 
 func (s *Store) readCleanupToken(ctx context.Context) (string, bool, error) {

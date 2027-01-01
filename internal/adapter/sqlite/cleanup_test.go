@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/J0mendo-d3v/Mnemora/internal/domain"
 	"github.com/J0mendo-d3v/Mnemora/internal/port"
 )
 
@@ -319,4 +320,91 @@ func TestCleanupTokenIsNeverReused(t *testing.T) {
 	if !pending {
 		t.Error("the newer deletion's pending flag was removed by an old token")
 	}
+}
+
+// R1-002: without a pending flag cleanup still reports complete only on proof.
+// A concurrent reader holding a snapshot with frames in the WAL makes the
+// checkpoint busy, so the answer is incomplete until the reader ends.
+func TestCleanupWithoutFlagStillNeedsProof(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "mnemora.db")
+	store := openStoreAt(t, path, Options{BusyTimeout: 500 * time.Millisecond})
+	at := fixedTime()
+	seedProject(t, store, "p1", "/work/repo")
+
+	snapshot := make(chan struct{})
+	release := make(chan struct{})
+	readerDone := make(chan error, 1)
+	go func() {
+		readerDone <- store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
+			if _, err := tx.ProjectLocations(ctx, "p1"); err != nil {
+				return err
+			}
+			close(snapshot)
+			<-release
+			return nil
+		})
+	}()
+	<-snapshot
+
+	// A committed write puts frames in the WAL while the reader holds its
+	// snapshot, so a TRUNCATE checkpoint cannot complete.
+	inTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+		_, _, err := tx.InsertProject(ctx, projectRecord("p2", at),
+			pathLocation("p2", "l2", "/work/other", at))
+		return err
+	})
+
+	result, err := store.PhysicalCleanup(ctx)
+	if err != nil {
+		t.Fatalf("PhysicalCleanup with a busy reader and no flag: %v", err)
+	}
+	if result != port.PhysicalCleanupIncomplete {
+		t.Fatalf("PhysicalCleanup = %q, want incomplete while the WAL cannot be truncated", result)
+	}
+
+	close(release)
+	if err := <-readerDone; err != nil {
+		t.Fatalf("reader transaction: %v", err)
+	}
+	result, err = store.PhysicalCleanup(ctx)
+	if err != nil {
+		t.Fatalf("PhysicalCleanup after the reader ended: %v", err)
+	}
+	if result != port.PhysicalCleanupComplete {
+		t.Fatalf("PhysicalCleanup = %q, want complete after the reader ended", result)
+	}
+}
+
+// R3-001: ReplaceIdempotencyResult rewrites the stored result of an existing
+// key and reports not_found for an unknown key.
+func TestReplaceIdempotencyResult(t *testing.T) {
+	store, _ := newStore(t)
+	at := fixedTime()
+	inTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+		return tx.InsertIdempotencyKey(ctx, port.IdempotencyRecord{
+			Key: "k1", Operation: "status.cleanup", Fingerprint: "f1",
+			Result: []byte(`"incomplete"`), CreatedAt: at,
+		})
+	})
+	inTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+		return tx.ReplaceIdempotencyResult(ctx, "k1", []byte(`"complete"`))
+	})
+	inReadTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+		rec, err := tx.FindIdempotencyKey(ctx, "k1")
+		if err != nil {
+			return err
+		}
+		if string(rec.Result) != `"complete"` {
+			t.Errorf("stored result = %s, want \"complete\"", rec.Result)
+		}
+		if rec.Operation != "status.cleanup" || rec.Fingerprint != "f1" || !rec.CreatedAt.Equal(at) {
+			t.Errorf("replace changed metadata: %+v", rec)
+		}
+		return nil
+	})
+	err := store.WithinTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		return tx.ReplaceIdempotencyResult(ctx, "missing", []byte(`"complete"`))
+	})
+	wantCode(t, err, domain.CodeNotFound, "idempotency_key")
 }

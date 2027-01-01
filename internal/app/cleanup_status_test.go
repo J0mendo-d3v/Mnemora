@@ -126,3 +126,43 @@ func TestStatusCleanupKeyReusedByAnotherOperationConflicts(t *testing.T) {
 		t.Errorf("err = %v, want idempotency_conflict", err)
 	}
 }
+
+// R1-001: cleanup cannot be combined with another request of status: it is
+// invalid_input on cleanup, nothing is written and no cleanup runs.
+func TestStatusCleanupCannotBeCombinedWithAnotherRequest(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	base := t.TempDir()
+
+	t.Run("confirm_project_link", func(t *testing.T) {
+		_, err := h.trusted.Status(ctx, StatusRequest{
+			Actor:   personActor(),
+			Cleanup: true,
+			ConfirmProjectLink: &ConfirmProjectLinkRequest{
+				Path: base, MatchToken: "token",
+			},
+			IdempotencyKey: "cleanup-and-confirm",
+		})
+		requireCode(t, err, domain.CodeInvalidInput, "cleanup")
+		if h.store.countIdempotencyKeys() != 0 || h.store.countConfirmations() != 0 || h.store.countLocations() != 0 {
+			t.Errorf("rejected cleanup+confirm wrote to the store: keys=%d confirmations=%d locations=%d",
+				h.store.countIdempotencyKeys(), h.store.countConfirmations(), h.store.countLocations())
+		}
+		if h.store.state.cleanupToken != "" {
+			t.Error("rejected cleanup+confirm ran a cleanup")
+		}
+	})
+
+	t.Run("path", func(t *testing.T) {
+		_, err := h.trusted.Status(ctx, StatusRequest{
+			Actor:          personActor(),
+			Cleanup:        true,
+			Path:           base,
+			IdempotencyKey: "cleanup-and-path",
+		})
+		requireCode(t, err, domain.CodeInvalidInput, "cleanup")
+		if h.store.countIdempotencyKeys() != 0 {
+			t.Errorf("rejected cleanup+path stored %d idempotency keys", h.store.countIdempotencyKeys())
+		}
+	})
+}

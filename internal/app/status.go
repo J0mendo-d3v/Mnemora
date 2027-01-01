@@ -114,6 +114,11 @@ func (d Dependencies) status(ctx context.Context, req StatusRequest, trusted boo
 	if req.Cleanup && (!trusted || req.Actor.Kind != domain.ActorPerson) {
 		return StatusResult{}, domain.NewError(domain.CodeForbidden, "cleanup", nil)
 	}
+	// Cleanup is its own request: it cannot be combined with confirming a
+	// link or asking about a path (R1-001).
+	if req.Cleanup && (req.ConfirmProjectLink != nil || strings.TrimSpace(req.Path) != "") {
+		return StatusResult{}, domain.NewError(domain.CodeInvalidInput, "cleanup", nil)
+	}
 	if err := req.Actor.Validate(); err != nil {
 		return StatusResult{}, err
 	}
