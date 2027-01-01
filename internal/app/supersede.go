@@ -302,20 +302,6 @@ func (d Dependencies) applySupersede(
 		}
 	}
 
-	// §10, D-E4-2: the closing instant is the new memory's valid_from when it
-	// starts later than the old one; when it started before or at the same
-	// time, the replacement instant. An existing valid_until is never extended.
-	closing := newValidFrom
-	if !newValidFrom.After(old.ValidFrom) {
-		closing = now
-	}
-	if old.ValidUntil != nil && closing.After(*old.ValidUntil) {
-		closing = *old.ValidUntil
-	}
-	if !closing.After(old.ValidFrom) {
-		return SupersedeResult{}, domain.NewError(domain.CodeInvalidInput, "valid_until", nil)
-	}
-
 	var pendingCaseID domain.ID
 	if !useExisting {
 		newID = d.IDs.NewID()
@@ -343,35 +329,8 @@ func (d Dependencies) applySupersede(
 		pendingCaseID = caseID
 	}
 
-	// §3: the supersedes relation goes from the new memory to the replaced one.
-	relationID := d.IDs.NewID()
-	if err := tx.InsertRelation(ctx, port.RelationRecord{
-		ID:           relationID,
-		Version:      1,
-		Actor:        req.Actor,
-		CreatedAt:    now,
-		RelationType: domain.RelationTypeSupersedes,
-		FromMemoryID: newID,
-		ToMemoryID:   old.ID,
-	}); err != nil {
-		return SupersedeResult{}, err
-	}
-
-	// §10: the replaced memory becomes superseded and its validity is closed.
-	until := closing
-	updated := old
-	updated.Version = old.Version + 1
-	updated.Status = domain.StatusSuperseded
-	updated.ValidUntil = &until
-	updated.UpdatedAt = now
-	if err := tx.UpdateMemory(ctx, updated); err != nil {
-		return SupersedeResult{}, err
-	}
-	// §5, §13: replacing a memory whose decision was still pending closes its
-	// open unconfirmed_decision case with cause_gone and a recorded reason;
-	// its other open cases stay open.
-	if err := d.absorbCaseWithReason(ctx, tx, caseProjectID(old), old.ID,
-		domain.CaseCauseUnconfirmedDecision, "superseded", now); err != nil {
+	relationID, until, err := d.closeReplacedMemory(ctx, tx, old, newID, newValidFrom, req.Actor, now)
+	if err != nil {
 		return SupersedeResult{}, err
 	}
 
@@ -683,4 +642,64 @@ func (d Dependencies) replacementEntities(
 		out = append(out, created)
 	}
 	return out, nil
+}
+
+// closeReplacedMemory fixes the closing valid_until of the replaced memory as
+// §10 and D-E4-2 set it (the replacement's valid_from when it starts later
+// than the old one; the replacement instant when it started before or at the
+// same time; an existing valid_until is never extended, so the old memory's own
+// earlier end V is kept), stores the supersedes relation from the replacement
+// to it and absorbs its open unconfirmed_decision case with cause_gone (D-E4-17
+// and §13: its other open cases stay open). It is shared by the direct
+// supersede and the approval of a replacement proposal (E4T4).
+func (d Dependencies) closeReplacedMemory(
+	ctx context.Context,
+	tx port.MemoryTx,
+	old port.MemoryRecord,
+	replacementID domain.ID,
+	newValidFrom time.Time,
+	actor domain.Actor,
+	now time.Time,
+) (domain.ID, time.Time, error) {
+	closing := newValidFrom
+	if !newValidFrom.After(old.ValidFrom) {
+		closing = now
+	}
+	if old.ValidUntil != nil && closing.After(*old.ValidUntil) {
+		closing = *old.ValidUntil
+	}
+	if !closing.After(old.ValidFrom) {
+		return "", time.Time{}, domain.NewError(domain.CodeInvalidInput, "valid_until", nil)
+	}
+	// §3: the supersedes relation goes from the new memory to the replaced one.
+	relationID := d.IDs.NewID()
+	if err := tx.InsertRelation(ctx, port.RelationRecord{
+		ID:           relationID,
+		Version:      1,
+		Actor:        actor,
+		CreatedAt:    now,
+		RelationType: domain.RelationTypeSupersedes,
+		FromMemoryID: replacementID,
+		ToMemoryID:   old.ID,
+	}); err != nil {
+		return "", time.Time{}, err
+	}
+	// §10: the replaced memory becomes superseded and its validity is closed.
+	until := closing
+	updated := old
+	updated.Version = old.Version + 1
+	updated.Status = domain.StatusSuperseded
+	updated.ValidUntil = &until
+	updated.UpdatedAt = now
+	if err := tx.UpdateMemory(ctx, updated); err != nil {
+		return "", time.Time{}, err
+	}
+	// §5, §13: replacing a memory whose decision was still pending closes its
+	// open unconfirmed_decision case with cause_gone and a recorded reason;
+	// its other open cases stay open.
+	if err := d.absorbCaseWithReason(ctx, tx, caseProjectID(old), old.ID,
+		domain.CaseCauseUnconfirmedDecision, "superseded", now); err != nil {
+		return "", time.Time{}, err
+	}
+	return relationID, until, nil
 }

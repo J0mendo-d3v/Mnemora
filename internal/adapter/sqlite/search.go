@@ -306,10 +306,10 @@ func (t *msTx) listBriefEntries(ctx context.Context, filter textFilter, order st
 				AND pc.cause_code IN ('confirmed_decision_change', 'global_scope', 'voluntary_proposal')
 		),
 		m.valid_from, m.valid_until,
-		EXISTS (
+		(m.status = 'superseded' AND EXISTS (
 			SELECT 1 FROM relations r
 			WHERE r.relation_type = 'supersedes' AND r.to_memory_id = m.id
-		) ` +
+		)) ` +
 		filter.from + `
 		WHERE ` + strings.Join(filter.where, " AND ") + order
 	if filter.limit > 0 {

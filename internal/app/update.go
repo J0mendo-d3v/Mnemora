@@ -297,11 +297,11 @@ func (d Dependencies) applyUpdate(
 	if err != nil {
 		return UpdateResult{}, err
 	}
-	// §5, user decision (2027-01-01): a new-content candidate in
-	// pending_approval is what the user is asked to approve and is not editable
-	// while pending, by either entry point: version_conflict on memory_id and
-	// nothing written. An existing replacement is never pending (it is not
-	// modified by the proposal), so it stays editable.
+	// Coordinator reading D-E4-22 (not a user decision): a new-content candidate
+	// in pending_approval is what the user is asked to approve and is not
+	// editable while pending, by either entry point: version_conflict on
+	// memory_id and nothing written. An existing replacement is never pending
+	// (it is not modified by the proposal), so it stays editable.
 	if record.ProposalState == domain.ProposalPendingApproval {
 		return UpdateResult{}, domain.NewError(domain.CodeVersionConflict, "memory_id",
 			map[string]any{"current_version": record.CurrentVersion})
@@ -381,8 +381,8 @@ func (d Dependencies) applyUpdate(
 	}
 	// §10: the start date of a memory that replaces another one fixes when the
 	// replaced memory's validity ends; changing it would open a gap or an
-	// overlap, so it is refused and nothing is written. Its other fields stay
-	// editable.
+	// overlap, so it is refused and nothing is written. Setting the same
+	// valid_from again is accepted, and its other fields stay editable.
 	if req.ValidFrom != nil && !next.validFrom.Equal(current.ValidFrom()) {
 		outgoing, err := replacementStartLocked(ctx, tx, record)
 		if err != nil {

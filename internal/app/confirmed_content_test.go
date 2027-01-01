@@ -266,8 +266,10 @@ func TestE4AgentContentProposalApprovedInsertsSelectedVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Search(new) = %v", err)
 	}
-	if ids := searchEntryIDs(newHits); len(ids) != 1 || ids[0] != saved.MemoryID {
-		t.Errorf("Search(new) = %v, want the approved memory %q", ids, saved.MemoryID)
+	// The approved version is the only match: exactly one entry, this memory,
+	// with the new content.
+	if len(newHits.Entries) != 1 || newHits.Entries[0].MemoryID != saved.MemoryID {
+		t.Errorf("Search(new) = %v, want exactly [%s]", searchEntryIDs(newHits), saved.MemoryID)
 	}
 	oldHits, err := h.search(t, SearchRequest{Query: "sqlite", ProjectID: saved.ProjectID})
 	if err != nil {
@@ -316,10 +318,9 @@ func TestE4AgentContentProposalRejectedChangesNothing(t *testing.T) {
 		t.Errorf("memory_versions = %d, want 1: rejection inserts no version", n)
 	}
 	counts := fullStoreCounts(t, h.dbPath)
-	if counts["pending_cases"] != before["pending_cases"]+1+0 && counts["pending_cases"] != before["pending_cases"] {
-		// The rejection stores one idempotency key and closes the case; the case
-		// count itself is unchanged.
-		t.Errorf("pending_cases = %d, want unchanged %d", counts["pending_cases"], before["pending_cases"])
+	if counts["pending_cases"] != before["pending_cases"] {
+		t.Errorf("pending_cases = %d, want unchanged %d: rejecting closes the case without adding one",
+			counts["pending_cases"], before["pending_cases"])
 	}
 }
 

@@ -46,6 +46,17 @@ type ResolveResult struct {
 	// DuplicateOf names, for an approved global_scope case, the existing
 	// exact global duplicate the approval leaves untouched (§5, §11, T101).
 	DuplicateOf domain.ID
+	// For a replacement proposal (§5, E4T4) the response reports the same
+	// facts as a direct supersede: ReplacementID is the memory proposed as
+	// replacement (the new-content candidate or the existing replacement_id)
+	// on both approval and rejection, ValidUntil is the closing instant fixed
+	// on the replaced memory and RelationID the supersedes relation id (only on
+	// approval). MemoryID names the memory the resolution is about: for a
+	// replacement case it is the proposed replacement memory, the same as
+	// ReplacementID.
+	ReplacementID domain.ID
+	ValidUntil    *time.Time
+	RelationID    domain.ID
 }
 
 // resolve is the use case behind both entry points. It validates the input,
@@ -152,14 +163,6 @@ func (d Dependencies) applyResolve(
 	default:
 		return ResolveResult{}, domain.NewError(domain.CodeInvalidInput, "cause_code", map[string]any{"available": false})
 	}
-	// E4T4: resolving a replacement proposal applies the replacement (approve
-	// confirms the candidate and supersedes the confirmed memory; reject marks
-	// the candidate rejected). That path belongs to E4T4, so today a resolve on
-	// a replacement proposal is refused safely before writing anything and the
-	// case stays open; the update-based change keeps resolving as before.
-	if isReplacementProposalCase(record) {
-		return ResolveResult{}, domain.NewError(domain.CodeInvalidInput, "cause_code", map[string]any{"available": false})
-	}
 	switch req.Resolution {
 	case domain.CaseResolutionApproved, domain.CaseResolutionRejected:
 	default:
@@ -191,24 +194,34 @@ func (d Dependencies) applyResolve(
 	}
 	result.Version = version.VersionNumber()
 
-	switch record.CauseCode {
-	case domain.CaseCauseConfirmedDecisionChange:
-		// §5: approving a proposed change only closes the case and records who
-		// resolved it; the change itself is re-applied by the user through
-		// update, so approving inserts no version and no confirmation.
-		result, err = d.resolveConfirmedDecisionChange(ctx, tx, record, req, memory, version, now, result)
+	// E4T4: a replacement proposal is an approval case of cause
+	// confirmed_decision_change whose proposed_fields are exactly
+	// ["replacement"] (§5). Approving applies the replacement; rejecting leaves
+	// the confirmed memory intact.
+	if isReplacementProposalCase(record) {
+		result, err = d.resolveReplacementProposal(ctx, tx, record, req, memory, version, now, result)
 		if err != nil {
 			return ResolveResult{}, err
 		}
-	case domain.CaseCauseGlobalScope:
-		result, err = d.resolveGlobalScope(ctx, tx, record, req, memory, version, now, result)
-		if err != nil {
-			return ResolveResult{}, err
-		}
-	case domain.CaseCauseUnconfirmedDecision:
-		result, err = d.resolveUnconfirmedDecision(ctx, tx, record, req, memory, version, now, result)
-		if err != nil {
-			return ResolveResult{}, err
+	} else {
+		switch record.CauseCode {
+		case domain.CaseCauseConfirmedDecisionChange:
+			// §5: approving a proposed change applies exactly the proposed
+			// values as a new selected version under the expected_version check.
+			result, err = d.resolveConfirmedDecisionChange(ctx, tx, record, req, memory, version, now, result)
+			if err != nil {
+				return ResolveResult{}, err
+			}
+		case domain.CaseCauseGlobalScope:
+			result, err = d.resolveGlobalScope(ctx, tx, record, req, memory, version, now, result)
+			if err != nil {
+				return ResolveResult{}, err
+			}
+		case domain.CaseCauseUnconfirmedDecision:
+			result, err = d.resolveUnconfirmedDecision(ctx, tx, record, req, memory, version, now, result)
+			if err != nil {
+				return ResolveResult{}, err
+			}
 		}
 	}
 

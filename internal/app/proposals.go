@@ -503,7 +503,8 @@ func (d Dependencies) proposedChangeUpdateRequest(
 		MemoryID:        memory.ID,
 		ExpectedVersion: record.ProposedForVersion,
 	}
-	for field := range allowed {
+	// Iterate in ProposedFields order so any refusal names a deterministic field.
+	for _, field := range record.ProposedFields {
 		raw, ok := decoded[field]
 		if !ok {
 			return UpdateRequest{}, domain.NewError(domain.CodeInvalidInput, "proposed_change", nil)
