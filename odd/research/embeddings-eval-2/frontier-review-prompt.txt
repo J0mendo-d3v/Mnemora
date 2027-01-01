@@ -1,0 +1,5 @@
+Adjunto un paquete de revisión de un benchmark de recuperación semántica (Mnemora).
+Sigue las instrucciones del documento adjunto y responde EXACTAMENTE con el bloque
+RESULTADOS que describe (una línea por cada una de las 95 consultas, sin omitir ninguna,
+formato: `id | ok` o `id | mal | sobra/falta/nota` o `id | ambigua | lectura`).
+Si el documento supera tu límite de entrada, revisa por partes manteniendo el formato.
