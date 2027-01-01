@@ -235,7 +235,27 @@ func (d Dependencies) statusCleanup(ctx context.Context, req StatusRequest) (por
 		})
 	})
 	if err != nil {
-		return "", err
+		if replay || !domain.IsCode(err, domain.CodeInvalidInput) {
+			return "", err
+		}
+		// Another concurrent first call with the same key stored it first: read
+		// it again and answer as a replay, never as an invalid key. The cleanup
+		// already ran. (§14)
+		var storedResult port.PhysicalCleanupResult
+		readErr := d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
+			stored, findErr := tx.FindIdempotencyKey(ctx, req.IdempotencyKey)
+			if findErr != nil {
+				return findErr
+			}
+			if stored.Operation != "status.cleanup" || stored.Fingerprint != fingerprint {
+				return domain.NewError(domain.CodeIdempotencyConflict, "idempotency_key", nil)
+			}
+			return json.Unmarshal(stored.Result, &storedResult)
+		})
+		if readErr != nil {
+			return "", readErr
+		}
+		return storedResult, nil
 	}
 	return cleanup, nil
 }

@@ -9,12 +9,15 @@ import (
 )
 
 // GetRequest is the input of get (§15). Actor kind is fixed by the entry point
-// (D8). IncludeDeleted belongs to the deletion slice and is rejected with
-// invalid_input naming the field when true (D1).
+// (D8). IncludeDeleted, with ProjectID, reads the deletion record of a deleted
+// memory (§14): the record is visible only from its own project, or from any
+// project when the memory was global, and an empty ProjectID is invalid_input
+// before any lookup.
 type GetRequest struct {
 	Actor          domain.Actor
 	MemoryID       domain.ID
 	IncludeDeleted bool
+	ProjectID      domain.ID
 }
 
 // GetResult is the current state of a memory with its current version. The
@@ -68,12 +71,20 @@ type GetResult struct {
 	// never sees another project's case or relation (§5, E3T7).
 	Contradictions []ContradictionLabel
 	Relations      []RelationView
+	// Deleted is the deletion record when get was asked with include_deleted
+	// for a deleted memory (§14). It is nil for a living memory and carries no
+	// content or version data.
+	Deleted *DeletionRecord
 }
 
-// HistoryRequest is the input of history (§15).
+// HistoryRequest is the input of history (§15). ProjectID is optional: it
+// scopes reading the deletion record of a deleted memory, which is visible
+// only from its own project or from any project when the memory was global
+// (§14).
 type HistoryRequest struct {
-	Actor    domain.Actor
-	MemoryID domain.ID
+	Actor     domain.Actor
+	MemoryID  domain.ID
+	ProjectID domain.ID
 }
 
 // VersionEntry is one immutable version as history shows it: its number, date,
@@ -116,6 +127,11 @@ type HistoryResult struct {
 	MemoryID domain.ID
 	Versions []VersionEntry
 	Cases    []CaseEntry
+	// Deleted is the deletion record when the memory was deleted (§14).
+	Deleted *DeletionRecord
+	// DeletedReplacements lists the replacements of this living memory that
+	// were deleted, as neutral entries with their id and deletion date (§14).
+	DeletedReplacements []DeletedReplacement
 }
 
 // get reads the current memory and its current version inside a read-only
@@ -124,8 +140,10 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 	if err := req.Actor.Validate(); err != nil {
 		return GetResult{}, err
 	}
-	if req.IncludeDeleted {
-		return GetResult{}, domain.NewError(domain.CodeInvalidInput, "include_deleted", map[string]any{"available": false})
+	// §14: include_deleted needs project_id, checked before any lookup so the
+	// answer reveals nothing about whether the memory exists.
+	if req.IncludeDeleted && req.ProjectID.IsEmpty() {
+		return GetResult{}, domain.NewError(domain.CodeInvalidInput, "project_id", nil)
 	}
 	if req.MemoryID.IsEmpty() {
 		return GetResult{}, domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
@@ -135,6 +153,21 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 	err := d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
 		record, err := tx.CurrentMemory(ctx, req.MemoryID)
 		if err != nil {
+			if req.IncludeDeleted && domain.IsCode(err, domain.CodeNotFound) {
+				mark, markErr := tx.FindDeletionMark(ctx, req.MemoryID)
+				if markErr != nil {
+					if domain.IsCode(markErr, domain.CodeNotFound) {
+						return domain.NewError(domain.CodeNotFound, "memory_id", nil)
+					}
+					return markErr
+				}
+				visible, visErr := deletionRecordVisible(mark, req.ProjectID)
+				if visErr != nil {
+					return visErr
+				}
+				out = GetResult{MemoryID: mark.MemoryID, Deleted: &visible}
+				return nil
+			}
 			return err
 		}
 		version, err := tx.CurrentVersion(ctx, req.MemoryID)
@@ -278,6 +311,41 @@ func (d Dependencies) history(ctx context.Context, req HistoryRequest) (HistoryR
 	err := d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
 		record, err := tx.CurrentMemory(ctx, req.MemoryID)
 		if err != nil {
+			if domain.IsCode(err, domain.CodeNotFound) {
+				mark, markErr := tx.FindDeletionMark(ctx, req.MemoryID)
+				if markErr != nil {
+					if domain.IsCode(markErr, domain.CodeNotFound) {
+						return domain.NewError(domain.CodeNotFound, "memory_id", nil)
+					}
+					return markErr
+				}
+				visible, visErr := deletionRecordVisible(mark, req.ProjectID)
+				if visErr != nil {
+					return visErr
+				}
+				cases, casesErr := tx.CasesOfMemory(ctx, req.MemoryID)
+				if casesErr != nil {
+					return casesErr
+				}
+				// §14: a deleted memory shows only the cases meaningful to the
+				// reading project: those belonging to no project or to
+				// req.ProjectID, so a global memory never reveals another
+				// project's case through its history.
+				visibleCases := make([]CaseEntry, 0, len(cases))
+				for _, c := range cases {
+					if !c.ProjectID.IsEmpty() && c.ProjectID != req.ProjectID {
+						continue
+					}
+					visibleCases = append(visibleCases, caseEntry(c))
+				}
+				out = HistoryResult{
+					MemoryID: req.MemoryID,
+					Versions: make([]VersionEntry, 0),
+					Cases:    visibleCases,
+					Deleted:  &visible,
+				}
+				return nil
+			}
 			return err
 		}
 		versions, err := tx.Versions(ctx, req.MemoryID)
@@ -292,10 +360,24 @@ func (d Dependencies) history(ctx context.Context, req HistoryRequest) (HistoryR
 		// memory itself, so a global memory never reveals another project's
 		// contradiction case.
 		cases = contradictionVisibleCases(cases, record)
+		// §14: the neutral entries of the replacements of this living memory
+		// that were deleted.
+		marks, err := tx.MarksThatReplaced(ctx, req.MemoryID)
+		if err != nil {
+			return err
+		}
+		deletedReplacements := make([]DeletedReplacement, 0, len(marks))
+		for _, mark := range marks {
+			deletedReplacements = append(deletedReplacements, DeletedReplacement{
+				MemoryID:  mark.MemoryID,
+				DeletedAt: mark.DeletedAt,
+			})
+		}
 		out = HistoryResult{
-			MemoryID: req.MemoryID,
-			Versions: make([]VersionEntry, 0, len(versions)),
-			Cases:    make([]CaseEntry, 0, len(cases)),
+			MemoryID:            req.MemoryID,
+			Versions:            make([]VersionEntry, 0, len(versions)),
+			Cases:               make([]CaseEntry, 0, len(cases)),
+			DeletedReplacements: deletedReplacements,
 		}
 		for _, c := range cases {
 			out.Cases = append(out.Cases, caseEntry(c))

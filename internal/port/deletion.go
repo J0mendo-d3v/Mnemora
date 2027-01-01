@@ -83,4 +83,9 @@ type DeletionRepository interface {
 	// element by element, never a text search, so an id that is a prefix of
 	// another never matches.
 	MarksReplacedBy(ctx context.Context, id domain.ID) ([]DeletionMark, error)
+	// MarksThatReplaced returns the deletion marks whose replaced_memory_ids
+	// JSON array contains exactly id, ordered by memory id. The comparison is
+	// element by element, never a text search, so an id that is a prefix of
+	// another never matches.
+	MarksThatReplaced(ctx context.Context, id domain.ID) ([]DeletionMark, error)
 }

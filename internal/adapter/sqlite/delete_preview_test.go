@@ -190,3 +190,71 @@ func TestMarksReplacedBy(t *testing.T) {
 		return nil
 	})
 }
+
+// MarksThatReplaced returns the deletion marks whose replaced_memory_ids array
+// contains exactly the given id, matched element by element (an id that is a
+// prefix of another never matches).
+func TestMarksThatReplaced(t *testing.T) {
+	store, _ := newStore(t)
+	at := fixedTime()
+	mark := func(memoryID domain.ID, replaced []domain.ID) port.DeletionMark {
+		return port.DeletionMark{
+			MemoryID:          memoryID,
+			MemoryType:        domain.MemoryTypeSemantic,
+			Scope:             domain.ScopeProject,
+			ProjectID:         "p1",
+			CreatedAt:         at,
+			CreatedBy:         actorAgent(),
+			LastStatus:        domain.StatusActive,
+			ProvenanceLevel:   domain.ProvenanceDeclared,
+			Authority:         domain.AuthorityAgentDeclared,
+			VersionCount:      1,
+			ValidFrom:         at,
+			ReplacedMemoryIDs: replaced,
+			DeletedAt:         at.Add(time.Hour),
+			DeletedByPersonID: "person-1",
+			DeletedByDeviceID: "device-1",
+			ReasonCode:        domain.ReasonOther,
+		}
+	}
+	inTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+		for _, m := range []port.DeletionMark{
+			mark("memory-1", []domain.ID{"memory-10"}),
+			mark("memory-2", []domain.ID{"memory-1", "memory-3"}),
+			mark("memory-3", []domain.ID{"memory-10"}),
+			mark("memory-4", nil),
+		} {
+			if err := tx.InsertDeletionMark(ctx, m); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+
+	var got []port.DeletionMark
+	inReadTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+		var err error
+		got, err = tx.MarksThatReplaced(ctx, "memory-1")
+		return err
+	})
+	if len(got) != 1 || got[0].MemoryID != "memory-2" {
+		t.Fatalf("MarksThatReplaced(memory-1) = %+v, want only memory-2 (memory-10 is not memory-1)", got)
+	}
+	inReadTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+		ten, err := tx.MarksThatReplaced(ctx, "memory-10")
+		if err != nil {
+			return err
+		}
+		if len(ten) != 2 || ten[0].MemoryID != "memory-1" || ten[1].MemoryID != "memory-3" {
+			t.Errorf("MarksThatReplaced(memory-10) = %+v, want memory-1 and memory-3", ten)
+		}
+		none, err := tx.MarksThatReplaced(ctx, "memory-9")
+		if err != nil {
+			return err
+		}
+		if len(none) != 0 {
+			t.Errorf("MarksThatReplaced(memory-9) = %+v, want empty", none)
+		}
+		return nil
+	})
+}

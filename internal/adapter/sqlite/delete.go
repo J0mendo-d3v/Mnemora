@@ -500,6 +500,37 @@ func (t *msTx) MarksReplacedBy(ctx context.Context, id domain.ID) ([]port.Deleti
 	return out, nil
 }
 
+// MarksThatReplaced returns the deletion marks whose replaced_memory_ids array
+// contains exactly id, ordered by memory id. The membership test uses
+// json_each element by element, never a text search, so an id that is a
+// prefix of another never matches.
+func (t *msTx) MarksThatReplaced(ctx context.Context, id domain.ID) ([]port.DeletionMark, error) {
+	if id.IsEmpty() {
+		return nil, domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
+	}
+	rows, err := t.query(ctx, `SELECT `+deletionMarkColumns+` FROM deletion_marks
+		WHERE EXISTS (
+			SELECT 1 FROM json_each(deletion_marks.replaced_memory_ids)
+			WHERE json_each.value = ?
+		) ORDER BY memory_id ASC`, string(id))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]port.DeletionMark, 0)
+	for rows.Next() {
+		mark, err := scanDeletionMark(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, mark)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: read deletion marks: %w", err)
+	}
+	return out, nil
+}
+
 // scanDeletionMark scans one deletion mark row.
 func scanDeletionMark(rows *sql.Rows) (port.DeletionMark, error) {
 	var (

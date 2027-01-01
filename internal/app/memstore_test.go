@@ -401,6 +401,9 @@ func (m *memTx) FindDeletionMark(context.Context, domain.ID) (port.DeletionMark,
 func (m *memTx) MarksReplacedBy(context.Context, domain.ID) ([]port.DeletionMark, error) {
 	return nil, nil
 }
+func (m *memTx) MarksThatReplaced(context.Context, domain.ID) ([]port.DeletionMark, error) {
+	return nil, nil
+}
 
 // Helpers used by the tests to inspect stored state through the store itself.
 func (s *memStore) countProjects() int { return len(s.state.projects) }
