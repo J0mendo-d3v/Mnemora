@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -505,8 +506,9 @@ func TestE4ReplacementViewReportsChangedProposalVersion(t *testing.T) {
 	if !strings.Contains(out, terminal.CommandText(terminal.Spanish, "label_replacement_version")) {
 		t.Errorf("stdout %q does not show the proposed version", out)
 	}
-	if !strings.Contains(out, "1") {
-		t.Errorf("stdout %q does not show the version the case proposed (1)", out)
+	wantVersion := terminal.CommandText(terminal.Spanish, "label_replacement_version") + ": 1"
+	if !strings.Contains(out, wantVersion) {
+		t.Errorf("stdout %q does not show the exact line %q", out, wantVersion)
 	}
 	if status, _ := caseStatus(t, f.dbPath, res.PendingCaseID); status != "open" {
 		t.Errorf("case status = %q, want open", status)
@@ -553,5 +555,79 @@ func TestE4ReplacementViewStartDateOnApproval(t *testing.T) {
 				t.Errorf("pending (%s) output does not name the new-content candidate:\n%s", lang, out)
 			}
 		})
+	}
+}
+
+// R1-001: resolving a contradiction prints the case closure and nothing of the
+// memories (no content, provenance or evidence), matching the baseline shape.
+func TestR1001ResolveContradictionKeepsBaselineOutput(t *testing.T) {
+	f := newFixture(t)
+	folder := f.folder("notes")
+	save := func(key, content string) app.SaveResult {
+		return f.saveAgent(app.SaveRequest{
+			IdempotencyKey: key, Content: content, Source: "agent",
+			Scope: domain.ScopeProject, Path: folder, MemoryType: domain.MemoryTypeSemantic,
+			RetrievalCue: "cue", Relevance: "rel", EpistemicStatus: domain.EpistemicObservation,
+		})
+	}
+	first := save("r1001-a", "El motor es SQLite.")
+	second := save("r1001-b", "El motor no es SQLite.")
+	link, err := f.agent.Link(context.Background(), app.LinkRequest{
+		Actor: f.agentActor(), IdempotencyKey: "r1001-link",
+		FromMemoryID: first.MemoryID, ToMemoryID: second.MemoryID,
+		RelationType: domain.RelationTypeContradicts, Reason: "se contradicen",
+	})
+	if err != nil {
+		t.Fatalf("agent Link = %v", err)
+	}
+	code, out, errOut := f.runCommand("", "--lang", "es", "resolve", "--case", string(link.CaseID),
+		"--resolution", "dissolved", "--reason", "contextos distintos")
+	if code != 0 {
+		t.Fatalf("resolve contradiction exit = %d, stderr %q, stdout %q", code, errOut, out)
+	}
+	want := []string{
+		"Caso cerrado: Disuelto (dissolved)",
+		"case_id: " + string(link.CaseID),
+		"Motivo de la resolución: contextos distintos",
+		"memory_id: " + string(first.MemoryID),
+	}
+	if got := strings.Split(strings.TrimSuffix(out, "\n"), "\n"); !slices.Equal(got, want) {
+		t.Errorf("contradiction output lines = %q, want %q", got, want)
+	}
+}
+
+// R3-resolve-prefetch: rejecting an approval case with an unreadable primary
+// memory prints the notice and continues; approving still fails closed.
+func TestR3RejectUnreadablePrimaryMemoryContinues(t *testing.T) {
+	f := newFixture(t)
+	saved := f.saveDecision("Decidimos usar SQLite como motor.", f.folder("notes"))
+	f.confirmDecision(saved.MemoryID, saved.PendingCaseID)
+	newContent := "Decidimos usar PostgreSQL como motor."
+	if _, err := f.agent.Update(context.Background(), app.UpdateRequest{
+		Actor: f.agentActor(), IdempotencyKey: "r3-primary-propose",
+		MemoryID: saved.MemoryID, ExpectedVersion: 1, Content: &newContent,
+	}); err != nil {
+		t.Fatalf("agent Update = %v", err)
+	}
+	caseID := f.pendingCases(saved.ProjectID)[0].CaseID
+	if code, out, errOut := failingReadCommand(t, f, saved.MemoryID, "",
+		"resolve", "--case", string(caseID), "--resolution", "approved",
+		"--reason", "la persona aprueba", "--expected-version", "1"); code == 0 {
+		t.Fatalf("approve with unreadable primary exit = 0; stdout %q stderr %q", out, errOut)
+	}
+	if status, _ := caseStatus(t, f.dbPath, caseID); status != "open" {
+		t.Errorf("case status = %q, want open", status)
+	}
+	code, out, errOut := failingReadCommand(t, f, saved.MemoryID, "",
+		"resolve", "--case", string(caseID), "--resolution", "rejected",
+		"--reason", "la persona lo rechaza", "--expected-version", "1")
+	if code != 0 {
+		t.Fatalf("reject with unreadable primary exit = %d; stdout %q stderr %q", code, out, errOut)
+	}
+	if !strings.Contains(errOut, terminal.CommandText(terminal.Spanish, "notice_detail_unavailable")) {
+		t.Errorf("stderr %q does not carry the notice", errOut)
+	}
+	if status, resolution := caseStatus(t, f.dbPath, caseID); status != "closed" || resolution != "rejected" {
+		t.Errorf("case = %s/%s, want closed/rejected", status, resolution)
 	}
 }

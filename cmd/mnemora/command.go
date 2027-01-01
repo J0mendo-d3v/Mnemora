@@ -554,43 +554,45 @@ func (u *ui) runResolve(ctx context.Context, client *app.TrustedClientEntry, opt
 		if err := confirmationRefusal(opts, open.Kind); err != nil {
 			return u.fail(err)
 		}
-		// Let the person see exactly what they approve: the case, and for a
-		// proposal the current and proposed values or the replacement candidate.
-		u.renderCase(*open)
-		target := open.ProposedForMemoryID
-		if target.IsEmpty() {
-			target = open.MemoryID
-		}
-		if !target.IsEmpty() {
-			got, err := client.Get(ctx, app.GetRequest{Actor: actor, MemoryID: target})
-			if err != nil {
-				// Fail closed: a proposal detail that cannot be read stops the
-				// command with that error and writes nothing.
-				return u.fail(err)
+		// R1-001: only an approval case shows what is being approved; a
+		// contradiction, succession or mechanical case keeps the baseline
+		// stdout. Approving stops on an unreadable detail; rejecting prints the
+		// notice and continues.
+		if open.Kind == domain.CaseKindApproval {
+			rejecting := resolution == domain.CaseResolutionRejected
+			u.renderCase(*open)
+			target := open.ProposedForMemoryID
+			if target.IsEmpty() {
+				target = open.MemoryID
 			}
-			if open.Kind == domain.CaseKindApproval && open.CauseCode == domain.CaseCauseConfirmedDecisionChange &&
-				!open.ReplacementMemoryID.IsEmpty() {
-				candidate, err := client.Get(ctx, app.GetRequest{Actor: actor, MemoryID: open.ReplacementMemoryID})
+			if !target.IsEmpty() {
+				got, err := client.Get(ctx, app.GetRequest{Actor: actor, MemoryID: target})
 				if err != nil {
-					// Approving stops with the read error; rejecting may go on
-					// with a notice that the detail could not be read.
-					if resolution == domain.CaseResolutionRejected {
-						fmt.Fprintf(u.err, "%s: %s\n", u.text("error_prefix"), u.text("notice_detail_unavailable"))
+					if code := u.detailUnreadable(err, rejecting); code != 0 {
+						return code
+					}
+				} else if open.CauseCode == domain.CaseCauseConfirmedDecisionChange && !open.ReplacementMemoryID.IsEmpty() {
+					candidate, err := client.Get(ctx, app.GetRequest{Actor: actor, MemoryID: open.ReplacementMemoryID})
+					if err != nil {
+						if code := u.detailUnreadable(err, rejecting); code != 0 {
+							return code
+						}
 					} else {
-						return u.fail(err)
+						u.renderReplacementApproval(*open, got, candidate,
+							candidate.ProposalState != domain.ProposalPendingApproval)
+					}
+				} else if open.CauseCode == domain.CaseCauseConfirmedDecisionChange {
+					hist, err := client.History(ctx, app.HistoryRequest{Actor: actor, MemoryID: target})
+					if err != nil {
+						if code := u.detailUnreadable(err, rejecting); code != 0 {
+							return code
+						}
+					} else {
+						u.renderProposedChange(*open, got, hist, len(hist.Versions) > 0, lastVersion(hist))
 					}
 				} else {
-					u.renderReplacementApproval(*open, got, candidate,
-						candidate.ProposalState != domain.ProposalPendingApproval)
+					u.renderApproval(*open, got)
 				}
-			} else if open.Kind == domain.CaseKindApproval && open.CauseCode == domain.CaseCauseConfirmedDecisionChange {
-				hist, err := client.History(ctx, app.HistoryRequest{Actor: actor, MemoryID: target})
-				if err != nil {
-					return u.fail(err)
-				}
-				u.renderProposedChange(*open, got, hist, len(hist.Versions) > 0, lastVersion(hist))
-			} else {
-				u.renderApproval(*open, got)
 			}
 		}
 	}
@@ -602,9 +604,24 @@ func (u *ui) runResolve(ctx context.Context, client *app.TrustedClientEntry, opt
 		resolution, opts.reason, opts.expected, open, 0)
 	resolved, err := client.Resolve(ctx, req)
 	if err != nil {
-		return u.fail(err)
+		u.fail(err)
+		var typed *domain.Error
+		if errors.As(err, &typed) && typed.Code == domain.CodeVersionConflict {
+			fmt.Fprintf(u.err, "%s: %s\n", u.text("error_prefix"), u.text("conflict_proposal_changed"))
+		}
+		return 1
 	}
 	u.renderResolved(resolved)
+	return 0
+}
+
+// detailUnreadable reports a proposal detail that cannot be read: approving
+// stops with the read error, rejecting continues with the notice.
+func (u *ui) detailUnreadable(err error, rejecting bool) int {
+	if !rejecting {
+		return u.fail(err)
+	}
+	fmt.Fprintf(u.err, "%s: %s\n", u.text("error_prefix"), u.text("notice_detail_unavailable"))
 	return 0
 }
 
@@ -950,9 +967,6 @@ func (u *ui) renderReplacementApproval(open app.PendingCase, got app.GetResult, 
 	// one of the candidate: if the candidate moved on, the view says clearly
 	// that the proposal changed and cannot be approved.
 	proposedVersion := open.ReplacementVersion
-	if proposedVersion <= 0 {
-		proposedVersion = candidate.Version
-	}
 	u.kv(u.text("label_proposed_start"), u.replacementStartText(candidate, existing))
 	u.kvAlways(u.text("label_proposed_evidence_count"), strconv.Itoa(len(candidate.Evidence)))
 	kind := u.text("replacement_kind_new")
@@ -960,8 +974,18 @@ func (u *ui) renderReplacementApproval(open app.PendingCase, got app.GetResult, 
 		kind = u.text("replacement_kind_existing")
 	}
 	u.kv(u.text("label_replacement_kind"), kind)
-	u.kv(u.text("label_replacement_version"), strconv.Itoa(proposedVersion))
-	if proposedVersion != candidate.Version {
+	if proposedVersion > 0 {
+		u.kv(u.text("label_replacement_version"), strconv.Itoa(proposedVersion))
+	} else {
+		// R2-004: a case that records no version names it unknown; it never
+		// falls back to the candidate's current version.
+		unknown := "desconocida"
+		if u.lang == terminal.English {
+			unknown = "unknown"
+		}
+		u.kv(u.text("label_replacement_version"), unknown)
+	}
+	if proposedVersion <= 0 || proposedVersion != candidate.Version {
 		u.raw(u.text("conflict_candidate_changed"))
 	}
 	// The candidate's OTHER open cases, excluding the replacement case shown
