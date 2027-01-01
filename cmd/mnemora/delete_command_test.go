@@ -747,3 +747,71 @@ func TestDeleteLinkedListUsesTranslatedLinkLabel(t *testing.T) {
 		})
 	}
 }
+
+// R1-001: status --cleanup refuses the options of the path status instead of
+// ignoring them: invalid_input on cleanup, exit 1, nothing run.
+func TestStatusCleanupRefusesExtraOptions(t *testing.T) {
+	f := newFixture(t)
+	path := f.folder("notes")
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"path", []string{"status", "--cleanup", "--path", path}},
+		{"confirm", []string{"status", "--cleanup", "--confirm"}},
+		{"project id", []string{"status", "--cleanup", "--project-id", "project-1"}},
+		{"match token", []string{"status", "--cleanup", "--match-token", "token-1"}},
+	}
+	for _, tc := range cases {
+		code, out, errOut := f.runCommand("", tc.args...)
+		if code != 1 || !strings.Contains(errOut, "[invalid_input]") || strings.TrimSpace(out) != "" {
+			t.Errorf("%s exit = %d, want 1 with invalid_input and no output; stdout %q stderr %q", tc.name, code, out, errOut)
+		}
+	}
+}
+
+// R1-002: sameVerifiedState compares a fresh preview with the one verified at
+// the start, ignoring only what the deletions of the chosen memories cause.
+func TestSameVerifiedState(t *testing.T) {
+	const mainID, linkedID, otherID = domain.ID("mem-main"), domain.ID("mem-linked"), domain.ID("mem-other")
+	base := app.DeletePreviewResult{
+		MemoryID: mainID, CurrentVersion: 1, Content: "El motor es SQLite.",
+		MemoryType: domain.MemoryTypeSemantic, Status: domain.StatusActive, Scope: domain.ScopeProject,
+		VersionCount: 1, EvidenceCount: 1, RelationCount: 1, OpenCaseCount: 1,
+		Linked: []app.LinkedMemory{
+			{MemoryID: linkedID, Link: app.DeleteLinkRelated},
+			{MemoryID: otherID, Link: app.DeleteLinkContradiction},
+		},
+		Effects: []app.DeleteEffect{{MemoryID: linkedID, Effect: "annulled"}},
+	}
+	chosen := map[domain.ID]bool{linkedID: true}
+	cases := []struct {
+		name string
+		edit func(*app.DeletePreviewResult)
+		want bool
+	}{
+		{"identical", func(*app.DeletePreviewResult) {}, true},
+		{"only chosen links, relations and effects gone", func(r *app.DeletePreviewResult) {
+			r.Linked, r.RelationCount, r.Effects = r.Linked[1:], 0, nil
+		}, true},
+		{"a new linked memory", func(r *app.DeletePreviewResult) {
+			r.Linked = append(r.Linked, app.LinkedMemory{MemoryID: "mem-new", Link: app.DeleteLinkCandidate})
+		}, false},
+		{"a new case", func(r *app.DeletePreviewResult) { r.OpenCaseCount++ }, false},
+		{"a new effect", func(r *app.DeletePreviewResult) {
+			r.Effects = append(r.Effects, app.DeleteEffect{MemoryID: otherID, Effect: "succession"})
+		}, false},
+		{"a changed status", func(r *app.DeletePreviewResult) { r.Status = domain.StatusSuperseded }, false},
+		{"a new hidden one", func(r *app.DeletePreviewResult) { r.HiddenLinked++ }, false},
+		{"one more evidence", func(r *app.DeletePreviewResult) { r.EvidenceCount++ }, false},
+	}
+	for _, tc := range cases {
+		fresh := base
+		fresh.Linked = append([]app.LinkedMemory{}, base.Linked...)
+		fresh.Effects = append([]app.DeleteEffect{}, base.Effects...)
+		tc.edit(&fresh)
+		if got := sameVerifiedState(deletePlanEntry{preview: base}, fresh, chosen); got != tc.want {
+			t.Errorf("%s: sameVerifiedState = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

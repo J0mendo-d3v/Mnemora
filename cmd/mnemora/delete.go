@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -21,26 +22,40 @@ type deleteTarget struct {
 	mark     string
 }
 
-// deletePlanEntry is one verified memory of a delete invocation: the preview
-// that was validated and the four numbers every following deletion must leave
-// unchanged.
+// deletePlanEntry is one verified memory: its preview validated at the start.
 type deletePlanEntry struct {
-	preview  app.DeletePreviewResult
-	version  int
-	content  string
-	versions int
-	evidence int
+	preview app.DeletePreviewResult
 }
 
-// sameVerifiedContent reports whether a fresh preview still carries the
-// CurrentVersion, Content, VersionCount and EvidenceCount verified at the
-// start: those are the values a deletion of another memory legitimately
-// changes the state mark for.
-func sameVerifiedContent(plan deletePlanEntry, fresh app.DeletePreviewResult) bool {
-	return fresh.CurrentVersion == plan.version &&
-		fresh.Content == plan.content &&
-		fresh.VersionCount == plan.versions &&
-		fresh.EvidenceCount == plan.evidence
+// sameVerifiedState matches a fresh preview with the verified one, ignoring
+// only what the deletions of the chosen memories cause: they leave the linked
+// and effect sets, relations only drop.
+func sameVerifiedState(plan deletePlanEntry, fresh app.DeletePreviewResult, chosen map[domain.ID]bool) bool {
+	p := plan.preview
+	if fresh.CurrentVersion != p.CurrentVersion || fresh.Content != p.Content || fresh.Status != p.Status ||
+		fresh.MemoryType != p.MemoryType || fresh.Scope != p.Scope || fresh.VersionCount != p.VersionCount ||
+		fresh.EvidenceCount != p.EvidenceCount || fresh.HiddenLinked != p.HiddenLinked ||
+		fresh.RelationCount > p.RelationCount ||
+		fresh.OpenCaseCount+fresh.ClosedCaseCount != p.OpenCaseCount+p.ClosedCaseCount {
+		return false
+	}
+	keys := func(links []app.LinkedMemory, effects []app.DeleteEffect) (map[string]bool, map[string]bool) {
+		set, effectSet := map[string]bool{}, map[string]bool{}
+		for _, l := range links {
+			if !chosen[l.MemoryID] {
+				set[string(l.MemoryID)+"|"+string(l.Link)] = true
+			}
+		}
+		for _, e := range effects {
+			if !chosen[e.MemoryID] {
+				effectSet[string(e.MemoryID)+"|"+e.Effect] = true
+			}
+		}
+		return set, effectSet
+	}
+	links, effects := keys(p.Linked, p.Effects)
+	freshLinks, freshEffects := keys(fresh.Linked, fresh.Effects)
+	return reflect.DeepEqual(links, freshLinks) && reflect.DeepEqual(effects, freshEffects)
 }
 
 // runDelete runs the terminal deletion command (§16, S5). Without --confirm it
@@ -129,50 +144,46 @@ func (u *ui) runDelete(ctx context.Context, client *app.TrustedClientEntry, opts
 			fmt.Fprintf(u.err, "%s: %s\n", u.text("error_prefix"), u.text("conflict_delete_changed"))
 			return 1
 		}
-		plans[item.memoryID] = deletePlanEntry{
-			preview:  fresh,
-			version:  fresh.CurrentVersion,
-			content:  fresh.Content,
-			versions: fresh.VersionCount,
-			evidence: fresh.EvidenceCount,
-		}
+		plans[item.memoryID] = deletePlanEntry{preview: fresh}
+	}
+	chosenIDs := make(map[domain.ID]bool, len(order))
+	for _, item := range order {
+		chosenIDs[item.memoryID] = true
 	}
 
-	// Delete the --also memories in the order given, the main one last. Each
-	// deletion legitimately changes the marks of the others, so before each
-	// delete a fresh preview is taken: for the first one it repeats what was
-	// verified at the start, and for each following one it is compared with
-	// CurrentVersion, Content, VersionCount and EvidenceCount verified at the
-	// start before deleting with the fresh mark.
+	// The first memory carries the mark the person gave, checked atomically by
+	// the core; each following one takes a fresh preview compared with the
+	// verified one, ignoring only what our own deletions cause.
 	deleted := make([]app.DeleteResult, 0, len(order))
 	notDeleted := make([]domain.ID, 0, len(order))
 	blocked := false
 	for i, item := range order {
 		plan := plans[item.memoryID]
-		fresh, err := client.DeletePreview(ctx, app.DeletePreviewRequest{Actor: actor, MemoryID: item.memoryID})
-		if err != nil {
-			u.fail(err)
-			notDeleted = append(notDeleted, item.memoryID)
-			for _, rest := range order[i+1:] {
-				notDeleted = append(notDeleted, rest.memoryID)
+		mark := item.mark
+		if i > 0 {
+			fresh, err := client.DeletePreview(ctx, app.DeletePreviewRequest{Actor: actor, MemoryID: item.memoryID})
+			if err != nil {
+				u.fail(err)
+				blocked = true
+			} else if !sameVerifiedState(plan, fresh, chosenIDs) {
+				fmt.Fprintf(u.err, "%s: %s\n", u.text("error_prefix"), u.text("conflict_delete_changed"))
+				blocked = true
+			} else {
+				mark = fresh.StateMark
 			}
-			blocked = true
-			break
-		}
-		if !sameVerifiedContent(plan, fresh) {
-			fmt.Fprintf(u.err, "%s: %s\n", u.text("error_prefix"), u.text("conflict_delete_changed"))
-			notDeleted = append(notDeleted, item.memoryID)
-			for _, rest := range order[i+1:] {
-				notDeleted = append(notDeleted, rest.memoryID)
+			if blocked {
+				notDeleted = append(notDeleted, item.memoryID)
+				for _, rest := range order[i+1:] {
+					notDeleted = append(notDeleted, rest.memoryID)
+				}
+				break
 			}
-			blocked = true
-			break
 		}
 		result, err := client.Delete(ctx, app.DeleteRequest{
 			Actor:           actor,
 			MemoryID:        item.memoryID,
-			ExpectedVersion: fresh.CurrentVersion,
-			StateMark:       fresh.StateMark,
+			ExpectedVersion: plan.preview.CurrentVersion,
+			StateMark:       mark,
 			ReasonCode:      reason,
 			IdempotencyKey:  freshKey("delete"),
 		})
@@ -408,6 +419,10 @@ func (u *ui) runStatusCleanup(ctx context.Context, client *app.TrustedClientEntr
 	// core answers on cleanup, before any validation (§14, D-E5-14).
 	if opts.actorKind == "agent" {
 		return u.fail(domain.NewError(domain.CodeForbidden, "cleanup", nil))
+	}
+	// status --cleanup does not mix with the options of the path status.
+	if strings.TrimSpace(opts.path) != "" || opts.confirm || strings.TrimSpace(opts.projectID) != "" || strings.TrimSpace(opts.matchToken) != "" {
+		return u.fail(domain.NewError(domain.CodeInvalidInput, "cleanup", nil))
 	}
 	actor := u.personActor(opts)
 	res, err := client.Status(ctx, app.StatusRequest{
