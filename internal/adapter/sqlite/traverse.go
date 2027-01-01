@@ -22,8 +22,9 @@ import (
 // traversable is returned as an edge marked with the status that stopped the
 // walk, and its relations are never followed. The starting memory is the root
 // and is never returned as a node.
-// The row limit is applied in SQL to the reached memories; when one more
-// exists than the limit, the answer reports Truncated.
+// The row limit is applied in SQL to the reached memories and to the returned
+// edges; when one more node or one more edge exists than the limit, the answer
+// reports Truncated.
 func (t *msTx) TraverseRelations(ctx context.Context, query port.TraverseQuery) (port.TraverseResult, error) {
 	if query.MemoryID.IsEmpty() {
 		return port.TraverseResult{}, domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
@@ -60,22 +61,22 @@ func (t *msTx) TraverseRelations(ctx context.Context, query port.TraverseQuery) 
 		Nodes: make([]port.TraverseNode, 0),
 		Edges: make([]port.TraverseEdge, 0),
 	}
-	nodes, truncated, err := t.traverseNodes(ctx, query, projectID, at)
+	nodes, nodesTruncated, err := t.traverseNodes(ctx, query, projectID, at)
 	if err != nil {
 		return port.TraverseResult{}, err
 	}
 	out.Nodes = nodes
-	out.Truncated = truncated
 
 	kept := make(map[domain.ID]bool, len(nodes))
 	for _, node := range nodes {
 		kept[node.MemoryID] = true
 	}
-	edges, err := t.traverseEdges(ctx, query, projectID, at, kept)
+	edges, edgesTruncated, err := t.traverseEdges(ctx, query, projectID, at, kept)
 	if err != nil {
 		return port.TraverseResult{}, err
 	}
 	out.Edges = edges
+	out.Truncated = nodesTruncated || edgesTruncated
 	return out, nil
 }
 
@@ -110,45 +111,59 @@ func (t *msTx) traverseVisibilityProject(ctx context.Context, memoryID domain.ID
 }
 
 // traverseWalk is the recursive CTE shared by the node and the edge query: the
-// frontier with its depth and visited path, one hop per depth through the
-// relations of the chosen direction to a visible, traversable memory that is
-// not already in the path. args are the bound values of the placeholders, in
+// frontier `hop` visits each (memory, depth) pair at most once, so the work is
+// bounded by the reachable memories times the depth cap and never by the
+// number of simple paths of a dense graph (UNION drops the duplicate rows a
+// cycle or a hub would otherwise re-expand at every path). `walk` folds the
+// frontier to the first hop that reached each memory, and `reached` cuts that
+// to the row limit (limit+1 when the caller needs to see the overflow). The
+// starting memory stays in `walk` at depth 0 so the edge query can reach the
+// relations leaving the root. args are the bound values of the placeholders, in
 // the order the statement places them.
-func traverseWalk(query port.TraverseQuery, projectID domain.ID, at string) (cte string, args []any) {
-	next, join := traverseDirection(query.Direction)
+func traverseWalk(query port.TraverseQuery, projectID domain.ID, at string, reachLimit int) (cte string, args []any) {
+	next, join := traverseDirection(query.Direction, "h")
 	visibility, visibilityArgs := traverseVisibility("mt", projectID)
 	traversable, traversableArgs := traversableAt("mt", at)
 
-	cte = `WITH RECURSIVE walk(memory_id, depth, path) AS (
-			SELECT ?, 0, ',' || ? || ','
-			UNION ALL
-			SELECT ` + next + `, w.depth + 1, w.path || ` + next + ` || ','
-			FROM walk w
+	cte = `WITH RECURSIVE hop(memory_id, depth) AS (
+			SELECT ?, 0
+			UNION
+			SELECT ` + next + `, h.depth + 1
+			FROM hop h
 			JOIN relations r ON ` + join + `
 			JOIN memories mt ON mt.id = ` + next + `
-			WHERE w.depth < ?
+			WHERE h.depth < ?
 				AND ` + visibility + `
 				AND ` + traversable + `
-				AND instr(w.path, ',' || ` + next + ` || ',') = 0
+		),
+		walk(memory_id, depth) AS (
+			SELECT memory_id, MIN(depth) AS depth FROM hop GROUP BY memory_id
+		),
+		reached(memory_id, depth) AS (
+			SELECT memory_id, depth FROM walk
+			WHERE depth > 0
+			ORDER BY depth ASC, memory_id ASC
+			LIMIT ?
 		)`
-	args = []any{string(query.MemoryID), string(query.MemoryID), query.Depth}
+	args = []any{string(query.MemoryID), query.Depth}
 	args = append(args, visibilityArgs...)
 	args = append(args, traversableArgs...)
+	args = append(args, reachLimit)
 	return cte, args
 }
 
 // traverseDirection returns the expression of the next memory and the join of a
-// relation to the current frontier memory, over aliases r (relations) and w
-// (walk).
-func traverseDirection(direction domain.TraverseDirection) (string, string) {
+// relation to the current frontier memory, over the relation alias r and the
+// frontier alias given by the caller (h in the walk, w in the edge query).
+func traverseDirection(direction domain.TraverseDirection, frontier string) (string, string) {
 	switch direction {
 	case domain.TraverseDirectionIn:
-		return "r.from_memory_id", "r.to_memory_id = w.memory_id"
+		return "r.from_memory_id", "r.to_memory_id = " + frontier + ".memory_id"
 	case domain.TraverseDirectionOut:
-		return "r.to_memory_id", "r.from_memory_id = w.memory_id"
+		return "r.to_memory_id", "r.from_memory_id = " + frontier + ".memory_id"
 	default:
-		return "CASE WHEN r.from_memory_id = w.memory_id THEN r.to_memory_id ELSE r.from_memory_id END",
-			"(r.from_memory_id = w.memory_id OR r.to_memory_id = w.memory_id)"
+		return "CASE WHEN r.from_memory_id = " + frontier + ".memory_id THEN r.to_memory_id ELSE r.from_memory_id END",
+			"(r.from_memory_id = " + frontier + ".memory_id OR r.to_memory_id = " + frontier + ".memory_id)"
 	}
 }
 
@@ -176,20 +191,14 @@ func traversableAt(alias, at string) (string, []any) {
 // order, capped at the query limit; truncated reports that one more memory
 // exists than the limit.
 func (t *msTx) traverseNodes(ctx context.Context, query port.TraverseQuery, projectID domain.ID, at string) ([]port.TraverseNode, bool, error) {
-	walk, args := traverseWalk(query, projectID, at)
+	walk, args := traverseWalk(query, projectID, at, query.Limit+1)
 	statement := walk + `
-		, reached AS (
-			SELECT memory_id, MIN(depth) AS depth FROM walk
-			WHERE depth > 0 GROUP BY memory_id
-		)
 		SELECT w.memory_id, w.depth, mt.status, mt.scope, COALESCE(mt.project_id, ''),
 			COALESCE(mt.memory_type, ''), COALESCE(mv.retrieval_cue, ''), COALESCE(mv.content, '')
 		FROM reached w
 		JOIN memories mt ON mt.id = w.memory_id
 		JOIN memory_versions mv ON mv.memory_id = mt.id AND mv.version_number = mt.current_version
-		ORDER BY w.depth ASC, w.memory_id ASC
-		LIMIT ?`
-	args = append(args, query.Limit+1)
+		ORDER BY w.depth ASC, w.memory_id ASC`
 
 	rows, err := t.query(ctx, statement, args...)
 	if err != nil {
@@ -231,26 +240,39 @@ func (t *msTx) traverseNodes(ctx context.Context, query port.TraverseQuery, proj
 // traversable memory that the row limit cut is omitted, and so are the edges of
 // a source the limit cut, so the answer never names a memory outside the
 // returned nodes. An edge to a visible memory that is not traversable is
-// returned marked with the status that stopped the walk; a proposal is not
-// part of the graph and its edge is omitted.
+// returned marked with the status that stopped the walk, and that includes a
+// replacement candidate under proposal (pending_approval or rejected), which
+// is not vigente (§3, §5): its edge is a marked excluded stop, never silently
+// dropped. The edge cap is the same row limit as the nodes; when one more edge
+// exists, truncated reports it so the caller never gets a silently incomplete
+// graph.
 func (t *msTx) traverseEdges(
 	ctx context.Context,
 	query port.TraverseQuery,
 	projectID domain.ID,
 	at string,
 	kept map[domain.ID]bool,
-) ([]port.TraverseEdge, error) {
-	next, join := traverseDirection(query.Direction)
+) ([]port.TraverseEdge, bool, error) {
+	next, join := traverseDirection(query.Direction, "w")
 	visibility, visibilityArgs := traverseVisibility("mt", projectID)
 	traversable, traversableArgs := traversableAt("mt", at)
 	excludedStatus := `CASE WHEN mt.status <> 'active' THEN mt.status
 		WHEN mt.valid_from > ? OR (mt.valid_until IS NOT NULL AND mt.valid_until <= ?) THEN 'expired'
 		ELSE mt.status END`
 
-	walk, args := traverseWalk(query, projectID, at)
+	walk, args := traverseWalk(query, projectID, at, query.Limit)
+	// Only the root and the returned memories contribute edges, and an edge to
+	// a traversable memory the row limit cut is omitted, so the row limit
+	// bounds the edge statement itself instead of being applied after every
+	// edge of the walk is materialized. An edge to a visible, non-traversable
+	// memory is kept: it is the excluded stop the caller must see marked, and
+	// that covers a proposal candidate too. GROUP BY r.id collapses the
+	// duplicates of a both-direction walk to the earliest hop that used the
+	// relation. The limit probes one edge past the cap so the overflow is
+	// reported instead of silently cutting the graph.
 	statement := walk + `
 		SELECT w.memory_id AS source_id, r.id, r.relation_type, r.from_memory_id, r.to_memory_id,
-			COALESCE(r.reason, ''), mt.id, mt.proposal_state,
+			COALESCE(r.reason, ''), mt.id,
 			CASE WHEN ` + traversable + ` THEN 1 ELSE 0 END AS target_traversable,
 			` + excludedStatus + `
 		FROM walk w
@@ -258,15 +280,22 @@ func (t *msTx) traverseEdges(
 		JOIN memories mt ON mt.id = ` + next + `
 		WHERE w.depth < ?
 			AND ` + visibility + `
-		ORDER BY w.depth ASC, r.created_at ASC, r.id ASC`
+			AND (w.depth = 0 OR w.memory_id IN (SELECT memory_id FROM reached))
+			AND (NOT ` + traversable + ` OR ` + next + ` = ?
+				OR ` + next + ` IN (SELECT memory_id FROM reached))
+		GROUP BY r.id
+		ORDER BY MIN(w.depth) ASC, r.created_at ASC, r.id ASC
+		LIMIT ?`
 	args = append(args, traversableArgs...)
 	args = append(args, at, at)
 	args = append(args, query.Depth)
 	args = append(args, visibilityArgs...)
+	args = append(args, traversableArgs...)
+	args = append(args, string(query.MemoryID), query.Limit+1)
 
 	rows, err := t.query(ctx, statement, args...)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 
@@ -275,12 +304,12 @@ func (t *msTx) traverseEdges(
 	for rows.Next() {
 		var (
 			sourceID, relationID, relationType, fromID, toID, reason string
-			targetID, targetProposal, excludedAs                     string
+			targetID, excludedAs                                     string
 			targetTraversable                                        int
 		)
 		if err := rows.Scan(&sourceID, &relationID, &relationType, &fromID, &toID, &reason,
-			&targetID, &targetProposal, &targetTraversable, &excludedAs); err != nil {
-			return nil, fmt.Errorf("sqlite: scan traverse edge: %w", err)
+			&targetID, &targetTraversable, &excludedAs); err != nil {
+			return nil, false, fmt.Errorf("sqlite: scan traverse edge: %w", err)
 		}
 		source := domain.ID(sourceID)
 		if source != query.MemoryID && !kept[source] {
@@ -292,11 +321,6 @@ func (t *msTx) traverseEdges(
 			continue
 		}
 		target := domain.ID(targetID)
-		if domain.ProposalState(targetProposal) != domain.ProposalNone {
-			// A proposal is not part of the knowledge graph: it is neither
-			// reached nor reported as an excluded stop, and its edge is omitted.
-			continue
-		}
 		if targetTraversable == 1 && target != query.MemoryID && !kept[target] {
 			// The target was cut by the row limit: omit the edge so the answer
 			// stays bounded.
@@ -316,7 +340,11 @@ func (t *msTx) traverseEdges(
 		edges = append(edges, edge)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("sqlite: list traverse edges: %w", err)
+		return nil, false, fmt.Errorf("sqlite: list traverse edges: %w", err)
 	}
-	return edges, nil
+	truncated := len(edges) > query.Limit
+	if truncated {
+		edges = edges[:query.Limit]
+	}
+	return edges, truncated, nil
 }

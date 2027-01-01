@@ -329,8 +329,8 @@ type RelationRepository interface {
 	// Query.Depth hops in Query.Direction, within the visibility of the
 	// starting memory's project, and returns the traversable memories reached
 	// with the relation edges followed (an edge to a non-traversable stop
-	// carries the status that excluded it) and whether more rows exist than
-	// Query.Limit.
+	// carries the status that excluded it) and whether more nodes or more
+	// edges exist than Query.Limit.
 	TraverseRelations(ctx context.Context, query TraverseQuery) (TraverseResult, error)
 }
 
@@ -365,7 +365,8 @@ type TraverseNode struct {
 
 // TraverseEdge is one relation edge the walk followed: the stored relation
 // fields and, when the edge reaches a memory the traversal does not include
-// (preliminary, superseded or expired), the status that excluded it.
+// (preliminary, superseded, expired or a replacement candidate under
+// proposal), the status that excluded it.
 type TraverseEdge struct {
 	RelationID   domain.ID
 	RelationType domain.RelationType
@@ -378,8 +379,8 @@ type TraverseEdge struct {
 // TraverseResult is the answer of the store's graph walk: the reached nodes in
 // breadth-first order, the relation edges that led to them (including closing
 // edges of cycles and edges marked with the status that excluded a stop), and
-// whether the row limit cut the answer short. Nodes and edges never name a
-// memory of another project.
+// whether the row limit cut the nodes or the edges short. Nodes and edges never
+// name a memory of another project.
 type TraverseResult struct {
 	Nodes     []TraverseNode
 	Edges     []TraverseEdge
