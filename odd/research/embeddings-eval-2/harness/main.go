@@ -53,45 +53,45 @@ func main() {
 	if err != nil {
 		fail(fmt.Errorf("fts5 index: %w", err))
 	}
-	defer fts.close()
+	defer fts.Close()
 	idx := buildBM25Index(memories)
 
 	stem, err := buildStemIndex(ctx, memories)
 	if err != nil {
 		fail(fmt.Errorf("stemmed fts5 index: %w", err))
 	}
-	defer stem.close()
+	defer stem.Close()
 	trigram, err := buildTrigramIndex(ctx, memories, true)
 	if err != nil {
 		fail(fmt.Errorf("trigram fts5 index: %w", err))
 	}
-	defer trigram.close()
+	defer trigram.Close()
 	trigramPlain, err := buildTrigramIndex(ctx, memories, false)
 	if err != nil {
 		fail(fmt.Errorf("plain trigram fts5 index: %w", err))
 	}
-	defer trigramPlain.close()
+	defer trigramPlain.Close()
 
 	// rank returns the ranked ids of one path for one query, up to limit.
 	type rankFunc func(q string, limit int) ([]string, error)
 	ranks := map[string]rankFunc{
 		"fts5_conjunction": func(q string, limit int) ([]string, error) {
-			return fts.searchConjunction(ctx, q, limit)
+			return fts.SearchConjunction(ctx, q, limit)
 		},
 		"fts5_or_bm25": func(q string, limit int) ([]string, error) {
-			return fts.searchOR(ctx, q, limit)
+			return fts.SearchOR(ctx, q, limit)
 		},
 		"go_bm25_full_content": func(q string, limit int) ([]string, error) {
-			return idx.search(q, limit), nil
+			return idx.Search(q, limit), nil
 		},
 		"fts5_stem_bm25": func(q string, limit int) ([]string, error) {
-			return stem.search(ctx, "memory_stem", buildStemExpression(q), limit)
+			return stem.Search(ctx, "memory_stem", buildStemExpression(q), limit)
 		},
 		"fts5_trigram_bm25": func(q string, limit int) ([]string, error) {
-			return trigram.search(ctx, "memory_trigram", buildFTSExpression(q, " OR "), limit)
+			return trigram.Search(ctx, "memory_trigram", buildFTSExpression(q, " OR "), limit)
 		},
 		"fts5_trigram_plain_bm25": func(q string, limit int) ([]string, error) {
-			return trigramPlain.search(ctx, "memory_trigram", buildFTSExpression(q, " OR "), limit)
+			return trigramPlain.Search(ctx, "memory_trigram", buildFTSExpression(q, " OR "), limit)
 		},
 	}
 
