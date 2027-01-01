@@ -328,6 +328,26 @@ func TestT41T42SearchMatchesAccentsInBothLanguagesAndCodeIdentifiers(t *testing.
 	}
 }
 
+// Search matches any term of the query: a paraphrase with one absent word
+// still returns the memory sharing the other words, ordered by relevance.
+func TestSearchMatchesAnyQueryTermOrderedByRelevance(t *testing.T) {
+	h := newT5(t)
+	folder := h.folder(t, "notes")
+	both := h.saveSearch(t, "search-both", "El motor de base de datos usa SQLite con transacciones.", folder)
+	motor := h.saveSearch(t, "search-motor", "El motor usa PostgreSQL.", folder)
+
+	res, err := h.search(t, SearchRequest{
+		Query: "sqlite transacciones motor ausente", ProjectID: both.ProjectID, ScopeFilter: port.ScopeFilterProject,
+	})
+	if err != nil {
+		t.Fatalf("Search = %v", err)
+	}
+	ids := searchEntryIDs(res)
+	if len(ids) != 2 || ids[0] != both.MemoryID || ids[1] != motor.MemoryID {
+		t.Errorf("Search ids = %v, want [%s %s]: in this fixture the memory matching two terms ranks first", ids, both.MemoryID, motor.MemoryID)
+	}
+}
+
 // T74, D-E2-4: include_proposals is accepted and, before proposals exist, it
 // does not change the result: a normal memory saved with proposal_state none
 // appears without it, and asking for proposals still returns the same memory.

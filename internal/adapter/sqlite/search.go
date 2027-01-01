@@ -136,18 +136,21 @@ func (t *msTx) TopicMatches(ctx context.Context, query port.TopicQuery) ([]port.
 }
 
 // SearchText runs the full-text search of §12 with the filters applied before
-// ordering. The query is turned into a safe full-text expression, so a raw
-// query holding quotes or FTS syntax never breaks the statement.
+// ordering: the query matches any of its terms (OR). The query is turned into
+// a safe full-text expression, so a raw query holding quotes or FTS syntax
+// never breaks the statement.
 func (t *msTx) SearchText(ctx context.Context, query port.TextQuery) ([]port.BriefEntry, error) {
-	return t.searchText(ctx, query, false)
+	return t.searchText(ctx, query, false, " OR ")
 }
 
 // SimilarCandidates returns the similar memories of §11: the same text lookup
 // restricted to the memories of the same project or global, currently valid,
-// and never a pending or rejected proposal. It never merges or writes.
+// and never a pending or rejected proposal. It keeps the conjunction of every
+// term so a long text does not report nearly any memory as similar (§11). It
+// never merges or writes.
 func (t *msTx) SimilarCandidates(ctx context.Context, query port.TextQuery) ([]port.BriefEntry, error) {
 	query.IncludeProposals = false
-	return t.searchText(ctx, query, true)
+	return t.searchText(ctx, query, true, " ")
 }
 
 // textFilter is the accumulated filter of a brief-entry query. Every condition
@@ -167,7 +170,7 @@ func (f *textFilter) matchCondition(match string) {
 	f.args = append(f.args, match)
 }
 
-func (t *msTx) searchText(ctx context.Context, query port.TextQuery, candidates bool) ([]port.BriefEntry, error) {
+func (t *msTx) searchText(ctx context.Context, query port.TextQuery, candidates bool, joiner string) ([]port.BriefEntry, error) {
 	if strings.TrimSpace(query.Text) == "" {
 		return nil, domain.NewError(domain.CodeInvalidInput, "query", nil)
 	}
@@ -193,7 +196,7 @@ func (t *msTx) searchText(ctx context.Context, query port.TextQuery, candidates 
 	if err != nil {
 		return nil, err
 	}
-	match := buildFTSExpression(query.Text)
+	match := buildFTSExpression(query.Text, joiner)
 	if match == "" {
 		return make([]port.BriefEntry, 0), nil
 	}
@@ -343,14 +346,14 @@ func (t *msTx) listBriefEntries(ctx context.Context, filter textFilter, order st
 
 // buildFTSExpression turns the raw query of a client into a safe FTS5 match
 // expression: every token of the query is quoted individually and the quoted
-// tokens are joined by whitespace, which FTS5 reads as an implicit AND. All
-// tokens must match, in any order and wherever they appear, so a query such as
-// `motor sqlite` matches a memory holding both words even with other words
-// between them, and `db.QueryRowContext` becomes "db" "queryrowcontext" and
-// matches the tokens the tokenizer stores. Quotes, `OR`, `NOT` or column
-// syntax in the query are read as text instead of FTS syntax
-// (D-E2-8b, TestSearchTextMultiTokenQueryIsConjunctionNotPhrase).
-func buildFTSExpression(raw string) string {
+// tokens are joined by joiner. With " OR " FTS5 reads a disjunction, so a
+// memory matching any of the terms is returned (§12, search); with " " it
+// reads an implicit conjunction, so every token is required (§11, similar
+// candidates). Tokens match in any order and wherever they appear, so
+// `db.QueryRowContext` becomes "db" OR "queryrowcontext" and matches the
+// tokens the tokenizer stores. Quotes, `OR`, `NOT` or column syntax in the
+// query are read as text instead of FTS syntax (D-E2-8b, D-E2-12).
+func buildFTSExpression(raw, joiner string) string {
 	tokens := ftsTokens(raw)
 	if len(tokens) == 0 {
 		return ""
@@ -359,7 +362,7 @@ func buildFTSExpression(raw string) string {
 	for _, token := range tokens {
 		quoted = append(quoted, `"`+token+`"`)
 	}
-	return strings.Join(quoted, " ")
+	return strings.Join(quoted, joiner)
 }
 
 // ftsTokens splits the raw query the way the unicode61 tokenizer does and

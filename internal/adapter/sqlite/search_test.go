@@ -944,8 +944,12 @@ func TestSearchTextBuildsASafeExpression(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SearchText: %v", err)
 	}
-	if len(got) != 0 {
-		t.Errorf("SearchText(injection attempt) = %v, want no match", briefIDs(got))
+	// The expression is a disjunction of the quoted literal tokens: the
+	// injection attempt only matches the memory whose text holds those tokens,
+	// and `1=1 --` stays literal text instead of SQL or FTS syntax.
+	ids := briefIDs(got)
+	if len(ids) != 1 || ids[0] != "memory-1" {
+		t.Errorf("SearchText(injection attempt) = %v, want [memory-1] from the literal tokens only", ids)
 	}
 }
 
@@ -966,12 +970,10 @@ func containsID(ids []domain.ID, want domain.ID) bool {
 	return false
 }
 
-// (b) D-E2-8: a multi-token query is a conjunction of its tokens, not a
-// phrase. A memory holding every token matches in any order even when other
-// words sit between them, and a memory missing one token does not. This pins
-// the deliberate AND semantics of buildFTSExpression so switching to a phrase
-// would fail here.
-func TestSearchTextMultiTokenQueryIsConjunctionNotPhrase(t *testing.T) {
+// A multi-token query is a disjunction of its tokens: a memory sharing any of
+// them matches, even when one word of the query is absent from it. Tokens may
+// be apart and in any order; this is not a phrase.
+func TestSearchTextMultiTokenQueryMatchesAnyTokenNotPhrase(t *testing.T) {
 	store, _ := newStore(t)
 	p1, _ := twoProjects(t, store)
 	seedSearchMemory(t, store, defaultSearchFixture("memory-apart", p1, "El motor de base de datos usa SQLite."))
@@ -992,10 +994,224 @@ func TestSearchTextMultiTokenQueryIsConjunctionNotPhrase(t *testing.T) {
 				t.Fatalf("SearchText(%q): %v", text, err)
 			}
 			ids := briefIDs(got)
-			if len(ids) != 1 || ids[0] != "memory-apart" {
-				t.Errorf("SearchText(%q) = %v, want [memory-apart]: tokens are a conjunction, not a phrase, so they may be apart and in any order", text, ids)
+			if len(ids) != 3 {
+				t.Fatalf("SearchText(%q) = %v, want all three memories sharing at least one token", text, ids)
+			}
+			if ids[0] != "memory-apart" {
+				t.Errorf("SearchText(%q) = %v, want memory-apart first: in this fixture it matches both tokens", text, ids)
 			}
 		})
+	}
+}
+
+// A query with one absent word still returns the memory sharing the other
+// words; a memory sharing none of the tokens is not returned.
+func TestSearchTextFindsMemoryWhenOneQueryWordIsAbsent(t *testing.T) {
+	store, _ := newStore(t)
+	p1, _ := twoProjects(t, store)
+	seedSearchMemory(t, store, defaultSearchFixture("memory-both", p1, "El motor usa SQLite con transacciones."))
+	seedSearchMemory(t, store, defaultSearchFixture("memory-motor", p1, "El motor usa PostgreSQL."))
+	seedSearchMemory(t, store, defaultSearchFixture("memory-sqlite", p1, "El servidor usa SQLite."))
+
+	var got []port.BriefEntry
+	err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		var err error
+		got, err = tx.SearchText(ctx, port.TextQuery{
+			Text: "sqlite transacciones ausente", ProjectID: p1, ScopeFilter: port.ScopeFilterProject, At: searchAt(),
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("SearchText: %v", err)
+	}
+	ids := briefIDs(got)
+	if len(ids) != 2 || !containsID(ids, "memory-both") || !containsID(ids, "memory-sqlite") {
+		t.Fatalf("SearchText(sqlite transacciones ausente) = %v, want memory-both and memory-sqlite", ids)
+	}
+	if ids[0] != "memory-both" {
+		t.Errorf("SearchText = %v, want memory-both first: in this fixture it matches two query terms", ids)
+	}
+}
+
+// In these fixtures a memory matching more of the query terms ranks before one
+// matching a single common term (bm25 weighs rarity, frequency and length too,
+// so this is not a general guarantee), and identical relevance falls back to
+// the memory id.
+func TestSearchTextOrdersByRelevanceWithIDTieBreak(t *testing.T) {
+	store, _ := newStore(t)
+	p1, _ := twoProjects(t, store)
+	seedSearchMemory(t, store, defaultSearchFixture("memory-b", p1, "El motor usa SQLite."))
+	seedSearchMemory(t, store, defaultSearchFixture("memory-a", p1, "El motor usa SQLite."))
+	seedSearchMemory(t, store, defaultSearchFixture("memory-common", p1, "El motor usa PostgreSQL."))
+
+	var got []port.BriefEntry
+	err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		var err error
+		got, err = tx.SearchText(ctx, port.TextQuery{
+			Text: "motor sqlite", ProjectID: p1, ScopeFilter: port.ScopeFilterProject, At: searchAt(),
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("SearchText: %v", err)
+	}
+	ids := briefIDs(got)
+	if len(ids) != 3 {
+		t.Fatalf("SearchText = %v, want three memories", ids)
+	}
+	if ids[0] != "memory-a" || ids[1] != "memory-b" || ids[2] != "memory-common" {
+		t.Errorf("SearchText = %v, want [memory-a memory-b memory-common]: in this fixture both-term memories come first, id tie-break, then single-term", ids)
+	}
+}
+
+// No shared token returns an empty list.
+func TestSearchTextNoSharedTokenReturnsEmpty(t *testing.T) {
+	store, _ := newStore(t)
+	p1, _ := twoProjects(t, store)
+	seedSearchMemory(t, store, defaultSearchFixture("memory-1", p1, "El motor usa SQLite."))
+
+	var got []port.BriefEntry
+	err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		var err error
+		got, err = tx.SearchText(ctx, port.TextQuery{
+			Text: "zafiro ausente", ProjectID: p1, ScopeFilter: port.ScopeFilterProject, At: searchAt(),
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("SearchText: %v", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("SearchText(zafiro ausente) = %v, want empty", briefIDs(got))
+	}
+}
+
+// With disjunction, another project's memory sharing one token never appears
+// and the limit still cuts the ordered result.
+func TestSearchTextDisjunctionKeepsIsolationAndLimit(t *testing.T) {
+	store, _ := newStore(t)
+	p1, p2 := twoProjects(t, store)
+	seedSearchMemory(t, store, defaultSearchFixture("memory-p1-a", p1, "El motor usa SQLite."))
+	seedSearchMemory(t, store, defaultSearchFixture("memory-p1-b", p1, "El motor usa SQLite."))
+	seedSearchMemory(t, store, defaultSearchFixture("memory-p2", p2, "El motor usa SQLite."))
+
+	var got []port.BriefEntry
+	err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		var err error
+		got, err = tx.SearchText(ctx, port.TextQuery{
+			Text: "motor sqlite ausente", ProjectID: p1, ScopeFilter: port.ScopeFilterProject, At: searchAt(),
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("SearchText: %v", err)
+	}
+	if containsID(briefIDs(got), "memory-p2") {
+		t.Errorf("SearchText = %v, another project's memory was revealed", briefIDs(got))
+	}
+
+	err = store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		var err error
+		got, err = tx.SearchText(ctx, port.TextQuery{
+			Text: "motor sqlite ausente", ProjectID: p1, ScopeFilter: port.ScopeFilterProject, Limit: 1, At: searchAt(),
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("SearchText(limit): %v", err)
+	}
+	ids := briefIDs(got)
+	if len(ids) != 1 || ids[0] != "memory-p1-a" {
+		t.Errorf("SearchText(limit 1) = %v, want [memory-p1-a]", ids)
+	}
+}
+
+// Operators typed by the user stay literal quoted text under disjunction: OR
+// is a word to match, not an FTS operator, and quotes never break the query.
+func TestSearchTextOperatorsStayLiteralUnderDisjunction(t *testing.T) {
+	store, _ := newStore(t)
+	p1, _ := twoProjects(t, store)
+	seedSearchMemory(t, store, defaultSearchFixture("memory-motor", p1, "El motor usa SQLite."))
+	seedSearchMemory(t, store, defaultSearchFixture("memory-or", p1, "The engine or the database."))
+	seedSearchMemory(t, store, defaultSearchFixture("memory-not", p1, "This does not fail."))
+
+	for _, text := range []string{`"motor sqlite"`, `motor OR ausente`, `NOT NEAR`, `*`, `motor " OR NOT NEAR --`} {
+		t.Run(text, func(t *testing.T) {
+			var got []port.BriefEntry
+			err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+				var err error
+				got, err = tx.SearchText(ctx, port.TextQuery{
+					Text: text, ProjectID: p1, ScopeFilter: port.ScopeFilterProject, At: searchAt(),
+				})
+				return err
+			})
+			if err != nil {
+				t.Fatalf("SearchText(%q): %v", text, err)
+			}
+			ids := briefIDs(got)
+			switch text {
+			case `"motor sqlite"`:
+				if len(ids) != 1 || ids[0] != "memory-motor" {
+					t.Errorf("SearchText(%q) = %v, want [memory-motor]", text, ids)
+				}
+			case `motor OR ausente`:
+				if len(ids) != 2 || !containsID(ids, "memory-motor") || !containsID(ids, "memory-or") {
+					t.Errorf("SearchText(%q) = %v, want [memory-motor memory-or]: OR is matched as the literal word 'or'", text, ids)
+				}
+			case `NOT NEAR`:
+				if len(ids) != 1 || ids[0] != "memory-not" {
+					t.Errorf("SearchText(%q) = %v, want [memory-not]: NOT is matched as the literal word 'not'", text, ids)
+				}
+			case `*`:
+				if len(ids) != 0 {
+					t.Errorf("SearchText(%q) = %v, want empty", text, ids)
+				}
+			case `motor " OR NOT NEAR --`:
+				if !containsID(ids, "memory-motor") {
+					t.Errorf("SearchText(%q) = %v, want memory-motor", text, ids)
+				}
+			}
+		})
+	}
+}
+
+// SimilarCandidates keeps the conjunction of §11: a partial overlap yields no
+// candidate, so disjunction never turns a long text into a similar memory.
+func TestSimilarCandidatesStaysAConjunction(t *testing.T) {
+	store, _ := newStore(t)
+	p1, _ := twoProjects(t, store)
+	seedSearchMemory(t, store, defaultSearchFixture("memory-similar", p1, "El motor de base de datos usa SQLite."))
+	seedSearchMemory(t, store, defaultSearchFixture("memory-other", p1, "El motor usa PostgreSQL."))
+
+	var got []port.BriefEntry
+	err := store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		var err error
+		got, err = tx.SimilarCandidates(ctx, port.TextQuery{
+			Text: "El motor de base de datos usa SQLite con transacciones.", ProjectID: p1, ScopeFilter: port.ScopeFilterProject, At: searchAt(),
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("SimilarCandidates: %v", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("SimilarCandidates(partial overlap) = %v, want none: similar lookup stays a conjunction", briefIDs(got))
+	}
+
+	// A memory holding every token is still a candidate.
+	err = store.WithinReadTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		var err error
+		got, err = tx.SimilarCandidates(ctx, port.TextQuery{
+			Text: "El motor de base de datos usa SQLite.", ProjectID: p1, ScopeFilter: port.ScopeFilterProject, At: searchAt(),
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("SimilarCandidates(exact tokens): %v", err)
+	}
+	ids := briefIDs(got)
+	if len(ids) != 1 || ids[0] != "memory-similar" {
+		t.Errorf("SimilarCandidates(all tokens) = %v, want [memory-similar]", ids)
 	}
 }
 

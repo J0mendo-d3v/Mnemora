@@ -461,12 +461,13 @@ type SearchRepository interface {
 	// empty or nothing matches.
 	TopicMatches(ctx context.Context, query TopicQuery) ([]BriefEntry, error)
 	// SearchText returns the brief entries of the memories whose text matches
-	// the query, with the filters of §12 applied before ordering. Results are
-	// ordered by relevance and memory id.
+	// any term of the query (§12), with the filters applied before ordering.
+	// Results are ordered by relevance and memory id.
 	SearchText(ctx context.Context, query TextQuery) ([]BriefEntry, error)
 	// SimilarCandidates returns the brief entries of the similar memories of
 	// §11: the same text lookup restricted to memories of the same project or
-	// global and currently valid, never a pending or rejected proposal.
+	// global and currently valid, never a pending or rejected proposal. Unlike
+	// SearchText it requires every term of the query to match.
 	SimilarCandidates(ctx context.Context, query TextQuery) ([]BriefEntry, error)
 }
 
