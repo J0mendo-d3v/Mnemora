@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/J0mendo-d3v/Mnemora/internal/domain"
+	"github.com/J0mendo-d3v/Mnemora/internal/port"
 )
 
 // saveWithValidity saves a complete content memory through the agent entry
@@ -306,6 +307,73 @@ func TestT174ChainTwoDeletedInTheMiddle(t *testing.T) {
 	cases := h.openSuccessionCases(t, a.MemoryID)
 	if len(cases) != 1 {
 		t.Fatalf("succession cases after deleting D = %+v, want one on A %q", cases, a.MemoryID)
+	}
+}
+
+// A scheduled memory that was itself already replaced by a newer living
+// memory has no effect on delete, whatever its dates: its own predecessor A
+// must not be revived or offered back while C replaces B.
+func TestDeleteAlreadyReplacedScheduledHasNoEffect(t *testing.T) {
+	h := newT5(t)
+	folder := h.folder(t, "notes")
+	a := h.saveSearch(t, "rsched-a", "El motor de base de datos es SQLite.", folder)
+	startB := time.Now().UTC().Add(72 * time.Hour)
+	b := h.scheduledReplacement(t, "rsched-b", a.MemoryID, 1, "El motor de base de datos es PostgreSQL.", startB)
+	aBefore := h.get(t, a.MemoryID)
+	if aBefore.Status != domain.StatusSuperseded || aBefore.ValidUntil == nil || !aBefore.ValidUntil.Equal(startB) {
+		t.Fatalf("A before = %+v, want superseded with valid_until %v", aBefore, startB)
+	}
+
+	// C is a newer living memory replacing B; supersede refuses a not-started
+	// memory, so seed C's relation and B's superseded status through the store.
+	c := h.saveSearch(t, "rsched-c", "El motor de base de datos es MySQL.", folder)
+	if err := h.store.WithinTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		if err := tx.InsertRelation(ctx, port.RelationRecord{
+			ID: h.deps.IDs.NewID(), Version: 1, Actor: agentActor(), CreatedAt: time.Now().UTC(),
+			RelationType: domain.RelationTypeSupersedes,
+			FromMemoryID: c.MemoryID, ToMemoryID: b.MemoryID,
+		}); err != nil {
+			return err
+		}
+		record, err := tx.CurrentMemory(ctx, b.MemoryID)
+		if err != nil {
+			return err
+		}
+		record.Status = domain.StatusSuperseded
+		record.Version++
+		record.UpdatedAt = time.Now().UTC()
+		return tx.UpdateMemory(ctx, record)
+	}); err != nil {
+		t.Fatalf("seed C supersedes B: %v", err)
+	}
+	cBefore := h.get(t, c.MemoryID)
+
+	p := h.previewFor(t, b.MemoryID)
+	if len(p.Effects) != 0 {
+		t.Errorf("preview Effects of B = %+v, want none", p.Effects)
+	}
+	res, err := h.deleteFromPreview(t, p, "rsched-delete-b", domain.ReasonOther)
+	if err != nil {
+		t.Fatalf("Delete(B) = %v", err)
+	}
+	if len(res.Effects) != 0 {
+		t.Errorf("Delete Effects of B = %+v, want none", res.Effects)
+	}
+	if cases := h.openSuccessionCases(t, a.MemoryID); len(cases) != 0 {
+		t.Errorf("succession cases for A = %+v, want none", cases)
+	}
+	gotA := h.get(t, a.MemoryID)
+	if gotA.Status != domain.StatusSuperseded {
+		t.Errorf("A status = %q, want still superseded", gotA.Status)
+	}
+	if gotA.ValidUntil == nil || !gotA.ValidUntil.Equal(startB) {
+		t.Errorf("A ValidUntil = %v, want unchanged %v", gotA.ValidUntil, startB)
+	}
+	if gotA.Version != aBefore.Version {
+		t.Errorf("A version = %d, want unchanged %d", gotA.Version, aBefore.Version)
+	}
+	if gotC := h.get(t, c.MemoryID); !reflect.DeepEqual(stateOf(gotC), stateOf(cBefore)) || gotC.Version != cBefore.Version || gotC.Content != cBefore.Content {
+		t.Errorf("C changed by deleting B:\n before %+v\n after  %+v", cBefore, gotC)
 	}
 }
 

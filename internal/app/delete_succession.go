@@ -138,6 +138,29 @@ func (d Dependencies) deleteEffects(
 	record port.MemoryRecord,
 	now time.Time,
 ) ([]DeleteEffect, error) {
+	// A memory that was itself already replaced, whether marked superseded or
+	// reached by a supersedes relation from a living memory, has no effect on
+	// delete whatever its dates: it is no longer a replacement in force.
+	if record.Status == domain.StatusSuperseded {
+		return nil, nil
+	}
+	relations, err := tx.AllRelationsOf(ctx, record.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, rel := range relations {
+		if rel.RelationType != domain.RelationTypeSupersedes || rel.ToMemoryID != record.ID {
+			continue
+		}
+		ok, err := memorySurvives(ctx, tx, rel.FromMemoryID)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			return nil, nil
+		}
+	}
+
 	predecessors, err := predecessorsOf(ctx, tx, record.ID)
 	if err != nil {
 		return nil, err
