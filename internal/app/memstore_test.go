@@ -376,6 +376,23 @@ func (m *memTx) CleanupPending(context.Context) (string, bool, error) {
 
 func (m *memTx) seqInc() { *m.seq++ }
 
+// deletion: the storage surface of §14, kept minimal for the use case tests.
+func (m *memTx) DeleteMemory(context.Context, domain.ID) error        { return nil }
+func (m *memTx) BlankClosedCaseText(context.Context, domain.ID) error { return nil }
+func (m *memTx) RedactIdempotencyFor(context.Context, domain.ID, []domain.ID) error {
+	return nil
+}
+func (m *memTx) CandidatesFor(context.Context, domain.ID) ([]port.MemoryRecord, error) {
+	return nil, nil
+}
+func (m *memTx) ReplacementCasesNaming(context.Context, domain.ID) ([]port.CaseRecord, error) {
+	return nil, nil
+}
+func (m *memTx) InsertDeletionMark(context.Context, port.DeletionMark) error { return nil }
+func (m *memTx) FindDeletionMark(context.Context, domain.ID) (port.DeletionMark, error) {
+	return port.DeletionMark{}, domain.ErrNotFound
+}
+
 // Helpers used by the tests to inspect stored state through the store itself.
 func (s *memStore) countProjects() int { return len(s.state.projects) }
 

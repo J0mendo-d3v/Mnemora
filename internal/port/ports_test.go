@@ -173,6 +173,23 @@ func (fakeTx) CleanupPending(context.Context) (string, bool, error) {
 	return "", false, nil
 }
 
+// deletion
+func (fakeTx) DeleteMemory(context.Context, domain.ID) error        { return nil }
+func (fakeTx) BlankClosedCaseText(context.Context, domain.ID) error { return nil }
+func (fakeTx) RedactIdempotencyFor(context.Context, domain.ID, []domain.ID) error {
+	return nil
+}
+func (fakeTx) CandidatesFor(context.Context, domain.ID) ([]MemoryRecord, error) {
+	return nil, nil
+}
+func (fakeTx) ReplacementCasesNaming(context.Context, domain.ID) ([]CaseRecord, error) {
+	return nil, nil
+}
+func (fakeTx) InsertDeletionMark(context.Context, DeletionMark) error { return nil }
+func (fakeTx) FindDeletionMark(context.Context, domain.ID) (DeletionMark, error) {
+	return DeletionMark{}, domain.ErrNotFound
+}
+
 var (
 	_ MemoryStore         = fakeStore{}
 	_ Clock               = fakeClock{}

@@ -387,6 +387,15 @@ var schemaV4 = []string{
 			SELECT RAISE(ABORT, 'foreign_key: proposal_for_memory_id');
 		END`,
 
+	// A memory row goes only inside E5's authorised deletion window: an
+	// ordinary DELETE is refused by the database itself (§14).
+	`CREATE TRIGGER memories_delete_requires_authorisation
+		BEFORE DELETE ON memories
+		WHEN NOT (` + deletionAuthorised + `)
+		BEGIN
+			SELECT RAISE(ABORT, 'immutable: memories');
+		END`,
+
 	`CREATE TRIGGER memories_identity_never_reused
 		AFTER INSERT ON memories
 		WHEN EXISTS (SELECT 1 FROM deletion_marks WHERE memory_id = NEW.id)

@@ -47,6 +47,7 @@ type MemoryTx interface {
 	RelationRepository
 	EvidenceRepository
 	CleanupRepository
+	DeletionRepository
 }
 
 // PhysicalCleanupResult is the outcome of physical cleanup (§14): complete
