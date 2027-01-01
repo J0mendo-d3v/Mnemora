@@ -248,6 +248,22 @@ type CaseRepository interface {
 	// MoveOpenCaseVersion moves an open case's proposed_for_version forward to
 	// a newer version of the same memory; see the use case for the error contract.
 	MoveOpenCaseVersion(ctx context.Context, caseID domain.ID, version int) (CaseRecord, error)
+	// OpenContradictionLabels returns the open contradiction cases that touch
+	// one of the memories, as visible from projectID: the case belongs to that
+	// project (or to no project when both memories are global, when projectID
+	// is empty) and the pair is of that project or global. Another project's
+	// case is never returned. It returns an empty slice when nothing matches.
+	OpenContradictionLabels(ctx context.Context, projectID domain.ID, memoryIDs []domain.ID) ([]ContradictionLabel, error)
+}
+
+// ContradictionLabel is an open contradiction case as get and search show it
+// (§5, §12): the case id, the unordered pair of memories and the reason the
+// client declared. It carries no resolver and no closure.
+type ContradictionLabel struct {
+	CaseID         domain.ID
+	MemoryID       domain.ID
+	SecondMemoryID domain.ID
+	Reason         string
 }
 
 // RelationRecord is one immutable `relations` row of §3. Supersedes points

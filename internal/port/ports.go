@@ -392,8 +392,11 @@ type BriefEntry struct {
 	DecisionConfirmation domain.DecisionConfirmation
 	ProposalState        domain.ProposalState
 	ProposalForMemoryID  domain.ID
-	ValidFrom            time.Time
-	ValidUntil           *time.Time
+	// PendingProposal marks a memory that has an open approval proposal
+	// (§12, §5).
+	PendingProposal bool
+	ValidFrom       time.Time
+	ValidUntil      *time.Time
 }
 
 // DuplicateQuery is the exact-duplicate lookup of §11: the same normalised

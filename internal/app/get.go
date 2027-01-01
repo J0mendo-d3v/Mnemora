@@ -53,6 +53,14 @@ type GetResult struct {
 	// §15).
 	OpenCases    []CaseEntry
 	NotConfirmed bool
+	// PendingProposal marks a memory that has an open approval proposal
+	// (§12, §15, §5).
+	PendingProposal bool
+	// Contradictions are the open contradiction cases of the memory as visible
+	// from its project, and Relations the relations touching it, so a project
+	// never sees another project's case or relation (§5, E3T7).
+	Contradictions []ContradictionLabel
+	Relations      []RelationView
 }
 
 // HistoryRequest is the input of history (§15).
@@ -130,6 +138,18 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 		if err != nil {
 			return err
 		}
+		if record.Scope == domain.ScopeGlobal {
+			// D-E3-2: after a global_scope approval the project links of the
+			// version stay as history and are not shown outside their project;
+			// a global memory reports its global entities.
+			visible := make([]domain.Entity, 0, len(entities))
+			for _, entity := range entities {
+				if entity.Scope() == domain.ScopeGlobal {
+					visible = append(visible, entity)
+				}
+			}
+			entities = visible
+		}
 		locations, err := d.visibleLocations(ctx, tx, record)
 		if err != nil {
 			return err
@@ -142,12 +162,25 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 		if err != nil {
 			return err
 		}
+		visibleCases := contradictionVisibleCases(cases, record)
 		openCases := make([]CaseEntry, 0)
-		for _, c := range cases {
+		pendingProposal := false
+		for _, c := range visibleCases {
 			if c.Status != domain.CaseStatusOpen {
 				continue
 			}
+			if c.Kind == domain.CaseKindApproval && isProposalCause(c.CauseCode) {
+				pendingProposal = true
+			}
 			openCases = append(openCases, caseEntry(c))
+		}
+		labels, err := tx.OpenContradictionLabels(ctx, visibilityProject(record), []domain.ID{req.MemoryID})
+		if err != nil {
+			return err
+		}
+		relations, err := tx.ListRelations(ctx, req.MemoryID, visibilityProject(record))
+		if err != nil {
+			return err
 		}
 		provenanceLevel, authority := decisionResponse(version, confirmed)
 		evidence, err := tx.ListEvidence(ctx, req.MemoryID, evidenceVisibilityProject(record))
@@ -189,7 +222,10 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 			Evidence:             evidenceViews(evidence),
 			MissingFields:        completeness.MissingFields,
 			OpenCases:            openCases,
+			Contradictions:       contradictionLabelsOf(labels),
+			Relations:            relationViews(relations),
 			NotConfirmed:         record.DecisionConfirmation == domain.DecisionPending || record.DecisionConfirmation == domain.DecisionDeclined,
+			PendingProposal:      pendingProposal,
 		}
 		return nil
 	})
@@ -221,7 +257,8 @@ func (d Dependencies) history(ctx context.Context, req HistoryRequest) (HistoryR
 
 	var out HistoryResult
 	err := d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
-		if _, err := tx.CurrentMemory(ctx, req.MemoryID); err != nil {
+		record, err := tx.CurrentMemory(ctx, req.MemoryID)
+		if err != nil {
 			return err
 		}
 		versions, err := tx.Versions(ctx, req.MemoryID)
@@ -232,6 +269,10 @@ func (d Dependencies) history(ctx context.Context, req HistoryRequest) (HistoryR
 		if err != nil {
 			return err
 		}
+		// §5: the history of a memory shows its cases as visible from the
+		// memory itself, so a global memory never reveals another project's
+		// contradiction case.
+		cases = contradictionVisibleCases(cases, record)
 		out = HistoryResult{
 			MemoryID: req.MemoryID,
 			Versions: make([]VersionEntry, 0, len(versions)),

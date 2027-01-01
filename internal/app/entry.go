@@ -83,6 +83,12 @@ func (e *AgentEntry) Pending(ctx context.Context, req PendingRequest) (PendingRe
 	return e.deps.pending(ctx, req)
 }
 
+// Link runs the link use case for an agent.
+func (e *AgentEntry) Link(ctx context.Context, req LinkRequest) (LinkResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.link(ctx, req)
+}
+
 // Resolve runs the resolve use case for an agent. The actor kind is always
 // agent, so the use case refuses closing an approval case with forbidden (T49).
 func (e *AgentEntry) Resolve(ctx context.Context, req ResolveRequest) (ResolveResult, error) {
@@ -146,6 +152,12 @@ func (e *TrustedClientEntry) Update(ctx context.Context, req UpdateRequest) (Upd
 func (e *TrustedClientEntry) Pending(ctx context.Context, req PendingRequest) (PendingResult, error) {
 	req.Actor = e.actor(req.Actor)
 	return e.deps.pending(ctx, req)
+}
+
+// Link runs the link use case for the trusted client.
+func (e *TrustedClientEntry) Link(ctx context.Context, req LinkRequest) (LinkResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.link(ctx, req)
 }
 
 // Resolve runs the resolve use case for the trusted client: the only entry

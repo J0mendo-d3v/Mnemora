@@ -171,10 +171,7 @@ func TestT5SaveRejectsLaterSliceInputsNamingTheField(t *testing.T) {
 		field string
 	}{
 		{"code_state", func(r *SaveRequest) { r.CodeState = "main.go" }, "code_state"},
-		{"relationships", func(r *SaveRequest) {
-			r.Relationships = []RelationshipInput{{Type: "contradicts", ToMemoryID: "m-1", Reason: "porque"}}
-		}, "relationships"},
-		{"scope global", func(r *SaveRequest) { r.Scope = domain.ScopeGlobal }, "scope"},
+		{"code_state_subscript", func(r *SaveRequest) { r.CodeState = "a main.go" }, "code_state"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -195,6 +192,13 @@ func TestT5SaveRejectsLaterSliceInputsNamingTheField(t *testing.T) {
 			requireCode(t, err, domain.CodeInvalidInput, tc.field)
 		})
 	}
+	// An agent asking global scope proposes the move and keeps the memory in
+	// its project (E3T4, T07); the trusted client's direct global save is still
+	// refused naming the field until its own path exists (E3T5).
+	global := completeSave("later-scope-global", "contenido valido", folder)
+	global.Scope = domain.ScopeGlobal
+	_, err := h.trustedSave(t, global)
+	requireCode(t, err, domain.CodeInvalidInput, "scope")
 	assertStoreEmpty(t, h.dbPath)
 }
 

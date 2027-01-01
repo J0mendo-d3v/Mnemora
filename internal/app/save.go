@@ -17,8 +17,10 @@ type EntityInput struct {
 	Kind string
 }
 
-// RelationshipInput belongs to later slices: a non-empty list is rejected
-// with invalid_input naming the field (D1).
+// RelationshipInput is one relationship a save asks for (§15). Type is
+// relates_to or contradicts; contradicts requires a non-empty reason, which
+// passes the secret filter. Relationships of later slices (supersedes) are
+// refused naming the field (D-E3-7).
 type RelationshipInput struct {
 	Type       string
 	ToMemoryID domain.ID
@@ -162,8 +164,8 @@ func checkSaveLaterInputs(req SaveRequest) error {
 	if err := domain.AdmitAbsent("code_state", req.CodeState); err != nil {
 		return err
 	}
-	if len(req.Relationships) > 0 {
-		return domain.NewError(domain.CodeInvalidInput, "relationships", map[string]any{"available": false})
+	if err := checkRelationshipsShape(req.Relationships); err != nil {
+		return err
 	}
 	// authority is computed (§5): sending it is always invalid input.
 	if strings.TrimSpace(req.Authority) != "" {
@@ -171,7 +173,14 @@ func checkSaveLaterInputs(req SaveRequest) error {
 	}
 	scope := domain.Scope(strings.TrimSpace(string(req.Scope)))
 	if scope == domain.ScopeGlobal {
-		return domain.NewError(domain.CodeInvalidInput, "scope", map[string]any{"available": false})
+		// §5: an agent cannot create a global memory; it proposes and the
+		// memory stays in its project (T07). The trusted client's direct
+		// global save belongs to the trusted path (E3T5) and is still refused
+		// here naming the field.
+		if req.Actor.Kind != domain.ActorAgent {
+			return domain.NewError(domain.CodeInvalidInput, "scope", map[string]any{"available": false})
+		}
+		return nil
 	}
 	if scope != domain.ScopeProject {
 		return domain.NewError(domain.CodeInvalidInput, "scope", nil)
@@ -224,6 +233,28 @@ func (d Dependencies) filterSave(req SaveRequest) (SaveRequest, []secretfilter.M
 	// (D-E2-8c).
 	if err := domain.ValidateTopicKeyFilter(out.TopicKey); err != nil {
 		return SaveRequest{}, nil, err
+	}
+
+	// §3, §5: a relationship reason is free text too. Each reason is filtered
+	// on its own and its markers are reported under the input field.
+	if len(req.Relationships) > 0 {
+		relationships := make([]RelationshipInput, 0, len(req.Relationships))
+		for _, rel := range req.Relationships {
+			// The type is trimmed exactly like link trims it, so a padded
+			// contradicts requires and filters the reason the same way.
+			relationType := domain.RelationType(strings.TrimSpace(rel.Type))
+			required := relationType == domain.RelationTypeContradicts
+			reason, reasonMarkers, err := d.filterContradictionReason(rel.Reason, required)
+			if err != nil {
+				return SaveRequest{}, nil, err
+			}
+			markers = mergeMarkers(markers, renameMarkers(reasonMarkers, "relationships"))
+			next := rel
+			next.Type = string(relationType)
+			next.Reason = reason
+			relationships = append(relationships, next)
+		}
+		out.Relationships = relationships
 	}
 
 	// Entity names and kinds are free text too (§7). Each part is filtered on
@@ -317,6 +348,19 @@ func (d Dependencies) applySave(
 		worktreePath = ""
 	}
 
+	// §5: an agent asking global scope creates the memory in its project and
+	// proposes the move in an approval case (T07).
+	var proposed []proposalChange
+	effectiveScope := req.Scope
+	if req.Actor.Kind == domain.ActorAgent && req.Scope == domain.ScopeGlobal {
+		effectiveScope = domain.ScopeProject
+		proposed = append(proposed, proposalChange{
+			Cause:  domain.CaseCauseGlobalScope,
+			Fields: []string{"scope"},
+			Change: "scope=global",
+		})
+	}
+
 	// §6, S3: verified_fact needs verifiable evidence for this version. A
 	// command_result from the trusted client, or a file_excerpt that matches
 	// its file, proves it; without verifiable evidence it is lowered to
@@ -335,7 +379,7 @@ func (d Dependencies) applySave(
 	// duplicate leaves no entity, project row or memory behind; the answer
 	// describes the refusal only, so no field of a memory that was not created
 	// is reported.
-	if duplicateOf, err := d.findExactDuplicate(ctx, tx, projectID, req.Scope, req.Content, memoryType, req.ScopeComponent, now, ""); err != nil {
+	if duplicateOf, err := d.findExactDuplicate(ctx, tx, projectID, effectiveScope, req.Content, memoryType, req.ScopeComponent, now, ""); err != nil {
 		return SaveResult{}, err
 	} else if !duplicateOf.IsEmpty() {
 		// §11, S4, D-E3-5: the evidence of the duplicate save is added to the
@@ -411,7 +455,7 @@ func (d Dependencies) applySave(
 		ID:                   memoryID,
 		Version:              1,
 		ProjectID:            projectID,
-		Scope:                req.Scope,
+		Scope:                effectiveScope,
 		ScopeComponent:       version.ScopeComponent(),
 		WorktreePath:         worktreePath,
 		MemoryType:           version.MemoryType(),
@@ -444,8 +488,37 @@ func (d Dependencies) applySave(
 	if err != nil {
 		return SaveResult{}, err
 	}
+	// §5: the relationships of the save are stored in the same transaction,
+	// after the memory and its version exist. A contradicts opens its
+	// contradiction case; a relates_to is stored without a case. A failure
+	// rolls the whole save back, the memory included.
+	if len(req.Relationships) > 0 {
+		saved, err := tx.CurrentMemory(ctx, memoryID)
+		if err != nil {
+			return SaveResult{}, err
+		}
+		for _, rel := range req.Relationships {
+			target, err := tx.CurrentMemory(ctx, rel.ToMemoryID)
+			if err != nil {
+				return SaveResult{}, notFoundField(err, "relationships")
+			}
+			if _, _, err := d.createContradiction(ctx, tx, saved, target,
+				domain.RelationType(rel.Type), rel.Reason, req.Actor, now, "relationships"); err != nil {
+				return SaveResult{}, err
+			}
+		}
+	}
 	if _, err := d.insertEvidence(ctx, tx, evidence, memoryID, 1, req.Actor, now); err != nil {
 		return SaveResult{}, err
+	}
+	// §5: the proposals this save implies are opened on the same transaction,
+	// the exact version and the actor that wrote the memory.
+	proposalCaseID, markers, err := d.openProposalCases(ctx, tx, memoryID, projectID, 1, proposed, req.Actor, now, markers)
+	if err != nil {
+		return SaveResult{}, err
+	}
+	if pendingCaseID.IsEmpty() {
+		pendingCaseID = proposalCaseID
 	}
 
 	// §11.1: the topic matches and the similar candidates of the saved memory
@@ -455,7 +528,7 @@ func (d Dependencies) applySave(
 	if err != nil {
 		return SaveResult{}, err
 	}
-	candidates, err := d.similarCandidates(ctx, tx, projectID, req.Scope, version.Content(), now, memoryID)
+	candidates, err := d.similarCandidates(ctx, tx, projectID, effectiveScope, version.Content(), now, memoryID)
 	if err != nil {
 		return SaveResult{}, err
 	}

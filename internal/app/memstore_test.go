@@ -281,6 +281,9 @@ func (m *memTx) CloseCase(context.Context, port.CaseClosure) (port.CaseRecord, e
 func (m *memTx) MoveOpenCaseVersion(context.Context, domain.ID, int) (port.CaseRecord, error) {
 	return port.CaseRecord{}, nil
 }
+func (m *memTx) OpenContradictionLabels(context.Context, domain.ID, []domain.ID) ([]port.ContradictionLabel, error) {
+	return nil, nil
+}
 func (m *memTx) InsertRelation(context.Context, port.RelationRecord) error { return nil }
 func (m *memTx) ListRelations(context.Context, domain.ID, domain.ID) ([]port.RelationRecord, error) {
 	return nil, nil
