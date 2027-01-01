@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/J0mendo-d3v/Mnemora/internal/domain"
@@ -486,4 +488,252 @@ func TestE3ExistingOpenCaseIsReusedNotDuplicated(t *testing.T) {
 	if cases != 1 {
 		t.Errorf("open cases = %d, want 1", cases)
 	}
+}
+
+// T23 (§6, C6): a person confirms a decision about a technical fact through
+// the trusted path. The decision answers effective provenance selected and
+// authority user_confirmed, while a user confirmation proves a decision and
+// never a technical fact: verified_fact is still lowered to inference without
+// evidence and to observation with evidence that does not verify.
+func TestT23UserConfirmedDecisionDoesNotEnableVerifiedFact(t *testing.T) {
+	h := newT5(t)
+	folder := h.folder(t, "notes")
+
+	t.Run("no evidence lowers verified_fact to inference", func(t *testing.T) {
+		req := completeSave("t23-none", "Decidimos usar SQLite como motor.", folder)
+		req.MemoryType = domain.MemoryTypeDecision
+		req.EpistemicStatus = domain.EpistemicVerifiedFact
+		res, err := h.trustedSave(t, req)
+		if err != nil {
+			t.Fatalf("trusted Save = %v", err)
+		}
+		if res.ProvenanceLevel != domain.ProvenanceSelected || res.Authority != domain.AuthorityUserConfirmed {
+			t.Errorf("provenance/authority = %q/%q, want selected/user_confirmed", res.ProvenanceLevel, res.Authority)
+		}
+		if res.DecisionConfirmation != domain.DecisionConfirmed {
+			t.Errorf("DecisionConfirmation = %q, want confirmed", res.DecisionConfirmation)
+		}
+		if res.EpistemicStatus != domain.EpistemicInference || !res.EpistemicStatusLowered {
+			t.Errorf("epistemic = %q lowered %v, want inference and lowered",
+				res.EpistemicStatus, res.EpistemicStatusLowered)
+		}
+		got := h.get(t, res.MemoryID)
+		if got.Authority != domain.AuthorityUserConfirmed || got.DecisionConfirmation != domain.DecisionConfirmed {
+			t.Errorf("get authority/decision = %q/%q, want user_confirmed/confirmed",
+				got.Authority, got.DecisionConfirmation)
+		}
+		if got.EpistemicStatus != domain.EpistemicInference {
+			t.Errorf("get EpistemicStatus = %q, want inference", got.EpistemicStatus)
+		}
+	})
+
+	t.Run("unverifiable evidence lowers verified_fact to observation", func(t *testing.T) {
+		req := completeSave("t23-report", "Decidimos usar SQLite en modo WAL.", folder)
+		req.MemoryType = domain.MemoryTypeDecision
+		req.EpistemicStatus = domain.EpistemicVerifiedFact
+		req.Evidence = []EvidenceInput{reportEvidence("el agente informa del hecho tecnico")}
+		res, err := h.trustedSave(t, req)
+		if err != nil {
+			t.Fatalf("trusted Save = %v", err)
+		}
+		if res.Authority != domain.AuthorityUserConfirmed {
+			t.Errorf("Authority = %q, want user_confirmed", res.Authority)
+		}
+		if res.EpistemicStatus != domain.EpistemicObservation || !res.EpistemicStatusLowered {
+			t.Errorf("epistemic = %q lowered %v, want observation and lowered",
+				res.EpistemicStatus, res.EpistemicStatusLowered)
+		}
+		got := h.get(t, res.MemoryID)
+		if got.EpistemicStatus != domain.EpistemicObservation {
+			t.Errorf("get EpistemicStatus = %q, want observation", got.EpistemicStatus)
+		}
+		if len(got.Evidence) != 1 || got.Evidence[0].Kind != domain.EvidenceReport ||
+			got.Evidence[0].Origin != domain.EvidenceOriginTrustedClient {
+			t.Errorf("get Evidence = %+v, want one report from the trusted client", got.Evidence)
+		}
+	})
+
+	t.Run("approving the decision confirms it and still does not verify the fact", func(t *testing.T) {
+		req := completeSave("t23-approved", "Decidimos usar SQLite sin ORM.", folder)
+		req.MemoryType = domain.MemoryTypeDecision
+		req.EpistemicStatus = domain.EpistemicVerifiedFact
+		saved, err := h.agentSave(t, req)
+		if err != nil {
+			t.Fatalf("agent Save = %v", err)
+		}
+		if saved.EpistemicStatus != domain.EpistemicInference || !saved.EpistemicStatusLowered {
+			t.Fatalf("saved epistemic = %q lowered %v, want inference and lowered",
+				saved.EpistemicStatus, saved.EpistemicStatusLowered)
+		}
+		approved, err := h.trustedResolve(t, ResolveRequest{
+			IdempotencyKey:   "t23-approve",
+			CaseID:           saved.PendingCaseID,
+			Resolution:       domain.CaseResolutionApproved,
+			ResolutionReason: "confirmo la decision",
+			ExpectedVersion:  1,
+		})
+		if err != nil {
+			t.Fatalf("Resolve(approved) = %v", err)
+		}
+		if approved.Authority != domain.AuthorityUserConfirmed {
+			t.Errorf("Resolve Authority = %q, want user_confirmed", approved.Authority)
+		}
+		got := h.get(t, saved.MemoryID)
+		if got.Authority != domain.AuthorityUserConfirmed || got.DecisionConfirmation != domain.DecisionConfirmed {
+			t.Errorf("get authority/decision = %q/%q, want user_confirmed/confirmed",
+				got.Authority, got.DecisionConfirmation)
+		}
+		if got.EpistemicStatus != domain.EpistemicInference {
+			t.Errorf("get EpistemicStatus = %q, want inference: a confirmation is not technical evidence",
+				got.EpistemicStatus)
+		}
+	})
+}
+
+// T80 (§5, §6, C5, C6): an agent adds evidence to a confirmed decision. No new
+// version is created (current_version unchanged), the version's confirmation
+// is preserved, verified_fact is re-evaluated against the verifiable evidence
+// of that version, and authority stays the same.
+func TestT80AgentEvidenceOnConfirmedDecisionKeepsVersionAndConfirmation(t *testing.T) {
+	h := newT5(t)
+	folder := h.folder(t, "notes")
+
+	t.Run("confirmed verified fact is lowered when its evidence no longer verifies", func(t *testing.T) {
+		file := filepath.Join(folder, "doc.txt")
+		if err := os.WriteFile(file, []byte("func f() {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		req := completeSave("t80-reeval", "Decidimos usar la funcion f.", folder)
+		req.MemoryType = domain.MemoryTypeDecision
+		req.EpistemicStatus = domain.EpistemicVerifiedFact
+		req.Evidence = []EvidenceInput{
+			fileExcerptEvidence("doc.txt", "abc123", "func f() {}", evidenceFingerprint(t, file)),
+		}
+		saved, err := h.trustedSave(t, req)
+		if err != nil {
+			t.Fatalf("trusted Save = %v", err)
+		}
+		if saved.EpistemicStatus != domain.EpistemicVerifiedFact || saved.EpistemicStatusLowered {
+			t.Fatalf("saved epistemic = %q lowered %v, want verified_fact and not lowered",
+				saved.EpistemicStatus, saved.EpistemicStatusLowered)
+		}
+		if saved.Authority != domain.AuthorityUserConfirmed || saved.DecisionConfirmation != domain.DecisionConfirmed {
+			t.Fatalf("saved authority/decision = %q/%q, want user_confirmed/confirmed",
+				saved.Authority, saved.DecisionConfirmation)
+		}
+		confirmationsBefore := len(confirmationsOf(t, h.dbPath, saved.MemoryID))
+		totalCasesBefore, openCasesBefore := caseCounts(t, h.dbPath)
+
+		// The file changes, so the excerpt stored for version 1 no longer
+		// verifies. Adding evidence re-evaluates verified_fact.
+		if err := os.WriteFile(file, []byte("func f() { changed() }\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		res, err := h.agentUpdate(t, UpdateRequest{
+			IdempotencyKey:  "t80-add-reeval",
+			MemoryID:        saved.MemoryID,
+			ExpectedVersion: 1,
+			Evidence:        []EvidenceInput{reportEvidence("informe adicional del agente")},
+		})
+		if err != nil {
+			t.Fatalf("agent Update(evidence only) = %v", err)
+		}
+		if !res.UnchangedVersion || res.Version != 1 {
+			t.Errorf("Update = version %d unchanged %v, want unchanged version 1",
+				res.Version, res.UnchangedVersion)
+		}
+		if res.Authority != domain.AuthorityUserConfirmed || res.ProvenanceLevel != domain.ProvenanceSelected {
+			t.Errorf("Update provenance/authority = %q/%q, want selected/user_confirmed",
+				res.ProvenanceLevel, res.Authority)
+		}
+		if res.DecisionConfirmation != domain.DecisionConfirmed {
+			t.Errorf("Update DecisionConfirmation = %q, want confirmed", res.DecisionConfirmation)
+		}
+		if res.EpistemicStatus != domain.EpistemicObservation || !res.EpistemicStatusLowered {
+			t.Errorf("Update epistemic = %q lowered %v, want observation and lowered",
+				res.EpistemicStatus, res.EpistemicStatusLowered)
+		}
+
+		got := h.get(t, saved.MemoryID)
+		if got.Version != 1 {
+			t.Errorf("get Version = %d, want 1: evidence creates no version", got.Version)
+		}
+		if got.Authority != domain.AuthorityUserConfirmed || got.ProvenanceLevel != domain.ProvenanceSelected {
+			t.Errorf("get provenance/authority = %q/%q, want selected/user_confirmed",
+				got.ProvenanceLevel, got.Authority)
+		}
+		if got.DecisionConfirmation != domain.DecisionConfirmed || got.NotConfirmed {
+			t.Errorf("get DecisionConfirmation = %q not_confirmed %v, want confirmed",
+				got.DecisionConfirmation, got.NotConfirmed)
+		}
+		if got.EpistemicStatus != domain.EpistemicObservation {
+			t.Errorf("get EpistemicStatus = %q, want observation", got.EpistemicStatus)
+		}
+		if len(got.Evidence) != 2 || got.Evidence[1].AddedAtVersion != 1 ||
+			got.Evidence[1].Origin != domain.EvidenceOriginAgent {
+			t.Errorf("get Evidence = %+v, want the agent report added at version 1", got.Evidence)
+		}
+		if len(got.OpenCases) != 0 {
+			t.Errorf("get OpenCases = %+v, want none", got.OpenCases)
+		}
+		if after := len(confirmationsOf(t, h.dbPath, saved.MemoryID)); after != confirmationsBefore {
+			t.Errorf("user_confirmations = %d rows, want %d unchanged", after, confirmationsBefore)
+		}
+		if total, open := caseCounts(t, h.dbPath); total != totalCasesBefore || open != openCasesBefore {
+			t.Errorf("pending_cases = %d total / %d open, want %d/%d unchanged",
+				total, open, totalCasesBefore, openCasesBefore)
+		}
+		if origin := storedVersionProvenance(t, h.dbPath, saved.MemoryID, 1); origin != domain.ProvenanceSelected {
+			t.Errorf("stored origin = %q, want selected", origin)
+		}
+		hist := h.history(t, saved.MemoryID)
+		if len(hist.Versions) != 1 || hist.Versions[0].ProvenanceLevel != domain.ProvenanceSelected ||
+			!hist.Versions[0].Confirmed {
+			t.Errorf("history = %+v, want one version with origin selected and confirmed", hist.Versions)
+		}
+	})
+
+	t.Run("confirmed verified fact stays verified when its evidence still verifies", func(t *testing.T) {
+		file := filepath.Join(folder, "keep.txt")
+		if err := os.WriteFile(file, []byte("func g() {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		req := completeSave("t80-keep", "Decidimos usar la funcion g.", folder)
+		req.MemoryType = domain.MemoryTypeDecision
+		req.EpistemicStatus = domain.EpistemicVerifiedFact
+		req.Evidence = []EvidenceInput{
+			fileExcerptEvidence("keep.txt", "abc123", "func g() {}", evidenceFingerprint(t, file)),
+		}
+		saved, err := h.trustedSave(t, req)
+		if err != nil {
+			t.Fatalf("trusted Save = %v", err)
+		}
+		res, err := h.agentUpdate(t, UpdateRequest{
+			IdempotencyKey:  "t80-add-keep",
+			MemoryID:        saved.MemoryID,
+			ExpectedVersion: 1,
+			Evidence:        []EvidenceInput{reportEvidence("informe adicional del agente")},
+		})
+		if err != nil {
+			t.Fatalf("agent Update(evidence only) = %v", err)
+		}
+		if !res.UnchangedVersion || res.Version != 1 {
+			t.Errorf("Update = version %d unchanged %v, want unchanged version 1",
+				res.Version, res.UnchangedVersion)
+		}
+		if res.EpistemicStatus != domain.EpistemicVerifiedFact || res.EpistemicStatusLowered {
+			t.Errorf("Update epistemic = %q lowered %v, want verified_fact and not lowered",
+				res.EpistemicStatus, res.EpistemicStatusLowered)
+		}
+		if res.Authority != domain.AuthorityUserConfirmed || res.DecisionConfirmation != domain.DecisionConfirmed {
+			t.Errorf("Update authority/decision = %q/%q, want user_confirmed/confirmed",
+				res.Authority, res.DecisionConfirmation)
+		}
+		got := h.get(t, saved.MemoryID)
+		if got.Version != 1 || got.EpistemicStatus != domain.EpistemicVerifiedFact ||
+			got.Authority != domain.AuthorityUserConfirmed || len(got.Evidence) != 2 {
+			t.Errorf("get = version %d epistemic %q authority %q evidence %d, want 1/verified_fact/user_confirmed/2",
+				got.Version, got.EpistemicStatus, got.Authority, len(got.Evidence))
+		}
+	})
 }
