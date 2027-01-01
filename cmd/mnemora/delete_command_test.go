@@ -1,20 +1,12 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"database/sql"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
-
-	gitadapter "github.com/J0mendo-d3v/Mnemora/internal/adapter/git"
-	"github.com/J0mendo-d3v/Mnemora/internal/adapter/secretdetect"
-	"github.com/J0mendo-d3v/Mnemora/internal/adapter/sqlite"
-	"github.com/J0mendo-d3v/Mnemora/internal/adapter/system"
-	"github.com/J0mendo-d3v/Mnemora/internal/port"
 
 	"github.com/J0mendo-d3v/Mnemora/internal/adapter/terminal"
 	"github.com/J0mendo-d3v/Mnemora/internal/app"
@@ -394,76 +386,6 @@ func TestStatusCleanupCommand(t *testing.T) {
 	}
 }
 
-// failingWriteStore wraps the real store and makes the write transaction of a
-// deletion fail for one memory id, so a test can reproduce a delete that fails
-// after the --also deletions succeeded.
-type failingWriteStore struct {
-	*sqlite.Store
-	failID domain.ID
-}
-
-func (s *failingWriteStore) WithinTx(ctx context.Context, fn func(context.Context, port.MemoryTx) error) error {
-	return s.Store.WithinTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
-		return fn(ctx, &failingWriteTx{MemoryTx: tx, failID: s.failID})
-	})
-}
-
-type failingWriteTx struct {
-	port.MemoryTx
-	failID domain.ID
-}
-
-func (t *failingWriteTx) CurrentMemory(ctx context.Context, id domain.ID) (port.MemoryRecord, error) {
-	if id == t.failID {
-		return port.MemoryRecord{}, domain.NewError(domain.CodeNotFound, "memory_id", nil)
-	}
-	return t.MemoryTx.CurrentMemory(ctx, id)
-}
-
-// S4, S5: one failed deletion does not undo the earlier ones and the report
-// says which were deleted and which were not.
-func TestDeletePartialReport(t *testing.T) {
-	f := newFixture(t)
-	main, linked, mainMark, linkedMark := seedLinked(t, f, "partial")
-	store := &failingWriteStore{Store: f.store, failID: main.MemoryID}
-	inspector, err := gitadapter.NewInspector(10 * time.Second)
-	if err != nil {
-		t.Fatalf("NewInspector: %v", err)
-	}
-	client := app.NewTrustedClientEntry(app.Dependencies{
-		Store: store, Inspector: inspector, Clock: system.NewClock(), IDs: system.NewIDGenerator(),
-		Detector: secretdetect.New(), SchemaVersion: sqlite.SchemaVersion,
-	})
-	u := &ui{lang: terminal.Spanish, in: bufio.NewReader(strings.NewReader("")), out: new(bytes.Buffer), err: new(bytes.Buffer)}
-	code := u.runDelete(context.Background(), client, options{
-		person: "person-1", device: "device-1",
-		memoryID: string(main.MemoryID), reason: "other", mark: mainMark, confirm: true,
-		also: []string{string(linked.MemoryID) + ":" + linkedMark},
-	})
-	out := u.out.(*bytes.Buffer).String()
-	errOut := u.err.(*bytes.Buffer).String()
-	if code != 1 {
-		t.Fatalf("partial delete exit = %d, want 1; stdout %q stderr %q", code, out, errOut)
-	}
-	if memoryExists(t, f.dbPath, linked.MemoryID) {
-		t.Errorf("the --also memory was not deleted before the failure")
-	}
-	if !memoryExists(t, f.dbPath, main.MemoryID) {
-		t.Errorf("the failed main deletion removed the memory")
-	}
-	for _, want := range []string{
-		terminal.CommandText(terminal.Spanish, "delete_deleted_heading"),
-		terminal.CommandText(terminal.Spanish, "delete_not_deleted_heading"),
-		terminal.CommandText(terminal.Spanish, "delete_partial_notice"),
-		string(linked.MemoryID),
-		string(main.MemoryID),
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("partial report does not contain %q:\n%s", want, out)
-		}
-	}
-}
-
 // T169, S5: the preview names the effect on a previous memory, counts the
 // linked memories of other projects that are hidden, and shows each linked
 // memory with its own mark previewed on its own.
@@ -761,57 +683,14 @@ func TestStatusCleanupRefusesExtraOptions(t *testing.T) {
 		{"confirm", []string{"status", "--cleanup", "--confirm"}},
 		{"project id", []string{"status", "--cleanup", "--project-id", "project-1"}},
 		{"match token", []string{"status", "--cleanup", "--match-token", "token-1"}},
+		// A flag given with an empty value is refused too: the check is on the
+		// flag being supplied, not on its trimmed value.
+		{"empty path", []string{"status", "--cleanup", "--path", ""}},
 	}
 	for _, tc := range cases {
 		code, out, errOut := f.runCommand("", tc.args...)
 		if code != 1 || !strings.Contains(errOut, "[invalid_input]") || strings.TrimSpace(out) != "" {
 			t.Errorf("%s exit = %d, want 1 with invalid_input and no output; stdout %q stderr %q", tc.name, code, out, errOut)
-		}
-	}
-}
-
-// R1-002: sameVerifiedState compares a fresh preview with the one verified at
-// the start, ignoring only what the deletions of the chosen memories cause.
-func TestSameVerifiedState(t *testing.T) {
-	const mainID, linkedID, otherID = domain.ID("mem-main"), domain.ID("mem-linked"), domain.ID("mem-other")
-	base := app.DeletePreviewResult{
-		MemoryID: mainID, CurrentVersion: 1, Content: "El motor es SQLite.",
-		MemoryType: domain.MemoryTypeSemantic, Status: domain.StatusActive, Scope: domain.ScopeProject,
-		VersionCount: 1, EvidenceCount: 1, RelationCount: 1, OpenCaseCount: 1,
-		Linked: []app.LinkedMemory{
-			{MemoryID: linkedID, Link: app.DeleteLinkRelated},
-			{MemoryID: otherID, Link: app.DeleteLinkContradiction},
-		},
-		Effects: []app.DeleteEffect{{MemoryID: linkedID, Effect: "annulled"}},
-	}
-	chosen := map[domain.ID]bool{linkedID: true}
-	cases := []struct {
-		name string
-		edit func(*app.DeletePreviewResult)
-		want bool
-	}{
-		{"identical", func(*app.DeletePreviewResult) {}, true},
-		{"only chosen links, relations and effects gone", func(r *app.DeletePreviewResult) {
-			r.Linked, r.RelationCount, r.Effects = r.Linked[1:], 0, nil
-		}, true},
-		{"a new linked memory", func(r *app.DeletePreviewResult) {
-			r.Linked = append(r.Linked, app.LinkedMemory{MemoryID: "mem-new", Link: app.DeleteLinkCandidate})
-		}, false},
-		{"a new case", func(r *app.DeletePreviewResult) { r.OpenCaseCount++ }, false},
-		{"a new effect", func(r *app.DeletePreviewResult) {
-			r.Effects = append(r.Effects, app.DeleteEffect{MemoryID: otherID, Effect: "succession"})
-		}, false},
-		{"a changed status", func(r *app.DeletePreviewResult) { r.Status = domain.StatusSuperseded }, false},
-		{"a new hidden one", func(r *app.DeletePreviewResult) { r.HiddenLinked++ }, false},
-		{"one more evidence", func(r *app.DeletePreviewResult) { r.EvidenceCount++ }, false},
-	}
-	for _, tc := range cases {
-		fresh := base
-		fresh.Linked = append([]app.LinkedMemory{}, base.Linked...)
-		fresh.Effects = append([]app.DeleteEffect{}, base.Effects...)
-		tc.edit(&fresh)
-		if got := sameVerifiedState(deletePlanEntry{preview: base}, fresh, chosen); got != tc.want {
-			t.Errorf("%s: sameVerifiedState = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

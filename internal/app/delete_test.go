@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -747,5 +749,461 @@ func TestDeleteClosesCaseOfOtherMemoryNamingIt(t *testing.T) {
 	}
 	if after := stateOf(h.get(t, other.MemoryID)); !reflect.DeepEqual(after, otherBefore) {
 		t.Errorf("other memory changed: %+v -> %+v", otherBefore, after)
+	}
+}
+
+// alsoTarget builds one Also target from a preview.
+func alsoTarget(p DeletePreviewResult) DeleteTarget {
+	return DeleteTarget{MemoryID: p.MemoryID, ExpectedVersion: p.CurrentVersion, StateMark: p.StateMark}
+}
+
+// T170, user decision 2027-01-01 (all or nothing in one operation): deletion of
+// several memories is one atomic operation: every mark and version is checked
+// together, all are deleted together, each keeps its own record, and any change
+// refuses the whole call.
+func TestDeleteSeveralIsAllOrNothing(t *testing.T) {
+	t.Run("both deleted together", func(t *testing.T) {
+		h := newT5(t)
+		folder := h.folder(t, "notes")
+		a := h.saveSearch(t, "several-a", "El motor de base de datos es SQLite.", folder)
+		b, err := h.agentSupersede(t, supersedeNewContent("several-b", a.MemoryID, 1,
+			"El motor de base de datos es PostgreSQL."))
+		if err != nil {
+			t.Fatalf("Supersede = %v", err)
+		}
+		pMain := h.previewFor(t, b.MemoryID)
+		pAlso := h.previewFor(t, a.MemoryID)
+
+		res, err := h.trustedDelete(t, DeleteRequest{
+			MemoryID:        pMain.MemoryID,
+			ExpectedVersion: pMain.CurrentVersion,
+			StateMark:       pMain.StateMark,
+			ReasonCode:      domain.ReasonOther,
+			IdempotencyKey:  "several-1",
+			Also:            []DeleteTarget{alsoTarget(pAlso)},
+		})
+		if err != nil {
+			t.Fatalf("Delete(main + also) = %v", err)
+		}
+		// Both are gone, each with its own record.
+		for _, id := range []domain.ID{a.MemoryID, b.MemoryID} {
+			if _, err := h.getAs(t, id, false); !domain.IsCode(err, domain.CodeNotFound) {
+				t.Errorf("get(%q) err = %v, want not_found", id, err)
+			}
+			if _, err := h.findDeletionMark(t, id); err != nil {
+				t.Errorf("FindDeletionMark(%q) = %v, want a record", id, err)
+			}
+		}
+		// No succession case: the previous memory was deleted too.
+		if cases := h.openSuccessionCases(t, a.MemoryID); len(cases) != 0 {
+			t.Errorf("succession cases = %+v, want none when both memories are deleted", cases)
+		}
+		// The result lists both memories.
+		if res.MemoryID != b.MemoryID || len(res.Also) != 1 || res.Also[0].MemoryID != a.MemoryID {
+			t.Errorf("Delete result = %q also %+v, want the main %q and the also %q",
+				res.MemoryID, res.Also, b.MemoryID, a.MemoryID)
+		}
+	})
+
+	t.Run("change before delete refuses everything", func(t *testing.T) {
+		h := newT5(t)
+		folder := h.folder(t, "notes")
+		a := h.saveSearch(t, "several-chg-a", "El motor de base de datos es SQLite.", folder)
+		b, err := h.agentSupersede(t, supersedeNewContent("several-chg-b", a.MemoryID, 1,
+			"El motor de base de datos es PostgreSQL."))
+		if err != nil {
+			t.Fatalf("Supersede = %v", err)
+		}
+		pMain := h.previewFor(t, b.MemoryID)
+		pAlso := h.previewFor(t, a.MemoryID)
+		// The main memory changes after its preview: evidence is added.
+		if _, err := h.trustedUpdate(t, UpdateRequest{
+			IdempotencyKey:  "several-chg-evidence",
+			MemoryID:        b.MemoryID,
+			ExpectedVersion: 1,
+			Evidence:        []EvidenceInput{reportEvidence("informe adicional")},
+		}); err != nil {
+			t.Fatalf("trusted Update(evidence) = %v", err)
+		}
+		before := fullStoreCounts(t, h.dbPath)
+		_, err = h.trustedDelete(t, DeleteRequest{
+			MemoryID:        pMain.MemoryID,
+			ExpectedVersion: pMain.CurrentVersion,
+			StateMark:       pMain.StateMark,
+			ReasonCode:      domain.ReasonOther,
+			IdempotencyKey:  "several-chg-key",
+			Also:            []DeleteTarget{alsoTarget(pAlso)},
+		})
+		requireCode(t, err, domain.CodeVersionConflict, "state_mark")
+		var de *domain.Error
+		if !errors.As(err, &de) || de.Data["memory_id"] != b.MemoryID {
+			t.Errorf("conflict error data = %v, want the memory id %q", de, b.MemoryID)
+		}
+		assertNoIdempotencyKey(t, h.dbPath, "several-chg-key")
+		if after := fullStoreCounts(t, h.dbPath); !equalCounts(after, before) {
+			t.Errorf("refused several delete wrote to the store: %v -> %v", before, after)
+		}
+		for _, id := range []domain.ID{a.MemoryID, b.MemoryID} {
+			if _, err := h.getAs(t, id, false); err != nil {
+				t.Errorf("refused several delete removed %q: %v", id, err)
+			}
+			if _, err := h.findDeletionMark(t, id); !domain.IsCode(err, domain.CodeNotFound) {
+				t.Errorf("refused several delete wrote a record for %q: %v", id, err)
+			}
+		}
+		if cases := h.openSuccessionCases(t, a.MemoryID); len(cases) != 0 {
+			t.Errorf("refused several delete opened succession cases: %+v", cases)
+		}
+	})
+
+	t.Run("linked change before delete refuses everything", func(t *testing.T) {
+		h := newT5(t)
+		folder := h.folder(t, "notes")
+		a := h.saveSearch(t, "several-lnk-a", "El motor de base de datos es SQLite.", folder)
+		b, err := h.agentSupersede(t, supersedeNewContent("several-lnk-b", a.MemoryID, 1,
+			"El motor de base de datos es PostgreSQL."))
+		if err != nil {
+			t.Fatalf("Supersede = %v", err)
+		}
+		pMain := h.previewFor(t, b.MemoryID)
+		pAlso := h.previewFor(t, a.MemoryID)
+		// A new memory is linked to the also one after its preview.
+		other := h.saveSearch(t, "several-lnk-other", "El motor de base de datos es MySQL.", folder)
+		if _, err := h.agentLink(t, LinkRequest{
+			IdempotencyKey: "several-lnk-rel",
+			FromMemoryID:   a.MemoryID,
+			ToMemoryID:     other.MemoryID,
+			RelationType:   domain.RelationTypeRelatesTo,
+		}); err != nil {
+			t.Fatalf("Link = %v", err)
+		}
+		before := fullStoreCounts(t, h.dbPath)
+		_, err = h.trustedDelete(t, DeleteRequest{
+			MemoryID:        pMain.MemoryID,
+			ExpectedVersion: pMain.CurrentVersion,
+			StateMark:       pMain.StateMark,
+			ReasonCode:      domain.ReasonOther,
+			IdempotencyKey:  "several-lnk-key",
+			Also:            []DeleteTarget{alsoTarget(pAlso)},
+		})
+		requireCode(t, err, domain.CodeVersionConflict, "state_mark")
+		var de *domain.Error
+		if !errors.As(err, &de) || de.Data["memory_id"] != a.MemoryID {
+			t.Errorf("conflict error data = %v, want the memory id %q", de, a.MemoryID)
+		}
+		assertNoIdempotencyKey(t, h.dbPath, "several-lnk-key")
+		if after := fullStoreCounts(t, h.dbPath); !equalCounts(after, before) {
+			t.Errorf("refused several delete wrote to the store: %v -> %v", before, after)
+		}
+		for _, id := range []domain.ID{a.MemoryID, b.MemoryID} {
+			if _, err := h.getAs(t, id, false); err != nil {
+				t.Errorf("refused several delete removed %q: %v", id, err)
+			}
+		}
+	})
+}
+
+// openWriteDB opens a writable connection to the test database so a test can
+// install an abort trigger or read raw rows.
+func openWriteDB(t *testing.T, dbPath string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+dbPath+"?_busy_timeout=5000")
+	if err != nil {
+		t.Fatalf("open writable %s: %v", dbPath, err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+// Several targets: a foreign or unlinked id, duplicates and the main id are
+// invalid_input on also and delete nothing.
+func TestDeleteSeveralValidationRefusesAlso(t *testing.T) {
+	h := newT5(t)
+	folder := h.folder(t, "notes")
+	a := h.saveSearch(t, "val-a", "El motor de base de datos es SQLite.", folder)
+	b, err := h.agentSupersede(t, supersedeNewContent("val-b", a.MemoryID, 1,
+		"El motor de base de datos es PostgreSQL."))
+	if err != nil {
+		t.Fatalf("Supersede = %v", err)
+	}
+	pMain := h.previewFor(t, b.MemoryID)
+	pAlso := h.previewFor(t, a.MemoryID)
+	unlinked := h.saveSearch(t, "val-unlinked", "El motor de base de datos es MySQL.", folder)
+	pUnlinked := h.previewFor(t, unlinked.MemoryID)
+
+	cases := []struct {
+		name string
+		also []DeleteTarget
+	}{
+		{"foreign id", []DeleteTarget{alsoTarget(pUnlinked)}},
+		{"duplicate", []DeleteTarget{alsoTarget(pAlso), alsoTarget(pAlso)}},
+		{"main id", []DeleteTarget{alsoTarget(pAlso), alsoTarget(pMain)}},
+		{"incomplete", []DeleteTarget{{MemoryID: a.MemoryID, ExpectedVersion: 1}}},
+		{"empty id", []DeleteTarget{{MemoryID: "", ExpectedVersion: 1, StateMark: "x"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := fullStoreCounts(t, h.dbPath)
+			_, err := h.trustedDelete(t, DeleteRequest{
+				MemoryID:        pMain.MemoryID,
+				ExpectedVersion: pMain.CurrentVersion,
+				StateMark:       pMain.StateMark,
+				ReasonCode:      domain.ReasonOther,
+				IdempotencyKey:  "val-key-" + tc.name,
+				Also:            tc.also,
+			})
+			requireCode(t, err, domain.CodeInvalidInput, "also")
+			assertNoIdempotencyKey(t, h.dbPath, "val-key-"+tc.name)
+			if after := fullStoreCounts(t, h.dbPath); !equalCounts(after, before) {
+				t.Errorf("refused several delete wrote to the store: %v -> %v", before, after)
+			}
+			if _, err := h.getAs(t, b.MemoryID, false); err != nil {
+				t.Errorf("refused several delete removed the main memory: %v", err)
+			}
+		})
+	}
+}
+
+// A failure during the second deletion rolls back everything: nothing deleted,
+// no record, no closed case.
+func TestDeleteSeveralRollsBackOnFailureInsideTransaction(t *testing.T) {
+	h := newT5(t)
+	folder := h.folder(t, "notes")
+	a := h.saveSearch(t, "rb-a", "El motor de base de datos es SQLite.", folder)
+	b, err := h.agentSupersede(t, supersedeNewContent("rb-b", a.MemoryID, 1,
+		"El motor de base de datos es PostgreSQL."))
+	if err != nil {
+		t.Fatalf("Supersede = %v", err)
+	}
+	pMain := h.previewFor(t, b.MemoryID)
+	pAlso := h.previewFor(t, a.MemoryID)
+
+	// The abort trigger on memory_versions for the main memory fires while the
+	// transaction is deleting the main memory, after the also memory's rows
+	// were already touched: the whole transaction must roll back.
+	raw := openWriteDB(t, h.dbPath)
+	if _, err := raw.Exec(`CREATE TRIGGER fail_main_versions
+		BEFORE DELETE ON memory_versions
+		WHEN OLD.memory_id = '` + string(b.MemoryID) + `'
+		BEGIN SELECT RAISE(ABORT, 'blocked main versions'); END`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	before := fullStoreCounts(t, h.dbPath)
+	_, err = h.trustedDelete(t, DeleteRequest{
+		MemoryID:        pMain.MemoryID,
+		ExpectedVersion: pMain.CurrentVersion,
+		StateMark:       pMain.StateMark,
+		ReasonCode:      domain.ReasonOther,
+		IdempotencyKey:  "rb-key",
+		Also:            []DeleteTarget{alsoTarget(pAlso)},
+	})
+	if err == nil {
+		t.Fatal("Delete with a failing trigger = nil, want the trigger abort")
+	}
+	assertNoIdempotencyKey(t, h.dbPath, "rb-key")
+	if after := fullStoreCounts(t, h.dbPath); !equalCounts(after, before) {
+		t.Errorf("rolled back several delete wrote to the store: %v -> %v", before, after)
+	}
+	for _, id := range []domain.ID{a.MemoryID, b.MemoryID} {
+		if _, err := h.getAs(t, id, false); err != nil {
+			t.Errorf("rolled back several delete removed %q: %v", id, err)
+		}
+		if _, err := h.findDeletionMark(t, id); !domain.IsCode(err, domain.CodeNotFound) {
+			t.Errorf("rolled back several delete wrote a record for %q: %v", id, err)
+		}
+	}
+	if cases := h.openSuccessionCases(t, a.MemoryID); len(cases) != 0 {
+		t.Errorf("rolled back several delete opened succession cases: %+v", cases)
+	}
+}
+
+// The same key replays the same answer; the same key with another Also set is
+// idempotency_conflict.
+func TestDeleteSeveralIdempotency(t *testing.T) {
+	h := newT5(t)
+	folder := h.folder(t, "notes")
+	a := h.saveSearch(t, "idem-a", "El motor de base de datos es SQLite.", folder)
+	b, err := h.agentSupersede(t, supersedeNewContent("idem-b", a.MemoryID, 1,
+		"El motor de base de datos es PostgreSQL."))
+	if err != nil {
+		t.Fatalf("Supersede = %v", err)
+	}
+	c := h.saveSearch(t, "idem-c", "El motor de base de datos es MySQL.", folder)
+	pMain := h.previewFor(t, b.MemoryID)
+	pAlso := h.previewFor(t, a.MemoryID)
+	pOther := h.previewFor(t, c.MemoryID)
+	req := DeleteRequest{
+		MemoryID:        pMain.MemoryID,
+		ExpectedVersion: pMain.CurrentVersion,
+		StateMark:       pMain.StateMark,
+		ReasonCode:      domain.ReasonOther,
+		IdempotencyKey:  "idem-key",
+		Also:            []DeleteTarget{alsoTarget(pAlso)},
+	}
+	first, err := h.trustedDelete(t, req)
+	if err != nil {
+		t.Fatalf("Delete = %v", err)
+	}
+	replay, err := h.trustedDelete(t, req)
+	if err != nil {
+		t.Fatalf("Delete replay = %v", err)
+	}
+	if !reflect.DeepEqual(replay, first) {
+		t.Errorf("replay = %+v, want %+v", replay, first)
+	}
+	// The same key with another Also set is idempotency_conflict.
+	other := req
+	other.Also = []DeleteTarget{alsoTarget(pOther)}
+	_, err = h.trustedDelete(t, other)
+	requireCode(t, err, domain.CodeIdempotencyConflict, "idempotency_key")
+	if _, err := h.getAs(t, c.MemoryID, false); err != nil {
+		t.Errorf("conflicting key removed the other memory: %v", err)
+	}
+}
+
+// Chain A0←A←B deleting A and B together: one succession case for A0, reported
+// in the Effects of the result.
+func TestDeleteSeveralChainOpensOneSuccessionForA0(t *testing.T) {
+	h := newT5(t)
+	folder := h.folder(t, "notes")
+	a0 := h.saveSearch(t, "ch-a0", "El motor de base de datos es SQLite.", folder)
+	a, err := h.agentSupersede(t, supersedeNewContent("ch-a", a0.MemoryID, 1, "El motor de base de datos es PostgreSQL."))
+	if err != nil {
+		t.Fatalf("Supersede A = %v", err)
+	}
+	b, err := h.agentSupersede(t, supersedeNewContent("ch-b", a.MemoryID, 1, "El motor de base de datos es MySQL."))
+	if err != nil {
+		t.Fatalf("Supersede B = %v", err)
+	}
+	pB := h.previewFor(t, b.MemoryID)
+	pA := h.previewFor(t, a.MemoryID)
+
+	res, err := h.trustedDelete(t, DeleteRequest{
+		MemoryID:        pB.MemoryID,
+		ExpectedVersion: pB.CurrentVersion,
+		StateMark:       pB.StateMark,
+		ReasonCode:      domain.ReasonOther,
+		IdempotencyKey:  "ch-key",
+		Also:            []DeleteTarget{alsoTarget(pA)},
+	})
+	if err != nil {
+		t.Fatalf("Delete(A + B) = %v", err)
+	}
+	cases := h.openSuccessionCases(t, a0.MemoryID)
+	if len(cases) != 1 {
+		t.Fatalf("succession cases for A0 = %+v, want exactly one", cases)
+	}
+	// The effect on A0 is reported: in the main result or in the Also entry.
+	var reported bool
+	for _, e := range res.Effects {
+		if e.MemoryID == a0.MemoryID && e.Effect == "succession" {
+			reported = true
+		}
+	}
+	for _, one := range res.Also {
+		for _, e := range one.Effects {
+			if e.MemoryID == a0.MemoryID && e.Effect == "succession" {
+				reported = true
+			}
+		}
+	}
+	if !reported {
+		t.Errorf("result Effects = %+v also %+v, want succession on A0 %q", res.Effects, res.Also, a0.MemoryID)
+	}
+}
+
+// Contradiction partners deleted together: the contradiction case is closed
+// once with memory_deleted, not left half-referencing a deleted memory.
+func TestDeleteSeveralContradictionPartnersTogether(t *testing.T) {
+	h := newT5(t)
+	folder := h.folder(t, "notes")
+	first := h.saveSearch(t, "con-a", "El motor de base de datos es SQLite.", folder)
+	second := h.saveSearch(t, "con-b", "El motor de base de datos no es SQLite.", folder)
+	link, err := h.agentLink(t, LinkRequest{
+		IdempotencyKey: "con-link",
+		FromMemoryID:   first.MemoryID,
+		ToMemoryID:     second.MemoryID,
+		RelationType:   domain.RelationTypeContradicts,
+		Reason:         "se contradicen",
+	})
+	if err != nil {
+		t.Fatalf("Link = %v", err)
+	}
+	pMain := h.previewFor(t, first.MemoryID)
+	pAlso := h.previewFor(t, second.MemoryID)
+
+	res, err := h.trustedDelete(t, DeleteRequest{
+		MemoryID:        pMain.MemoryID,
+		ExpectedVersion: pMain.CurrentVersion,
+		StateMark:       pMain.StateMark,
+		ReasonCode:      domain.ReasonOther,
+		IdempotencyKey:  "con-key",
+		Also:            []DeleteTarget{alsoTarget(pAlso)},
+	})
+	if err != nil {
+		t.Fatalf("Delete(both) = %v", err)
+	}
+	row := readCaseRow(t, h, link.CaseID)
+	if row.Status != "closed" || row.Resolution != "memory_deleted" {
+		t.Errorf("contradiction case = %+v, want closed/memory_deleted", row)
+	}
+	// The case is reported closed once, in one of the two results.
+	closedOnce := 0
+	for _, id := range res.ClosedCaseIDs {
+		if id == link.CaseID {
+			closedOnce++
+		}
+	}
+	for _, one := range res.Also {
+		for _, id := range one.ClosedCaseIDs {
+			if id == link.CaseID {
+				closedOnce++
+			}
+		}
+	}
+	if closedOnce != 1 {
+		t.Errorf("contradiction case %q reported closed %d times, want once", link.CaseID, closedOnce)
+	}
+}
+
+// T178 repeated with two memories deleted together: the marker word in both
+// leaves no bytes in the database, -wal or -shm.
+func TestT178TwoMemoriesDeletedTogetherLeaveNoBytes(t *testing.T) {
+	h := newT5(t)
+	folder := h.folder(t, "notes")
+	const marker = "quetzalcoatlxmarker"
+	first := h.saveSearch(t, "t178-two-a", "Decidimos usar "+marker+" como motor.", folder)
+	second := h.saveSearch(t, "t178-two-b", "El motor de base de datos usa "+marker+".", folder)
+	if _, err := h.agentLink(t, LinkRequest{
+		IdempotencyKey: "t178-two-link",
+		FromMemoryID:   first.MemoryID,
+		ToMemoryID:     second.MemoryID,
+		RelationType:   domain.RelationTypeRelatesTo,
+	}); err != nil {
+		t.Fatalf("Link = %v", err)
+	}
+	pMain := h.previewFor(t, first.MemoryID)
+	pAlso := h.previewFor(t, second.MemoryID)
+	if _, err := h.trustedDelete(t, DeleteRequest{
+		MemoryID:        pMain.MemoryID,
+		ExpectedVersion: pMain.CurrentVersion,
+		StateMark:       pMain.StateMark,
+		ReasonCode:      domain.ReasonSensitiveData,
+		IdempotencyKey:  "t178-two-key",
+		Also:            []DeleteTarget{alsoTarget(pAlso)},
+	}); err != nil {
+		t.Fatalf("Delete(two) = %v", err)
+	}
+	for _, path := range []string{h.dbPath, h.dbPath + "-wal", h.dbPath + "-shm"} {
+		data, err := os.ReadFile(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		if strings.Contains(strings.ToLower(string(data)), marker) {
+			t.Errorf("%s still contains the marker word %q", filepath.Base(path), marker)
+		}
 	}
 }

@@ -39,6 +39,7 @@ type options struct {
 	resolution     string
 	expected       int
 	path           string
+	pathGiven      bool
 	confirm        bool
 	projectID      string
 	matchToken     string
@@ -205,6 +206,7 @@ func parseArgs(args []string) (options, []string, error) {
 			opts.expected = n
 		case "path":
 			opts.path = value
+			opts.pathGiven = true
 		case "project-id":
 			opts.projectID = value
 		case "match-token":
