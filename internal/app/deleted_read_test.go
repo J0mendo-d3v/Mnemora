@@ -444,3 +444,102 @@ func TestStatusCleanupRereadOtherOperationIsIdempotencyConflict(t *testing.T) {
 	})
 	requireCode(t, err, domain.CodeIdempotencyConflict, "idempotency_key")
 }
+
+// The recovery of statusCleanup treats a rejected insert as a lost key race
+// only when the re-read finds the key: if it is not_found, the original error
+// is returned unchanged.
+type cleanupNoKeyStore struct {
+	port.MemoryStore
+	failInsert bool
+}
+
+func (s *cleanupNoKeyStore) WithinTx(ctx context.Context, fn func(ctx context.Context, tx port.MemoryTx) error) error {
+	return s.MemoryStore.WithinTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
+		if s.failInsert {
+			return domain.NewError(domain.CodeInvalidInput, "some_other_field", nil)
+		}
+		return fn(ctx, tx)
+	})
+}
+
+func TestStatusCleanupOriginalErrorWhenKeyNotFoundOnReread(t *testing.T) {
+	base := newMemStore()
+	store := &cleanupNoKeyStore{MemoryStore: base}
+	deps := Dependencies{
+		Store:         store,
+		Clock:         newStepClock(),
+		IDs:           &seqIDGen{},
+		Detector:      secretdetect.New(),
+		SchemaVersion: 1,
+	}
+	entry := NewTrustedClientEntry(deps)
+
+	// The read before the cleanup sees no key; the cleanup runs; the insert
+	// fails with invalid_input on another field and the re-read finds no key.
+	store.failInsert = true
+	_, err := entry.Status(context.Background(), StatusRequest{
+		Actor: personActor(), Cleanup: true, IdempotencyKey: "cleanup-original",
+	})
+	requireCode(t, err, domain.CodeInvalidInput, "some_other_field")
+}
+
+// R3-003 (§14): for a deleted GLOBAL memory that had replaced another and was
+// saved from P1, read from P2 the record shows no project, no origin project
+// and no replacement ids; from P1 the origin project and the replacement ids
+// are shown.
+func TestT173DeletedGlobalRecordHidesProjectAndReplacementIDsFromOtherProject(t *testing.T) {
+	h := newT5(t)
+	p1Folder := h.folder(t, "p1")
+	// A global previous memory and a global replacement saved from P1.
+	prevReq := completeSave("r3-prev", "Decidimos usar SQLite en todos los proyectos.", p1Folder)
+	prevReq.Scope = domain.ScopeGlobal
+	prev, err := h.trustedSave(t, prevReq)
+	if err != nil {
+		t.Fatalf("trusted Save(prev global) = %v", err)
+	}
+	nextReq := supersedeNewContent("r3-next", prev.MemoryID, 1, "Decidimos usar PostgreSQL en todos los proyectos.")
+	nextReq.ValidFrom = nil
+	next, err := h.trustedSupersede(t, nextReq)
+	if err != nil {
+		t.Fatalf("trusted Supersede(global) = %v", err)
+	}
+	otherP2 := h.saveSearch(t, "r3-p2", "El motor de base de datos es MySQL.", h.folder(t, "p2"))
+	h.deleteMemoryOf(t, next.MemoryID, "r3-delete-next")
+
+	// From P1: origin project and the replaced id are present.
+	own, err := h.getDeletedAs(t, next.MemoryID, prev.ProjectID, true)
+	if err != nil {
+		t.Fatalf("get(deleted global, P1) = %v", err)
+	}
+	if own.Deleted == nil {
+		t.Fatal("get(deleted global, P1) Deleted = nil")
+	}
+	if own.Deleted.OriginProjectID != prev.ProjectID {
+		t.Errorf("P1 OriginProjectID = %q, want %q", own.Deleted.OriginProjectID, prev.ProjectID)
+	}
+	if len(own.Deleted.ReplacedMemoryIDs) != 1 || own.Deleted.ReplacedMemoryIDs[0] != prev.MemoryID {
+		t.Errorf("P1 ReplacedMemoryIDs = %v, want [%q]", own.Deleted.ReplacedMemoryIDs, prev.MemoryID)
+	}
+	if len(own.Deleted.ReplacingMemoryIDs) != 0 {
+		t.Errorf("P1 ReplacingMemoryIDs = %v, want empty (nothing replaced it)", own.Deleted.ReplacingMemoryIDs)
+	}
+	if own.Deleted.ProjectID != "" {
+		t.Errorf("P1 ProjectID = %q, want empty for a global mark", own.Deleted.ProjectID)
+	}
+
+	// From P2: project, origin project and replacement ids are all empty.
+	foreign, err := h.getDeletedAs(t, next.MemoryID, otherP2.ProjectID, true)
+	if err != nil {
+		t.Fatalf("get(deleted global, P2) = %v", err)
+	}
+	if foreign.Deleted == nil {
+		t.Fatal("get(deleted global, P2) Deleted = nil")
+	}
+	rec := foreign.Deleted
+	if rec.ProjectID != "" || rec.OriginProjectID != "" {
+		t.Errorf("P2 ProjectID/OriginProjectID = %q/%q, want both empty", rec.ProjectID, rec.OriginProjectID)
+	}
+	if len(rec.ReplacedMemoryIDs) != 0 || len(rec.ReplacingMemoryIDs) != 0 {
+		t.Errorf("P2 Replaced/Replacing ids = %v/%v, want both empty", rec.ReplacedMemoryIDs, rec.ReplacingMemoryIDs)
+	}
+}

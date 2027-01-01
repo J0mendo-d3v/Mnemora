@@ -239,21 +239,33 @@ func (d Dependencies) statusCleanup(ctx context.Context, req StatusRequest) (por
 			return "", err
 		}
 		// Another concurrent first call with the same key stored it first: read
-		// it again and answer as a replay, never as an invalid key. The cleanup
-		// already ran. (§14)
+		// the key again and answer as a replay, never as an invalid key. If the
+		// key is not there, the original error stands and is returned as is: a
+		// rejected insert is not evidence of a lost race by itself (§14).
 		var storedResult port.PhysicalCleanupResult
+		found := false
 		readErr := d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
 			stored, findErr := tx.FindIdempotencyKey(ctx, req.IdempotencyKey)
 			if findErr != nil {
+				if domain.IsCode(findErr, domain.CodeNotFound) {
+					return nil
+				}
 				return findErr
 			}
 			if stored.Operation != "status.cleanup" || stored.Fingerprint != fingerprint {
 				return domain.NewError(domain.CodeIdempotencyConflict, "idempotency_key", nil)
 			}
-			return json.Unmarshal(stored.Result, &storedResult)
+			if unmarshalErr := json.Unmarshal(stored.Result, &storedResult); unmarshalErr != nil {
+				return unmarshalErr
+			}
+			found = true
+			return nil
 		})
 		if readErr != nil {
 			return "", readErr
+		}
+		if !found {
+			return "", err
 		}
 		return storedResult, nil
 	}
