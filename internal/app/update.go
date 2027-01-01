@@ -454,6 +454,26 @@ func (d Dependencies) applyUpdate(
 	if trusted && newProvenance == domain.ProvenanceDeclared {
 		newProvenance = domain.ProvenanceSelected
 	}
+	// §5, S2: an agent changing the content or meaning of a cited or selected
+	// memory creates a version born declared; never inherits cited or selected
+	// (T50, T124). The one exception is a change of topic_key and/or
+	// scope_component alone on a memory that is not a confirmed decision: the
+	// meaning does not change and the new version keeps its origin level
+	// (T123, T137).
+	if req.Actor.Kind == domain.ActorAgent {
+		newProvenance = domain.ProvenanceDeclared
+		origin := current.ProvenanceLevel()
+		if (origin == domain.ProvenanceCited || origin == domain.ProvenanceSelected) &&
+			keyOnlyChange(current, currentEntities, next, nextEntities) {
+			confirmed, err := isConfirmedDecision(ctx, tx, current)
+			if err != nil {
+				return UpdateResult{}, err
+			}
+			if !confirmed {
+				newProvenance = origin
+			}
+		}
+	}
 	// The candidate compared for the no-op check uses the memory's CURRENT stored
 	// provenance, not the admitted input level: an evidence-only or no-op update
 	// never changes the origin level, so a provenance difference introduced by
@@ -715,6 +735,25 @@ type nextVersionFields struct {
 	confidence      *domain.Confidence
 	validFrom       time.Time
 	validUntil      *time.Time
+}
+
+// keyOnlyChange reports whether the only versioned change the update makes is
+// topic_key and/or scope_component, with the entity set untouched (§5).
+func keyOnlyChange(current domain.MemoryVersion, currentEntities []domain.Entity, next nextVersionFields, nextEntities []domain.Entity) bool {
+	if next.content != current.Content() ||
+		next.source != current.Source() ||
+		next.memoryType != current.MemoryType() ||
+		next.retrievalCue != current.RetrievalCue() ||
+		next.relevance != current.Relevance() ||
+		next.epistemicStatus != current.EpistemicStatus() ||
+		!sameOptionalConfidence(next.confidence, current.Confidence()) ||
+		!next.validFrom.Equal(current.ValidFrom()) ||
+		!sameOptionalTime(next.validUntil, current.ValidUntil()) ||
+		!sameEntitySet(currentEntities, nextEntities) {
+		return false
+	}
+	return domain.NormalizeTopicKey(next.topicKey) != current.TopicKey() ||
+		next.scopeComponent != current.ScopeComponent()
 }
 
 // sameVersion reports whether every versioned field of the two versions is
