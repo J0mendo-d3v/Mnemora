@@ -89,6 +89,12 @@ func (e *AgentEntry) Link(ctx context.Context, req LinkRequest) (LinkResult, err
 	return e.deps.link(ctx, req)
 }
 
+// Supersede runs the supersede use case for an agent.
+func (e *AgentEntry) Supersede(ctx context.Context, req SupersedeRequest) (SupersedeResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.supersede(ctx, req, false)
+}
+
 // Resolve runs the resolve use case for an agent. The actor kind is always
 // agent, so the use case refuses closing an approval case with forbidden (T49).
 func (e *AgentEntry) Resolve(ctx context.Context, req ResolveRequest) (ResolveResult, error) {
@@ -165,6 +171,12 @@ func (e *TrustedClientEntry) Pending(ctx context.Context, req PendingRequest) (P
 func (e *TrustedClientEntry) Link(ctx context.Context, req LinkRequest) (LinkResult, error) {
 	req.Actor = e.actor(req.Actor)
 	return e.deps.link(ctx, req)
+}
+
+// Supersede runs the supersede use case for the trusted client.
+func (e *TrustedClientEntry) Supersede(ctx context.Context, req SupersedeRequest) (SupersedeResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.supersede(ctx, req, true)
 }
 
 // Resolve runs the resolve use case for the trusted client: the only entry

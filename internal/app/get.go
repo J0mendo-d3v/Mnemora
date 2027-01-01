@@ -215,17 +215,19 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 			Authority:            authority,
 			DecisionConfirmation: record.DecisionConfirmation,
 			ValidFrom:            version.ValidFrom(),
-			ValidUntil:           version.ValidUntil(),
-			CreatedAt:            version.CreatedAt(),
-			UpdatedAt:            record.UpdatedAt,
-			Entities:             entities,
-			Evidence:             evidenceViews(evidence),
-			MissingFields:        completeness.MissingFields,
-			OpenCases:            openCases,
-			Contradictions:       contradictionLabelsOf(labels),
-			Relations:            relationViews(relations),
-			NotConfirmed:         record.DecisionConfirmation == domain.DecisionPending || record.DecisionConfirmation == domain.DecisionDeclined,
-			PendingProposal:      pendingProposal,
+			// §10: supersede closes validity on the memory row without rewriting
+			// an immutable version, so get reports the memory's valid_until.
+			ValidUntil:      record.ValidUntil,
+			CreatedAt:       version.CreatedAt(),
+			UpdatedAt:       record.UpdatedAt,
+			Entities:        entities,
+			Evidence:        evidenceViews(evidence),
+			MissingFields:   completeness.MissingFields,
+			OpenCases:       openCases,
+			Contradictions:  contradictionLabelsOf(labels),
+			Relations:       relationViews(relations),
+			NotConfirmed:    record.DecisionConfirmation == domain.DecisionPending || record.DecisionConfirmation == domain.DecisionDeclined,
+			PendingProposal: pendingProposal,
 		}
 		return nil
 	})
