@@ -44,6 +44,12 @@ func withIdempotency[Req any, Res any](
 		stored, err := tx.FindIdempotencyKey(ctx, key)
 		switch {
 		case err == nil:
+			// A reduced key (empty fingerprint) is what a deletion left of an
+			// operation that referenced the deleted memory: reusing it answers
+			// memory_deleted, whatever operation it was (§14).
+			if stored.Fingerprint == "" {
+				return domain.NewError(domain.CodeMemoryDeleted, "idempotency_key", nil)
+			}
 			if stored.Operation != operation || stored.Fingerprint != fingerprint {
 				return domain.NewError(domain.CodeIdempotencyConflict, "idempotency_key", nil)
 			}

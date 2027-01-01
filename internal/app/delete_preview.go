@@ -131,93 +131,29 @@ func (d Dependencies) deletePreview(ctx context.Context, req DeletePreviewReques
 
 	var out DeletePreviewResult
 	err := d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
-		record, err := tx.CurrentMemory(ctx, req.MemoryID)
-		if err != nil {
-			return notFoundField(err, "memory_id")
-		}
-		version, err := tx.Version(ctx, record.ID, record.CurrentVersion)
+		state, err := readDeleteState(ctx, tx, req.MemoryID)
 		if err != nil {
 			return err
 		}
-		versions, err := tx.Versions(ctx, record.ID)
+		linked, hidden, err := d.deleteLinked(ctx, tx, state.record, state.relations, state.candidates, state.naming)
 		if err != nil {
 			return err
 		}
-		evidenceIDs, err := tx.AllEvidenceIDsOf(ctx, record.ID)
-		if err != nil {
-			return err
-		}
-		relations, err := tx.AllRelationsOf(ctx, record.ID)
-		if err != nil {
-			return err
-		}
-		cases, err := tx.CasesOfMemory(ctx, record.ID)
-		if err != nil {
-			return err
-		}
-		candidates, err := tx.CandidatesFor(ctx, record.ID)
-		if err != nil {
-			return err
-		}
-		naming, err := tx.ReplacementCasesNaming(ctx, record.ID)
-		if err != nil {
-			return err
-		}
-
-		state := deleteState{
-			MemoryID:       record.ID,
-			RowVersion:     record.Version,
-			CurrentVersion: record.CurrentVersion,
-		}
-		for _, evidenceID := range evidenceIDs {
-			state.EvidenceIDs = append(state.EvidenceIDs, string(evidenceID))
-		}
-		openCases, closedCases := 0, 0
-		for _, c := range cases {
-			if c.Status == domain.CaseStatusOpen {
-				openCases++
-			} else {
-				closedCases++
-			}
-			state.Cases = append(state.Cases,
-				fmt.Sprintf("%s:%d:%s", c.ID, c.Version, c.Status))
-		}
-		for _, rel := range relations {
-			state.RelationIDs = append(state.RelationIDs, string(rel.ID))
-		}
-		for _, candidate := range candidates {
-			state.Candidates = append(state.Candidates,
-				fmt.Sprintf("%s:%d", candidate.ID, candidate.Version))
-		}
-		for _, c := range naming {
-			state.NamingCases = append(state.NamingCases,
-				fmt.Sprintf("%s:%d", c.ID, c.Version))
-		}
-		mark, err := deleteStateMark(state)
-		if err != nil {
-			return err
-		}
-
-		linked, hidden, err := d.deleteLinked(ctx, tx, record, relations, candidates, naming)
-		if err != nil {
-			return err
-		}
-
 		out = DeletePreviewResult{
-			MemoryID:        record.ID,
-			CurrentVersion:  record.CurrentVersion,
-			Content:         version.Content(),
-			MemoryType:      record.MemoryType,
-			Status:          record.Status,
-			Scope:           record.Scope,
-			VersionCount:    len(versions),
-			EvidenceCount:   len(evidenceIDs),
-			RelationCount:   len(relations),
-			OpenCaseCount:   openCases,
-			ClosedCaseCount: closedCases,
+			MemoryID:        state.record.ID,
+			CurrentVersion:  state.record.CurrentVersion,
+			Content:         state.version.Content(),
+			MemoryType:      state.record.MemoryType,
+			Status:          state.record.Status,
+			Scope:           state.record.Scope,
+			VersionCount:    len(state.versions),
+			EvidenceCount:   len(state.evidenceIDs),
+			RelationCount:   len(state.relations),
+			OpenCaseCount:   state.openCases,
+			ClosedCaseCount: state.closedCases,
 			Linked:          linked,
 			HiddenLinked:    hidden,
-			StateMark:       mark,
+			StateMark:       state.stateMark,
 		}
 		return nil
 	})
@@ -225,6 +161,109 @@ func (d Dependencies) deletePreview(ctx context.Context, req DeletePreviewReques
 		return DeletePreviewResult{}, err
 	}
 	return out, nil
+}
+
+// deleteReadState is everything the deletion preview and the deletion read
+// about one memory inside their transaction, together with the state mark
+// both compare: ids and numbers only, never content.
+type deleteReadState struct {
+	record      port.MemoryRecord
+	version     domain.MemoryVersion
+	versions    []domain.MemoryVersion
+	evidenceIDs []domain.ID
+	relations   []port.RelationRecord
+	cases       []port.CaseRecord
+	candidates  []port.MemoryRecord
+	naming      []port.CaseRecord
+	openCases   int
+	closedCases int
+	stateMark   string
+}
+
+// readDeleteState reads the whole state of one memory from the store: the row,
+// its versions, every evidence id, every relation, its cases, the candidates
+// proposing it and the open cases naming it, and builds the state mark. It is
+// shared by delete_preview and delete so both see exactly the same state.
+func readDeleteState(ctx context.Context, tx port.MemoryTx, memoryID domain.ID) (deleteReadState, error) {
+	record, err := tx.CurrentMemory(ctx, memoryID)
+	if err != nil {
+		return deleteReadState{}, notFoundField(err, "memory_id")
+	}
+	version, err := tx.Version(ctx, record.ID, record.CurrentVersion)
+	if err != nil {
+		return deleteReadState{}, err
+	}
+	versions, err := tx.Versions(ctx, record.ID)
+	if err != nil {
+		return deleteReadState{}, err
+	}
+	evidenceIDs, err := tx.AllEvidenceIDsOf(ctx, record.ID)
+	if err != nil {
+		return deleteReadState{}, err
+	}
+	relations, err := tx.AllRelationsOf(ctx, record.ID)
+	if err != nil {
+		return deleteReadState{}, err
+	}
+	cases, err := tx.CasesOfMemory(ctx, record.ID)
+	if err != nil {
+		return deleteReadState{}, err
+	}
+	candidates, err := tx.CandidatesFor(ctx, record.ID)
+	if err != nil {
+		return deleteReadState{}, err
+	}
+	naming, err := tx.ReplacementCasesNaming(ctx, record.ID)
+	if err != nil {
+		return deleteReadState{}, err
+	}
+
+	state := deleteState{
+		MemoryID:       record.ID,
+		RowVersion:     record.Version,
+		CurrentVersion: record.CurrentVersion,
+	}
+	for _, evidenceID := range evidenceIDs {
+		state.EvidenceIDs = append(state.EvidenceIDs, string(evidenceID))
+	}
+	openCases, closedCases := 0, 0
+	for _, c := range cases {
+		if c.Status == domain.CaseStatusOpen {
+			openCases++
+		} else {
+			closedCases++
+		}
+		state.Cases = append(state.Cases,
+			fmt.Sprintf("%s:%d:%s", c.ID, c.Version, c.Status))
+	}
+	for _, rel := range relations {
+		state.RelationIDs = append(state.RelationIDs, string(rel.ID))
+	}
+	for _, candidate := range candidates {
+		state.Candidates = append(state.Candidates,
+			fmt.Sprintf("%s:%d", candidate.ID, candidate.Version))
+	}
+	for _, c := range naming {
+		state.NamingCases = append(state.NamingCases,
+			fmt.Sprintf("%s:%d", c.ID, c.Version))
+	}
+	mark, err := deleteStateMark(state)
+	if err != nil {
+		return deleteReadState{}, err
+	}
+	return deleteReadState{
+		record:      record,
+		version:     version,
+		versions:    versions,
+		evidenceIDs: evidenceIDs,
+		relations:   relations,
+		cases:       cases,
+		candidates:  candidates,
+		naming:      naming,
+		openCases:   openCases,
+		closedCases: closedCases,
+		stateMark:   mark,
+	}, nil
 }
 
 // deleteLinked builds the linked memories the user sees before confirming

@@ -1602,3 +1602,184 @@ func TestE4ResolveResponseMatchesStoredStateForEveryBranch(t *testing.T) {
 		})
 	}
 }
+
+// candidateTypes is every memory_type a new-content candidate can carry,
+// including the empty type of a preliminary memory.
+var candidateTypes = []struct {
+	name string
+	kind domain.MemoryType
+}{
+	{"decision", domain.MemoryTypeDecision},
+	{"semantic", domain.MemoryTypeSemantic},
+	{"procedural", domain.MemoryTypeProcedural},
+	{"episodic", domain.MemoryTypeEpisodic},
+	{"state", domain.MemoryTypeState},
+	{"empty", ""},
+}
+
+// proposeCandidateOfType saves a confirmed decision and makes the agent
+// propose new content over it with the given memory_type. It returns the
+// confirmed decision, the supersede result and the candidate's get view.
+func proposeCandidateOfType(t *testing.T, h *t5, folder, key, proposed string, kind domain.MemoryType) (SaveResult, SupersedeResult, GetResult) {
+	t.Helper()
+	confirmed := h.confirmedDecision(t, key+"-confirmed", "Decidimos usar SQLite como motor.", folder)
+	req := supersedeNewContent(key+"-propose", confirmed.MemoryID, 1, proposed)
+	req.MemoryType = kind
+	res, err := h.agentSupersede(t, req)
+	if err != nil {
+		t.Fatalf("agent Supersede(memory_type=%q) = %v", kind, err)
+	}
+	if res.MemoryID.IsEmpty() || res.PendingCaseID.IsEmpty() {
+		t.Fatalf("proposal result = %+v, want a candidate and its case", res)
+	}
+	return confirmed, res, h.get(t, res.MemoryID)
+}
+
+// assertCandidateMatchesGet checks that the resolution response reports the
+// candidate facts that get returns for it.
+func assertCandidateMatchesGet(t *testing.T, res ResolveResult, got GetResult) {
+	t.Helper()
+	if res.MemoryID != got.MemoryID || res.Version != got.Version ||
+		res.DecisionConfirmation != got.DecisionConfirmation ||
+		res.ProvenanceLevel != got.ProvenanceLevel || res.Authority != got.Authority {
+		t.Errorf("resolve response = memory %q v%d confirmation %q provenance %q authority %q,\n want get = memory %q v%d confirmation %q provenance %q authority %q",
+			res.MemoryID, res.Version, res.DecisionConfirmation, res.ProvenanceLevel, res.Authority,
+			got.MemoryID, got.Version, got.DecisionConfirmation, got.ProvenanceLevel, got.Authority)
+	}
+}
+
+func expectedDeclinedConfirmation(kind domain.MemoryType) domain.DecisionConfirmation {
+	if kind == domain.MemoryTypeDecision {
+		return domain.DecisionDeclined
+	}
+	return domain.DecisionNotApplicable
+}
+
+// E4 (§5): a new-content candidate of ANY memory_type can be rejected by the
+// person: proposal_state rejected, decision_confirmation declined only for a
+// decision and not_applicable otherwise, response equal to get, the confirmed
+// decision unchanged, and a new proposal possible.
+func TestE4RejectCandidateOfAnyType(t *testing.T) {
+	for _, tc := range candidateTypes {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newT5(t)
+			folder := h.folder(t, "notes")
+			confirmed, res, _ := proposeCandidateOfType(t, h, folder, "tany-reject-"+tc.name,
+				"Decidimos usar PostgreSQL como motor.", tc.kind)
+			beforeConfirmed := h.get(t, confirmed.MemoryID)
+
+			rejected, err := h.trustedResolve(t, ResolveRequest{
+				IdempotencyKey:   "tany-reject-resolve-" + tc.name,
+				CaseID:           res.PendingCaseID,
+				Resolution:       domain.CaseResolutionRejected,
+				ResolutionReason: "la persona rechaza el reemplazo",
+			})
+			if err != nil {
+				t.Fatalf("Resolve rejected(memory_type=%q) = %v, want no error", tc.kind, err)
+			}
+			if rejected.Status != domain.CaseStatusClosed || rejected.Resolution != domain.CaseResolutionRejected ||
+				rejected.MemoryID != res.MemoryID {
+				t.Errorf("resolve result = %+v, want closed rejected on the candidate %q", rejected, res.MemoryID)
+			}
+			candidate := h.get(t, res.MemoryID)
+			if candidate.ProposalState != domain.ProposalRejected {
+				t.Errorf("candidate ProposalState = %q, want rejected", candidate.ProposalState)
+			}
+			if want := expectedDeclinedConfirmation(tc.kind); candidate.DecisionConfirmation != want {
+				t.Errorf("candidate DecisionConfirmation = %q, want %q for memory_type %q",
+					candidate.DecisionConfirmation, want, tc.kind)
+			}
+			assertCandidateMatchesGet(t, rejected, candidate)
+			afterConfirmed := h.get(t, confirmed.MemoryID)
+			if !reflect.DeepEqual(stateOf(afterConfirmed), stateOf(beforeConfirmed)) ||
+				len(afterConfirmed.Relations) != 0 || len(afterConfirmed.OpenCases) != 0 {
+				t.Errorf("confirmed decision changed by rejection:\n before %+v\n after  %+v", beforeConfirmed, afterConfirmed)
+			}
+
+			// A new proposal is possible after the rejection.
+			req := supersedeNewContent("tany-reject-again-"+tc.name, confirmed.MemoryID, 1, "Decidimos usar MariaDB como motor.")
+			req.MemoryType = tc.kind
+			again, err := h.agentSupersede(t, req)
+			if err != nil {
+				t.Fatalf("second proposal after rejection = %v", err)
+			}
+			if again.PendingCaseID.IsEmpty() || again.PendingCaseID == res.PendingCaseID {
+				t.Errorf("second proposal = %+v, want a fresh case", again)
+			}
+		})
+	}
+}
+
+// E4, §14: deleting the target of a pending candidate of ANY memory_type
+// rejects the candidate without error, with the confirmation state its type
+// allows.
+func TestE4DeleteTargetOfCandidateOfAnyType(t *testing.T) {
+	for _, tc := range candidateTypes {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newT5(t)
+			folder := h.folder(t, "notes")
+			confirmed, res, _ := proposeCandidateOfType(t, h, folder, "tany-delete-"+tc.name,
+				"Decidimos usar PostgreSQL como motor.", tc.kind)
+
+			p := h.previewFor(t, confirmed.MemoryID)
+			deleted, err := h.deleteFromPreview(t, p, "tany-delete-key-"+tc.name, domain.ReasonOther)
+			if err != nil {
+				t.Fatalf("Delete(memory_type=%q candidate target) = %v, want no error", tc.kind, err)
+			}
+			if !containsID(deleted.RejectedCandidateIDs, res.MemoryID) {
+				t.Errorf("RejectedCandidateIDs = %v, want %q", deleted.RejectedCandidateIDs, res.MemoryID)
+			}
+			candidate := h.get(t, res.MemoryID)
+			if candidate.ProposalState != domain.ProposalRejected {
+				t.Errorf("candidate ProposalState = %q, want rejected", candidate.ProposalState)
+			}
+			if want := expectedDeclinedConfirmation(tc.kind); candidate.DecisionConfirmation != want {
+				t.Errorf("candidate DecisionConfirmation = %q, want %q for memory_type %q",
+					candidate.DecisionConfirmation, want, tc.kind)
+			}
+		})
+	}
+}
+
+// E4 (§5): a new-content candidate of ANY memory_type can be approved by the
+// person: no error and the response equals what get returns for the candidate.
+func TestE4ApproveCandidateOfAnyType(t *testing.T) {
+	for _, tc := range candidateTypes {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newT5(t)
+			folder := h.folder(t, "notes")
+			confirmed, res, before := proposeCandidateOfType(t, h, folder, "tany-approve-"+tc.name,
+				"Decidimos usar PostgreSQL como motor.", tc.kind)
+
+			approved, err := h.trustedResolve(t, ResolveRequest{
+				IdempotencyKey:   "tany-approve-resolve-" + tc.name,
+				CaseID:           res.PendingCaseID,
+				Resolution:       domain.CaseResolutionApproved,
+				ResolutionReason: "la persona aprueba el reemplazo",
+				ExpectedVersion:  before.Version,
+			})
+			if err != nil {
+				t.Fatalf("Resolve approved(memory_type=%q) = %v, want no error", tc.kind, err)
+			}
+			if approved.Status != domain.CaseStatusClosed || approved.Resolution != domain.CaseResolutionApproved ||
+				approved.MemoryID != res.MemoryID {
+				t.Errorf("resolve result = %+v, want closed approved on the candidate %q", approved, res.MemoryID)
+			}
+			candidate := h.get(t, res.MemoryID)
+			assertCandidateMatchesGet(t, approved, candidate)
+			if candidate.ProposalState != domain.ProposalApproved {
+				t.Errorf("candidate ProposalState = %q, want approved", candidate.ProposalState)
+			}
+			if tc.kind == domain.MemoryTypeDecision && candidate.DecisionConfirmation != domain.DecisionConfirmed {
+				t.Errorf("decision candidate DecisionConfirmation = %q, want confirmed", candidate.DecisionConfirmation)
+			}
+			if tc.kind != domain.MemoryTypeDecision && candidate.DecisionConfirmation != domain.DecisionNotApplicable {
+				t.Errorf("candidate DecisionConfirmation = %q, want not_applicable for memory_type %q",
+					candidate.DecisionConfirmation, tc.kind)
+			}
+			if old := h.get(t, confirmed.MemoryID); old.Status != domain.StatusSuperseded || old.ValidUntil == nil {
+				t.Errorf("confirmed = %q %v, want superseded with valid_until", old.Status, old.ValidUntil)
+			}
+		})
+	}
+}

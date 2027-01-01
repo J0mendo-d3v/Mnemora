@@ -96,7 +96,7 @@ func TestT166NoAgentOperationChangesAConfirmedDecision(t *testing.T) {
 	covered := map[string]bool{
 		"Status": true, "Save": true, "Get": true, "Search": true, "History": true,
 		"Update": true, "Pending": true, "Link": true, "Supersede": true,
-		"Resolve": true, "Traverse": true, "DeletePreview": true,
+		"Resolve": true, "Traverse": true, "DeletePreview": true, "Delete": true,
 	}
 	for i := 0; i < entryType.NumMethod(); i++ {
 		name := entryType.Method(i).Name
@@ -403,6 +403,14 @@ func TestT166NoAgentOperationChangesAConfirmedDecision(t *testing.T) {
 	add("delete_preview", func(t *testing.T, s setup) {
 		_, err := s.h.agent.DeletePreview(context.Background(), DeletePreviewRequest{
 			Actor: agentActor(), MemoryID: s.decision.MemoryID,
+		})
+		requireCode(t, err, domain.CodeForbidden, "memory_id")
+	})
+	add("delete", func(t *testing.T, s setup) {
+		_, err := s.h.agent.Delete(context.Background(), DeleteRequest{
+			Actor: agentActor(), MemoryID: s.decision.MemoryID,
+			ExpectedVersion: s.before.Version, StateMark: "x",
+			ReasonCode: domain.ReasonOther, IdempotencyKey: "t166-delete",
 		})
 		requireCode(t, err, domain.CodeForbidden, "memory_id")
 	})

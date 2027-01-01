@@ -18,6 +18,7 @@ var errorTexts = map[Language]map[string]string{
 		"idempotency_conflict": "La clave de idempotencia ya se usó con un contenido distinto.",
 		"schema_too_new":       "La base de datos pertenece a una versión más reciente de Mnemora.",
 		"proposal_exists":      "Ya existe una propuesta abierta de la misma causa sobre esta memoria.",
+		"memory_deleted":       "La memoria a la que se refiere la clave de idempotencia fue borrada.",
 	},
 	English: {
 		"invalid_input":        "The submitted data is not valid.",
@@ -28,6 +29,7 @@ var errorTexts = map[Language]map[string]string{
 		"idempotency_conflict": "The idempotency key was already used with different content.",
 		"schema_too_new":       "The database belongs to a newer version of Mnemora.",
 		"proposal_exists":      "A proposal of the same cause is already open on this memory.",
+		"memory_deleted":       "The memory the idempotency key refers to was deleted.",
 	},
 }
 

@@ -251,19 +251,42 @@ func (d Dependencies) rejectReplacementProposal(
 		result.Authority = v.Authority(confirmed)
 		return result, nil
 	}
-	updated := candidate
-	updated.Version = candidate.Version + 1
-	updated.ProposalState = domain.ProposalRejected
-	updated.DecisionConfirmation = domain.DecisionDeclined
-	updated.UpdatedAt = now
-	if err := tx.UpdateMemory(ctx, updated); err != nil {
+	if err := d.rejectCandidateRow(ctx, tx, candidate, now); err != nil {
 		return ResolveResult{}, err
 	}
 	result.Version = candidate.CurrentVersion
-	result.DecisionConfirmation = domain.DecisionDeclined
+	result.DecisionConfirmation = rejectedCandidateConfirmation(candidate.MemoryType)
 	result.ProvenanceLevel = domain.ProvenanceDeclared
 	result.Authority = domain.AuthorityAgentDeclared
 	return result, nil
+}
+
+// rejectedCandidateConfirmation returns the decision_confirmation a rejected
+// candidate carries: declined for a decision, and the not_applicable that
+// domain.InitialDecisionConfirmation gives every other memory_type (including
+// the empty type of a preliminary memory), as the schema requires.
+func rejectedCandidateConfirmation(kind domain.MemoryType) domain.DecisionConfirmation {
+	if kind == domain.MemoryTypeDecision {
+		return domain.DecisionDeclined
+	}
+	return domain.InitialDecisionConfirmation(kind)
+}
+
+// rejectCandidateRow marks one pending new-content candidate rejected and
+// declined at now. It is shared by rejecting a replacement proposal and by
+// deleting the memory the candidate was proposed for (§14).
+func (d Dependencies) rejectCandidateRow(
+	ctx context.Context,
+	tx port.MemoryTx,
+	candidate port.MemoryRecord,
+	now time.Time,
+) error {
+	updated := candidate
+	updated.Version = candidate.Version + 1
+	updated.ProposalState = domain.ProposalRejected
+	updated.DecisionConfirmation = rejectedCandidateConfirmation(candidate.MemoryType)
+	updated.UpdatedAt = now
+	return tx.UpdateMemory(ctx, updated)
 }
 
 // insertApprovedCandidateVersion inserts the new selected version of an
