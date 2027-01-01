@@ -20,6 +20,8 @@ func TestEveryTextMapHasTheSameKeysInBothLanguages(t *testing.T) {
 		"command":          commandTexts,
 		"project_state":    projectStateTexts,
 		"candidate_reason": candidateReasonTexts,
+		"delete_reason":    deleteReasonTexts,
+		"delete_link":      deleteLinkTexts,
 	}
 	for name, table := range maps {
 		es, en := table[Spanish], table[English]

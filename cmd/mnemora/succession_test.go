@@ -180,3 +180,90 @@ func TestResolveSuccessionThroughTheCommand(t *testing.T) {
 		}
 	})
 }
+
+// S5, E5T5: pending and resolve show the previous memory's full content and
+// that approving makes it valid from now on; on version_conflict of a
+// succession case the command says the memory was already restored or replaced
+// instead of printing the proposal-changed text.
+func TestSuccessionDetailInPendingAndResolve(t *testing.T) {
+	f := newFixture(t)
+	folder := f.folder("notes")
+	aID, caseID := seedDeletedReplacement(t, f, folder, "succ-detail")
+
+	code, out, errOut := f.runCommand("", "pending")
+	if code != 0 {
+		t.Fatalf("pending exit = %d, stderr %q, stdout %q", code, errOut, out)
+	}
+	assertSafeOutput(t, "stdout", out)
+	for _, want := range []string{
+		string(caseID),
+		"El motor de base de datos es SQLite.",
+		terminal.CommandText(terminal.Spanish, "succession_on_approval"),
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("pending output does not contain %q:\n%s", want, out)
+		}
+	}
+
+	code, out, errOut = f.runCommand("", "resolve", "--case", string(caseID),
+		"--resolution", "approved", "--reason", "restauro la anterior")
+	if code != 0 {
+		t.Fatalf("resolve approved exit = %d, stderr %q, stdout %q", code, errOut, out)
+	}
+	assertSafeOutput(t, "stdout", out)
+	for _, want := range []string{
+		"El motor de base de datos es SQLite.",
+		terminal.CommandText(terminal.Spanish, "succession_on_approval"),
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("resolve output does not contain %q:\n%s", want, out)
+		}
+	}
+	if got := f.get(aID); got.Status != domain.StatusActive {
+		t.Errorf("A status = %q, want active after approving succession", got.Status)
+	}
+}
+
+// S5: a succession case whose memory was already restored or replaced is a
+// version_conflict; the command says so and never prints the proposal-changed
+// text for it.
+func TestSuccessionConflictMessage(t *testing.T) {
+	f := newFixture(t)
+	saved := f.saveAgent(app.SaveRequest{
+		IdempotencyKey:  "succ-conflict-seed",
+		Content:         "El motor de base de datos es SQLite.",
+		Source:          "agent",
+		Scope:           domain.ScopeProject,
+		Path:            f.folder("notes"),
+		MemoryType:      domain.MemoryTypeSemantic,
+		RetrievalCue:    "cue",
+		Relevance:       "rel",
+		EpistemicStatus: domain.EpistemicObservation,
+	})
+	// A succession case on a memory that is still active: approving it cannot
+	// restore it and the core answers version_conflict.
+	caseID := domain.ID("succession-conflict-case")
+	if err := f.store.WithinTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		return tx.InsertCase(ctx, port.CaseRecord{
+			ID: caseID, Version: 1,
+			Actor:     domain.Actor{Kind: domain.ActorMnemora, DeviceID: "mnemora"},
+			CreatedAt: time.Now().UTC(),
+			Kind:      domain.CaseKindSuccession, CauseCode: domain.CaseCauseDeletionSuccession,
+			ProjectID: saved.ProjectID, MemoryID: saved.MemoryID,
+			Status: domain.CaseStatusOpen,
+		})
+	}); err != nil {
+		t.Fatalf("seed succession case: %v", err)
+	}
+	code, out, errOut := f.runCommand("", "resolve", "--case", string(caseID),
+		"--resolution", "approved", "--reason", "restauro la anterior")
+	if code == 0 {
+		t.Fatalf("resolve succession conflict exit = 0, want failure; stdout %q stderr %q", out, errOut)
+	}
+	if !strings.Contains(errOut, terminal.CommandText(terminal.Spanish, "conflict_succession_closed")) {
+		t.Errorf("stderr %q does not say the memory was already restored or replaced", errOut)
+	}
+	if strings.Contains(errOut, terminal.CommandText(terminal.Spanish, "conflict_proposal_changed")) {
+		t.Errorf("stderr %q prints the proposal-changed text for a succession case", errOut)
+	}
+}
