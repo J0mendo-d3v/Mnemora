@@ -325,6 +325,65 @@ type RelationRepository interface {
 	// of that project or global, so a relation with another project's memory
 	// is never returned. An empty projectID sees only global memories.
 	ListRelations(ctx context.Context, memoryID, projectID domain.ID) ([]RelationRecord, error)
+	// TraverseRelations walks the relations graph from Query.MemoryID up to
+	// Query.Depth hops in Query.Direction, within the visibility of the
+	// starting memory's project, and returns the traversable memories reached
+	// with the relation edges followed (an edge to a non-traversable stop
+	// carries the status that excluded it) and whether more rows exist than
+	// Query.Limit.
+	TraverseRelations(ctx context.Context, query TraverseQuery) (TraverseResult, error)
+}
+
+// TraverseQuery is the graph walk of `traverse` (§15): starting memory, hop
+// limit, direction, query instant and row limit. Depth and Limit arrive
+// already validated against the domain bounds. A hop is one relation edge from
+// a memory already reached; only active, in-force, visible memories are
+// expanded, so a preliminary, superseded or expired memory is reported as an
+// excluded stop and its relations are never followed. The starting memory is
+// the root of the walk and is not part of the nodes returned.
+type TraverseQuery struct {
+	MemoryID  domain.ID
+	Depth     int
+	Direction domain.TraverseDirection
+	At        time.Time
+	Limit     int
+}
+
+// TraverseNode is one memory reached by the walk: its identity, the first hop
+// that reached it and the brief fields of its current version. Content is set
+// for every returned node.
+type TraverseNode struct {
+	MemoryID     domain.ID
+	Depth        int
+	Status       domain.Status
+	MemoryType   domain.MemoryType
+	Scope        domain.Scope
+	ProjectID    domain.ID
+	RetrievalCue string
+	Content      string
+}
+
+// TraverseEdge is one relation edge the walk followed: the stored relation
+// fields and, when the edge reaches a memory the traversal does not include
+// (preliminary, superseded or expired), the status that excluded it.
+type TraverseEdge struct {
+	RelationID   domain.ID
+	RelationType domain.RelationType
+	FromMemoryID domain.ID
+	ToMemoryID   domain.ID
+	Reason       string
+	Excluded     domain.Status
+}
+
+// TraverseResult is the answer of the store's graph walk: the reached nodes in
+// breadth-first order, the relation edges that led to them (including closing
+// edges of cycles and edges marked with the status that excluded a stop), and
+// whether the row limit cut the answer short. Nodes and edges never name a
+// memory of another project.
+type TraverseResult struct {
+	Nodes     []TraverseNode
+	Edges     []TraverseEdge
+	Truncated bool
 }
 
 // EvidenceRecord is one immutable `evidence` row of §3. Origin is assigned by

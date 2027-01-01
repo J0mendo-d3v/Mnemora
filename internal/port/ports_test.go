@@ -117,6 +117,9 @@ func (fakeTx) InsertRelation(context.Context, RelationRecord) error { return nil
 func (fakeTx) ListRelations(context.Context, domain.ID, domain.ID) ([]RelationRecord, error) {
 	return nil, nil
 }
+func (fakeTx) TraverseRelations(context.Context, TraverseQuery) (TraverseResult, error) {
+	return TraverseResult{}, nil
+}
 func (fakeTx) InsertEvidence(context.Context, EvidenceRecord) error { return nil }
 func (fakeTx) ListEvidence(context.Context, domain.ID, domain.ID) ([]EvidenceRecord, error) {
 	return nil, nil
