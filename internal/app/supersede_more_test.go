@@ -114,25 +114,36 @@ func TestT151SupersedesRelationStaysHistoryAfterMoveToGlobal(t *testing.T) {
 }
 
 // §5, T54b analogue: an agent on a confirmed decision never applies a
-// replacement directly. The proposal path belongs to E4T3, so until then the
-// closest existing error is forbidden and nothing is written. A person through
-// the trusted entry may replace a confirmed decision directly: the new memory
-// gains no more authority than the same save would grant, and the confirmed
-// decision becomes superseded.
+// replacement directly. Since E4T3 the agent's supersede is a proposal: it
+// creates the candidate in pending_approval and one approval case of cause
+// confirmed_decision_change, and leaves the confirmed memory untouched. A
+// person through the trusted entry may replace a confirmed decision directly:
+// the new memory gains no more authority than the same save would grant, and
+// the confirmed decision becomes superseded.
 func TestE4SupersedeConfirmedDecisionActorRules(t *testing.T) {
 	h := newT5(t)
 	folder := h.folder(t, "notes")
 	confirmed := h.confirmedDecision(t, "t-confirmed", "Decidimos usar SQLite como motor.", folder)
-	before := fullStoreCounts(t, h.dbPath)
+	before := stateOf(h.get(t, confirmed.MemoryID))
 	req := supersedeNewContent("t-confirmed-agent", confirmed.MemoryID, 1, "Decidimos usar PostgreSQL como motor.")
-	_, err := h.agentSupersede(t, req)
-	requireCode(t, err, domain.CodeForbidden, "memory_id")
-	if after := fullStoreCounts(t, h.dbPath); !equalCounts(after, before) {
-		t.Errorf("refused agent supersede changed the store: %v -> %v", before, after)
+	proposed, err := h.agentSupersede(t, req)
+	if err != nil {
+		t.Fatalf("agent Supersede on confirmed decision = %v, want a proposal", err)
 	}
-	assertNoIdempotencyKey(t, h.dbPath, "t-confirmed-agent")
-	if got := h.get(t, confirmed.MemoryID); got.Status != domain.StatusActive || got.DecisionConfirmation != domain.DecisionConfirmed {
-		t.Errorf("confirmed decision changed: status %q confirmation %q", got.Status, got.DecisionConfirmation)
+	if proposed.ProposalState != domain.ProposalPendingApproval || proposed.PendingCaseID.IsEmpty() {
+		t.Errorf("agent Supersede result = %+v, want pending_approval with a pending case", proposed)
+	}
+	if proposed.MemoryID.IsEmpty() || proposed.MemoryID == confirmed.MemoryID {
+		t.Errorf("agent Supersede result MemoryID = %q, want a new candidate id", proposed.MemoryID)
+	}
+	if got := h.get(t, confirmed.MemoryID); !reflect.DeepEqual(stateOf(got), before) {
+		t.Errorf("confirmed decision changed by the proposal: %+v -> %+v", before, stateOf(got))
+	}
+	candidate := h.get(t, proposed.MemoryID)
+	if candidate.ProposalState != domain.ProposalPendingApproval ||
+		candidate.ProposalForMemoryID != confirmed.MemoryID || candidate.ProposalForVersion != 1 {
+		t.Errorf("candidate = state %q for %q v%d, want pending_approval for the confirmed decision v1",
+			candidate.ProposalState, candidate.ProposalForMemoryID, candidate.ProposalForVersion)
 	}
 
 	// A person through the trusted entry replaces the confirmed decision.

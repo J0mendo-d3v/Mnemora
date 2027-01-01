@@ -152,6 +152,14 @@ func (d Dependencies) applyResolve(
 	default:
 		return ResolveResult{}, domain.NewError(domain.CodeInvalidInput, "cause_code", map[string]any{"available": false})
 	}
+	// E4T4: resolving a replacement proposal applies the replacement (approve
+	// confirms the candidate and supersedes the confirmed memory; reject marks
+	// the candidate rejected). That path belongs to E4T4, so today a resolve on
+	// a replacement proposal is refused safely before writing anything and the
+	// case stays open; the update-based change keeps resolving as before.
+	if isReplacementProposalCase(record) {
+		return ResolveResult{}, domain.NewError(domain.CodeInvalidInput, "cause_code", map[string]any{"available": false})
+	}
 	switch req.Resolution {
 	case domain.CaseResolutionApproved, domain.CaseResolutionRejected:
 	default:
