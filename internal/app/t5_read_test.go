@@ -90,11 +90,22 @@ func TestT5GetReturnsCurrentMemoryAndWritesNothing(t *testing.T) {
 	if _, err := h.agent.Get(context.Background(), GetRequest{Actor: agentActor()}); !domain.IsCode(err, domain.CodeInvalidInput) {
 		t.Errorf("Get without memory_id = %v, want invalid_input", err)
 	}
-	// include_deleted belongs to a later slice (D1).
+	// include_deleted on a living memory needs project_id (§14): absent it is
+	// invalid_input before any lookup; with it the normal answer comes back
+	// with no deletion record.
 	_, err = h.agent.Get(context.Background(), GetRequest{
 		Actor: agentActor(), MemoryID: res.MemoryID, IncludeDeleted: true,
 	})
-	requireCode(t, err, domain.CodeInvalidInput, "include_deleted")
+	requireCode(t, err, domain.CodeInvalidInput, "project_id")
+	living, err := h.agent.Get(context.Background(), GetRequest{
+		Actor: agentActor(), MemoryID: res.MemoryID, IncludeDeleted: true, ProjectID: res.ProjectID,
+	})
+	if err != nil {
+		t.Fatalf("Get(include_deleted, living) = %v", err)
+	}
+	if living.Deleted != nil || living.MemoryID != res.MemoryID {
+		t.Errorf("Get(include_deleted, living) = %+v, want the normal answer and Deleted nil", living)
+	}
 }
 
 // history returns every version in order with number, date, actor (kind,

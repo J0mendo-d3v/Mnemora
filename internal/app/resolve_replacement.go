@@ -129,7 +129,8 @@ func (d Dependencies) resolveReplacementProposal(
 		if explicit.After(replacementStart) {
 			replacementStart = explicit
 		}
-		if _, err := d.insertApprovedCandidateVersion(ctx, tx, candidate, candidateVersion, replacementStart, req.Actor, now); err != nil {
+		if _, err := d.insertApprovedCandidateVersion(ctx, tx, candidate, candidateVersion, replacementStart,
+			candidateVersion.ValidUntil(), domain.ProposalApproved, req.Actor, now); err != nil {
 			return ResolveResult{}, err
 		}
 	} else {
@@ -251,32 +252,60 @@ func (d Dependencies) rejectReplacementProposal(
 		result.Authority = v.Authority(confirmed)
 		return result, nil
 	}
-	updated := candidate
-	updated.Version = candidate.Version + 1
-	updated.ProposalState = domain.ProposalRejected
-	updated.DecisionConfirmation = domain.DecisionDeclined
-	updated.UpdatedAt = now
-	if err := tx.UpdateMemory(ctx, updated); err != nil {
+	if err := d.rejectCandidateRow(ctx, tx, candidate, now); err != nil {
 		return ResolveResult{}, err
 	}
 	result.Version = candidate.CurrentVersion
-	result.DecisionConfirmation = domain.DecisionDeclined
+	result.DecisionConfirmation = rejectedCandidateConfirmation(candidate.MemoryType)
 	result.ProvenanceLevel = domain.ProvenanceDeclared
 	result.Authority = domain.AuthorityAgentDeclared
 	return result, nil
 }
 
-// insertApprovedCandidateVersion inserts the new selected version of an
-// approved new-content candidate at start, keeping its content, entities and
-// evidence: the evidence rows of the recorded version are re-added for the new
-// version (E4T4 fix 3), so get keeps showing them and the epistemic status
-// stays justified. It updates the candidate row and writes its confirmation.
+// rejectedCandidateConfirmation returns the decision_confirmation a rejected
+// candidate carries: declined for a decision, and the not_applicable that
+// domain.InitialDecisionConfirmation gives every other memory_type (including
+// the empty type of a preliminary memory), as the schema requires.
+func rejectedCandidateConfirmation(kind domain.MemoryType) domain.DecisionConfirmation {
+	if kind == domain.MemoryTypeDecision {
+		return domain.DecisionDeclined
+	}
+	return domain.InitialDecisionConfirmation(kind)
+}
+
+// rejectCandidateRow marks one pending new-content candidate rejected and
+// declined at now. It is shared by rejecting a replacement proposal and by
+// deleting the memory the candidate was proposed for (§14).
+func (d Dependencies) rejectCandidateRow(
+	ctx context.Context,
+	tx port.MemoryTx,
+	candidate port.MemoryRecord,
+	now time.Time,
+) error {
+	updated := candidate
+	updated.Version = candidate.Version + 1
+	updated.ProposalState = domain.ProposalRejected
+	updated.DecisionConfirmation = rejectedCandidateConfirmation(candidate.MemoryType)
+	updated.UpdatedAt = now
+	return tx.UpdateMemory(ctx, updated)
+}
+
+// insertApprovedCandidateVersion inserts a new selected version of record at
+// start, keeping the content, entities and evidence of version record: the
+// evidence rows of that version are re-added for the new version (E4T4 fix 3),
+// so get keeps showing them and the epistemic status stays justified. It
+// updates the memory row (with proposalState and validUntil as given) and
+// writes its confirmation. It is shared by approving a new-content replacement
+// candidate (proposalState approved) and by resolving a succession case that
+// restores the previous memory (keeping its own proposal state).
 func (d Dependencies) insertApprovedCandidateVersion(
 	ctx context.Context,
 	tx port.MemoryTx,
 	candidate port.MemoryRecord,
 	candidateVersion domain.MemoryVersion,
 	start time.Time,
+	validUntil *time.Time,
+	proposalState domain.ProposalState,
 	actor domain.Actor,
 	now time.Time,
 ) (domain.MemoryVersion, error) {
@@ -302,7 +331,7 @@ func (d Dependencies) insertApprovedCandidateVersion(
 		Relevance:       candidateVersion.Relevance(),
 		Confidence:      candidateVersion.Confidence(),
 		ValidFrom:       start,
-		ValidUntil:      candidateVersion.ValidUntil(),
+		ValidUntil:      validUntil,
 	})
 	if err != nil {
 		return domain.MemoryVersion{}, err
@@ -366,7 +395,7 @@ func (d Dependencies) insertApprovedCandidateVersion(
 	updated := candidate
 	updated.Version = candidate.Version + 1
 	updated.CurrentVersion = created.VersionNumber()
-	updated.ProposalState = domain.ProposalApproved
+	updated.ProposalState = proposalState
 	updated.Status = completeness.Status
 	updated.ScopeComponent = created.ScopeComponent()
 	updated.TopicKey = created.TopicKey()

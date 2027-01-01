@@ -382,7 +382,7 @@ Se entrega al inicio de la sesión y después de una compactación. Así se lee 
 - **Solo el usuario puede pedir el borrado definitivo** (secciones 12 y 14).
 - **Las memorias son trazables:** ninguna se borra sin la autorización del usuario; aun así se conserva registro del borrado con sus datos esenciales (secciones 12 y 14).
 
-*(propuesta)* Los datos esenciales que se conservan del borrado son: identificador, tipo, ámbito y proyecto, fechas, procedencia, enlaces a la memoria que reemplazó o que la reemplazó, quién autorizó el borrado y un motivo opcional. Nunca el contenido, porque el borrado definitivo debe hacerlo irrecuperable.
+*(propuesta)* Los datos esenciales que se conservan del borrado son: identificador, tipo, ámbito y proyecto, fechas, procedencia, enlaces a la memoria que reemplazó o que la reemplazó, quién autorizó el borrado y un motivo de la lista fija (`incorrect`, `sensitive_data`, `no_longer_useful`, `duplicate`, `other`), nunca texto libre (decisión confirmada del usuario, 2027-01-01). Nunca el contenido, porque el borrado definitivo debe hacerlo irrecuperable.
 
 ### 11.5. Medición de la recuperación
 

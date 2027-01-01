@@ -26,8 +26,10 @@ import (
 // reports to status (§3). A file that declares a newer one is refused.
 // Version 1 is E1; version 2 adds the normalised content and the text index
 // of E2 (§11, §12); version 3 adds pending_cases, relations and evidence and
-// the approval cases of the decisions E1 and E2 stored (E3, §3, §5, §6).
-const SchemaVersion = 3
+// the approval cases of the decisions E1 and E2 stored (E3, §3, §5, §6);
+// version 4 adds the immutable deletion marks registry and lets a memory be
+// deleted while a case or a proposal still names it (E5, §3, §14).
+const SchemaVersion = 4
 
 // applicationID marks a Mnemora database so a foreign SQLite file is refused
 // instead of initialised over. "MNMR".
@@ -128,6 +130,12 @@ func Open(ctx context.Context, path string, opts Options) (*Store, error) {
 		}
 	}
 
+	// A pending cleanup left by a crash or a busy checkpoint is retried once
+	// on the write pool. A busy or failing retry never prevents opening and
+	// leaves the flag for status with cleanup (§14, E5T4).
+	retryCleanupOnOpen(ctx, &Store{write: writeDB, path: absolute}, exists && probed.kind == probeReady &&
+		probed.cleanupPending && probed.schemaVersion == SchemaVersion)
+
 	readDB, err := sql.Open("sqlite", storeDSN(absolute, opts.BusyTimeout, true))
 	if err != nil {
 		_ = writeDB.Close()
@@ -225,6 +233,7 @@ type probeState struct {
 	// schemaVersion is the stored schema_version of a ready file.
 	schemaVersion         int
 	deletionAuthorisation bool
+	cleanupPending        bool
 	err                   error
 }
 
@@ -333,7 +342,11 @@ func probeFile(ctx context.Context, path string, busy time.Duration) (probeState
 	if err != nil {
 		return probeState{kind: probeCorrupt, err: corruptOrWrap("probe "+path, err)}, nil
 	}
-	return probeState{kind: probeReady, schemaVersion: version, deletionAuthorisation: authorised}, nil
+	cleanup, err := probeCleanupPending(ctx, db)
+	if err != nil {
+		return probeState{kind: probeCorrupt, err: corruptOrWrap("probe "+path, err)}, nil
+	}
+	return probeState{kind: probeReady, schemaVersion: version, deletionAuthorisation: authorised, cleanupPending: cleanup}, nil
 }
 
 // probeDeletionAuthorisation reports whether the metadata holds the deletion
@@ -350,6 +363,20 @@ func probeDeletionAuthorisation(ctx context.Context, db *sql.DB) (bool, error) {
 		return false, err
 	}
 	return value == deletionAuthorizationValue, nil
+}
+
+// probeCleanupPending reports whether the metadata holds the cleanup_pending
+// flag, so Open retries a cleanup a previous process could not finish (§14).
+func probeCleanupPending(ctx context.Context, db *sql.DB) (bool, error) {
+	var value string
+	err := db.QueryRowContext(ctx, "SELECT value FROM metadata WHERE key = ?", cleanupPendingKey).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // quickCheck runs PRAGMA quick_check and returns "ok" or the first problem it
@@ -387,7 +414,50 @@ func migrationSources(opts Options) (port.Clock, port.IDGenerator) {
 // whole change, including metadata and application_id, runs in one
 // transaction, so a failure leaves the file as it was (§3).
 func migrate(ctx context.Context, db *sql.DB, busy time.Duration, clock port.Clock, ids port.IDGenerator) error {
-	tx, err := beginWriteTx(ctx, db, busy)
+	// The migration runs its own transaction on the same connection, so the
+	// table rebuild of v4 can run with foreign keys off and verify the whole
+	// database before commit, while every pool connection keeps the pragma
+	// on.
+	conn, err := migrationConn(ctx, db, busy)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	// PRAGMA foreign_keys is a no-op inside a transaction, so it is switched
+	// off on this dedicated connection before the transaction starts and
+	// restored before the connection returns to the pool.
+	return withForeignKeysOff(ctx, conn, func() error {
+		return migrateOn(ctx, conn, busy, clock, ids)
+	})
+}
+
+// withForeignKeysOff runs fn on conn with foreign keys switched off and
+// restores the pragma before returning, even when the caller's context is
+// cancelled: the restore uses a live context and reads the pragma back, so a
+// connection never returns to the pool with foreign keys off.
+func withForeignKeysOff(ctx context.Context, conn *sql.Conn, fn func() error) error {
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+		return fmt.Errorf("sqlite: disable foreign keys for migration: %w", err)
+	}
+	runErr := fn()
+	restoreCtx := context.WithoutCancel(ctx)
+	if _, err := conn.ExecContext(restoreCtx, "PRAGMA foreign_keys = ON"); err != nil {
+		return errors.Join(runErr, fmt.Errorf("sqlite: restore foreign keys after migration: %w", err))
+	}
+	var on int
+	if err := conn.QueryRowContext(restoreCtx, "PRAGMA foreign_keys").Scan(&on); err != nil {
+		return errors.Join(runErr, fmt.Errorf("sqlite: read foreign keys after migration: %w", err))
+	}
+	if on != 1 {
+		return errors.Join(runErr, fmt.Errorf("sqlite: foreign keys after migration = %d, want 1", on))
+	}
+	return runErr
+}
+
+// migrateOn is the body of migrate on the connection whose foreign keys were
+// switched off by withForeignKeysOff.
+func migrateOn(ctx context.Context, conn *sql.Conn, busy time.Duration, clock port.Clock, ids port.IDGenerator) error {
+	tx, err := beginWriteTxOn(ctx, conn, busy)
 	if err != nil {
 		return err
 	}
@@ -437,12 +507,43 @@ func migrate(ctx context.Context, db *sql.DB, busy time.Duration, clock port.Clo
 		_ = tx.Rollback()
 		return fmt.Errorf("sqlite: write schema_version: %w", err)
 	}
+	if version < 4 {
+		// SQLite's documented table-rebuild procedure: foreign keys are off
+		// while the tables that named a memory are recreated, and the whole
+		// database is checked again before the transaction commits.
+		if err := applyV4Schema(ctx, tx); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		if err := checkForeignKeys(ctx, tx); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
 		_ = tx.Rollback()
 		return fmt.Errorf("sqlite: set application_id: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("sqlite: commit migration: %w", err)
+	}
+	return nil
+}
+
+// checkForeignKeys refuses a migration that would leave a row naming a parent
+// that does not exist: the migration runs with foreign keys off, so this
+// replaces the check the foreign keys would have made.
+func checkForeignKeys(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, "PRAGMA foreign_key_check")
+	if err != nil {
+		return fmt.Errorf("sqlite: check foreign keys: %w", err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		return fmt.Errorf("sqlite: migrate leaves a foreign key violation")
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("sqlite: check foreign keys: %w", err)
 	}
 	return nil
 }
@@ -495,6 +596,52 @@ func beginWriteTx(ctx context.Context, db *sql.DB, busy time.Duration) (*sql.Tx,
 	deadline := time.Now().Add(busy)
 	for {
 		tx, err := db.BeginTx(ctx, nil)
+		if err == nil {
+			return tx, nil
+		}
+		if !isBusy(err) || time.Now().After(deadline) {
+			return nil, fmt.Errorf("sqlite: begin write transaction: %w", err)
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
+// migrationConn takes a dedicated connection from the pool, retrying while
+// another process still holds the file, as beginWriteTx does.
+func migrationConn(ctx context.Context, db *sql.DB, busy time.Duration) (*sql.Conn, error) {
+	deadline := time.Now().Add(busy)
+	for {
+		conn, err := db.Conn(ctx)
+		if err == nil {
+			return conn, nil
+		}
+		if !isBusy(err) || time.Now().After(deadline) {
+			return nil, fmt.Errorf("sqlite: open migration connection: %w", err)
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
+// beginWriteTxOn starts a write transaction on one dedicated connection with
+// the same retry as beginWriteTx.
+func beginWriteTxOn(ctx context.Context, conn *sql.Conn, busy time.Duration) (*sql.Tx, error) {
+	deadline := time.Now().Add(busy)
+	for {
+		tx, err := conn.BeginTx(ctx, nil)
 		if err == nil {
 			return tx, nil
 		}

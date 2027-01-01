@@ -972,6 +972,22 @@ func (t *msTx) ProjectLocationsByRemoteHint(ctx context.Context, remoteHint stri
 		`WHERE remote_hint IS NOT NULL AND remote_hint = ? ORDER BY created_at ASC, rowid ASC`, remoteHint)
 }
 
+// ReplaceIdempotencyResult rewrites the stored result of an existing key.
+func (t *msTx) ReplaceIdempotencyResult(ctx context.Context, key string, result []byte) error {
+	res, err := t.exec(ctx, `UPDATE idempotency_keys SET result = ? WHERE key = ?`, result, key)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("sqlite: replace idempotency result: %w", err)
+	}
+	if affected == 0 {
+		return domain.NewError(domain.CodeNotFound, "idempotency_key", nil)
+	}
+	return nil
+}
+
 // --- ConfirmationRepository ---
 
 func (t *msTx) PutConfirmation(ctx context.Context, record port.ConfirmationRecord) error {

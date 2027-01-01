@@ -467,10 +467,10 @@ func TestRefusesForeignAndCorruptFilesWithoutOverwriting(t *testing.T) {
 	}
 }
 
-// The E2 schema adds one virtual table and E3 adds the three tables of §3; the
-// count below covers them because it must stay exactly the tables E1, E2 and
-// E3 need, with no table of a later slice.
-func TestSchemaTablesAreStrictAndOnlyE1ToE3TablesExist(t *testing.T) {
+// The E2 schema adds one virtual table, E3 adds the three tables of §3 and E5
+// adds deletion_marks; the count below covers them because it must stay
+// exactly the tables of the stage-1 schema, with no table of a later slice.
+func TestSchemaTablesAreStrictAndOnlyStageOneTablesExist(t *testing.T) {
 	store, _ := newStore(t)
 	rows, err := store.write.QueryContext(context.Background(), "PRAGMA table_list")
 	if err != nil {
@@ -501,6 +501,7 @@ func TestSchemaTablesAreStrictAndOnlyE1ToE3TablesExist(t *testing.T) {
 		"memories": true, "memory_versions": true, "entities": true,
 		"memory_entities": true, "user_confirmations": true, "idempotency_keys": true,
 		"pending_cases": true, "relations": true, "evidence": true,
+		"deletion_marks": true,
 	}
 	if len(tables) != len(want) {
 		t.Errorf("tables = %v, want %v", tables, want)

@@ -186,6 +186,16 @@ func EvidenceOriginText(lang Language, code string) string {
 	return lookup(evidenceOriginTexts, lang, code)
 }
 
+// DeleteReasonText returns the text for a fixed deletion reason code.
+func DeleteReasonText(lang Language, code string) string {
+	return lookup(deleteReasonTexts, lang, code)
+}
+
+// DeleteLinkText returns the text for a delete preview link kind code.
+func DeleteLinkText(lang Language, code string) string {
+	return lookup(deleteLinkTexts, lang, code)
+}
+
 // CommandText returns a label, prompt or help line of the terminal command.
 // An unknown key yields the safe generic text with the neutralized key, never
 // an empty string.

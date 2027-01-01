@@ -18,6 +18,7 @@ const (
 	CodeIdempotencyConflict Code = "idempotency_conflict"
 	CodeSchemaTooNew        Code = "schema_too_new"
 	CodeProposalExists      Code = "proposal_exists"
+	CodeMemoryDeleted       Code = "memory_deleted"
 )
 
 // Sentinels let a caller match a code with errors.Is without repeating the
@@ -32,6 +33,7 @@ var (
 	ErrIdempotencyConflict error = &Error{Code: CodeIdempotencyConflict}
 	ErrSchemaTooNew        error = &Error{Code: CodeSchemaTooNew}
 	ErrProposalExists      error = &Error{Code: CodeProposalExists}
+	ErrMemoryDeleted       error = &Error{Code: CodeMemoryDeleted}
 )
 
 // Error is the typed error of the core: a stable code, the input field it

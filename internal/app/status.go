@@ -100,25 +100,45 @@ type StatusResult struct {
 	SchemaVersion    int
 	Capabilities     []string
 	Project          *ProjectResult
+	// Cleanup is present only when status was asked to clean up (§15): the
+	// physical cleanup result, complete or incomplete.
+	Cleanup port.PhysicalCleanupResult
 }
 
 // status is the use case behind both entry points. trusted says whether the
 // caller is the trusted client entry point.
 func (d Dependencies) status(ctx context.Context, req StatusRequest, trusted bool) (StatusResult, error) {
+	// Physical cleanup is only for a person through the trusted entry: an
+	// agent, or a person through the agent entry, gets forbidden before any
+	// input validation, including the actor's own (T84b, D-E5-14).
+	if req.Cleanup && (!trusted || req.Actor.Kind != domain.ActorPerson) {
+		return StatusResult{}, domain.NewError(domain.CodeForbidden, "cleanup", nil)
+	}
+	// Cleanup is its own request: it cannot be combined with confirming a
+	// link or asking about a path (R1-001).
+	if req.Cleanup && (req.ConfirmProjectLink != nil || strings.TrimSpace(req.Path) != "") {
+		return StatusResult{}, domain.NewError(domain.CodeInvalidInput, "cleanup", nil)
+	}
 	if err := req.Actor.Validate(); err != nil {
 		return StatusResult{}, err
 	}
 	if req.Curate {
 		return StatusResult{}, domain.NewError(domain.CodeInvalidInput, "curate", map[string]any{"available": false})
 	}
-	if req.Cleanup {
-		return StatusResult{}, domain.NewError(domain.CodeInvalidInput, "cleanup", map[string]any{"available": false})
-	}
 
 	result := StatusResult{
 		InterfaceVersion: InterfaceVersion,
 		SchemaVersion:    d.SchemaVersion,
 		Capabilities:     append([]string(nil), Capabilities...),
+	}
+
+	if req.Cleanup {
+		cleanup, err := d.statusCleanup(ctx, req)
+		if err != nil {
+			return StatusResult{}, err
+		}
+		result.Cleanup = cleanup
+		return result, nil
 	}
 
 	if req.ConfirmProjectLink != nil {
@@ -151,6 +171,105 @@ func (d Dependencies) status(ctx context.Context, req StatusRequest, trusted boo
 	}
 	result.Project = project
 	return result, nil
+}
+
+// statusCleanup is the write of status with cleanup: true (§14, §15). It
+// retries the pending physical cleanup once and stores the answer under the
+// idempotency key. A replay of a key that stored incomplete retries instead of
+// returning the stale answer: the retry's result replaces the stored one when
+// it completed.
+func (d Dependencies) statusCleanup(ctx context.Context, req StatusRequest) (port.PhysicalCleanupResult, error) {
+	if strings.TrimSpace(req.IdempotencyKey) == "" {
+		return "", domain.NewError(domain.CodeInvalidInput, "idempotency_key", nil)
+	}
+	fingerprint, err := fingerprintOf("status.cleanup", struct{}{})
+	if err != nil {
+		return "", err
+	}
+
+	// The stored key is read before running the cleanup: a replay that
+	// already stored complete answers the stored result without touching the
+	// WAL, while a replay of incomplete retries and replaces it (§14).
+	var storedResult port.PhysicalCleanupResult
+	replay := false
+	err = d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
+		stored, err := tx.FindIdempotencyKey(ctx, req.IdempotencyKey)
+		switch {
+		case err == nil:
+			if stored.Operation != "status.cleanup" || stored.Fingerprint != fingerprint {
+				return domain.NewError(domain.CodeIdempotencyConflict, "idempotency_key", nil)
+			}
+			if err := json.Unmarshal(stored.Result, &storedResult); err != nil {
+				return err
+			}
+			replay = true
+			return nil
+		case domain.IsCode(err, domain.CodeNotFound):
+			return nil
+		default:
+			return err
+		}
+	})
+	if err != nil {
+		return "", err
+	}
+	if replay && storedResult == port.PhysicalCleanupComplete {
+		return storedResult, nil
+	}
+
+	cleanup, err := d.Store.PhysicalCleanup(ctx)
+	if err != nil {
+		return "", err
+	}
+	encoded, err := json.Marshal(cleanup)
+	if err != nil {
+		return "", err
+	}
+	err = d.Store.WithinTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
+		if replay {
+			return tx.ReplaceIdempotencyResult(ctx, req.IdempotencyKey, encoded)
+		}
+		return tx.InsertIdempotencyKey(ctx, port.IdempotencyRecord{
+			Key: req.IdempotencyKey, Operation: "status.cleanup", Fingerprint: fingerprint,
+			Result: encoded, CreatedAt: d.now(),
+		})
+	})
+	if err != nil {
+		if replay || !domain.IsCode(err, domain.CodeInvalidInput) {
+			return "", err
+		}
+		// Another concurrent first call with the same key stored it first: read
+		// the key again and answer as a replay, never as an invalid key. If the
+		// key is not there, the original error stands and is returned as is: a
+		// rejected insert is not evidence of a lost race by itself (§14).
+		var storedResult port.PhysicalCleanupResult
+		found := false
+		readErr := d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
+			stored, findErr := tx.FindIdempotencyKey(ctx, req.IdempotencyKey)
+			if findErr != nil {
+				if domain.IsCode(findErr, domain.CodeNotFound) {
+					return nil
+				}
+				return findErr
+			}
+			if stored.Operation != "status.cleanup" || stored.Fingerprint != fingerprint {
+				return domain.NewError(domain.CodeIdempotencyConflict, "idempotency_key", nil)
+			}
+			if unmarshalErr := json.Unmarshal(stored.Result, &storedResult); unmarshalErr != nil {
+				return unmarshalErr
+			}
+			found = true
+			return nil
+		})
+		if readErr != nil {
+			return "", readErr
+		}
+		if !found {
+			return "", err
+		}
+		return storedResult, nil
+	}
+	return cleanup, nil
 }
 
 // resolvePath answers linked, new or possible_match for a folder (§8). A

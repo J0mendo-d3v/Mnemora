@@ -24,6 +24,10 @@ func (fakeStore) WithinReadTx(ctx context.Context, fn func(context.Context, Memo
 	return fn(ctx, fakeTx{})
 }
 
+func (fakeStore) PhysicalCleanup(context.Context) (PhysicalCleanupResult, error) {
+	return PhysicalCleanupComplete, nil
+}
+
 type fakeTx struct{}
 
 // memories and versions
@@ -129,7 +133,8 @@ func (fakeTx) ListEvidence(context.Context, domain.ID, domain.ID) ([]EvidenceRec
 func (fakeTx) FindIdempotencyKey(context.Context, string) (IdempotencyRecord, error) {
 	return IdempotencyRecord{}, domain.ErrNotFound
 }
-func (fakeTx) InsertIdempotencyKey(context.Context, IdempotencyRecord) error { return nil }
+func (fakeTx) InsertIdempotencyKey(context.Context, IdempotencyRecord) error  { return nil }
+func (fakeTx) ReplaceIdempotencyResult(context.Context, string, []byte) error { return nil }
 
 type fakeClock struct{}
 
@@ -159,6 +164,41 @@ func (fakeTx) ExactDuplicate(context.Context, DuplicateQuery) (domain.ID, bool, 
 func (fakeTx) TopicMatches(context.Context, TopicQuery) ([]BriefEntry, error) { return nil, nil }
 func (fakeTx) SearchText(context.Context, TextQuery) ([]BriefEntry, error)    { return nil, nil }
 func (fakeTx) SimilarCandidates(context.Context, TextQuery) ([]BriefEntry, error) {
+	return nil, nil
+}
+
+// cleanup
+func (fakeTx) MarkCleanupPending(context.Context) error { return nil }
+func (fakeTx) CleanupPending(context.Context) (string, bool, error) {
+	return "", false, nil
+}
+
+// deletion
+func (fakeTx) DeleteMemory(context.Context, domain.ID) error        { return nil }
+func (fakeTx) BlankClosedCaseText(context.Context, domain.ID) error { return nil }
+func (fakeTx) RedactIdempotencyFor(context.Context, domain.ID, []domain.ID) error {
+	return nil
+}
+func (fakeTx) CandidatesFor(context.Context, domain.ID) ([]MemoryRecord, error) {
+	return nil, nil
+}
+func (fakeTx) ReplacementCasesNaming(context.Context, domain.ID) ([]CaseRecord, error) {
+	return nil, nil
+}
+func (fakeTx) AllRelationsOf(context.Context, domain.ID) ([]RelationRecord, error) {
+	return nil, nil
+}
+func (fakeTx) AllEvidenceIDsOf(context.Context, domain.ID) ([]domain.ID, error) {
+	return nil, nil
+}
+func (fakeTx) InsertDeletionMark(context.Context, DeletionMark) error { return nil }
+func (fakeTx) FindDeletionMark(context.Context, domain.ID) (DeletionMark, error) {
+	return DeletionMark{}, domain.ErrNotFound
+}
+func (fakeTx) MarksReplacedBy(context.Context, domain.ID) ([]DeletionMark, error) {
+	return nil, nil
+}
+func (fakeTx) MarksThatReplaced(context.Context, domain.ID) ([]DeletionMark, error) {
 	return nil, nil
 }
 

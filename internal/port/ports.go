@@ -25,6 +25,11 @@ type MemoryStore interface {
 	// WithinReadTx runs fn in a read-only transaction that never writes. It
 	// exists so a read operation never opens a write transaction.
 	WithinReadTx(ctx context.Context, fn func(ctx context.Context, tx MemoryTx) error) error
+
+	// PhysicalCleanup truncates the WAL and clears the pending cleanup flag
+	// only on proof, retrying a pending deletion's cleanup (§14). Without a
+	// pending flag it answers complete.
+	PhysicalCleanup(ctx context.Context) (PhysicalCleanupResult, error)
 }
 
 // MemoryTx is the transactional view of the store. It is grouped by
@@ -41,6 +46,31 @@ type MemoryTx interface {
 	CaseRepository
 	RelationRepository
 	EvidenceRepository
+	CleanupRepository
+	DeletionRepository
+}
+
+// PhysicalCleanupResult is the outcome of physical cleanup (§14): complete
+// when the WAL was truncated and the pending flag cleared, incomplete when a
+// concurrent reader or a busy checkpoint left it pending for a retry.
+type PhysicalCleanupResult string
+
+const (
+	PhysicalCleanupComplete   PhysicalCleanupResult = "complete"
+	PhysicalCleanupIncomplete PhysicalCleanupResult = "incomplete"
+)
+
+// CleanupRepository owns the pending physical-cleanup flag of §14. The flag
+// lives in metadata and is set inside the deletion transaction, so the flag
+// and the deletion commit or roll back together.
+type CleanupRepository interface {
+	// MarkCleanupPending sets the pending cleanup flag inside the current
+	// write transaction. Every call replaces the stored token, so a clear
+	// that only removes the token it read cannot drop a later deletion's flag.
+	MarkCleanupPending(ctx context.Context) error
+	// CleanupPending returns the current token and whether a deletion left
+	// cleanup pending.
+	CleanupPending(ctx context.Context) (token string, pending bool, err error)
 }
 
 // MemoryRepository reads and writes the mutable `memories` row of §3.
@@ -358,6 +388,11 @@ type IdempotencyRepository interface {
 	// key fails with code InvalidInput; the use case decides between returning
 	// the stored result and idempotency_conflict.
 	InsertIdempotencyKey(ctx context.Context, record IdempotencyRecord) error
+	// ReplaceIdempotencyResult rewrites the stored result of an existing key
+	// without touching its operation, fingerprint or date. status with
+	// cleanup uses it when a replayed key stored an incomplete cleanup and the
+	// retry completed it (§14).
+	ReplaceIdempotencyResult(ctx context.Context, key string, result []byte) error
 }
 
 // ScopeFilter chooses which scopes a text search covers (§15).
