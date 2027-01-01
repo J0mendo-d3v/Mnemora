@@ -65,9 +65,9 @@ Los tres tendrán responsabilidades diferenciadas y podrán complementarse media
 
 **Decisión confirmada.** Mnemora construye su propio grafo de símbolos y código y no depende de ninguna herramienta externa. Se construye al final de la primera versión, después del núcleo y de la recuperación (sección 15).
 
-**Decisión confirmada.** El alcance inicial se limita a:
+**Decisión confirmada** *(2026-12-31)*. El alcance inicial se limita a:
 
-- Lenguajes: Python y TypeScript.
+- Lenguajes: Python, TypeScript y Go.
 - Elementos: archivos, clases, funciones, métodos, importaciones y llamadas.
 - Cada relación indica si es exacta o inferida, y las referencias que no se resuelven se informan.
 - Queda fuera: frameworks, inferencia de tipos y relaciones entre lenguajes.
@@ -274,7 +274,7 @@ Mnemora mantendrá una lista de pendientes con los casos que requieran criterio.
 
 ### 10.6. Agente curador
 
-**Decisión confirmada.** El curador forma parte de la primera versión, como etapa 4, justo después del adaptador de Gentle-Shell (sección 15).
+**Decisión confirmada.** El curador forma parte de la primera versión, como etapa 4, después del adaptador de Gentle-Shell (sección 15).
 
 **Decisión confirmada.** Su autonomía: guarda, completa, relaciona y enriquece por sí solo; para reemplazar una memoria, solo propone. Nunca confirma en nombre del usuario, nunca cambia decisiones confirmadas, nunca marca memorias como global y nunca borra.
 
@@ -386,6 +386,8 @@ La integración no modificará el código fuente de ningún harness. Habrá dos 
 - **Adaptador específico:** plugin o extensión escrito en TypeScript, para harnesses que admitan extensiones. El primero será **Gentle-Shell**, sin modificar su código ni el de Pi.
 - **MCP (Model Context Protocol):** para los harnesses que no admitan extensión.
 
+**Decisión confirmada** *(2026-12-30)*. Primero la extensión del harness con sus hooks; MCP queda diferido hasta después de ella. El comando `mnemora`, con salida JSON, es la pieza universal que usan todos los clientes.
+
 **Decisión confirmada.** TypeScript se usa para el plugin o la extensión que integra Mnemora con Gentle-Shell y con cualquier otro harness que admita uno; los harnesses que no admiten extensión se comunican con el núcleo por MCP.
 
 Aparte de esas dos vías, el agente curador (sección 10.6) es un cliente más de la interfaz.
@@ -436,13 +438,13 @@ Aparte de esas dos vías, el agente curador (sección 10.6) es un cliente más d
 - **Estados:** *activa*, *guardando*, *con avisos* y *sin conexión*, siempre con texto y no solo con color.
 - **Comando del panel:** `/mnemora` es un nombre provisional; el definitivo está pendiente (sección 17).
 - **Consultas:** elegir una consulta muestra las memorias entregadas, su procedencia y su vigencia.
-- **Registro en pantalla:** la lista de consultas de la sesión vive solo durante la sesión, desde la etapa 3; el registro persistente de entregas (sección 11.5) llega con la evaluación, en la etapa 5. Las consultas mostradas pasan por el filtro de secretos.
+- **Registro en pantalla:** la lista de consultas de la sesión vive solo durante la sesión, desde la etapa 2; el registro persistente de entregas (sección 11.5) llega con la evaluación, en la etapa 5. Las consultas mostradas pasan por el filtro de secretos.
 - **Límites:** una extensión de terceros no puede añadir su propia sección a la barra lateral por medios públicos; la barra lateral solo se muestra en terminales anchos; otros clientes MCP no muestran estos avisos; mientras Engram siga activo aparecerían los dos, por lo que se sustituye antes (sección 13.1).
-- **Por etapas:** la etapa 3 trae los avisos, la barra lateral, el panel y el reporte de errores y carencias; la etapa 4 añade la actividad del curador.
+- **Por etapas:** la etapa 2 trae los avisos, la barra lateral, el panel y el reporte de errores y carencias; la etapa 4 añade la actividad del curador.
 
 ### 13.4. Reporte de errores y carencias
 
-**Decisión confirmada.** Desde la etapa 3 el usuario puede reportar fallas y carencias de Mnemora («falla» / «falta»), siempre con su permiso y viendo el texto exacto que se publicaría.
+**Decisión confirmada.** Desde la etapa 2 el usuario puede reportar fallas y carencias de Mnemora («falla» / «falta»), siempre con su permiso y viendo el texto exacto que se publicaría.
 
 *(propuesta)* Detalles previstos:
 
@@ -470,12 +472,14 @@ Aparte de esas dos vías, el agente curador (sección 10.6) es un cliente más d
 
 **Decisión confirmada.** Orden de construcción:
 
-1. Núcleo: memorias, historial, procedencia, pista de recuperación, clave de tema, estado del código a nivel de archivo, filtro de secretos, búsqueda por texto, curación mecánica, memorias preliminares, límites de autoridad de los agentes, confirmación del usuario por comando y preparación para la sincronización (secciones 9.2 y 13.2).
-2. MCP y contexto inicial.
-3. Adaptador de Gentle-Shell con guardado automático, avisos en la conversación, barra lateral, panel y reporte de errores y carencias (secciones 13, 13.3 y 13.4).
-4. Agente curador (sección 10.6), con el componente intermedio que hace y registra las consultas externas, y cuya actividad se añade a la interacción de la etapa anterior (sección 13.3).
+1. Núcleo: memorias, historial, procedencia, pista de recuperación, clave de tema, estado del código a nivel de archivo, filtro de secretos, búsqueda por texto, curación mecánica, memorias preliminares, límites de autoridad de los agentes, confirmación del usuario por comando y preparación para la sincronización (secciones 9.2 y 13.2). El comando `mnemora` con salida JSON es la pieza universal.
+2. Extensión de Gentle-Shell con sus hooks: guardado automático, avisos en la conversación, barra lateral, panel y reporte de errores y carencias (secciones 13, 13.3 y 13.4).
+3. MCP y contexto inicial.
+4. Agente curador (sección 10.6), con el componente intermedio que hace y registra las consultas externas, y cuya actividad se añade a la interacción de la etapa 2 (sección 13.3).
 5. Embeddings, relaciones y evaluación, con la autoprueba y el registro de entregas (sección 11.5).
 6. Grafo de código (decisión confirmada, sección 5.1).
+
+**Decisión confirmada** *(2026-12-30, solo sobre el intercambio de los pasos 2 y 3; el resto del orden no cambia)*. Primero la extensión del harness con sus hooks; MCP queda diferido hasta después de ella. El comando `mnemora`, con salida JSON, es la pieza universal que usan todos los clientes.
 
 **Decisión confirmada.** El contenido de Engram se importa una sola vez y Engram se sustituye; lo importado queda marcado como no verificado (sección 13.1).
 
@@ -487,6 +491,7 @@ Quedan fuera de la primera versión:
 - El grafo documental y la ingesta documental.
 - La sincronización en la nube (sección 13.2): solo se prepara en el núcleo lo indicado en esa sección.
 - El análisis de uso para descubrir carencias (búsquedas sin resultado, memorias nunca recuperadas, propuestas rechazadas a menudo, contradicciones recurrentes), que queda para una versión posterior; el diseño debe permitir añadirlo.
+- Las extensiones para Claude Code y Antigravity (decisión confirmada *(2027-01-01)*). Llegan después de la primera versión y de la primera extensión de harness (Gentle-Shell), que valida el contrato; no hay orden entre las dos. Son clientes ligeros sobre los mismos casos de uso y sobre el comando `mnemora` (o MCP donde el harness lo admita), sin reglas de negocio propias; la entrada del agente nunca concede autoridad del usuario, y confirmar una decisión sigue en la vía de confianza propia de Mnemora. Antes de especificar cada una hay que comprobar, como cuestiones abiertas y sin dar por supuestas capacidades de ninguno de los dos productos: qué eventos y hooks expone su ciclo de vida, cómo se distingue la respuesta de una persona de la de un agente, y cómo se empaqueta y distribuye.
 
 **Criterio de éxito (propuesta):** al retomar un proyecto en una sesión nueva, el agente explica qué se decidió, por qué y en qué estado quedó, cita la procedencia y no presenta como vigentes decisiones reemplazadas.
 
@@ -506,7 +511,6 @@ Quedan fuera de la primera versión:
 ## 17. Decisiones pendientes
 
 - Modelo de embeddings local, que funcione bien en español y con código, y cómo calcular los embeddings en local desde Go.
-- Si el grafo de símbolos y código debe analizar también Go, ahora que Mnemora está escrito en Go.
 - Protocolo de comunicación entre los clientes y el núcleo.
 - Identificación de clientes y permisos.
 - Casos límite de la identidad de proyecto: carpetas sin Git, movimientos y clones.

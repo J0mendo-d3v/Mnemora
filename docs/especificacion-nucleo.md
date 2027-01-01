@@ -18,12 +18,12 @@ Especificación aprobada del núcleo: etapa 1 del orden de construcción. Define
 | Mnemora | El sistema que guarda, aplica las reglas y señala casos pendientes, sin IA generativa propia | `mnemora` |
 | Cliente | Quien usa la interfaz de Mnemora: un agente, el adaptador o el comando de terminal | — |
 | Cliente de confianza | Cliente que puede capturar las confirmaciones del usuario en el cauce propio de Mnemora y la evidencia del harness; también puede traer el mensaje o la elección original como prueba para `cited`. Solo él escribe en `user_confirmations` (§16) | — |
-| Harness | El entorno donde trabaja el agente y del que proceden los eventos que el adaptador captura (etapa 3); en la etapa 1 no existe | — |
+| Harness | El entorno donde trabaja el agente y del que proceden los eventos que el adaptador captura (etapa 2); en la etapa 1 no existe | — |
 | Memoria | Cada unidad de información que Mnemora guarda, con historial y procedencia | — |
 | Caso pendiente | Aviso abierto que espera al usuario o a un agente autorizado; hay casos de criterio y mecánicos (§5, §13) | `pending_cases` |
-| Decisión confirmada | Memoria de tipo `decision` confirmada solo por la respuesta del usuario en la confirmación propia de Mnemora: en la etapa 1 el comando de terminal y en la etapa 3 su diálogo (§5, §16). Una elección hecha en la pregunta de otra herramienta no confirma | `decision_confirmation='confirmed'` |
+| Decisión confirmada | Memoria de tipo `decision` confirmada solo por la respuesta del usuario en la confirmación propia de Mnemora: en la etapa 1 el comando de terminal y en la etapa 2 su diálogo (§5, §16). Una elección hecha en la pregunta de otra herramienta no confirma | `decision_confirmation='confirmed'` |
 
-Un agente curador es un cliente externo con LLM propio, no forma parte del núcleo de Mnemora y entra en la versión 1 como etapa 4, después del adaptador (orden: 1 núcleo, 2 MCP, 3 adaptador, 4 curador, 5 embeddings y evaluación, 6 grafo de código). Guarda, completa, relaciona y enriquece por sí mismo, y solo propone reemplazos; puede consultar Context7 para documentación de bibliotecas. Nada de la etapa 1 lo implementa ni depende de él; en la etapa 1 ningún agente real se conecta y las pruebas simulan sus acciones.
+Un agente curador es un cliente externo con LLM propio, no forma parte del núcleo de Mnemora y entra en la versión 1 como etapa 4, después del adaptador (orden: 1 núcleo, 2 extensión de Gentle-Shell (adaptador), 3 MCP, 4 curador, 5 embeddings y evaluación, 6 grafo de código). Guarda, completa, relaciona y enriquece por sí mismo, y solo propone reemplazos; puede consultar Context7 para documentación de bibliotecas. Nada de la etapa 1 lo implementa ni depende de él; en la etapa 1 ningún agente real se conecta y las pruebas simulan sus acciones.
 
 ## Alcance de la etapa 1
 
@@ -148,7 +148,7 @@ Nunca se mezclan: `status` dice el ciclo de vida, `epistemic_status` cuánto res
 
 | `provenance_level` (origen) | Término en `descripcion.md` | Significado | Quién puede originarlo |
 |---|---|---|---|
-| `selected` | *elegida* | El usuario confirmó expresamente en la confirmación propia de Mnemora (comando de terminal en la etapa 1 o diálogo en la etapa 3) | Usuario mediante cliente de confianza, por la vía de confirmación de Mnemora. Una elección en la pregunta de otra herramienta nunca produce `selected` |
+| `selected` | *elegida* | El usuario confirmó expresamente en la confirmación propia de Mnemora (comando de terminal en la etapa 1 o diálogo en la etapa 2) | Usuario mediante cliente de confianza, por la vía de confirmación de Mnemora. Una elección en la pregunta de otra herramienta nunca produce `selected` |
 | `cited` | *citada* | Existe el mensaje original del usuario, que un agente interpretó, o su elección en la pregunta de otra herramienta | Usuario mediante cliente de confianza, que aporta el mensaje o la elección original como prueba |
 | `declared` | *declarada* | Solo lo afirma el agente o el cliente | Agente, o cliente de confianza sin cita |
 
@@ -182,7 +182,7 @@ Nunca se mezclan: `status` dice el ciclo de vida, `epistemic_status` cuánto res
 | Nivel de origen `cited` sin confirmación sobre esa versión | `user_cited` |
 | Nivel de origen `declared` sin confirmación sobre esa versión | `agent_declared` |
 
-**Decisión confirmada** *(descripción 9.1 y decisión confirmada para este borrador)*: una memoria es una decisión confirmada solo cuando es de tipo `decision` y el usuario respondió en la confirmación propia de Mnemora (el comando de terminal en la etapa 1; su diálogo en la etapa 3). Una elección hecha en la pregunta de otra herramienta se guarda como `cited`, nunca como `selected`, y abre el caso de confirmación como cualquier decisión no confirmada. Para `cited`, el cliente de confianza puede aportar el mensaje original o la elección como prueba. Lo que solo se cita o se declara permanece sin confirmar hasta que el usuario lo apruebe.
+**Decisión confirmada** *(descripción 9.1 y decisión confirmada para este borrador)*: una memoria es una decisión confirmada solo cuando es de tipo `decision` y el usuario respondió en la confirmación propia de Mnemora (el comando de terminal en la etapa 1; su diálogo en la etapa 2). Una elección hecha en la pregunta de otra herramienta se guarda como `cited`, nunca como `selected`, y abre el caso de confirmación como cualquier decisión no confirmada. Para `cited`, el cliente de confianza puede aportar el mensaje original o la elección como prueba. Lo que solo se cita o se declara permanece sin confirmar hasta que el usuario lo apruebe.
 
 *(propuesta)* Toda memoria de tipo `decision` completa que no sea confirmada al guardarse o al pasar a ese tipo nace con `decision_confirmation='pending'` y abre un caso `approval` (`cause_code='unconfirmed_decision'`) sobre esa versión exacta. Una decisión en `preliminary` no puede confirmarse hasta estar completa: al completarse con `update` pasa a `active`, abre su caso de confirmación y queda etiquetada `no confirmada`; si la completa el usuario por `TrustedClientPort`, su confirmación acompaña a la versión nueva (§4). El usuario lo ve en `pending` y en el comando de terminal (§16), que muestra el contenido propuesto. Al aprobarlo por la vía propia de Mnemora, esa versión queda confirmada; las operaciones devuelven el nivel efectivo `selected` y su nivel de origen no cambia; `decision_confirmation='confirmed'`. Al rechazarlo, la memoria sigue sin confirmar, con `decision_confirmation='declined'`, etiquetada `no confirmada` en `search`, `get` y `pending`, con `authority` según su `provenance_level`, y no se vuelve a preguntar por esa versión. Una versión nueva vuelve a abrir caso si no está confirmada. Solo el usuario confirma; un agente no puede.
 
@@ -442,7 +442,7 @@ Un cambio significa «revísala», no «es falsa». Un commit distinto con el mi
 *(propuesta)* El nombre del comando, su sintaxis y sus detalles.
 
 - El núcleo recibe las confirmaciones del usuario por `TrustedClientPort`; solo ese puerto escribe `user_confirmations` y puede originar `selected`, aportar el mensaje o la elección original para `cited`, confirmar vínculos y duplicados y ejecutar `delete`. El comando de terminal usa este puerto y registra `person_id` y `device_id`.
-- **Decisión confirmada.** Solo confirma la respuesta del usuario en la confirmación propia de Mnemora. En la etapa 1 es el comando de terminal; en la etapa 3 será el diálogo del adaptador. Una elección en la pregunta de otra herramienta se guarda como `cited` y abre el caso de confirmación; nunca se guarda como `selected`.
+- **Decisión confirmada.** Solo confirma la respuesta del usuario en la confirmación propia de Mnemora. En la etapa 1 es el comando de terminal; en la etapa 2 será el diálogo del adaptador. Una elección en la pregunta de otra herramienta se guarda como `cited` y abre el caso de confirmación; nunca se guarda como `selected`.
 - **Aislamiento entre proyectos.** Mientras no se identifiquen los clientes, quien llama a los casos de uso puede pasar un `project_id` ajeno. El núcleo nunca mezcla proyectos dentro de una llamada; la separación entre llamadas depende de la identificación de clientes, pendiente técnica.
 - Mnemora impide que un agente que usa la interfaz se conceda autoridad a sí mismo (§5).
 - **No** protege contra un programa que corre con el mismo usuario del sistema operativo, que puede editar la base de datos o hacerse pasar por un cliente de confianza.
