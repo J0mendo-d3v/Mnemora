@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -410,6 +411,7 @@ func (u *ui) runPending(ctx context.Context, client *app.TrustedClientEntry, opt
 			target = caseCopy.MemoryID
 		}
 		var got *app.GetResult
+		detailErr := error(nil)
 		if !target.IsEmpty() {
 			value, err := client.Get(ctx, app.GetRequest{Actor: actor, MemoryID: target})
 			if err != nil {
@@ -420,7 +422,33 @@ func (u *ui) runPending(ctx context.Context, client *app.TrustedClientEntry, opt
 				continue
 			}
 			got = &value
-			u.renderApproval(caseCopy, value)
+			if caseCopy.Kind == domain.CaseKindApproval && caseCopy.CauseCode == domain.CaseCauseConfirmedDecisionChange &&
+				!caseCopy.ReplacementMemoryID.IsEmpty() {
+				candidate, err := client.Get(ctx, app.GetRequest{Actor: actor, MemoryID: caseCopy.ReplacementMemoryID})
+				if err != nil {
+					// Fail closed: a candidate that cannot be read is never
+					// approved unseen. The case is left open and only a
+					// rejection may proceed, with a notice.
+					u.fail(err)
+					detailErr = err
+					failed = true
+				} else {
+					u.renderReplacementApproval(caseCopy, value, candidate,
+						candidate.ProposalState != domain.ProposalPendingApproval)
+				}
+			} else if caseCopy.Kind == domain.CaseKindApproval && caseCopy.CauseCode == domain.CaseCauseConfirmedDecisionChange {
+				hist, err := client.History(ctx, app.HistoryRequest{Actor: actor, MemoryID: target})
+				if err != nil {
+					u.fail(err)
+					detailErr = err
+					failed = true
+				} else {
+					u.renderProposedChange(caseCopy, value, hist, len(hist.Versions) > 0, lastVersion(hist))
+					u.renderApproval(caseCopy, value)
+				}
+			} else {
+				u.renderApproval(caseCopy, value)
+			}
 		}
 		if err := confirmationRefusal(opts, caseCopy.Kind); err != nil {
 			u.fail(err)
@@ -435,6 +463,12 @@ func (u *ui) runPending(ctx context.Context, client *app.TrustedClientEntry, opt
 		reason := opts.reason
 		switch answer {
 		case "yes":
+			// Fail closed: a proposal whose detail could not be read is never
+			// approved unseen; the case stays open.
+			if detailErr != nil {
+				failed = true
+				continue
+			}
 			// §5, §15: approving a case needs the version the case proposed
 			// for; a case that names none is refused with its reason instead
 			// of sending expected_version 0 to the core.
@@ -448,6 +482,11 @@ func (u *ui) runPending(ctx context.Context, client *app.TrustedClientEntry, opt
 				reason = u.text("default_reason_approved")
 			}
 		case "no":
+			if detailErr != nil {
+				// Rejecting may continue with a notice that the detail could
+				// not be read.
+				fmt.Fprintf(u.err, "%s: %s\n", u.text("error_prefix"), u.text("notice_detail_unavailable"))
+			}
 			resolution = domain.CaseResolutionRejected
 			if reason == "" {
 				reason = u.text("default_reason_rejected")
@@ -464,8 +503,13 @@ func (u *ui) runPending(ctx context.Context, client *app.TrustedClientEntry, opt
 		resolved, err := client.Resolve(ctx, req)
 		if err != nil {
 			// One refused resolve does not abort the batch: report it and keep
-			// processing the remaining cases.
+			// processing the remaining cases. A proposal that changed since it
+			// was shown is reported as a conflict in the interface language.
 			u.fail(err)
+			var typed *domain.Error
+			if errors.As(err, &typed) && typed.Code == domain.CodeVersionConflict {
+				fmt.Fprintf(u.err, "%s: %s\n", u.text("error_prefix"), u.text("conflict_proposal_changed"))
+			}
 			failed = true
 			continue
 		}
@@ -509,6 +553,45 @@ func (u *ui) runResolve(ctx context.Context, client *app.TrustedClientEntry, opt
 	if open != nil {
 		if err := confirmationRefusal(opts, open.Kind); err != nil {
 			return u.fail(err)
+		}
+		// Let the person see exactly what they approve: the case, and for a
+		// proposal the current and proposed values or the replacement candidate.
+		u.renderCase(*open)
+		target := open.ProposedForMemoryID
+		if target.IsEmpty() {
+			target = open.MemoryID
+		}
+		if !target.IsEmpty() {
+			got, err := client.Get(ctx, app.GetRequest{Actor: actor, MemoryID: target})
+			if err != nil {
+				// Fail closed: a proposal detail that cannot be read stops the
+				// command with that error and writes nothing.
+				return u.fail(err)
+			}
+			if open.Kind == domain.CaseKindApproval && open.CauseCode == domain.CaseCauseConfirmedDecisionChange &&
+				!open.ReplacementMemoryID.IsEmpty() {
+				candidate, err := client.Get(ctx, app.GetRequest{Actor: actor, MemoryID: open.ReplacementMemoryID})
+				if err != nil {
+					// Approving stops with the read error; rejecting may go on
+					// with a notice that the detail could not be read.
+					if resolution == domain.CaseResolutionRejected {
+						fmt.Fprintf(u.err, "%s: %s\n", u.text("error_prefix"), u.text("notice_detail_unavailable"))
+					} else {
+						return u.fail(err)
+					}
+				} else {
+					u.renderReplacementApproval(*open, got, candidate,
+						candidate.ProposalState != domain.ProposalPendingApproval)
+				}
+			} else if open.Kind == domain.CaseKindApproval && open.CauseCode == domain.CaseCauseConfirmedDecisionChange {
+				hist, err := client.History(ctx, app.HistoryRequest{Actor: actor, MemoryID: target})
+				if err != nil {
+					return u.fail(err)
+				}
+				u.renderProposedChange(*open, got, hist, len(hist.Versions) > 0, lastVersion(hist))
+			} else {
+				u.renderApproval(*open, got)
+			}
 		}
 	}
 	// A case that is not listed as open is still passed to the core, which
@@ -581,6 +664,15 @@ func (u *ui) runStatus(ctx context.Context, client *app.TrustedClientEntry, opts
 	return 0
 }
 
+// lastVersion returns the most recent version of a history, or the zero value
+// when history carries none.
+func lastVersion(hist app.HistoryResult) app.VersionEntry {
+	if len(hist.Versions) == 0 {
+		return app.VersionEntry{}
+	}
+	return hist.Versions[len(hist.Versions)-1]
+}
+
 // normalizeAnswer maps an interactive answer to yes, no or empty (anything
 // that is not a clear confirmation leaves the case untouched).
 func normalizeAnswer(answer string) string {
@@ -624,10 +716,28 @@ func (u *ui) renderCase(open app.PendingCase) {
 // to the current content of the memory with its provenance and evidence, and
 // the other open cases of the memory (§16). Every value is neutralized.
 func (u *ui) renderApproval(open app.PendingCase, got app.GetResult) {
-	if strings.TrimSpace(open.ProposedChange) != "" {
-		u.kv(u.text("label_proposed_change"), open.ProposedChange)
-	}
 	proposed := open.ProposedChange
+	structured := open.CauseCode == domain.CaseCauseConfirmedDecisionChange &&
+		len(open.ProposedFields) > 0 && open.ProposedFields[0] != "replacement"
+	// A confirmed_decision_change proposal carries its change as JSON, shown
+	// field by field by renderProposedChange: the raw JSON is never the only
+	// view, and the proposed content shown here is its content field when it
+	// carries one.
+	if structured {
+		var decoded map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(strings.TrimSpace(proposed)), &decoded); err == nil && decoded != nil {
+			proposed = got.Content
+			if raw, ok := decoded["content"]; ok {
+				var content string
+				if err := json.Unmarshal(raw, &content); err == nil {
+					proposed = content
+				}
+			}
+		}
+	}
+	if !structured && strings.TrimSpace(proposed) != "" {
+		u.kv(u.text("label_proposed_change"), proposed)
+	}
 	if strings.TrimSpace(proposed) == "" {
 		proposed = got.Content
 	}
@@ -666,6 +776,231 @@ func (u *ui) renderApproval(open app.PendingCase, got app.GetResult) {
 			}
 		}
 	}
+}
+
+// fieldCurrentValue reports the current value of one proposed field of the
+// memory as neutralized data, taken from the memory get returned and from its
+// history entry for the fields get does not carry.
+func (u *ui) fieldCurrentValue(field string, got app.GetResult, version app.VersionEntry, hasVersion bool) string {
+	none := u.text("label_no_value")
+	switch field {
+	case "content":
+		return got.Content
+	case "source":
+		return got.Source
+	case "retrieval_cue":
+		return got.RetrievalCue
+	case "relevance":
+		return got.Relevance
+	case "confidence":
+		if got.Confidence == nil {
+			return none
+		}
+		return string(*got.Confidence)
+	case "entities":
+		if hasVersion {
+			return entitiesText(version.Entities)
+		}
+		return entitiesText(got.Entities)
+	case "memory_type":
+		return string(got.MemoryType)
+	case "valid_from":
+		return got.ValidFrom.UTC().Format(time.RFC3339)
+	case "valid_until":
+		if got.ValidUntil == nil {
+			return none
+		}
+		return got.ValidUntil.UTC().Format(time.RFC3339)
+	case "epistemic_status":
+		return string(got.EpistemicStatus)
+	case "topic_key":
+		if hasVersion {
+			return version.TopicKey
+		}
+		return ""
+	case "scope_component":
+		return got.ScopeComponent
+	}
+	return none
+}
+
+// entitiesText renders an entity set as name:kind pairs, each neutralized.
+func entitiesText(entities []domain.Entity) string {
+	if len(entities) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(entities))
+	for _, entity := range entities {
+		parts = append(parts, terminal.Neutralize(entity.Name())+":"+terminal.Neutralize(entity.Kind()))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// fieldProposedValue renders one proposed value of the proposal payload as
+// user-facing text. Every value is neutralized before output.
+func (u *ui) fieldProposedValue(field string, raw json.RawMessage) string {
+	none := u.text("label_no_value")
+	var text string
+	var entities []struct {
+		Name string `json:"name"`
+		Kind string `json:"kind"`
+	}
+	switch field {
+	case "content", "source", "retrieval_cue", "relevance", "memory_type", "epistemic_status", "topic_key", "scope_component":
+		if err := json.Unmarshal(raw, &text); err != nil {
+			return u.text("label_unparseable_value")
+		}
+		return text
+	case "confidence":
+		var value *string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return u.text("label_unparseable_value")
+		}
+		if value == nil {
+			return none
+		}
+		return *value
+	case "valid_from":
+		if err := json.Unmarshal(raw, &text); err != nil {
+			return u.text("label_unparseable_value")
+		}
+		if parsed, err := time.Parse(time.RFC3339Nano, text); err == nil {
+			return parsed.UTC().Format(time.RFC3339)
+		}
+		return text
+	case "valid_until":
+		var value *string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return u.text("label_unparseable_value")
+		}
+		if value == nil {
+			return none
+		}
+		if parsed, err := time.Parse(time.RFC3339Nano, *value); err == nil {
+			return parsed.UTC().Format(time.RFC3339)
+		}
+		return *value
+	case "entities":
+		if err := json.Unmarshal(raw, &entities); err != nil {
+			return u.text("label_unparseable_value")
+		}
+		if len(entities) == 0 {
+			return none
+		}
+		parts := make([]string, 0, len(entities))
+		for _, entity := range entities {
+			parts = append(parts, terminal.Neutralize(entity.Name)+":"+terminal.Neutralize(entity.Kind))
+		}
+		return strings.Join(parts, ", ")
+	}
+	return none
+}
+
+// renderProposedChange shows a confirmed_decision_change proposal field by
+// field, current value and proposed value (§5, §16). It never prints the raw
+// JSON payload as the only view: each proposed field of proposed_fields is
+// rendered with the current value of the memory; an ordinary field that the
+// update would have changed but the proposal does not apply is listed as not
+// applied, and a legacy field=value payload is shown neutralized.
+func (u *ui) renderProposedChange(open app.PendingCase, got app.GetResult, hist app.HistoryResult, hasVersion bool, version app.VersionEntry) {
+	if len(open.ProposedFields) == 0 || open.ProposedFields[0] == "replacement" {
+		// Not a field-by-field change; renderApproval handles the content view.
+		return
+	}
+	var decoded map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(strings.TrimSpace(open.ProposedChange)), &decoded); err != nil || decoded == nil {
+		// A payload that is not the JSON object of a proposed change: show it
+		// neutralized as data, never as the only structured view.
+		u.kv(u.text("label_proposed_change"), open.ProposedChange)
+		return
+	}
+	u.raw(u.text("label_proposed_change") + ":")
+	for _, field := range open.ProposedFields {
+		current := u.fieldCurrentValue(field, got, version, hasVersion)
+		proposed := u.fieldProposedValue(field, decoded[field])
+		if current == "" {
+			current = u.text("label_no_value")
+		}
+		if proposed == "" {
+			proposed = u.text("label_no_value")
+		}
+		fmt.Fprintf(u.out, "  - %s\n", terminal.Neutralize(field))
+		fmt.Fprintf(u.out, "    %s: %s\n", terminal.Neutralize(u.text("label_current_value")), terminal.Neutralize(current))
+		fmt.Fprintf(u.out, "    %s: %s\n", terminal.Neutralize(u.text("label_proposed_value")), terminal.Neutralize(proposed))
+	}
+	// A raw payload that also carries an ordinary field read of the memory
+	// (not_applied) is shown as data.
+	if raw, ok := decoded["not_applied"]; ok {
+		var fields []string
+		if err := json.Unmarshal(raw, &fields); err == nil && len(fields) > 0 {
+			u.kv(u.text("label_not_applied"), strings.Join(fields, ", "))
+		}
+	}
+}
+
+// renderReplacementApproval shows everything the user needs before approving
+// a replacement proposal (§5, §12, T111, T166): the current decision, the
+// proposed content in full, its type, start, evidence count, whether it is an
+// existing memory, and the candidate's OTHER open cases.
+func (u *ui) renderReplacementApproval(open app.PendingCase, got app.GetResult, candidate app.GetResult, existing bool) {
+	u.kvAlways(u.text("label_current_content"), got.Content)
+	u.kvAlways(u.text("label_proposed_content"), candidate.Content)
+	u.kv(u.text("label_proposed_type"), string(candidate.MemoryType))
+	// The proposed version is the one the case recorded, never the current
+	// one of the candidate: if the candidate moved on, the view says clearly
+	// that the proposal changed and cannot be approved.
+	proposedVersion := open.ReplacementVersion
+	if proposedVersion <= 0 {
+		proposedVersion = candidate.Version
+	}
+	u.kv(u.text("label_proposed_start"), u.replacementStartText(candidate, existing))
+	u.kvAlways(u.text("label_proposed_evidence_count"), strconv.Itoa(len(candidate.Evidence)))
+	kind := u.text("replacement_kind_new")
+	if existing {
+		kind = u.text("replacement_kind_existing")
+	}
+	u.kv(u.text("label_replacement_kind"), kind)
+	u.kv(u.text("label_replacement_version"), strconv.Itoa(proposedVersion))
+	if proposedVersion != candidate.Version {
+		u.raw(u.text("conflict_candidate_changed"))
+	}
+	// The candidate's OTHER open cases, excluding the replacement case shown
+	// above: the user must see them before approving (T111).
+	others := make([]app.CaseEntry, 0)
+	for _, c := range candidate.OpenCases {
+		if c.CaseID != open.CaseID {
+			others = append(others, c)
+		}
+	}
+	u.raw(u.text("label_candidate_other_cases") + ":")
+	if len(others) == 0 {
+		u.raw("  " + u.text("label_no_other_cases"))
+		return
+	}
+	for _, c := range others {
+		line := fmt.Sprintf("  %s: %s; %s: %s (%s); %s: %s (%s)",
+			u.text("label_case_id"), terminal.Neutralize(string(c.CaseID)),
+			u.text("label_kind"), terminal.Neutralize(terminal.CaseKindText(u.lang, string(c.Kind))), terminal.Neutralize(string(c.Kind)),
+			u.text("label_cause_code"), terminal.Neutralize(terminal.CauseCodeText(u.lang, string(c.CauseCode))), terminal.Neutralize(string(c.CauseCode)))
+		u.raw(line)
+		if strings.TrimSpace(c.Reason) != "" {
+			fmt.Fprintf(u.out, "    %s: %s\n", u.text("label_reason"), terminal.Neutralize(c.Reason))
+		}
+	}
+}
+
+// replacementStartText renders the validity start the user is approving: for
+// a new-content candidate without an explicit future start it is the approval
+// instant, so the view says "on approval"; an existing memory keeps its own
+// start.
+func (u *ui) replacementStartText(candidate app.GetResult, existing bool) string {
+	if existing {
+		return candidate.ValidFrom.UTC().Format(time.RFC3339)
+	}
+	if !candidate.ValidFrom.After(candidate.CreatedAt) {
+		return u.text("label_proposed_start_on_approval")
+	}
+	return candidate.ValidFrom.UTC().Format(time.RFC3339)
 }
 
 // renderEvidence prints one evidence item with its translated kind and origin
@@ -722,6 +1057,11 @@ func (u *ui) renderResolved(resolved app.ResolveResult) {
 		u.kv(u.text("label_authority"), terminal.AuthorityText(u.lang, string(resolved.Authority)))
 	}
 	u.kv(u.text("label_duplicate_of"), string(resolved.DuplicateOf))
+	u.kv(u.text("label_replacement_memory"), string(resolved.ReplacementID))
+	if resolved.ValidUntil != nil && !resolved.ValidUntil.IsZero() {
+		u.kv(u.text("label_previous_closed_at"), resolved.ValidUntil.UTC().Format(time.RFC3339))
+	}
+	u.kv(u.text("label_relation_id"), string(resolved.RelationID))
 }
 
 // renderProject prints what status answered for a path (§8, §16).

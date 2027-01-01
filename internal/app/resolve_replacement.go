@@ -45,7 +45,7 @@ func (d Dependencies) resolveReplacementProposal(
 		return ResolveResult{}, domain.NewError(domain.CodeInvalidInput, "proposed_change", nil)
 	}
 	if req.Resolution == domain.CaseResolutionRejected {
-		return d.rejectReplacementProposal(ctx, tx, record, replacementID, old, result)
+		return d.rejectReplacementProposal(ctx, tx, record, replacementID, old, now, result)
 	}
 	if req.ExpectedVersion < 1 {
 		return ResolveResult{}, domain.NewError(domain.CodeInvalidInput, "expected_version", nil)
@@ -217,13 +217,15 @@ func (d Dependencies) resolveReplacementProposal(
 
 // rejectReplacementProposal marks a new-content candidate rejected and declined
 // and leaves an existing replacement untouched (§5, T96). The confirmed memory
-// is untouched either way.
+// is untouched either way. The rejection is stamped with the transaction's own
+// instant `now`, the same one the closed case records, never a fresh clock read.
 func (d Dependencies) rejectReplacementProposal(
 	ctx context.Context,
 	tx port.MemoryTx,
 	record port.CaseRecord,
 	replacementID domain.ID,
 	old port.MemoryRecord,
+	now time.Time,
 	result ResolveResult,
 ) (ResolveResult, error) {
 	candidate, err := tx.CurrentMemory(ctx, replacementID)
@@ -253,7 +255,7 @@ func (d Dependencies) rejectReplacementProposal(
 	updated.Version = candidate.Version + 1
 	updated.ProposalState = domain.ProposalRejected
 	updated.DecisionConfirmation = domain.DecisionDeclined
-	updated.UpdatedAt = d.now()
+	updated.UpdatedAt = now
 	if err := tx.UpdateMemory(ctx, updated); err != nil {
 		return ResolveResult{}, err
 	}

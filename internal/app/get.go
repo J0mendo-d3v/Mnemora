@@ -38,6 +38,7 @@ type GetResult struct {
 	Relevance            string
 	Confidence           *domain.Confidence
 	EpistemicStatus      domain.EpistemicStatus
+	TopicKey             string
 	ProvenanceLevel      domain.ProvenanceLevel
 	Authority            domain.Authority
 	DecisionConfirmation domain.DecisionConfirmation
@@ -223,6 +224,7 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 			Relevance:            version.Relevance(),
 			Confidence:           version.Confidence(),
 			EpistemicStatus:      epistemic,
+			TopicKey:             version.TopicKey(),
 			ProvenanceLevel:      provenanceLevel,
 			Authority:            authority,
 			DecisionConfirmation: record.DecisionConfirmation,
