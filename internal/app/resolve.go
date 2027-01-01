@@ -146,6 +146,9 @@ func (d Dependencies) applyResolve(
 	if req.Actor.Kind == domain.ActorAgent {
 		return ResolveResult{}, domain.NewError(domain.CodeForbidden, "case_id", nil)
 	}
+	if record.Kind == domain.CaseKindSuccession {
+		return d.applyResolveSuccession(ctx, tx, record, req, markers)
+	}
 	if record.Kind != domain.CaseKindApproval {
 		// Only approval and contradiction cases are resolvable in this slice
 		// (D1): every other kind answers invalid_input naming the kind and

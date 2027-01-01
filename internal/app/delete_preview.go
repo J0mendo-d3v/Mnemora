@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/J0mendo-d3v/Mnemora/internal/domain"
 	"github.com/J0mendo-d3v/Mnemora/internal/port"
@@ -68,6 +69,9 @@ type DeletePreviewResult struct {
 	Linked          []LinkedMemory
 	HiddenLinked    int
 	StateMark       string
+	// Effects are what deleting this memory does to the previous memories it
+	// replaced (annulled or succession), computed in the same read state.
+	Effects []DeleteEffect
 }
 
 // deleteState is the canonical input of the state mark: ids and numbers only,
@@ -81,6 +85,7 @@ type deleteState struct {
 	RelationIDs    []string  `json:"relation_ids"`
 	Candidates     []string  `json:"candidates"`
 	NamingCases    []string  `json:"naming_cases"`
+	Effects        []string  `json:"effects"`
 }
 
 // deleteStateMark returns the hex SHA-256 of the canonical JSON of the state:
@@ -96,6 +101,7 @@ func deleteStateMark(state deleteState) (string, error) {
 		RelationIDs:    sortedCopy(state.RelationIDs),
 		Candidates:     sortedCopy(state.Candidates),
 		NamingCases:    sortedCopy(state.NamingCases),
+		Effects:        sortedCopy(state.Effects),
 	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {
@@ -131,7 +137,7 @@ func (d Dependencies) deletePreview(ctx context.Context, req DeletePreviewReques
 
 	var out DeletePreviewResult
 	err := d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
-		state, err := readDeleteState(ctx, tx, req.MemoryID)
+		state, err := d.readDeleteState(ctx, tx, req.MemoryID, d.now())
 		if err != nil {
 			return err
 		}
@@ -154,6 +160,7 @@ func (d Dependencies) deletePreview(ctx context.Context, req DeletePreviewReques
 			Linked:          linked,
 			HiddenLinked:    hidden,
 			StateMark:       state.stateMark,
+			Effects:         state.effects,
 		}
 		return nil
 	})
@@ -178,13 +185,14 @@ type deleteReadState struct {
 	openCases   int
 	closedCases int
 	stateMark   string
+	effects     []DeleteEffect
 }
 
 // readDeleteState reads the whole state of one memory from the store: the row,
 // its versions, every evidence id, every relation, its cases, the candidates
 // proposing it and the open cases naming it, and builds the state mark. It is
 // shared by delete_preview and delete so both see exactly the same state.
-func readDeleteState(ctx context.Context, tx port.MemoryTx, memoryID domain.ID) (deleteReadState, error) {
+func (d Dependencies) readDeleteState(ctx context.Context, tx port.MemoryTx, memoryID domain.ID, now time.Time) (deleteReadState, error) {
 	record, err := tx.CurrentMemory(ctx, memoryID)
 	if err != nil {
 		return deleteReadState{}, notFoundField(err, "memory_id")
@@ -214,6 +222,10 @@ func readDeleteState(ctx context.Context, tx port.MemoryTx, memoryID domain.ID) 
 		return deleteReadState{}, err
 	}
 	naming, err := tx.ReplacementCasesNaming(ctx, record.ID)
+	if err != nil {
+		return deleteReadState{}, err
+	}
+	effects, err := d.deleteEffects(ctx, tx, record, now)
 	if err != nil {
 		return deleteReadState{}, err
 	}
@@ -247,6 +259,9 @@ func readDeleteState(ctx context.Context, tx port.MemoryTx, memoryID domain.ID) 
 		state.NamingCases = append(state.NamingCases,
 			fmt.Sprintf("%s:%d", c.ID, c.Version))
 	}
+	for _, effect := range effects {
+		state.Effects = append(state.Effects, fmt.Sprintf("%s:%s", effect.Effect, effect.MemoryID))
+	}
 	mark, err := deleteStateMark(state)
 	if err != nil {
 		return deleteReadState{}, err
@@ -263,6 +278,7 @@ func readDeleteState(ctx context.Context, tx port.MemoryTx, memoryID domain.ID) 
 		openCases:   openCases,
 		closedCases: closedCases,
 		stateMark:   mark,
+		effects:     effects,
 	}, nil
 }
 

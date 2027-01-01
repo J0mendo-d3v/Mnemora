@@ -195,6 +195,9 @@ func (fakeTx) InsertDeletionMark(context.Context, DeletionMark) error { return n
 func (fakeTx) FindDeletionMark(context.Context, domain.ID) (DeletionMark, error) {
 	return DeletionMark{}, domain.ErrNotFound
 }
+func (fakeTx) MarksReplacedBy(context.Context, domain.ID) ([]DeletionMark, error) {
+	return nil, nil
+}
 
 var (
 	_ MemoryStore         = fakeStore{}

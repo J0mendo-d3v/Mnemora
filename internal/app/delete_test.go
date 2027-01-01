@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -748,36 +747,5 @@ func TestDeleteClosesCaseOfOtherMemoryNamingIt(t *testing.T) {
 	}
 	if after := stateOf(h.get(t, other.MemoryID)); !reflect.DeepEqual(after, otherBefore) {
 		t.Errorf("other memory changed: %+v -> %+v", otherBefore, after)
-	}
-}
-
-// S2: a memory that replaced another (the From side of supersedes) is refused
-// with invalid_input on memory_id and available false until succession exists.
-func TestDeleteRefusesMemoryThatReplacedAnother(t *testing.T) {
-	h := newT5(t)
-	folder := h.folder(t, "notes")
-	old, err := h.agentSave(t, completeSave("t40-old", "El motor de base de datos es SQLite.", folder))
-	if err != nil {
-		t.Fatalf("Save old = %v", err)
-	}
-	req := supersedeNewContent("t40-supersede", old.MemoryID, 1, "El motor de base de datos es PostgreSQL.")
-	replacement, err := h.agentSupersede(t, req)
-	if err != nil {
-		t.Fatalf("Supersede = %v", err)
-	}
-	p := h.previewFor(t, replacement.MemoryID)
-	before := fullStoreCounts(t, h.dbPath)
-
-	_, err = h.deleteFromPreview(t, p, "t40-delete", domain.ReasonOther)
-	requireCode(t, err, domain.CodeInvalidInput, "memory_id")
-	var de *domain.Error
-	if !errors.As(err, &de) || de.Data["available"] != false {
-		t.Errorf("err data = %v, want available false", err)
-	}
-	if after := fullStoreCounts(t, h.dbPath); !equalCounts(after, before) {
-		t.Errorf("refused delete wrote to the store: %v -> %v", before, after)
-	}
-	if _, err := h.getAs(t, replacement.MemoryID, false); err != nil {
-		t.Errorf("refused delete removed the replacement: %v", err)
 	}
 }

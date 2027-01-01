@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/J0mendo-d3v/Mnemora/internal/domain"
 	"github.com/J0mendo-d3v/Mnemora/internal/port"
@@ -113,6 +114,78 @@ func TestAllEvidenceIDsOfIgnoresProjectVisibility(t *testing.T) {
 		}
 		if len(none) != 0 {
 			t.Errorf("AllEvidenceIDsOf(no evidence) = %v, want empty", none)
+		}
+		return nil
+	})
+}
+
+// MarksReplacedBy returns the deletion marks whose replacing_memory_ids array
+// contains exactly the given id, matched element by element (an id that is a
+// prefix of another never matches).
+func TestMarksReplacedBy(t *testing.T) {
+	store, _ := newStore(t)
+	at := fixedTime()
+	mark := func(memoryID domain.ID, replacing []domain.ID) port.DeletionMark {
+		return port.DeletionMark{
+			MemoryID:           memoryID,
+			MemoryType:         domain.MemoryTypeSemantic,
+			Scope:              domain.ScopeProject,
+			ProjectID:          "p1",
+			CreatedAt:          at,
+			CreatedBy:          actorAgent(),
+			LastStatus:         domain.StatusSuperseded,
+			ProvenanceLevel:    domain.ProvenanceDeclared,
+			Authority:          domain.AuthorityAgentDeclared,
+			VersionCount:       1,
+			ValidFrom:          at,
+			ReplacingMemoryIDs: replacing,
+			DeletedAt:          at.Add(time.Hour),
+			DeletedByPersonID:  "person-1",
+			DeletedByDeviceID:  "device-1",
+			ReasonCode:         domain.ReasonOther,
+		}
+	}
+	inTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+		for _, m := range []port.DeletionMark{
+			mark("memory-1", []domain.ID{"memory-10"}),
+			mark("memory-2", []domain.ID{"memory-1", "memory-3"}),
+			mark("memory-3", []domain.ID{"memory-10"}),
+			mark("memory-4", nil),
+		} {
+			if err := tx.InsertDeletionMark(ctx, m); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+
+	var got []port.DeletionMark
+	inReadTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+		var err error
+		got, err = tx.MarksReplacedBy(ctx, "memory-1")
+		return err
+	})
+	if len(got) != 1 || got[0].MemoryID != "memory-2" {
+		t.Fatalf("MarksReplacedBy(memory-1) = %+v, want only memory-2 (memory-10 is not memory-1)", got)
+	}
+	if len(got[0].ReplacingMemoryIDs) != 2 || got[0].ReplacingMemoryIDs[0] != "memory-1" {
+		t.Errorf("MarksReplacedBy replacing ids = %v, want the full record", got[0].ReplacingMemoryIDs)
+	}
+
+	inReadTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+		ten, err := tx.MarksReplacedBy(ctx, "memory-10")
+		if err != nil {
+			return err
+		}
+		if len(ten) != 2 || ten[0].MemoryID != "memory-1" || ten[1].MemoryID != "memory-3" {
+			t.Errorf("MarksReplacedBy(memory-10) = %+v, want memory-1 and memory-3", ten)
+		}
+		none, err := tx.MarksReplacedBy(ctx, "memory-9")
+		if err != nil {
+			return err
+		}
+		if len(none) != 0 {
+			t.Errorf("MarksReplacedBy(memory-9) = %+v, want empty", none)
 		}
 		return nil
 	})

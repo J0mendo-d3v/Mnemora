@@ -30,6 +30,7 @@ type DeleteResult struct {
 	ReasonCode           domain.ReasonCode
 	ClosedCaseIDs        []domain.ID
 	RejectedCandidateIDs []domain.ID
+	Effects              []DeleteEffect
 	PhysicalCleanup      port.PhysicalCleanupResult
 }
 
@@ -102,7 +103,8 @@ func (d Dependencies) applyDelete(
 	req DeleteRequest,
 	reason domain.ReasonCode,
 ) (DeleteResult, error) {
-	state, err := readDeleteState(ctx, tx, req.MemoryID)
+	now := d.now()
+	state, err := d.readDeleteState(ctx, tx, req.MemoryID, now)
 	if err != nil {
 		return DeleteResult{}, err
 	}
@@ -114,17 +116,9 @@ func (d Dependencies) applyDelete(
 		return DeleteResult{}, domain.NewError(domain.CodeVersionConflict, "state_mark",
 			map[string]any{"current_version": state.record.CurrentVersion})
 	}
-	// S2, D-E5-10: a memory that replaced another (the From side of a
-	// supersedes relation) has succession and annulment rules; this slice does
-	// not implement them yet, so the deletion is refused before writing.
-	for _, rel := range state.relations {
-		if rel.RelationType == domain.RelationTypeSupersedes && rel.FromMemoryID == state.record.ID {
-			return DeleteResult{}, domain.NewError(domain.CodeInvalidInput, "memory_id",
-				map[string]any{"available": false})
-		}
-	}
-
-	now := d.now()
+	// The effects of the deletion were computed in the shared read state; the
+	// state mark covers them, so a change in them makes the delete conflict.
+	effects := state.effects
 	// §14: every open case of the memory is closed with memory_deleted, actor
 	// the person; the naming cases of other memories too. Already closed cases
 	// keep their closure and only lose their text, once blanked below.
@@ -236,6 +230,11 @@ func (d Dependencies) applyDelete(
 	if err := tx.DeleteMemory(ctx, state.record.ID); err != nil {
 		return DeleteResult{}, err
 	}
+	// §14: after the deleted memory's rows are gone, apply what its deletion
+	// does to the previous memories it had replaced.
+	if err := d.applyDeleteEffects(ctx, tx, effects, req.Actor, now); err != nil {
+		return DeleteResult{}, err
+	}
 	if err := tx.MarkCleanupPending(ctx); err != nil {
 		return DeleteResult{}, err
 	}
@@ -246,6 +245,7 @@ func (d Dependencies) applyDelete(
 		ReasonCode:           reason,
 		ClosedCaseIDs:        closedCaseIDs,
 		RejectedCandidateIDs: rejectedCandidateIDs,
+		Effects:              effects,
 		PhysicalCleanup:      port.PhysicalCleanupComplete,
 	}, nil
 }
