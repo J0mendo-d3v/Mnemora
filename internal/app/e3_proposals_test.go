@@ -332,10 +332,12 @@ func TestT109SecondProposalReturnsProposalExistsWithOpenCaseID(t *testing.T) {
 	}
 }
 
-// §5: approving a confirmed_decision_change closes the case and records who
-// resolved it, and inserts nothing: no version, no confirmation row, no memory
-// change. The user re-applies the change through update.
-func TestE3ResolveConfirmedDecisionChangeApprovesWithoutWrites(t *testing.T) {
+// §5 (E4T1c): approving a confirmed_decision_change applies the proposal as
+// ONE new version with the proposed values, provenance_level selected and the
+// user confirmation of that version, under the expected_version check, through
+// the same path a person's trusted update uses. The old version stays
+// immutable and the case closes approved in history.
+func TestE3ResolveConfirmedDecisionChangeApprovesAndAppliesProposal(t *testing.T) {
 	h := newT5(t)
 	folder := h.folder(t, "notes")
 	saved := h.confirmedDecision(t, "resolve-change", "Decidimos usar SQLite como motor.", folder)
@@ -367,28 +369,36 @@ func TestE3ResolveConfirmedDecisionChangeApprovesWithoutWrites(t *testing.T) {
 		t.Fatalf("Resolve approved = %v", err)
 	}
 	if res.Status != domain.CaseStatusClosed || res.Resolution != domain.CaseResolutionApproved ||
-		res.ResolvedBy != personActor() || res.ResolvedAt.IsZero() || res.MemoryID != saved.MemoryID || res.Version != 1 {
-		t.Errorf("resolve result = %+v, want closed approved case on memory %q v1 by the person", res, saved.MemoryID)
+		res.ResolvedBy != personActor() || res.ResolvedAt.IsZero() || res.MemoryID != saved.MemoryID || res.Version != 2 {
+		t.Errorf("resolve result = %+v, want closed approved case on memory %q v2 by the person", res, saved.MemoryID)
 	}
-	if res.DecisionConfirmation != domain.DecisionConfirmed ||
+	// The approved memory becomes a semantic memory, so its decision
+	// confirmation is not_applicable, exactly as a direct trusted update of
+	// memory_type leaves it; provenance and authority are the user's.
+	if res.DecisionConfirmation != domain.DecisionNotApplicable ||
 		res.ProvenanceLevel != domain.ProvenanceSelected || res.Authority != domain.AuthorityUserConfirmed {
-		t.Errorf("resolve effective state = %q/%q/%q, want confirmed/selected/user_confirmed",
+		t.Errorf("resolve effective state = %q/%q/%q, want not_applicable/selected/user_confirmed",
 			res.DecisionConfirmation, res.ProvenanceLevel, res.Authority)
 	}
 	after := h.get(t, saved.MemoryID)
-	if after.Version != 1 || after.MemoryType != domain.MemoryTypeDecision || after.Content != before.Content ||
-		after.DecisionConfirmation != domain.DecisionConfirmed {
-		t.Errorf("memory changed by approving the proposal: %+v", after)
+	// The proposed value (memory_type semantic) is applied on the new version;
+	// the content the proposal did not carry stays as it was, and the new
+	// version carries the user's confirmation and selected provenance.
+	if after.Version != 2 || after.MemoryType != domain.MemoryTypeSemantic || after.Content != before.Content ||
+		after.DecisionConfirmation != domain.DecisionNotApplicable ||
+		after.ProvenanceLevel != domain.ProvenanceSelected || after.Authority != domain.AuthorityUserConfirmed {
+		t.Errorf("memory after approval = version %d type %q content %q confirmation %q provenance %q authority %q, want v2 semantic not_applicable/selected/user_confirmed",
+			after.Version, after.MemoryType, after.Content, after.DecisionConfirmation, after.ProvenanceLevel, after.Authority)
 	}
 	if len(after.OpenCases) != 0 {
 		t.Errorf("OpenCases = %+v, want none after approval", after.OpenCases)
 	}
 	db := openRawDB(t, h.dbPath)
-	if n := countRows(t, db, "memory_versions"); n != 1 {
-		t.Errorf("memory_versions = %d, want 1: approval inserts no version", n)
+	if n := countRows(t, db, "memory_versions"); n != 2 {
+		t.Errorf("memory_versions = %d, want 2: approval inserts one new version", n)
 	}
-	if n := countRows(t, db, "user_confirmations"); n != 1 {
-		t.Errorf("user_confirmations = %d, want 1: approval of a change inserts no confirmation row", n)
+	if n := countRows(t, db, "user_confirmations"); n != 2 {
+		t.Errorf("user_confirmations = %d, want 2: approval confirms the new version", n)
 	}
 	hist := h.history(t, saved.MemoryID)
 	var found bool

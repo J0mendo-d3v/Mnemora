@@ -223,6 +223,23 @@ func TestT34SaveSimilarMemoryIsReturnedAsCandidateAndNeverMerged(t *testing.T) {
 	}
 }
 
+// §11, S6: similar candidates keep the conjunction, so a memory sharing only
+// some words of the saved content is never reported as similar.
+func TestT34CandidatesRequireEveryWordOfTheContent(t *testing.T) {
+	h := newT5(t)
+	folder := h.folder(t, "notes")
+	if _, err := h.agentSave(t, completeSave("cand-common", "El motor usa PostgreSQL.", folder)); err != nil {
+		t.Fatalf("Save common = %v", err)
+	}
+	res, err := h.agentSave(t, completeSave("cand-new", "El motor de base de datos usa SQLite con transacciones.", folder))
+	if err != nil {
+		t.Fatalf("Save = %v", err)
+	}
+	if ids := candidateIDs(res.Candidates); len(ids) != 0 {
+		t.Errorf("Candidates = %v, want none: the partial overlap is not a similar memory", ids)
+	}
+}
+
 // T34 continued, T43: candidates stay in the same project or global; another
 // project's similar memory is never revealed.
 func TestT34CandidatesStayInProjectOrGlobal(t *testing.T) {

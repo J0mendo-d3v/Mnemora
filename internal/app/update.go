@@ -87,6 +87,9 @@ type UpdateResult struct {
 	// became a complete unconfirmed decision (E3T3, §5). It stays empty on
 	// every other write.
 	PendingCaseID domain.ID
+	// EvidenceNotApplied reports that the request carried evidence that was
+	// not written because the write was only a proposal (E4T1c item 3).
+	EvidenceNotApplied bool
 }
 
 // update is the use case behind both entry points. It follows the same order
@@ -294,8 +297,25 @@ func (d Dependencies) applyUpdate(
 	if err != nil {
 		return UpdateResult{}, err
 	}
+	// Coordinator reading D-E4-22 (not a user decision): a new-content candidate
+	// in pending_approval is what the user is asked to approve and is not
+	// editable while pending, by either entry point: version_conflict on
+	// memory_id and nothing written. An existing replacement is never pending
+	// (it is not modified by the proposal), so it stays editable.
+	if record.ProposalState == domain.ProposalPendingApproval {
+		return UpdateResult{}, domain.NewError(domain.CodeVersionConflict, "memory_id",
+			map[string]any{"current_version": record.CurrentVersion})
+	}
 	if record.CurrentVersion != req.ExpectedVersion {
 		return UpdateResult{}, domain.NewError(domain.CodeVersionConflict, "expected_version",
+			map[string]any{"current_version": record.CurrentVersion})
+	}
+	// §4: the only exit from superseded is an approved succession case; an
+	// update never resurrects a replaced memory, from either entry and
+	// including an evidence-only change, also during the scheduled window
+	// while the replaced memory is still in force.
+	if record.Status == domain.StatusSuperseded {
+		return UpdateResult{}, domain.NewError(domain.CodeVersionConflict, "memory_id",
 			map[string]any{"current_version": record.CurrentVersion})
 	}
 	current, err := tx.Version(ctx, req.MemoryID, record.CurrentVersion)
@@ -359,6 +379,19 @@ func (d Dependencies) applyUpdate(
 	if req.ValidFrom != nil {
 		next.validFrom = req.ValidFrom.UTC()
 	}
+	// §10: the start date of a memory that replaces another one fixes when the
+	// replaced memory's validity ends; changing it would open a gap or an
+	// overlap, so it is refused and nothing is written. Setting the same
+	// valid_from again is accepted, and its other fields stay editable.
+	if req.ValidFrom != nil && !next.validFrom.Equal(current.ValidFrom()) {
+		outgoing, err := replacementStartLocked(ctx, tx, record)
+		if err != nil {
+			return UpdateResult{}, err
+		}
+		if outgoing {
+			return UpdateResult{}, domain.NewError(domain.CodeInvalidInput, "valid_from", nil)
+		}
+	}
 	if req.ValidUntil.Present {
 		if req.ValidUntil.At == nil {
 			next.validUntil = nil
@@ -382,10 +415,22 @@ func (d Dependencies) applyUpdate(
 	}
 
 	// §5: an agent update that would move the memory to global (T52) or change
-	// a protected field of a confirmed decision (T51, T127) writes nothing:
-	// the memory stays as it is and the change is proposed in an approval case
-	// on the current version.
-	proposals, err := d.updateProposalChanges(ctx, tx, req, record, current, next)
+	// any versioned field of a confirmed decision (T51, T127, E4T1c) writes
+	// nothing: the memory stays as it is and the change is proposed in an
+	// approval case on the current version.
+	var proposedEntities []domain.Entity
+	if req.Entities != nil {
+		// The proposed entity set is built without writing: saveEntities below
+		// inserts new entities, and a proposal writes nothing at all.
+		for _, input := range *req.Entities {
+			candidate, err := domain.NewEntity(input.Name, input.Kind, domain.ScopeProject, record.ProjectID, now)
+			if err != nil {
+				return UpdateResult{}, err
+			}
+			proposedEntities = append(proposedEntities, candidate)
+		}
+	}
+	proposals, err := d.updateProposalChanges(ctx, tx, req, record, current, next, proposedEntities)
 	if err != nil {
 		return UpdateResult{}, err
 	}
@@ -796,4 +841,20 @@ func sameEntitySet(a, b []domain.Entity) bool {
 		}
 	}
 	return true
+}
+
+// replacementStartLocked reports whether the memory has an outgoing supersedes
+// relation, so it is the replacement of another memory and its start date is
+// bound to the closing instant fixed on that memory (§10).
+func replacementStartLocked(ctx context.Context, tx port.MemoryTx, record port.MemoryRecord) (bool, error) {
+	relations, err := tx.ListRelations(ctx, record.ID, visibilityProject(record))
+	if err != nil {
+		return false, err
+	}
+	for _, rel := range relations {
+		if rel.RelationType == domain.RelationTypeSupersedes && rel.FromMemoryID == record.ID {
+			return true, nil
+		}
+	}
+	return false, nil
 }

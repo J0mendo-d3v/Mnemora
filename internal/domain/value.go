@@ -190,3 +190,15 @@ func (k EvidenceKind) Valid() bool {
 	}
 	return false
 }
+
+// ReplacementLabel names, in the brief index of §12, how a memory takes part
+// in a replacement (§10): plain "superseded" for a replaced memory listed at
+// an as_of instant inside its validity, and "scheduled_replacement" while its
+// replacement starts in the future and the default search still returns it.
+type ReplacementLabel string
+
+const (
+	ReplacementNone       ReplacementLabel = ""
+	ReplacementSuperseded ReplacementLabel = "superseded"
+	ReplacementScheduled  ReplacementLabel = "scheduled_replacement"
+)

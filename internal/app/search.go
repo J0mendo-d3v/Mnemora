@@ -21,8 +21,8 @@ const (
 // SearchRequest is the input of search (§15, §12). Actor kind is fixed by the
 // entry point (D8) and never read from here. Query and ProjectID are
 // mandatory; ScopeFilter defaults to both; StatusFilter, TopicKey, Limit and
-// IncludeProposals are optional. AsOf belongs to E4 and is rejected with
-// invalid_input naming the field (D-E2-2).
+// IncludeProposals are optional. AsOf, when set, computes validity at that
+// instant and lists replaced memories still valid then (§10, §12).
 type SearchRequest struct {
 	Actor            domain.Actor
 	Query            string
@@ -56,6 +56,10 @@ type SearchResultEntry struct {
 	// PendingProposal marks a memory that has an open approval proposal
 	// (§12, §5).
 	PendingProposal bool
+	// ReplacementLabel is the data label of §12: "superseded" for a replaced
+	// memory returned under as_of inside its validity, and
+	// "scheduled_replacement" while its replacement starts in the future.
+	ReplacementLabel domain.ReplacementLabel
 	// Contradictions are the open contradiction cases of the memory visible
 	// from the search project, with the pair and the reason (§5, §12).
 	Contradictions []ContradictionLabel
@@ -89,6 +93,7 @@ func (d Dependencies) search(ctx context.Context, req SearchRequest) (SearchResu
 		StatusFilter:     req.StatusFilter,
 		TopicKey:         req.TopicKey,
 		At:               d.now(),
+		AsOf:             req.AsOf,
 		IncludeProposals: req.IncludeProposals,
 		Limit:            limit,
 	}
@@ -139,18 +144,14 @@ func (d Dependencies) search(ctx context.Context, req SearchRequest) (SearchResu
 }
 
 // checkSearchInputs validates the contract of §15 before the store is read:
-// mandatory query and project_id, as_of rejected as unavailable (D-E2-2),
-// scope_filter and status_filter validated, a degenerate topic_key refused
-// (D-E2-8c), and the limit bounds applied.
+// mandatory query and project_id, scope_filter and status_filter validated,
+// a degenerate topic_key refused (D-E2-8c), and the limit bounds applied.
 func checkSearchInputs(req SearchRequest) error {
 	if strings.TrimSpace(req.Query) == "" {
 		return domain.NewError(domain.CodeInvalidInput, "query", nil)
 	}
 	if req.ProjectID.IsEmpty() {
 		return domain.NewError(domain.CodeInvalidInput, "project_id", nil)
-	}
-	if req.AsOf != nil {
-		return domain.NewError(domain.CodeInvalidInput, "as_of", map[string]any{"available": false})
 	}
 	if req.ScopeFilter != "" && !req.ScopeFilter.Valid() {
 		return domain.NewError(domain.CodeInvalidInput, "scope_filter", nil)
@@ -188,5 +189,6 @@ func searchResultEntry(entry port.BriefEntry) SearchResultEntry {
 		Preliminary:          entry.Status == domain.StatusPreliminary,
 		NotConfirmed:         entry.DecisionConfirmation == domain.DecisionPending || entry.DecisionConfirmation == domain.DecisionDeclined,
 		PendingProposal:      entry.PendingProposal,
+		ReplacementLabel:     entry.ReplacementLabel,
 	}
 }

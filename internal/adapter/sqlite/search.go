@@ -13,6 +13,16 @@ import (
 
 // --- SearchRepository ---
 
+// inForceCondition is the single "in force" predicate of §10, §11 and §12 at a
+// query instant: the validity interval contains the instant, and a replaced
+// memory is in force while its closed valid_until is after that instant. A
+// superseded row with NULL valid_until never is.
+func inForceCondition(alias string) string {
+	return "(" + alias + ".valid_from <= ? AND (" + alias + ".valid_until IS NULL OR " +
+		alias + ".valid_until > ?) AND (" + alias + ".status <> 'superseded' OR " +
+		alias + ".valid_until IS NOT NULL))"
+}
+
 // ExactDuplicate implements the exact-duplicate lookup of §11 (S1). The
 // comparison is over the normalised content of the current version, and the
 // row must be valid at the query instant: not superseded, not expired, not a
@@ -49,9 +59,7 @@ func (t *msTx) ExactDuplicate(ctx context.Context, query port.DuplicateQuery) (d
 		"COALESCE(m.memory_type, '') = ?",
 		"m.scope = ?",
 		"COALESCE(m.scope_component, '') = ?",
-		"m.valid_from <= ?",
-		"(m.valid_until IS NULL OR m.valid_until > ?)",
-		"m.status <> 'superseded'",
+		inForceCondition("m"),
 		"m.proposal_state <> 'pending_approval'",
 		"m.proposal_state <> 'rejected'",
 	}
@@ -119,9 +127,7 @@ func (t *msTx) TopicMatches(ctx context.Context, query port.TopicQuery) ([]port.
 	filter := textFilter{from: briefFromPlain}
 	filter.where = append(filter.where,
 		"m.topic_key = ?",
-		"m.valid_from <= ?",
-		"(m.valid_until IS NULL OR m.valid_until > ?)",
-		"m.status <> 'superseded'",
+		inForceCondition("m"),
 		"m.proposal_state <> 'pending_approval'",
 		"m.proposal_state <> 'rejected'",
 	)
@@ -136,18 +142,21 @@ func (t *msTx) TopicMatches(ctx context.Context, query port.TopicQuery) ([]port.
 }
 
 // SearchText runs the full-text search of §12 with the filters applied before
-// ordering. The query is turned into a safe full-text expression, so a raw
-// query holding quotes or FTS syntax never breaks the statement.
+// ordering: the query matches any of its terms (OR). The query is turned into
+// a safe full-text expression, so a raw query holding quotes or FTS syntax
+// never breaks the statement.
 func (t *msTx) SearchText(ctx context.Context, query port.TextQuery) ([]port.BriefEntry, error) {
-	return t.searchText(ctx, query, false)
+	return t.searchText(ctx, query, false, " OR ")
 }
 
 // SimilarCandidates returns the similar memories of §11: the same text lookup
 // restricted to the memories of the same project or global, currently valid,
-// and never a pending or rejected proposal. It never merges or writes.
+// and never a pending or rejected proposal. It keeps the conjunction of every
+// term so a long text does not report nearly any memory as similar (§11). It
+// never merges or writes.
 func (t *msTx) SimilarCandidates(ctx context.Context, query port.TextQuery) ([]port.BriefEntry, error) {
 	query.IncludeProposals = false
-	return t.searchText(ctx, query, true)
+	return t.searchText(ctx, query, true, " ")
 }
 
 // textFilter is the accumulated filter of a brief-entry query. Every condition
@@ -158,6 +167,10 @@ type textFilter struct {
 	where []string
 	args  []any
 	limit int
+	// asOf marks a query run under an explicit as_of instant: a replaced
+	// memory returned then is labelled superseded instead of
+	// scheduled_replacement (§10, §12).
+	asOf bool
 }
 
 // matchCondition adds the full-text match over the index row. FTS5 requires
@@ -167,7 +180,7 @@ func (f *textFilter) matchCondition(match string) {
 	f.args = append(f.args, match)
 }
 
-func (t *msTx) searchText(ctx context.Context, query port.TextQuery, candidates bool) ([]port.BriefEntry, error) {
+func (t *msTx) searchText(ctx context.Context, query port.TextQuery, candidates bool, joiner string) ([]port.BriefEntry, error) {
 	if strings.TrimSpace(query.Text) == "" {
 		return nil, domain.NewError(domain.CodeInvalidInput, "query", nil)
 	}
@@ -189,22 +202,35 @@ func (t *msTx) searchText(ctx context.Context, query port.TextQuery, candidates 
 			return nil, domain.NewError(domain.CodeInvalidInput, "status_filter", nil)
 		}
 	}
-	at, err := formatTime(query.At, "at")
+	instant := query.At
+	if query.AsOf != nil {
+		instant = *query.AsOf
+	}
+	at, err := formatTime(instant, "at")
 	if err != nil {
 		return nil, err
 	}
-	match := buildFTSExpression(query.Text)
+	match := buildFTSExpression(query.Text, joiner)
 	if match == "" {
 		return make([]port.BriefEntry, 0), nil
 	}
 
-	filter := textFilter{from: briefFromSearch, limit: query.Limit}
+	filter := textFilter{from: briefFromSearch, limit: query.Limit, asOf: query.AsOf != nil}
 	filter.matchCondition(match)
-	filter.where = append(filter.where,
-		"m.valid_from <= ?",
-		"(m.valid_until IS NULL OR m.valid_until > ?)",
-		"m.status <> 'superseded'",
-	)
+	// §10, §12: with as_of any memory whose validity contains that instant is
+	// returned (a replaced one labelled superseded). Without as_of, the one
+	// in-force predicate applies: a replaced memory is in force while its
+	// closed valid_until is after the instant, which covers the scheduled
+	// window, where the default search returns it labelled
+	// scheduled_replacement. A superseded row with NULL valid_until stays out.
+	if query.AsOf != nil {
+		filter.where = append(filter.where,
+			"m.valid_from <= ?",
+			"(m.valid_until IS NULL OR m.valid_until > ?)",
+		)
+	} else {
+		filter.where = append(filter.where, inForceCondition("m"))
+	}
 	filter.args = append(filter.args, at, at)
 
 	switch scopeFilter {
@@ -279,7 +305,11 @@ func (t *msTx) listBriefEntries(ctx context.Context, filter textFilter, order st
 			WHERE pc.memory_id = m.id AND pc.status = 'open' AND pc.kind = 'approval'
 				AND pc.cause_code IN ('confirmed_decision_change', 'global_scope', 'voluntary_proposal')
 		),
-		m.valid_from, m.valid_until ` +
+		m.valid_from, m.valid_until,
+		(m.status = 'superseded' AND EXISTS (
+			SELECT 1 FROM relations r
+			WHERE r.relation_type = 'supersedes' AND r.to_memory_id = m.id
+		)) ` +
 		filter.from + `
 		WHERE ` + strings.Join(filter.where, " AND ") + order
 	if filter.limit > 0 {
@@ -301,10 +331,11 @@ func (t *msTx) listBriefEntries(ctx context.Context, filter textFilter, order st
 			pendingProposal              bool
 			validFrom                    string
 			validUntil                   sql.NullString
+			replaced                     bool
 		)
 		if err := rows.Scan(&id, &projectID, &scope, &cue, &memoryType, &topicKey,
 			&status, &provenance, &decision, &proposalState, &proposalForID, &pendingProposal,
-			&validFrom, &validUntil); err != nil {
+			&validFrom, &validUntil, &replaced); err != nil {
 			return nil, fmt.Errorf("sqlite: scan brief entry: %w", err)
 		}
 		from, err := parseTime(validFrom)
@@ -326,6 +357,17 @@ func (t *msTx) listBriefEntries(ctx context.Context, filter textFilter, order st
 			PendingProposal:      pendingProposal,
 			ValidFrom:            from,
 		}
+		// §10, §12: the replacement label is derived from stored relations and
+		// validity: superseded when the memory is replaced (listed under as_of
+		// inside its validity), scheduled_replacement while its replacement
+		// starts in the future.
+		if replaced {
+			if filter.asOf {
+				entry.ReplacementLabel = domain.ReplacementSuperseded
+			} else {
+				entry.ReplacementLabel = domain.ReplacementScheduled
+			}
+		}
 		if validUntil.Valid {
 			until, err := parseTime(validUntil.String)
 			if err != nil {
@@ -343,14 +385,14 @@ func (t *msTx) listBriefEntries(ctx context.Context, filter textFilter, order st
 
 // buildFTSExpression turns the raw query of a client into a safe FTS5 match
 // expression: every token of the query is quoted individually and the quoted
-// tokens are joined by whitespace, which FTS5 reads as an implicit AND. All
-// tokens must match, in any order and wherever they appear, so a query such as
-// `motor sqlite` matches a memory holding both words even with other words
-// between them, and `db.QueryRowContext` becomes "db" "queryrowcontext" and
-// matches the tokens the tokenizer stores. Quotes, `OR`, `NOT` or column
-// syntax in the query are read as text instead of FTS syntax
-// (D-E2-8b, TestSearchTextMultiTokenQueryIsConjunctionNotPhrase).
-func buildFTSExpression(raw string) string {
+// tokens are joined by joiner. With " OR " FTS5 reads a disjunction, so a
+// memory matching any of the terms is returned (§12, search); with " " it
+// reads an implicit conjunction, so every token is required (§11, similar
+// candidates). Tokens match in any order and wherever they appear, so
+// `db.QueryRowContext` becomes "db" OR "queryrowcontext" and matches the
+// tokens the tokenizer stores. Quotes, `OR`, `NOT` or column syntax in the
+// query are read as text instead of FTS syntax (D-E2-8b, D-E2-12).
+func buildFTSExpression(raw, joiner string) string {
 	tokens := ftsTokens(raw)
 	if len(tokens) == 0 {
 		return ""
@@ -359,7 +401,7 @@ func buildFTSExpression(raw string) string {
 	for _, token := range tokens {
 		quoted = append(quoted, `"`+token+`"`)
 	}
-	return strings.Join(quoted, " ")
+	return strings.Join(quoted, joiner)
 }
 
 // ftsTokens splits the raw query the way the unicode61 tokenizer does and
