@@ -14,8 +14,9 @@ import (
 // for T4, and rolls back a write transaction by discarding its clone. T5 runs
 // the same cases against the SQLite adapter.
 type memStore struct {
-	state *memState
-	seq   int
+	state      *memState
+	seq        int
+	incomplete int
 }
 
 type memState struct {
@@ -23,6 +24,7 @@ type memState struct {
 	locations     []port.ProjectLocationRecord
 	confirmations []port.ConfirmationRecord
 	idempotency   map[string]port.IdempotencyRecord
+	cleanupToken  string
 }
 
 func newMemStore() *memStore {
@@ -38,6 +40,7 @@ func (s *memStore) clone() *memState {
 		locations:     append([]port.ProjectLocationRecord(nil), s.state.locations...),
 		confirmations: append([]port.ConfirmationRecord(nil), s.state.confirmations...),
 		idempotency:   make(map[string]port.IdempotencyRecord, len(s.state.idempotency)),
+		cleanupToken:  s.state.cleanupToken,
 	}
 	for k, v := range s.state.projects {
 		out.projects[k] = v
@@ -61,6 +64,15 @@ func (s *memStore) WithinTx(ctx context.Context, fn func(context.Context, port.M
 func (s *memStore) WithinReadTx(ctx context.Context, fn func(context.Context, port.MemoryTx) error) error {
 	tx := &memTx{state: s.state, seq: &s.seq, readOnly: true}
 	return fn(ctx, tx)
+}
+
+func (s *memStore) PhysicalCleanup(context.Context) (port.PhysicalCleanupResult, error) {
+	if s.incomplete > 0 {
+		s.incomplete--
+		return port.PhysicalCleanupIncomplete, nil
+	}
+	s.state.cleanupToken = ""
+	return port.PhysicalCleanupComplete, nil
 }
 
 type memTx struct {
@@ -317,6 +329,19 @@ func (m *memTx) InsertIdempotencyKey(_ context.Context, record port.IdempotencyR
 	return nil
 }
 
+func (m *memTx) ReplaceIdempotencyResult(_ context.Context, key string, result []byte) error {
+	if m.readOnly {
+		return fmt.Errorf("memstore: write in read transaction")
+	}
+	rec, ok := m.state.idempotency[key]
+	if !ok {
+		return domain.NewError(domain.CodeNotFound, "idempotency_key", nil)
+	}
+	rec.Result = append([]byte(nil), result...)
+	m.state.idempotency[key] = rec
+	return nil
+}
+
 // search is the E2 lookup surface the E1 use cases here never call: the
 // in-memory store keeps just enough of it to satisfy the port.
 func (m *memTx) ExactDuplicate(context.Context, port.DuplicateQuery) (domain.ID, bool, error) {
@@ -331,6 +356,25 @@ func (m *memTx) SearchText(context.Context, port.TextQuery) ([]port.BriefEntry, 
 func (m *memTx) SimilarCandidates(context.Context, port.TextQuery) ([]port.BriefEntry, error) {
 	return nil, nil
 }
+
+// cleanup: the pending flag of §14, with a token that changes on every set.
+func (m *memTx) MarkCleanupPending(context.Context) error {
+	if m.readOnly {
+		return fmt.Errorf("memstore: write in read transaction")
+	}
+	m.seqInc()
+	m.state.cleanupToken = fmt.Sprintf("%d", *m.seq)
+	return nil
+}
+
+func (m *memTx) CleanupPending(context.Context) (string, bool, error) {
+	if m.state.cleanupToken == "" {
+		return "", false, nil
+	}
+	return m.state.cleanupToken, true, nil
+}
+
+func (m *memTx) seqInc() { *m.seq++ }
 
 // Helpers used by the tests to inspect stored state through the store itself.
 func (s *memStore) countProjects() int { return len(s.state.projects) }

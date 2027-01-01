@@ -24,6 +24,10 @@ func (s *sqliteFailingStore) WithinReadTx(ctx context.Context, fn func(context.C
 	return s.store.WithinReadTx(ctx, fn)
 }
 
+func (s *sqliteFailingStore) PhysicalCleanup(ctx context.Context) (port.PhysicalCleanupResult, error) {
+	return s.store.PhysicalCleanup(ctx)
+}
+
 type sqliteFailingTx struct {
 	port.MemoryTx
 	failOn string

@@ -24,6 +24,10 @@ func (fakeStore) WithinReadTx(ctx context.Context, fn func(context.Context, Memo
 	return fn(ctx, fakeTx{})
 }
 
+func (fakeStore) PhysicalCleanup(context.Context) (PhysicalCleanupResult, error) {
+	return PhysicalCleanupComplete, nil
+}
+
 type fakeTx struct{}
 
 // memories and versions
@@ -129,7 +133,8 @@ func (fakeTx) ListEvidence(context.Context, domain.ID, domain.ID) ([]EvidenceRec
 func (fakeTx) FindIdempotencyKey(context.Context, string) (IdempotencyRecord, error) {
 	return IdempotencyRecord{}, domain.ErrNotFound
 }
-func (fakeTx) InsertIdempotencyKey(context.Context, IdempotencyRecord) error { return nil }
+func (fakeTx) InsertIdempotencyKey(context.Context, IdempotencyRecord) error  { return nil }
+func (fakeTx) ReplaceIdempotencyResult(context.Context, string, []byte) error { return nil }
 
 type fakeClock struct{}
 
@@ -160,6 +165,12 @@ func (fakeTx) TopicMatches(context.Context, TopicQuery) ([]BriefEntry, error) { 
 func (fakeTx) SearchText(context.Context, TextQuery) ([]BriefEntry, error)    { return nil, nil }
 func (fakeTx) SimilarCandidates(context.Context, TextQuery) ([]BriefEntry, error) {
 	return nil, nil
+}
+
+// cleanup
+func (fakeTx) MarkCleanupPending(context.Context) error { return nil }
+func (fakeTx) CleanupPending(context.Context) (string, bool, error) {
+	return "", false, nil
 }
 
 var (
