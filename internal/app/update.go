@@ -297,6 +297,15 @@ func (d Dependencies) applyUpdate(
 	if err != nil {
 		return UpdateResult{}, err
 	}
+	// §5, user decision (2027-01-01): a new-content candidate in
+	// pending_approval is what the user is asked to approve and is not editable
+	// while pending, by either entry point: version_conflict on memory_id and
+	// nothing written. An existing replacement is never pending (it is not
+	// modified by the proposal), so it stays editable.
+	if record.ProposalState == domain.ProposalPendingApproval {
+		return UpdateResult{}, domain.NewError(domain.CodeVersionConflict, "memory_id",
+			map[string]any{"current_version": record.CurrentVersion})
+	}
 	if record.CurrentVersion != req.ExpectedVersion {
 		return UpdateResult{}, domain.NewError(domain.CodeVersionConflict, "expected_version",
 			map[string]any{"current_version": record.CurrentVersion})

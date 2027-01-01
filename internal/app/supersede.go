@@ -237,9 +237,15 @@ func (d Dependencies) applySupersede(
 		return SupersedeResult{}, err
 	}
 	if confirmed && req.Actor.Kind == domain.ActorAgent {
-		// §5: an agent on a confirmed decision only proposes; the proposal
-		// path belongs to E4T3, so the direct path is refused until then.
-		return SupersedeResult{}, domain.NewError(domain.CodeForbidden, "memory_id", nil)
+		// §5: an agent on a confirmed decision only proposes: the direct
+		// replacement is refused and the proposal path creates the candidate
+		// and its single approval case instead.
+		if req.ReplacementID.IsEmpty() && old.Scope == domain.ScopeGlobal {
+			// D-E4-12: an agent never creates global content; a new global
+			// candidate would do so, so it stays forbidden on scope.
+			return SupersedeResult{}, domain.NewError(domain.CodeForbidden, "scope", nil)
+		}
+		return d.applySupersedeProposal(ctx, tx, req, old, oldVersion, markers, evidence, evidenceFlags, now)
 	}
 	// §3: a replaced memory has at most one vigente supersedes relation.
 	relations, err := tx.ListRelations(ctx, old.ID, visibilityProject(old))
@@ -376,6 +382,128 @@ func (d Dependencies) applySupersede(
 		RelationID:    relationID,
 		PendingCaseID: pendingCaseID,
 		ProposalState: domain.ProposalNone,
+		SecretMarkers: markers,
+	}, nil
+}
+
+// applySupersedeProposal runs the replacement proposal of an agent over a
+// confirmed decision inside the write transaction (§5, T93, T94, T109b): it
+// writes nothing when an approval case of the same cause is already open on
+// the confirmed memory (proposal_exists with open_case_id); otherwise it
+// creates the candidate memory in pending_approval (or leaves an existing
+// replacement_id untouched) and opens exactly ONE approval case of cause
+// confirmed_decision_change on the confirmed memory and its version, recording
+// the candidate id and the candidate version as data. The confirmed memory
+// stays untouched: no version, no status, no validity and no supersedes
+// relation changes here, and an existing replacement is not modified and none
+// of its cases is closed (absorption happens at approval, E4T4).
+func (d Dependencies) applySupersedeProposal(
+	ctx context.Context,
+	tx port.MemoryTx,
+	req SupersedeRequest,
+	old port.MemoryRecord,
+	oldVersion domain.MemoryVersion,
+	markers []secretfilter.Marker,
+	evidence []evidenceRow,
+	evidenceFlags []bool,
+	now time.Time,
+) (SupersedeResult, error) {
+	// §5: a second proposal of the same cause on the same memory writes
+	// nothing and returns proposal_exists with the open case id.
+	existing, err := tx.FindOpenCaseByCause(ctx, old.ProjectID, domain.CaseCauseConfirmedDecisionChange, old.ID)
+	switch {
+	case err == nil:
+		return SupersedeResult{}, domain.NewError(domain.CodeProposalExists, "proposal",
+			map[string]any{"open_case_id": existing.ID})
+	case domain.IsCode(err, domain.CodeNotFound):
+	default:
+		return SupersedeResult{}, err
+	}
+
+	useExisting := !req.ReplacementID.IsEmpty()
+	var (
+		candidateID domain.ID
+		replacement port.MemoryRecord
+	)
+	if useExisting {
+		replacement, err = tx.CurrentMemory(ctx, req.ReplacementID)
+		if err != nil {
+			return SupersedeResult{}, notFoundField(err, "replacement_id")
+		}
+		// §3, D-E4-1: the scope restriction is checked when the relation is
+		// created (at approval); another project is not_found exactly like a
+		// nonexistent id and project against global is invalid_input.
+		switch {
+		case old.Scope == domain.ScopeProject && replacement.Scope == domain.ScopeProject &&
+			old.ProjectID != replacement.ProjectID:
+			return SupersedeResult{}, domain.NewError(domain.CodeNotFound, "replacement_id", nil)
+		case (old.Scope == domain.ScopeProject) != (replacement.Scope == domain.ScopeProject):
+			return SupersedeResult{}, domain.NewError(domain.CodeInvalidInput, "replacement_id", nil)
+		}
+		if !replacementEligible(replacement, now) {
+			return SupersedeResult{}, domain.NewError(domain.CodeVersionConflict, "replacement_id",
+				map[string]any{"current_version": replacement.CurrentVersion})
+		}
+		// §5, user decision (2027-01-01): the proposal lives apart, in the
+		// pending case; the existing replacement row is never touched.
+		candidateID = replacement.ID
+	} else {
+		candidateID = d.IDs.NewID()
+		newValidFrom := now
+		if req.ValidFrom != nil {
+			newValidFrom = req.ValidFrom.UTC()
+		}
+		provenance, err := domain.AdmitProvenanceLevel(req.ProvenanceLevel, false)
+		if err != nil {
+			return SupersedeResult{}, err
+		}
+		created, version, entities, err := d.prepareReplacementMemory(ctx, tx, req, old, oldVersion, candidateID,
+			newValidFrom, provenance, false, evidence, evidenceFlags, now)
+		if err != nil {
+			return SupersedeResult{}, err
+		}
+		// §5: the candidate is pending_approval pointing at the confirmed
+		// memory and the exact confirmed version it proposes to replace.
+		created.ProposalState = domain.ProposalPendingApproval
+		created.ProposalForMemoryID = old.ID
+		created.ProposalForVersion = oldVersion.VersionNumber()
+		if err := tx.PutMemory(ctx, created); err != nil {
+			return SupersedeResult{}, err
+		}
+		if err := tx.InsertVersion(ctx, version); err != nil {
+			return SupersedeResult{}, err
+		}
+		if err := d.storeReplacementExtras(ctx, tx, req, created, version, entities, provenance, false, evidence, now); err != nil {
+			return SupersedeResult{}, err
+		}
+		// §5: no unconfirmed_decision case is opened for the candidate.
+	}
+
+	// §5: the candidate version this proposal is made for: the existing
+	// replacement's current version, or the new candidate's first version.
+	candidateVersion := replacement.CurrentVersion
+	if !useExisting {
+		candidateVersion = 1
+	}
+	// §5: exactly ONE approval case of cause confirmed_decision_change on the
+	// confirmed memory, the replacement; it records the candidate id and the
+	// candidate version it was proposed for as data.
+	caseID, markers, err := d.openProposalCases(ctx, tx, old.ID, old.ProjectID, oldVersion.VersionNumber(),
+		[]proposalChange{{
+			Cause:  domain.CaseCauseConfirmedDecisionChange,
+			Fields: []string{replacementProposalField},
+			Change: encodeReplacementProposal(candidateID, candidateVersion),
+		}}, req.Actor, now, markers)
+	if err != nil {
+		return SupersedeResult{}, err
+	}
+
+	return SupersedeResult{
+		MemoryID:      candidateID,
+		Status:        old.Status,
+		ValidUntil:    old.ValidUntil,
+		PendingCaseID: caseID,
+		ProposalState: domain.ProposalPendingApproval,
 		SecretMarkers: markers,
 	}, nil
 }

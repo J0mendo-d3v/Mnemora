@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -816,4 +817,70 @@ func (d Dependencies) resolveGlobalScope(
 		result.Authority = version.Authority(confirmed)
 	}
 	return result, nil
+}
+
+// Replacement proposal case format (§5, E4T3): an approval case that proposes
+// a replacement of a confirmed decision carries proposed_fields exactly
+// ["replacement"] and a proposed_change of exactly two lines,
+//
+//	replacement_memory_id=<candidate id>
+//	replacement_version=<candidate version>
+//
+// The candidate id and its version at proposal time are data E4T4 reads to
+// apply the replacement and to refuse a changed candidate with version_conflict.
+const (
+	replacementProposalField     = "replacement"
+	replacementProposalMarker    = "replacement_memory_id="
+	replacementVersionMarker     = "replacement_version="
+	replacementProposalSeparator = "\n"
+)
+
+// encodeReplacementProposal renders the proposed_change of a replacement case
+// for the candidate id and version.
+func encodeReplacementProposal(candidateID domain.ID, version int) string {
+	return replacementProposalMarker + string(candidateID) + replacementProposalSeparator +
+		replacementVersionMarker + strconv.Itoa(version)
+}
+
+// replacementProposalTarget reports whether an approval case proposes a
+// replacement of a confirmed decision (§5) and, if so, the candidate id and
+// the version it was proposed for. It is strict: the proposed_fields must be
+// exactly ["replacement"] and the proposed_change must parse exactly as the two
+// lines above with a non-empty single-token id and a positive version, so an
+// ordinary update proposal whose proposed change text happens to look like the
+// marker is never taken for a replacement case.
+func replacementProposalTarget(record port.CaseRecord) (domain.ID, int) {
+	if record.Kind != domain.CaseKindApproval ||
+		record.CauseCode != domain.CaseCauseConfirmedDecisionChange {
+		return "", 0
+	}
+	if len(record.ProposedFields) != 1 || record.ProposedFields[0] != replacementProposalField {
+		return "", 0
+	}
+	lines := strings.Split(record.ProposedChange, replacementProposalSeparator)
+	if len(lines) != 2 {
+		return "", 0
+	}
+	if !strings.HasPrefix(lines[0], replacementProposalMarker) ||
+		!strings.HasPrefix(lines[1], replacementVersionMarker) {
+		return "", 0
+	}
+	idText := strings.TrimPrefix(lines[0], replacementProposalMarker)
+	versionText := strings.TrimPrefix(lines[1], replacementVersionMarker)
+	if idText == "" || strings.ContainsAny(idText, " \t\r\n=") {
+		return "", 0
+	}
+	version, err := strconv.Atoi(versionText)
+	if err != nil || version < 1 || strconv.Itoa(version) != versionText {
+		return "", 0
+	}
+	return domain.ID(idText), version
+}
+
+// isReplacementProposalCase reports whether an approval case proposes a
+// replacement of a confirmed decision (§5): the strict target parse succeeds.
+// Resolving it belongs to E4T4.
+func isReplacementProposalCase(record port.CaseRecord) bool {
+	id, version := replacementProposalTarget(record)
+	return !id.IsEmpty() && version >= 1
 }

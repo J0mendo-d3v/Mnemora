@@ -34,7 +34,14 @@ type PendingCase struct {
 	MissingFields       []string
 	ProposedForMemoryID domain.ID
 	ProposedForVersion  int
-	CreatedAt           time.Time
+	// ReplacementMemoryID names, for an approval case that proposes a
+	// replacement of a confirmed decision, the memory proposed as replacement
+	// (§5, E4T3).
+	ReplacementMemoryID domain.ID
+	// ReplacementVersion is the candidate version the replacement proposal was
+	// made for (§5, E4T3).
+	ReplacementVersion int
+	CreatedAt          time.Time
 	// NotConfirmed carries the label no confirmada for an open approval case
 	// caused by an unconfirmed decision (§5); it is data, never prose (§15).
 	NotConfirmed bool
@@ -90,6 +97,7 @@ func (d Dependencies) pending(ctx context.Context, req PendingRequest) (PendingR
 // pendingCase turns a stored case into the entry pending returns. Every field
 // of §15 is copied as data; no interface phrase is produced (§15).
 func pendingCase(record port.CaseRecord) PendingCase {
+	replacementID, replacementVersion := replacementProposalTarget(record)
 	return PendingCase{
 		CaseID:              record.ID,
 		Kind:                record.Kind,
@@ -102,6 +110,8 @@ func pendingCase(record port.CaseRecord) PendingCase {
 		MissingFields:       append([]string(nil), record.MissingFields...),
 		ProposedForMemoryID: record.ProposedForMemoryID,
 		ProposedForVersion:  record.ProposedForVersion,
+		ReplacementMemoryID: replacementID,
+		ReplacementVersion:  replacementVersion,
 		CreatedAt:           record.CreatedAt,
 		NotConfirmed:        record.CauseCode == domain.CaseCauseUnconfirmedDecision,
 	}

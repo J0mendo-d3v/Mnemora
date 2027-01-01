@@ -56,6 +56,12 @@ type GetResult struct {
 	// PendingProposal marks a memory that has an open approval proposal
 	// (§12, §15, §5).
 	PendingProposal bool
+	// ProposalState, ProposalForMemoryID and ProposalForVersion describe a
+	// replacement proposal (§5, §15): the candidate carries them pointing at
+	// the memory and version it proposes to replace.
+	ProposalState       domain.ProposalState
+	ProposalForMemoryID domain.ID
+	ProposalForVersion  int
 	// Contradictions are the open contradiction cases of the memory as visible
 	// from its project, and Relations the relations touching it, so a project
 	// never sees another project's case or relation (§5, E3T7).
@@ -174,6 +180,12 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 			}
 			openCases = append(openCases, caseEntry(c))
 		}
+		// §5, T64: the candidate of a pending replacement is itself a not yet
+		// approved proposal, even though the approval case names the memory
+		// it proposes to replace.
+		if record.ProposalState == domain.ProposalPendingApproval {
+			pendingProposal = true
+		}
 		labels, err := tx.OpenContradictionLabels(ctx, visibilityProject(record), []domain.ID{req.MemoryID})
 		if err != nil {
 			return err
@@ -217,17 +229,20 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 			ValidFrom:            version.ValidFrom(),
 			// §10: supersede closes validity on the memory row without rewriting
 			// an immutable version, so get reports the memory's valid_until.
-			ValidUntil:      record.ValidUntil,
-			CreatedAt:       version.CreatedAt(),
-			UpdatedAt:       record.UpdatedAt,
-			Entities:        entities,
-			Evidence:        evidenceViews(evidence),
-			MissingFields:   completeness.MissingFields,
-			OpenCases:       openCases,
-			Contradictions:  contradictionLabelsOf(labels),
-			Relations:       relationViews(relations),
-			NotConfirmed:    record.DecisionConfirmation == domain.DecisionPending || record.DecisionConfirmation == domain.DecisionDeclined,
-			PendingProposal: pendingProposal,
+			ValidUntil:          record.ValidUntil,
+			CreatedAt:           version.CreatedAt(),
+			UpdatedAt:           record.UpdatedAt,
+			Entities:            entities,
+			Evidence:            evidenceViews(evidence),
+			MissingFields:       completeness.MissingFields,
+			OpenCases:           openCases,
+			Contradictions:      contradictionLabelsOf(labels),
+			Relations:           relationViews(relations),
+			NotConfirmed:        record.DecisionConfirmation == domain.DecisionPending || record.DecisionConfirmation == domain.DecisionDeclined,
+			PendingProposal:     pendingProposal,
+			ProposalState:       record.ProposalState,
+			ProposalForMemoryID: record.ProposalForMemoryID,
+			ProposalForVersion:  record.ProposalForVersion,
 		}
 		return nil
 	})
