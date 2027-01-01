@@ -14,7 +14,10 @@ import (
 // unsafe reports whether r is a rune that must never reach the terminal raw:
 // C0 and C1 controls, DEL, Unicode line separators and the bidirectional
 // formatting controls (and every other format control except the two joiners
-// that keep scripts and joined emoji readable).
+// that keep scripts and joined emoji readable). It mirrors the production
+// rules in terminal.go (isUnsafeControl and isReordering) and exists as an
+// independent check so tests do not just repeat the implementation; keep both
+// in sync when the policy changes (review finding R2-005).
 func unsafe(r rune) bool {
 	if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
 		return true
@@ -342,4 +345,32 @@ func FuzzNeutralizeGuarantees(f *testing.F) {
 			t.Fatalf("round trip of %q gave %q (output %q)", text, got, out)
 		}
 	})
+}
+
+// TestNeutralizePolicyMatchesTestHelper links the independent unsafe helper to
+// the production policy (terminal.go isUnsafeControl and isReordering, review
+// finding R2-005): over the boundary ranges, Neutralize changes a single rune
+// exactly when the helper calls it unsafe (or it is a backslash). An edit to
+// one side without the other makes this test fail.
+func TestNeutralizePolicyMatchesTestHelper(t *testing.T) {
+	check := func(r rune) {
+		if r == utf8.RuneError {
+			return
+		}
+		in := string(r)
+		changed := terminal.Neutralize(in) != in
+		want := r == '\\' || unsafe(r)
+		if changed != want {
+			t.Errorf("rune %U: Neutralize changed=%v, helper unsafe=%v", r, changed, want)
+		}
+	}
+	for r := rune(0); r <= 0xa0; r++ {
+		check(r)
+	}
+	for r := rune(0x2000); r <= 0x2070; r++ {
+		check(r)
+	}
+	for _, r := range []rune{0x00ad, 0x061c, 0xfeff, 0x2028, 0x2029, 0x200b, 0x200c, 0x200d, 0xe0041, 0x1d173} {
+		check(r)
+	}
 }

@@ -166,6 +166,43 @@ func ProposalStateText(lang Language, code string) string {
 	return lookup(proposalStateTexts, lang, code)
 }
 
+// ProvenanceText returns the text for a provenance_level code.
+func ProvenanceText(lang Language, code string) string {
+	return lookup(provenanceTexts, lang, code)
+}
+
+// AuthorityText returns the text for an authority code.
+func AuthorityText(lang Language, code string) string {
+	return lookup(authorityTexts, lang, code)
+}
+
+// EvidenceKindText returns the text for an evidence kind code.
+func EvidenceKindText(lang Language, code string) string {
+	return lookup(evidenceKindTexts, lang, code)
+}
+
+// EvidenceOriginText returns the text for an evidence origin code.
+func EvidenceOriginText(lang Language, code string) string {
+	return lookup(evidenceOriginTexts, lang, code)
+}
+
+// CommandText returns a label, prompt or help line of the terminal command.
+// An unknown key yields the safe generic text with the neutralized key, never
+// an empty string.
+func CommandText(lang Language, key string) string {
+	return lookup(commandTexts, lang, key)
+}
+
+// ProjectStateText returns the text for a status project state code.
+func ProjectStateText(lang Language, code string) string {
+	return lookup(projectStateTexts, lang, code)
+}
+
+// CandidateReasonText returns the text for a status candidate reason code.
+func CandidateReasonText(lang Language, code string) string {
+	return lookup(candidateReasonTexts, lang, code)
+}
+
 // language resolves an unknown language to Spanish so a missing translation
 // never produces an empty string.
 func language(lang Language) Language {
