@@ -46,45 +46,10 @@ func (d Dependencies) promoteGlobalScope(
 	if err != nil {
 		return "", err
 	}
-
-	entities, err := tx.EntitiesOfVersion(ctx, memory.ID, memory.CurrentVersion)
-	if err != nil {
+	contentConfirmed := version.ProvenanceLevel() != domain.ProvenanceCited
+	if _, err := d.moveToGlobal(ctx, tx, memory, version, contentConfirmed, now); err != nil {
 		return "", err
 	}
-	linked := map[domain.ID]bool{}
-	for _, entity := range entities {
-		global, err := d.globalEntityFor(ctx, tx, entity, now)
-		if err != nil {
-			return "", err
-		}
-		if linked[global.ID()] {
-			continue
-		}
-		linked[global.ID()] = true
-		if err := tx.LinkEntity(ctx, port.MemoryEntityLink{
-			MemoryID:      memory.ID,
-			VersionNumber: memory.CurrentVersion,
-			EntityID:      global.ID(),
-		}); err != nil {
-			return "", err
-		}
-	}
-
-	origin := memory.OriginProjectID
-	if origin.IsEmpty() {
-		origin = memory.ProjectID
-	}
-	updated := memory
-	updated.Version = memory.Version + 1
-	updated.Scope = domain.ScopeGlobal
-	updated.ProjectID = ""
-	updated.OriginProjectID = origin
-	updated.Authority = version.Authority(true)
-	updated.UpdatedAt = now
-	if err := tx.UpdateMemory(ctx, updated); err != nil {
-		return "", err
-	}
-
 	if err := tx.PutConfirmation(ctx, port.ConfirmationRecord{
 		ID:            d.IDs.NewID(),
 		Version:       1,
@@ -100,6 +65,77 @@ func (d Dependencies) promoteGlobalScope(
 		return "", err
 	}
 	return duplicateOf, nil
+}
+
+// promoteTrustedGlobal applies a trusted-client update carrying scope='global'
+// (S5, §5, T08): the same memory becomes global with project_id null, its
+// origin project kept in origin_project_id and its entity links of the current
+// version gaining global entities, without an approval case because the
+// trusted path confirms the move itself. It returns the updated memory row and
+// writes no confirmation: the caller writes the confirm_global row of the exact
+// version.
+func (d Dependencies) promoteTrustedGlobal(
+	ctx context.Context,
+	tx port.MemoryTx,
+	memory port.MemoryRecord,
+	version domain.MemoryVersion,
+	confirmed bool,
+	now time.Time,
+) (port.MemoryRecord, error) {
+	return d.moveToGlobal(ctx, tx, memory, version, confirmed, now)
+}
+
+// moveToGlobal performs the shared work of a scope move to global (T100,
+// T08, D-E3-2): the global entities of the current version are found or
+// created by kind and normalised name and linked to that version while the
+// project links stay as history, and the memory row becomes global with
+// project_id null and origin_project_id holding the source project.
+func (d Dependencies) moveToGlobal(
+	ctx context.Context,
+	tx port.MemoryTx,
+	memory port.MemoryRecord,
+	version domain.MemoryVersion,
+	confirmed bool,
+	now time.Time,
+) (port.MemoryRecord, error) {
+	entities, err := tx.EntitiesOfVersion(ctx, memory.ID, memory.CurrentVersion)
+	if err != nil {
+		return port.MemoryRecord{}, err
+	}
+	linked := map[domain.ID]bool{}
+	for _, entity := range entities {
+		global, err := d.globalEntityFor(ctx, tx, entity, now)
+		if err != nil {
+			return port.MemoryRecord{}, err
+		}
+		if linked[global.ID()] {
+			continue
+		}
+		linked[global.ID()] = true
+		if err := tx.LinkEntity(ctx, port.MemoryEntityLink{
+			MemoryID:      memory.ID,
+			VersionNumber: memory.CurrentVersion,
+			EntityID:      global.ID(),
+		}); err != nil {
+			return port.MemoryRecord{}, err
+		}
+	}
+
+	origin := memory.OriginProjectID
+	if origin.IsEmpty() {
+		origin = memory.ProjectID
+	}
+	updated := memory
+	updated.Version = memory.Version + 1
+	updated.Scope = domain.ScopeGlobal
+	updated.ProjectID = ""
+	updated.OriginProjectID = origin
+	updated.Authority = version.Authority(confirmed)
+	updated.UpdatedAt = now
+	if err := tx.UpdateMemory(ctx, updated); err != nil {
+		return port.MemoryRecord{}, err
+	}
+	return updated, nil
 }
 
 // globalEntityFor finds or creates the global entity with the kind and

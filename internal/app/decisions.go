@@ -97,6 +97,175 @@ func (d Dependencies) openDecisionCase(
 	return caseID, nil
 }
 
+// caseProjectID is the project an approval case belongs to (§3, §5).
+func caseProjectID(record port.MemoryRecord) domain.ID {
+	if !record.ProjectID.IsEmpty() {
+		return record.ProjectID
+	}
+	return record.OriginProjectID
+}
+
+// trustedConfirmsContent reports whether a trusted write confirms the version
+// content it creates: never cited (T45, T141), never preliminary (§5).
+func trustedConfirmsContent(
+	trusted bool,
+	provenance domain.ProvenanceLevel,
+	kind domain.MemoryType,
+	status domain.Status,
+) bool {
+	if !trusted || provenance == domain.ProvenanceCited {
+		return false
+	}
+	if kind == domain.MemoryTypeDecision && status != domain.StatusActive {
+		return false
+	}
+	return true
+}
+
+// confirmNewVersion writes the user confirmation of a version the trusted
+// client creates (S2, §16): a global save or update carries its own
+// confirm_global, and any other write through that path confirms its version
+// with approve_decision when it is a decision and approve_memory otherwise.
+// The confirmation names the exact memory and version and records the person
+// and device that confirmed (T61b).
+func (d Dependencies) confirmNewVersion(
+	ctx context.Context,
+	tx port.MemoryTx,
+	memoryID domain.ID,
+	versionNumber int,
+	version domain.MemoryVersion,
+	scope domain.Scope,
+	actor domain.Actor,
+	now time.Time,
+) error {
+	action := port.ActionApproveMemory
+	switch {
+	case scope == domain.ScopeGlobal:
+		action = port.ActionConfirmGlobal
+	case version.MemoryType() == domain.MemoryTypeDecision:
+		action = port.ActionApproveDecision
+	}
+	return tx.PutConfirmation(ctx, port.ConfirmationRecord{
+		ID:            d.IDs.NewID(),
+		Version:       1,
+		MemoryID:      memoryID,
+		MemoryVersion: versionNumber,
+		Action:        action,
+		PersonID:      actor.PersonID,
+		DeviceID:      actor.DeviceID,
+		CapturedAt:    now,
+		CreatedAt:     now,
+	})
+}
+
+// confirmExistingVersion registers the user's confirmation on the current
+// version of an existing memory when a trusted-client save turns out to be an
+// exact duplicate (T58, §11): approve_decision when the memory is a decision,
+// approve_memory otherwise. The version, its origin level and its authority
+// are never rewritten by adding a confirmation. For a decision whose
+// unconfirmed_decision approval case is still open, the case's cause is gone
+// because the user confirmed that exact version: it is absorbed, closed with
+// resolution='cause_gone' by the core (§5, §13), and the memory records the
+// confirmed state so get and pending stop showing it as not confirmed.
+func (d Dependencies) confirmExistingVersion(
+	ctx context.Context,
+	tx port.MemoryTx,
+	existing port.MemoryRecord,
+	actor domain.Actor,
+	now time.Time,
+) error {
+	// §5: a preliminary decision cannot be confirmed until it is complete, so
+	// a duplicate save of one registers no confirmation and leaves it pending.
+	if existing.MemoryType == domain.MemoryTypeDecision && existing.Status != domain.StatusActive {
+		return nil
+	}
+	action := port.ActionApproveMemory
+	if existing.MemoryType == domain.MemoryTypeDecision {
+		action = port.ActionApproveDecision
+	}
+	if err := tx.PutConfirmation(ctx, port.ConfirmationRecord{
+		ID:            d.IDs.NewID(),
+		Version:       1,
+		MemoryID:      existing.ID,
+		MemoryVersion: existing.CurrentVersion,
+		Action:        action,
+		PersonID:      actor.PersonID,
+		DeviceID:      actor.DeviceID,
+		CapturedAt:    now,
+		CreatedAt:     now,
+	}); err != nil {
+		return err
+	}
+	if existing.MemoryType != domain.MemoryTypeDecision {
+		return nil
+	}
+	version, err := tx.Version(ctx, existing.ID, existing.CurrentVersion)
+	if err != nil {
+		return err
+	}
+	updated, err := d.confirmDecisionRecord(ctx, tx, existing, version, now)
+	if err != nil {
+		return err
+	}
+	return tx.UpdateMemory(ctx, updated)
+}
+
+// confirmDecisionRecord records that the exact version of a decision is
+// confirmed: the memory row becomes confirmed with the authority of the
+// confirmed version and the open unconfirmed_decision case, whose cause is
+// gone, is absorbed by the core (D-E3-13, §5, §13). It returns the updated
+// record; the caller stores it. A non-decision is returned unchanged.
+func (d Dependencies) confirmDecisionRecord(
+	ctx context.Context,
+	tx port.MemoryTx,
+	memory port.MemoryRecord,
+	version domain.MemoryVersion,
+	now time.Time,
+) (port.MemoryRecord, error) {
+	if memory.MemoryType != domain.MemoryTypeDecision {
+		return memory, nil
+	}
+	if err := d.absorbCase(ctx, tx, caseProjectID(memory), memory.ID, domain.CaseCauseUnconfirmedDecision, now); err != nil {
+		return memory, err
+	}
+	updated := memory
+	updated.Version = memory.Version + 1
+	updated.DecisionConfirmation = domain.DecisionConfirmed
+	updated.Authority = version.Authority(true)
+	updated.UpdatedAt = now
+	return updated, nil
+}
+
+// absorbCase closes the open approval case of the given cause of a memory when
+// the user's own confirmation has made its cause disappear (§5, §13, D-E3-13).
+// The core closes it with resolution='cause_gone' and the stable reason
+// confirmed_by_user; an absent open case is not an error.
+func (d Dependencies) absorbCase(
+	ctx context.Context,
+	tx port.MemoryTx,
+	projectID domain.ID,
+	memoryID domain.ID,
+	cause domain.CaseCause,
+	now time.Time,
+) error {
+	open, err := tx.FindOpenCaseByCause(ctx, projectID, cause, memoryID)
+	switch {
+	case err == nil:
+	case domain.IsCode(err, domain.CodeNotFound):
+		return nil
+	default:
+		return err
+	}
+	_, err = tx.CloseCase(ctx, port.CaseClosure{
+		CaseID:           open.ID,
+		Resolution:       domain.CaseResolutionCauseGone,
+		ResolutionReason: "confirmed_by_user",
+		Actor:            domain.Actor{Kind: domain.ActorMnemora, DeviceID: "mnemora"},
+		ResolvedAt:       now,
+	})
+	return err
+}
+
 // decisionResponse computes what save and update answer for a memory version
 // after the write: the effective provenance level and authority of the version
 // (raised to selected / user_confirmed when the user confirmed that exact

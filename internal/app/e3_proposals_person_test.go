@@ -9,9 +9,10 @@ import (
 
 // R1-001 (§5 actor matrix): a person modifies a confirmed decision directly.
 // The protected-field change applies as a new version instead of being
-// answered as an unchanged version with a proposal; the new version does not
-// inherit the confirmation and, being an active decision, opens its own
-// unconfirmed_decision case (E3T3). A person type change applies with no case.
+// answered as an unchanged version with a proposal. Since E3T5 the trusted
+// client's update carries its own confirmation of the new version (§5, §16,
+// T54), so version 2 is born selected and confirmed and opens no
+// unconfirmed_decision case. A person type change applies with no case.
 func TestE3PersonUpdateConfirmedDecisionAppliesDirectly(t *testing.T) {
 	h := newT5(t)
 	saved := h.confirmedDecision(t, "person-topic", "Decidimos usar SQLite como motor.", h.folder(t, "notes"))
@@ -30,20 +31,22 @@ func TestE3PersonUpdateConfirmedDecisionAppliesDirectly(t *testing.T) {
 	}
 	v2 := hist.Versions[1]
 	if v2.TopicKey != "base-de-datos/motor" || v2.ActorKind != domain.ActorPerson ||
-		v2.Confirmed || !hist.Versions[0].Confirmed {
-		t.Errorf("history v2 = %+v, v1 confirmed %v; want a person v2 with the new topic_key and no inherited confirmation",
+		!v2.Confirmed || !hist.Versions[0].Confirmed {
+		t.Errorf("history v2 = %+v, v1 confirmed %v; want a person v2 with the new topic_key and its own confirmation",
 			v2, hist.Versions[0].Confirmed)
 	}
 	got := h.get(t, saved.MemoryID)
-	if got.Version != 2 || got.DecisionConfirmation != domain.DecisionPending {
-		t.Errorf("get = version %d confirmation %q, want version 2 pending", got.Version, got.DecisionConfirmation)
+	if got.Version != 2 || got.DecisionConfirmation != domain.DecisionConfirmed {
+		t.Errorf("get = version %d confirmation %q, want version 2 confirmed", got.Version, got.DecisionConfirmation)
 	}
 	if _, ok := openCaseOfCause(t, got, domain.CaseCauseConfirmedDecisionChange); ok {
 		t.Errorf("OpenCases = %+v, want no confirmed_decision_change proposal for a person update", got.OpenCases)
 	}
-	if open, ok := openCaseOfCause(t, got, domain.CaseCauseUnconfirmedDecision); !ok ||
-		open.CaseID != res.PendingCaseID || open.ProposedForVersion != 2 {
-		t.Errorf("OpenCases = %+v, want the unconfirmed_decision case %q on version 2", got.OpenCases, res.PendingCaseID)
+	if _, ok := openCaseOfCause(t, got, domain.CaseCauseUnconfirmedDecision); ok {
+		t.Errorf("OpenCases = %+v, want no unconfirmed_decision case: the trusted path confirms the new version", got.OpenCases)
+	}
+	if !res.PendingCaseID.IsEmpty() {
+		t.Errorf("PendingCaseID = %q, want none for a trusted update", res.PendingCaseID)
 	}
 
 	h2 := newT5(t)

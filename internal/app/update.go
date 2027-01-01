@@ -96,7 +96,7 @@ func (d Dependencies) update(ctx context.Context, req UpdateRequest, trusted boo
 	if err := req.Actor.Validate(); err != nil {
 		return UpdateResult{}, err
 	}
-	if err := checkUpdateOutOfScope(req); err != nil {
+	if err := checkUpdateOutOfScope(req, trusted); err != nil {
 		return UpdateResult{}, err
 	}
 	if req.MemoryID.IsEmpty() {
@@ -132,14 +132,15 @@ func (d Dependencies) update(ctx context.Context, req UpdateRequest, trusted boo
 
 	return withIdempotency(ctx, d, "update", req.IdempotencyKey, fingerprintRequest,
 		func(ctx context.Context, tx port.MemoryTx) (UpdateResult, error) {
-			return d.applyUpdate(ctx, tx, fingerprintRequest, req.IdempotencyKey, markers, evidence, flags, existingFlags)
+			return d.applyUpdate(ctx, tx, fingerprintRequest, req.IdempotencyKey, trusted, markers, evidence, flags, existingFlags)
 		})
 }
 
-// checkUpdateOutOfScope refuses every input update does not accept in E1:
-// inputs of later slices (D1), changes of scope or project, and authority as
-// input (§5). Provenance is checked inside the transaction like in save.
-func checkUpdateOutOfScope(req UpdateRequest) error {
+// checkUpdateOutOfScope refuses every input update does not accept at this
+// slice: inputs of later slices (D1), changes of scope or project, and
+// authority as input (§5). Provenance is checked inside the transaction like
+// in save.
+func checkUpdateOutOfScope(req UpdateRequest, trusted bool) error {
 	if err := domain.AdmitAbsent("code_state", req.CodeState); err != nil {
 		return err
 	}
@@ -152,11 +153,13 @@ func checkUpdateOutOfScope(req UpdateRequest) error {
 	if req.Scope != nil {
 		scope := *req.Scope
 		// §5: an agent asking global scope proposes the move in an approval
-		// case and the memory stays in its project (T52). Changing to project
-		// or an unknown scope, and the trusted client's direct global update
-		// until its own path exists (E3T5), stay refused naming the field.
+		// case and the memory stays in its project (T52). The trusted client
+		// moves the memory to global directly with its own confirm_global
+		// confirmation (S5); any other scope change, and an unknown scope, is
+		// refused naming the field.
 		agentGlobal := req.Actor.Kind == domain.ActorAgent && scope == domain.ScopeGlobal
-		if !agentGlobal {
+		trustedGlobal := trusted && scope == domain.ScopeGlobal
+		if !agentGlobal && !trustedGlobal {
 			return domain.NewError(domain.CodeInvalidInput, "scope", map[string]any{"available": false})
 		}
 	}
@@ -269,6 +272,7 @@ func (d Dependencies) applyUpdate(
 	tx port.MemoryTx,
 	req UpdateRequest,
 	idempotencyKey string,
+	trusted bool,
 	markers []secretfilter.Marker,
 	evidence []evidenceRow,
 	evidenceFlags []bool,
@@ -279,8 +283,9 @@ func (d Dependencies) applyUpdate(
 	if len(d.Detector.Find(idempotencyKey)) > 0 {
 		return UpdateResult{}, domain.NewError(domain.CodeInvalidInput, "idempotency_key", nil)
 	}
-	// §15, D4, S14: selected and cited are refused for every caller in E1.
-	provenance, err := domain.AdmitProvenanceLevel(req.ProvenanceLevel)
+	// §15, §5: selected and cited are accepted as input only through the trusted
+	// client path; an agent sending either gets forbidden (T104).
+	provenance, err := domain.AdmitProvenanceLevel(req.ProvenanceLevel, trusted)
 	if err != nil {
 		return UpdateResult{}, err
 	}
@@ -368,6 +373,13 @@ func (d Dependencies) applyUpdate(
 	if req.TopicKey != nil {
 		next.topicKey = domain.NormalizeTopicKey(*req.TopicKey)
 	}
+	// §5: a direct update of the user through TrustedClientPort that carries
+	// scope='global' moves the same memory to global (S5, T08), so the memory
+	// keeps a global scope for the write and for its confirmation.
+	effectiveScope := record.Scope
+	if trusted && req.Scope != nil && *req.Scope == domain.ScopeGlobal {
+		effectiveScope = domain.ScopeGlobal
+	}
 
 	// §5: an agent update that would move the memory to global (T52) or change
 	// a protected field of a confirmed decision (T51, T127) writes nothing:
@@ -408,7 +420,7 @@ func (d Dependencies) applyUpdate(
 		nextEntities = created
 	}
 
-	buildVersion := func(epistemic domain.EpistemicStatus) (domain.MemoryVersion, error) {
+	buildVersion := func(epistemic domain.EpistemicStatus, level domain.ProvenanceLevel) (domain.MemoryVersion, error) {
 		return domain.NewVersion(domain.VersionInput{
 			ID:              d.IDs.NewID(),
 			Version:         1,
@@ -421,7 +433,7 @@ func (d Dependencies) applyUpdate(
 			MemoryType:      next.memoryType,
 			ScopeComponent:  next.scopeComponent,
 			TopicKey:        next.topicKey,
-			ProvenanceLevel: provenance,
+			ProvenanceLevel: level,
 			EpistemicStatus: epistemic,
 			RetrievalCue:    next.retrievalCue,
 			Relevance:       next.relevance,
@@ -431,7 +443,24 @@ func (d Dependencies) applyUpdate(
 			Entities:        nextEntities,
 		})
 	}
-	newVersion, err := buildVersion(next.epistemicStatus)
+	// §5, §16: the version a trusted-client update creates carries its own
+	// origin level. A trusted update that states none is the user's own
+	// selection, so a version it creates is stored selected and confirmed; a
+	// cited update keeps its cited origin and is never confirmed by its own
+	// write. An update that creates no version never changes the origin level
+	// nor writes a confirmation (§3: adding evidence creates no version), so
+	// the selection is applied only to the version actually created.
+	newProvenance := provenance
+	if trusted && newProvenance == domain.ProvenanceDeclared {
+		newProvenance = domain.ProvenanceSelected
+	}
+	// The candidate compared for the no-op check uses the memory's CURRENT stored
+	// provenance, not the admitted input level: an evidence-only or no-op update
+	// never changes the origin level, so a provenance difference introduced by
+	// the input default must not turn it into a version change (§3, §6, T80,
+	// R1-001). The version actually created, when there is one, carries the
+	// origin level this write intends.
+	candidate, err := buildVersion(next.epistemicStatus, current.ProvenanceLevel())
 	if err != nil {
 		return UpdateResult{}, err
 	}
@@ -441,11 +470,43 @@ func (d Dependencies) applyUpdate(
 	// the same. The duplicate condition of §11 appears only by an update that
 	// changes the content, the type or the component, so an unchanged version
 	// never surfaces one (§13).
-	if sameVersion(current, newVersion) && sameEntitySet(currentEntities, nextEntities) {
-		// Nothing changed: the confirmation of the exact version is carried
-		// forward untouched, so a confirmed decision stays confirmed and a
-		// declined one stays declined and never reopens a case for that version
-		// (T77).
+	if sameVersion(current, candidate) && sameEntitySet(currentEntities, nextEntities) {
+		// Nothing changed: no version is created. §3, §6: adding or correcting
+		// evidence creates no version and never changes provenance_level or
+		// raises authority, so an evidence-only trusted update writes no
+		// confirmation either. The one change the trusted path still applies
+		// here is a move to global scope, which is not a versioned field: it
+		// carries its own confirm_global (S5, T08); it absorbs an open
+		// global_scope proposal (R4-001) and, when the content is confirmed by
+		// the trusted path (never cited or preliminary), settles the pending
+		// decision and its unconfirmed_decision case (§5, §13, R3-003).
+		if trusted && effectiveScope != record.Scope {
+			caseProject := caseProjectID(record)
+			contentConfirmed := trustedConfirmsContent(trusted, current.ProvenanceLevel(), current.MemoryType(), record.Status)
+			moved, err := d.promoteTrustedGlobal(ctx, tx, record, current, contentConfirmed, now)
+			if err != nil {
+				return UpdateResult{}, err
+			}
+			record = moved
+			if err := d.confirmNewVersion(ctx, tx, req.MemoryID, current.VersionNumber(), current, effectiveScope, req.Actor, now); err != nil {
+				return UpdateResult{}, err
+			}
+			if contentConfirmed && current.MemoryType() == domain.MemoryTypeDecision && record.Status == domain.StatusActive {
+				confirmedRecord, err := d.confirmDecisionRecord(ctx, tx, record, current, now)
+				if err != nil {
+					return UpdateResult{}, err
+				}
+				if err := tx.UpdateMemory(ctx, confirmedRecord); err != nil {
+					return UpdateResult{}, err
+				}
+				record = confirmedRecord
+			}
+			// The move itself answers the open global_scope proposal on this
+			// memory (§5, R4-001).
+			if err := d.absorbCase(ctx, tx, caseProject, req.MemoryID, domain.CaseCauseGlobalScope, now); err != nil {
+				return UpdateResult{}, err
+			}
+		}
 		confirmed, err := tx.VersionConfirmed(ctx, req.MemoryID, current.VersionNumber())
 		if err != nil {
 			return UpdateResult{}, err
@@ -492,6 +553,19 @@ func (d Dependencies) applyUpdate(
 		}, nil
 	}
 
+	// A new version is created from here on. It must satisfy §6 for itself: if it
+	// requests verified_fact without verifiable evidence it is stored lowered,
+	// and the answer says so. The version created carries the origin level this
+	// write intends.
+	storedEpistemic := next.epistemicStatus
+	if lowered {
+		storedEpistemic = loweredEpistemic
+	}
+	newVersion, err := buildVersion(storedEpistemic, newProvenance)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+
 	// §11.1: the topic matches are the currently valid memories of the new key
 	// of the same project plus the global ones, read before the write and
 	// excluding this memory itself. Only a change of topic_key answers them.
@@ -518,21 +592,22 @@ func (d Dependencies) applyUpdate(
 			return UpdateResult{}, err
 		}
 	}
-
-	// A new version must satisfy §6 for itself: if it requests verified_fact
-	// without verifiable evidence it is stored lowered, and the answer says so.
-	if lowered {
-		newVersion, err = buildVersion(loweredEpistemic)
-		if err != nil {
-			return UpdateResult{}, err
-		}
-	}
 	completeness := domain.EvaluateCompletenessWithEvidence(newVersion, len(evidence) > 0)
 	// A new version never inherits a confirmation of the previous one (§5): an
 	// active decision starts pending and opens its case on this exact version,
 	// even when the previous version was confirmed or declined (T147). A
 	// preliminary decision stays pending and opens nothing until it is complete.
+	// The trusted client's update is the only path that confirms the new
+	// version: the memory is then confirmed and no case is opened for it (S2,
+	// §16, T54). A cited version is never confirmed by its own write, whatever
+	// its scope (T45, T141); a direct global write writes confirm_global (T08).
+	contentConfirmed := trustedConfirmsContent(trusted, newProvenance,
+		newVersion.MemoryType(), completeness.Status)
+	scopeConfirmed := trusted && effectiveScope == domain.ScopeGlobal
 	decisionConfirmation := decisionConfirmationState(newVersion.MemoryType(), completeness.Status, "")
+	if contentConfirmed && newVersion.MemoryType() == domain.MemoryTypeDecision && completeness.Status == domain.StatusActive {
+		decisionConfirmation = domain.DecisionConfirmed
+	}
 
 	updated := record
 	updated.Version = record.Version + 1
@@ -541,7 +616,7 @@ func (d Dependencies) applyUpdate(
 	updated.ScopeComponent = newVersion.ScopeComponent()
 	updated.TopicKey = newVersion.TopicKey()
 	updated.MemoryType = newVersion.MemoryType()
-	updated.Authority = newVersion.Authority(false)
+	updated.Authority = newVersion.Authority(contentConfirmed)
 	updated.DecisionConfirmation = decisionConfirmation
 	updated.ValidFrom = newVersion.ValidFrom()
 	updated.ValidUntil = newVersion.ValidUntil()
@@ -565,13 +640,47 @@ func (d Dependencies) applyUpdate(
 	if err := tx.UpdateMemory(ctx, updated); err != nil {
 		return UpdateResult{}, err
 	}
-	pendingCaseID, err := d.openDecisionCase(ctx, tx, req.MemoryID, record.ProjectID,
+	// The trusted update confirms its new version (approve_decision for a
+	// decision, approve_memory otherwise, confirm_global when it moved the
+	// memory to global) and, when it also asked for global scope, moves the
+	// memory with the global entities of its current version (S5, T54, T08).
+	if trusted {
+		if effectiveScope != record.Scope {
+			if _, err := d.promoteTrustedGlobal(ctx, tx, updated, newVersion, contentConfirmed, now); err != nil {
+				return UpdateResult{}, err
+			}
+		}
+		if scopeConfirmed || contentConfirmed {
+			if err := d.confirmNewVersion(ctx, tx, req.MemoryID, newVersion.VersionNumber(), newVersion, effectiveScope, req.Actor, now); err != nil {
+				return UpdateResult{}, err
+			}
+		}
+		caseProject := caseProjectID(record)
+		if contentConfirmed {
+			// §5, §13, D-E3-12, D-E3-13: the confirmation of the current version
+			// removes the cause of the open cases of this memory it answers: the
+			// unconfirmed_decision case of the previous version and the
+			// global_scope case an agent proposed when the move itself applies.
+			// The core absorbs them with resolution='cause_gone'.
+			if err := d.absorbCase(ctx, tx, caseProject, req.MemoryID,
+				domain.CaseCauseUnconfirmedDecision, now); err != nil {
+				return UpdateResult{}, err
+			}
+		}
+		if effectiveScope != record.Scope {
+			if err := d.absorbCase(ctx, tx, caseProject, req.MemoryID,
+				domain.CaseCauseGlobalScope, now); err != nil {
+				return UpdateResult{}, err
+			}
+		}
+	}
+	pendingCaseID, err := d.openDecisionCase(ctx, tx, req.MemoryID, caseProjectID(record),
 		newVersion.VersionNumber(), completeness.Status, decisionConfirmation, req.Actor, now)
 	if err != nil {
 		return UpdateResult{}, err
 	}
 
-	provenanceLevel, authority := decisionResponse(newVersion, false)
+	provenanceLevel, authority := decisionResponse(newVersion, contentConfirmed)
 	return UpdateResult{
 		MemoryID:               req.MemoryID,
 		Version:                newVersion.VersionNumber(),
