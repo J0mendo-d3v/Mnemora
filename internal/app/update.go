@@ -87,6 +87,9 @@ type UpdateResult struct {
 	// became a complete unconfirmed decision (E3T3, §5). It stays empty on
 	// every other write.
 	PendingCaseID domain.ID
+	// EvidenceNotApplied reports that the request carried evidence that was
+	// not written because the write was only a proposal (E4T1c item 3).
+	EvidenceNotApplied bool
 }
 
 // update is the use case behind both entry points. It follows the same order
@@ -403,10 +406,22 @@ func (d Dependencies) applyUpdate(
 	}
 
 	// §5: an agent update that would move the memory to global (T52) or change
-	// a protected field of a confirmed decision (T51, T127) writes nothing:
-	// the memory stays as it is and the change is proposed in an approval case
-	// on the current version.
-	proposals, err := d.updateProposalChanges(ctx, tx, req, record, current, next)
+	// any versioned field of a confirmed decision (T51, T127, E4T1c) writes
+	// nothing: the memory stays as it is and the change is proposed in an
+	// approval case on the current version.
+	var proposedEntities []domain.Entity
+	if req.Entities != nil {
+		// The proposed entity set is built without writing: saveEntities below
+		// inserts new entities, and a proposal writes nothing at all.
+		for _, input := range *req.Entities {
+			candidate, err := domain.NewEntity(input.Name, input.Kind, domain.ScopeProject, record.ProjectID, now)
+			if err != nil {
+				return UpdateResult{}, err
+			}
+			proposedEntities = append(proposedEntities, candidate)
+		}
+	}
+	proposals, err := d.updateProposalChanges(ctx, tx, req, record, current, next, proposedEntities)
 	if err != nil {
 		return UpdateResult{}, err
 	}
