@@ -42,6 +42,10 @@ type options struct {
 	confirm        bool
 	projectID      string
 	matchToken     string
+	memoryID       string
+	mark           string
+	also           []string
+	cleanup        bool
 }
 
 // run executes the command with the given arguments and streams. It returns
@@ -97,6 +101,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return ui.runResolve(ctx, client, opts)
 	case "status":
 		return ui.runStatus(ctx, client, opts)
+	case "delete":
+		return ui.runDelete(ctx, client, opts)
 	default:
 		return ui.fail(domain.NewError(domain.CodeInvalidInput, "command", nil))
 	}
@@ -151,6 +157,13 @@ func parseArgs(args []string) (options, []string, error) {
 			}
 			opts.confirm = flag
 			continue
+		case "cleanup":
+			flag, err := boolFlag(name, value, hasValue)
+			if err != nil {
+				return opts, nil, err
+			}
+			opts.cleanup = flag
+			continue
 		}
 		if !hasValue {
 			if i+1 >= len(args) {
@@ -196,6 +209,12 @@ func parseArgs(args []string) (options, []string, error) {
 			opts.projectID = value
 		case "match-token":
 			opts.matchToken = value
+		case "memory":
+			opts.memoryID = value
+		case "mark":
+			opts.mark = value
+		case "also":
+			opts.also = append(opts.also, value)
 		default:
 			return opts, nil, domain.NewError(domain.CodeInvalidInput, name, nil)
 		}
@@ -291,7 +310,7 @@ func (u *ui) fail(err error) int {
 }
 
 func (u *ui) help() {
-	for _, key := range []string{"help_usage", "help_commands", "help_pending", "help_resolve", "help_status", "help_options"} {
+	for _, key := range []string{"help_usage", "help_commands", "help_pending", "help_resolve", "help_status", "help_delete", "help_options"} {
 		u.raw(u.text(key))
 	}
 }
@@ -403,6 +422,25 @@ func (u *ui) runPending(ctx context.Context, client *app.TrustedClientEntry, opt
 	for _, open := range res.Cases {
 		caseCopy := open
 		u.renderCase(caseCopy)
+		if isSuccessionCase(caseCopy) {
+			// A succession case shows the previous memory's full content and
+			// that approving makes it valid from now. It is listed, not asked
+			// interactively, and an unreadable memory is reported, never hidden.
+			succTarget := caseCopy.MemoryID
+			if succTarget.IsEmpty() {
+				succTarget = caseCopy.ProposedForMemoryID
+			}
+			if !succTarget.IsEmpty() {
+				got, err := client.Get(ctx, app.GetRequest{Actor: actor, MemoryID: succTarget})
+				if err != nil {
+					u.fail(err)
+					failed = true
+					continue
+				}
+				u.renderSuccession(got)
+			}
+			continue
+		}
 		if caseCopy.Kind != domain.CaseKindApproval {
 			continue
 		}
@@ -558,7 +596,24 @@ func (u *ui) runResolve(ctx context.Context, client *app.TrustedClientEntry, opt
 		// contradiction, succession or mechanical case keeps the baseline
 		// stdout. Approving stops on an unreadable detail; rejecting prints the
 		// notice and continues.
-		if open.Kind == domain.CaseKindApproval {
+		if isSuccessionCase(*open) {
+			rejecting := resolution == domain.CaseResolutionRejected
+			u.renderCase(*open)
+			target := open.MemoryID
+			if target.IsEmpty() {
+				target = open.ProposedForMemoryID
+			}
+			if !target.IsEmpty() {
+				got, err := client.Get(ctx, app.GetRequest{Actor: actor, MemoryID: target})
+				if err != nil {
+					if code := u.detailUnreadable(err, rejecting); code != 0 {
+						return code
+					}
+				} else {
+					u.renderSuccession(got)
+				}
+			}
+		} else if open.Kind == domain.CaseKindApproval {
 			rejecting := resolution == domain.CaseResolutionRejected
 			u.renderCase(*open)
 			target := open.ProposedForMemoryID
@@ -605,9 +660,12 @@ func (u *ui) runResolve(ctx context.Context, client *app.TrustedClientEntry, opt
 	resolved, err := client.Resolve(ctx, req)
 	if err != nil {
 		u.fail(err)
-		var typed *domain.Error
-		if errors.As(err, &typed) && typed.Code == domain.CodeVersionConflict {
-			fmt.Fprintf(u.err, "%s: %s\n", u.text("error_prefix"), u.text("conflict_proposal_changed"))
+		if errVersionConflict(err) {
+			if open != nil && isSuccessionCase(*open) {
+				fmt.Fprintf(u.err, "%s: %s\n", u.text("error_prefix"), u.text("conflict_succession_closed"))
+			} else {
+				fmt.Fprintf(u.err, "%s: %s\n", u.text("error_prefix"), u.text("conflict_proposal_changed"))
+			}
 		}
 		return 1
 	}
@@ -628,6 +686,9 @@ func (u *ui) detailUnreadable(err error, rejecting bool) int {
 // runStatus shows the state of a project path and, with --confirm, confirms a
 // project link after asking the user interactively (§16).
 func (u *ui) runStatus(ctx context.Context, client *app.TrustedClientEntry, opts options) int {
+	if opts.cleanup {
+		return u.runStatusCleanup(ctx, client, opts)
+	}
 	if strings.TrimSpace(opts.path) == "" {
 		return u.fail(domain.NewError(domain.CodeInvalidInput, "path", nil))
 	}
@@ -1058,6 +1119,15 @@ func (u *ui) evidenceField(label, value string) {
 		return
 	}
 	fmt.Fprintf(u.out, "    %s: %s\n", label, terminal.Neutralize(value))
+}
+
+// renderSuccession shows the previous memory of a succession case: its full
+// content, neutralized, and that approving makes it valid again from now on.
+func (u *ui) renderSuccession(got app.GetResult) {
+	u.kvAlways(u.text("succession_previous_content"), got.Content)
+	u.kv(u.text("label_status"), terminal.Neutralize(string(got.Status)))
+	u.kv(u.text("label_version"), strconv.Itoa(got.Version))
+	u.raw(u.text("succession_on_approval"))
 }
 
 // renderResolved prints the closed case with the changes the core applied.
