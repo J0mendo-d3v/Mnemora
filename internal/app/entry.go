@@ -109,6 +109,14 @@ func (e *AgentEntry) Traverse(ctx context.Context, req TraverseRequest) (Travers
 	return e.deps.traverse(ctx, req)
 }
 
+// DeletePreview runs the read-only deletion preview for an agent. An agent
+// never gets it: forbidden on memory_id before any other validation (§14,
+// D-E5-14).
+func (e *AgentEntry) DeletePreview(ctx context.Context, req DeletePreviewRequest) (DeletePreviewResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.deletePreview(ctx, req, false)
+}
+
 // TrustedClientEntry is the entry point of the trusted local client (§16): the
 // only one that can act as a person and confirm a project link.
 type TrustedClientEntry struct {
@@ -190,6 +198,13 @@ func (e *TrustedClientEntry) Resolve(ctx context.Context, req ResolveRequest) (R
 func (e *TrustedClientEntry) Traverse(ctx context.Context, req TraverseRequest) (TraverseResult, error) {
 	req.Actor = e.actor(req.Actor)
 	return e.deps.traverse(ctx, req)
+}
+
+// DeletePreview runs the read-only deletion preview for the trusted client: the
+// only entry point whose actor can be a person (§14).
+func (e *TrustedClientEntry) DeletePreview(ctx context.Context, req DeletePreviewRequest) (DeletePreviewResult, error) {
+	req.Actor = e.actor(req.Actor)
+	return e.deps.deletePreview(ctx, req, true)
 }
 
 // now returns the clock instant in UTC; every stored date comes from here.

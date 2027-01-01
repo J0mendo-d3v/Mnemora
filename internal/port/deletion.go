@@ -63,6 +63,16 @@ type DeletionRepository interface {
 	// first line is exactly "replacement_memory_id=<memoryID>", compared as
 	// the whole line.
 	ReplacementCasesNaming(ctx context.Context, memoryID domain.ID) ([]CaseRecord, error)
+	// AllRelationsOf returns every relation touching the memory, whatever
+	// project the other memory belongs to, ordered by creation time and id.
+	// Unlike ListRelations it applies no project visibility, because the
+	// preview and the deletion must see every relation they report or remove.
+	AllRelationsOf(ctx context.Context, memoryID domain.ID) ([]RelationRecord, error)
+	// AllEvidenceIDsOf returns the ids of every evidence row of the memory,
+	// whatever project visibility says, sorted ascending. Unlike ListEvidence
+	// it applies no project filter, because the preview and the deletion must
+	// see every evidence row they count or remove.
+	AllEvidenceIDsOf(ctx context.Context, memoryID domain.ID) ([]domain.ID, error)
 	// InsertDeletionMark writes the immutable deletion mark of one memory. A
 	// second mark for the same memory is refused.
 	InsertDeletionMark(ctx context.Context, mark DeletionMark) error

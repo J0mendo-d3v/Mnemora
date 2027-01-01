@@ -593,3 +593,76 @@ func (t *msTx) ReplacementCasesNaming(ctx context.Context, memoryID domain.ID) (
 	}
 	return out, nil
 }
+
+// AllRelationsOf returns every relation touching memoryID, of any project,
+// ordered by creation time and id. Unlike ListRelations it applies no project
+// visibility: the delete preview and the deletion must see every relation.
+func (t *msTx) AllRelationsOf(ctx context.Context, memoryID domain.ID) ([]port.RelationRecord, error) {
+	if memoryID.IsEmpty() {
+		return nil, domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
+	}
+	rows, err := t.query(ctx, `SELECT `+relationColumns+` FROM relations
+		WHERE from_memory_id = ? OR to_memory_id = ?
+		ORDER BY created_at ASC, id ASC`, string(memoryID), string(memoryID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]port.RelationRecord, 0)
+	for rows.Next() {
+		var (
+			id, actorKind, deviceID, createdAt     string
+			relationType, fromMemoryID, toMemoryID string
+			personID, agentID                      sql.NullString
+			reason                                 sql.NullString
+			version                                int
+		)
+		if err := rows.Scan(&id, &version, &actorKind, &personID, &agentID, &deviceID, &createdAt,
+			&relationType, &fromMemoryID, &toMemoryID, &reason); err != nil {
+			return nil, fmt.Errorf("sqlite: scan relation: %w", err)
+		}
+		created, err := parseTime(createdAt)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, port.RelationRecord{
+			ID:           domain.ID(id),
+			Version:      version,
+			Actor:        actorFromColumns(actorKind, personID, agentID, deviceID),
+			CreatedAt:    created,
+			RelationType: domain.RelationType(relationType),
+			FromMemoryID: domain.ID(fromMemoryID),
+			ToMemoryID:   domain.ID(toMemoryID),
+			Reason:       stringFromNullable(reason),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: list relations: %w", err)
+	}
+	return out, nil
+}
+
+// AllEvidenceIDsOf returns the ids of every evidence row of memoryID, of any
+// project, sorted ascending.
+func (t *msTx) AllEvidenceIDsOf(ctx context.Context, memoryID domain.ID) ([]domain.ID, error) {
+	if memoryID.IsEmpty() {
+		return nil, domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
+	}
+	rows, err := t.query(ctx, `SELECT id FROM evidence WHERE memory_id = ? ORDER BY id ASC`, string(memoryID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.ID, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("sqlite: scan evidence id: %w", err)
+		}
+		out = append(out, domain.ID(id))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: list evidence ids: %w", err)
+	}
+	return out, nil
+}

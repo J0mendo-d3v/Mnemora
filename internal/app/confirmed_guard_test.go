@@ -96,7 +96,7 @@ func TestT166NoAgentOperationChangesAConfirmedDecision(t *testing.T) {
 	covered := map[string]bool{
 		"Status": true, "Save": true, "Get": true, "Search": true, "History": true,
 		"Update": true, "Pending": true, "Link": true, "Supersede": true,
-		"Resolve": true, "Traverse": true,
+		"Resolve": true, "Traverse": true, "DeletePreview": true,
 	}
 	for i := 0; i < entryType.NumMethod(); i++ {
 		name := entryType.Method(i).Name
@@ -399,6 +399,12 @@ func TestT166NoAgentOperationChangesAConfirmedDecision(t *testing.T) {
 		_, _ = s.h.agent.Traverse(context.Background(), TraverseRequest{
 			Actor: agentActor(), MemoryID: s.decision.MemoryID, Depth: 1, Direction: "both",
 		})
+	})
+	add("delete_preview", func(t *testing.T, s setup) {
+		_, err := s.h.agent.DeletePreview(context.Background(), DeletePreviewRequest{
+			Actor: agentActor(), MemoryID: s.decision.MemoryID,
+		})
+		requireCode(t, err, domain.CodeForbidden, "memory_id")
 	})
 
 	for _, op := range operations {

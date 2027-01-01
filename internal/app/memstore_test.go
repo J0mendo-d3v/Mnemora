@@ -388,6 +388,12 @@ func (m *memTx) CandidatesFor(context.Context, domain.ID) ([]port.MemoryRecord, 
 func (m *memTx) ReplacementCasesNaming(context.Context, domain.ID) ([]port.CaseRecord, error) {
 	return nil, nil
 }
+func (m *memTx) AllRelationsOf(context.Context, domain.ID) ([]port.RelationRecord, error) {
+	return nil, nil
+}
+func (m *memTx) AllEvidenceIDsOf(context.Context, domain.ID) ([]domain.ID, error) {
+	return nil, nil
+}
 func (m *memTx) InsertDeletionMark(context.Context, port.DeletionMark) error { return nil }
 func (m *memTx) FindDeletionMark(context.Context, domain.ID) (port.DeletionMark, error) {
 	return port.DeletionMark{}, domain.ErrNotFound

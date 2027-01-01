@@ -185,6 +185,12 @@ func (fakeTx) CandidatesFor(context.Context, domain.ID) ([]MemoryRecord, error) 
 func (fakeTx) ReplacementCasesNaming(context.Context, domain.ID) ([]CaseRecord, error) {
 	return nil, nil
 }
+func (fakeTx) AllRelationsOf(context.Context, domain.ID) ([]RelationRecord, error) {
+	return nil, nil
+}
+func (fakeTx) AllEvidenceIDsOf(context.Context, domain.ID) ([]domain.ID, error) {
+	return nil, nil
+}
 func (fakeTx) InsertDeletionMark(context.Context, DeletionMark) error { return nil }
 func (fakeTx) FindDeletionMark(context.Context, domain.ID) (DeletionMark, error) {
 	return DeletionMark{}, domain.ErrNotFound
