@@ -110,45 +110,59 @@ func (t *msTx) traverseVisibilityProject(ctx context.Context, memoryID domain.ID
 }
 
 // traverseWalk is the recursive CTE shared by the node and the edge query: the
-// frontier with its depth and visited path, one hop per depth through the
-// relations of the chosen direction to a visible, traversable memory that is
-// not already in the path. args are the bound values of the placeholders, in
+// frontier `hop` visits each (memory, depth) pair at most once, so the work is
+// bounded by the reachable memories times the depth cap and never by the
+// number of simple paths of a dense graph (UNION drops the duplicate rows a
+// cycle or a hub would otherwise re-expand at every path). `walk` folds the
+// frontier to the first hop that reached each memory, and `reached` cuts that
+// to the row limit (limit+1 when the caller needs to see the overflow). The
+// starting memory stays in `walk` at depth 0 so the edge query can reach the
+// relations leaving the root. args are the bound values of the placeholders, in
 // the order the statement places them.
-func traverseWalk(query port.TraverseQuery, projectID domain.ID, at string) (cte string, args []any) {
-	next, join := traverseDirection(query.Direction)
+func traverseWalk(query port.TraverseQuery, projectID domain.ID, at string, reachLimit int) (cte string, args []any) {
+	next, join := traverseDirection(query.Direction, "h")
 	visibility, visibilityArgs := traverseVisibility("mt", projectID)
 	traversable, traversableArgs := traversableAt("mt", at)
 
-	cte = `WITH RECURSIVE walk(memory_id, depth, path) AS (
-			SELECT ?, 0, ',' || ? || ','
-			UNION ALL
-			SELECT ` + next + `, w.depth + 1, w.path || ` + next + ` || ','
-			FROM walk w
+	cte = `WITH RECURSIVE hop(memory_id, depth) AS (
+			SELECT ?, 0
+			UNION
+			SELECT ` + next + `, h.depth + 1
+			FROM hop h
 			JOIN relations r ON ` + join + `
 			JOIN memories mt ON mt.id = ` + next + `
-			WHERE w.depth < ?
+			WHERE h.depth < ?
 				AND ` + visibility + `
 				AND ` + traversable + `
-				AND instr(w.path, ',' || ` + next + ` || ',') = 0
+		),
+		walk(memory_id, depth) AS (
+			SELECT memory_id, MIN(depth) AS depth FROM hop GROUP BY memory_id
+		),
+		reached(memory_id, depth) AS (
+			SELECT memory_id, depth FROM walk
+			WHERE depth > 0
+			ORDER BY depth ASC, memory_id ASC
+			LIMIT ?
 		)`
-	args = []any{string(query.MemoryID), string(query.MemoryID), query.Depth}
+	args = []any{string(query.MemoryID), query.Depth}
 	args = append(args, visibilityArgs...)
 	args = append(args, traversableArgs...)
+	args = append(args, reachLimit)
 	return cte, args
 }
 
 // traverseDirection returns the expression of the next memory and the join of a
-// relation to the current frontier memory, over aliases r (relations) and w
-// (walk).
-func traverseDirection(direction domain.TraverseDirection) (string, string) {
+// relation to the current frontier memory, over the relation alias r and the
+// frontier alias given by the caller (h in the walk, w in the edge query).
+func traverseDirection(direction domain.TraverseDirection, frontier string) (string, string) {
 	switch direction {
 	case domain.TraverseDirectionIn:
-		return "r.from_memory_id", "r.to_memory_id = w.memory_id"
+		return "r.from_memory_id", "r.to_memory_id = " + frontier + ".memory_id"
 	case domain.TraverseDirectionOut:
-		return "r.to_memory_id", "r.from_memory_id = w.memory_id"
+		return "r.to_memory_id", "r.from_memory_id = " + frontier + ".memory_id"
 	default:
-		return "CASE WHEN r.from_memory_id = w.memory_id THEN r.to_memory_id ELSE r.from_memory_id END",
-			"(r.from_memory_id = w.memory_id OR r.to_memory_id = w.memory_id)"
+		return "CASE WHEN r.from_memory_id = " + frontier + ".memory_id THEN r.to_memory_id ELSE r.from_memory_id END",
+			"(r.from_memory_id = " + frontier + ".memory_id OR r.to_memory_id = " + frontier + ".memory_id)"
 	}
 }
 
@@ -176,20 +190,14 @@ func traversableAt(alias, at string) (string, []any) {
 // order, capped at the query limit; truncated reports that one more memory
 // exists than the limit.
 func (t *msTx) traverseNodes(ctx context.Context, query port.TraverseQuery, projectID domain.ID, at string) ([]port.TraverseNode, bool, error) {
-	walk, args := traverseWalk(query, projectID, at)
+	walk, args := traverseWalk(query, projectID, at, query.Limit+1)
 	statement := walk + `
-		, reached AS (
-			SELECT memory_id, MIN(depth) AS depth FROM walk
-			WHERE depth > 0 GROUP BY memory_id
-		)
 		SELECT w.memory_id, w.depth, mt.status, mt.scope, COALESCE(mt.project_id, ''),
 			COALESCE(mt.memory_type, ''), COALESCE(mv.retrieval_cue, ''), COALESCE(mv.content, '')
 		FROM reached w
 		JOIN memories mt ON mt.id = w.memory_id
 		JOIN memory_versions mv ON mv.memory_id = mt.id AND mv.version_number = mt.current_version
-		ORDER BY w.depth ASC, w.memory_id ASC
-		LIMIT ?`
-	args = append(args, query.Limit+1)
+		ORDER BY w.depth ASC, w.memory_id ASC`
 
 	rows, err := t.query(ctx, statement, args...)
 	if err != nil {
@@ -240,14 +248,21 @@ func (t *msTx) traverseEdges(
 	at string,
 	kept map[domain.ID]bool,
 ) ([]port.TraverseEdge, error) {
-	next, join := traverseDirection(query.Direction)
+	next, join := traverseDirection(query.Direction, "w")
 	visibility, visibilityArgs := traverseVisibility("mt", projectID)
 	traversable, traversableArgs := traversableAt("mt", at)
 	excludedStatus := `CASE WHEN mt.status <> 'active' THEN mt.status
 		WHEN mt.valid_from > ? OR (mt.valid_until IS NOT NULL AND mt.valid_until <= ?) THEN 'expired'
 		ELSE mt.status END`
 
-	walk, args := traverseWalk(query, projectID, at)
+	walk, args := traverseWalk(query, projectID, at, query.Limit)
+	// Only the root and the returned memories contribute edges, and an edge to
+	// a traversable memory the row limit cut is omitted, so the row limit
+	// bounds the edge statement itself instead of being applied after every
+	// edge of the walk is materialized. An edge to a visible, non-traversable
+	// memory is kept: it is the excluded stop the caller must see marked.
+	// GROUP BY r.id collapses the duplicates of a both-direction walk to the
+	// earliest hop that used the relation.
 	statement := walk + `
 		SELECT w.memory_id AS source_id, r.id, r.relation_type, r.from_memory_id, r.to_memory_id,
 			COALESCE(r.reason, ''), mt.id, mt.proposal_state,
@@ -258,11 +273,19 @@ func (t *msTx) traverseEdges(
 		JOIN memories mt ON mt.id = ` + next + `
 		WHERE w.depth < ?
 			AND ` + visibility + `
-		ORDER BY w.depth ASC, r.created_at ASC, r.id ASC`
+			AND mt.proposal_state = 'none'
+			AND (w.depth = 0 OR w.memory_id IN (SELECT memory_id FROM reached))
+			AND (NOT ` + traversable + ` OR ` + next + ` = ?
+				OR ` + next + ` IN (SELECT memory_id FROM reached))
+		GROUP BY r.id
+		ORDER BY MIN(w.depth) ASC, r.created_at ASC, r.id ASC
+		LIMIT ?`
 	args = append(args, traversableArgs...)
 	args = append(args, at, at)
 	args = append(args, query.Depth)
 	args = append(args, visibilityArgs...)
+	args = append(args, traversableArgs...)
+	args = append(args, string(query.MemoryID), query.Limit)
 
 	rows, err := t.query(ctx, statement, args...)
 	if err != nil {
