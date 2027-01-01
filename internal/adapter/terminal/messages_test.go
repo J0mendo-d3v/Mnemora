@@ -371,3 +371,156 @@ func TestSpanishTextsAreNeutralAndProfessional(t *testing.T) {
 		}
 	}
 }
+
+// commandTextKeysUsed scans the terminal command source (cmd/mnemora) and
+// collects every string key it passes to the command text lookup: a string
+// literal given directly, or the elements of a []string literal ranged over and
+// looked up through the loop variable. Any other lookup shape fails the test so
+// a new key cannot silently escape the coverage guard.
+func commandTextKeysUsed(t *testing.T) map[string]bool {
+	t.Helper()
+	dir := filepath.Join("..", "..", "..", "cmd", "mnemora")
+	entries, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatalf("glob: %v", err)
+	}
+	keys := map[string]bool{}
+	for _, path := range entries {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, path, src, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		lookupKeys, err := commandLookupKeys(file, fset, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key := range lookupKeys {
+			keys[key] = true
+		}
+	}
+	if len(keys) == 0 {
+		t.Fatal("no command text keys found in cmd/mnemora")
+	}
+	return keys
+}
+
+// commandLookupKeys collects the keys one parsed source file passes to a
+// `.text(...)` call.
+func commandLookupKeys(file *ast.File, fset *token.FileSet, path string) (map[string]bool, error) {
+	// textVars names the loop variables a lookup passes through: a range over
+	// a []string literal whose value variable reaches a `.text(...)` call.
+	textVars := map[string]bool{}
+	ast.Inspect(file, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok || !isTextLookup(call) || len(call.Args) != 1 {
+			return true
+		}
+		if ident, ok := call.Args[0].(*ast.Ident); ok {
+			textVars[ident.Name] = true
+		}
+		return true
+	})
+
+	keys := map[string]bool{}
+	var scanErr error
+	ast.Inspect(file, func(node ast.Node) bool {
+		if scanErr != nil {
+			return false
+		}
+		switch n := node.(type) {
+		case *ast.RangeStmt:
+			ident, ok := n.Value.(*ast.Ident)
+			if !ok || !textVars[ident.Name] {
+				return true
+			}
+			// The keys of a looked-up range must be a []string literal so they
+			// can be verified against the catalogue.
+			if !stringListLiteral(n.X) {
+				scanErr = fmt.Errorf("%s: text lookup over a non-literal list at %s", path, fset.Position(n.Pos()))
+				return false
+			}
+			for _, elt := range n.X.(*ast.CompositeLit).Elts {
+				key, err := strconv.Unquote(elt.(*ast.BasicLit).Value)
+				if err != nil {
+					scanErr = fmt.Errorf("%s: unquote %s: %w", path, elt.(*ast.BasicLit).Value, err)
+					return false
+				}
+				keys[key] = true
+			}
+		case *ast.CallExpr:
+			if !isTextLookup(n) || len(n.Args) != 1 {
+				return true
+			}
+			if ident, ok := n.Args[0].(*ast.Ident); ok && textVars[ident.Name] {
+				return true
+			}
+			lit, ok := n.Args[0].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				scanErr = fmt.Errorf("%s: text lookup with non-literal key at %s", path, fset.Position(n.Pos()))
+				return false
+			}
+			key, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				scanErr = fmt.Errorf("%s: unquote %s: %w", path, lit.Value, err)
+				return false
+			}
+			keys[key] = true
+		}
+		return true
+	})
+	if scanErr != nil {
+		return nil, scanErr
+	}
+	return keys, nil
+}
+
+// isTextLookup reports whether call is a `.text(...)` lookup of the command.
+func isTextLookup(call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "text"
+}
+
+// stringListLiteral reports whether the node is a []string composite literal
+// whose elements are all string literals.
+func stringListLiteral(node ast.Node) bool {
+	lit, ok := node.(*ast.CompositeLit)
+	if !ok {
+		return false
+	}
+	arr, ok := lit.Type.(*ast.ArrayType)
+	if !ok || arr.Len != nil {
+		return false
+	}
+	for _, elt := range lit.Elts {
+		b, ok := elt.(*ast.BasicLit)
+		if !ok || b.Kind != token.STRING {
+			return false
+		}
+	}
+	return len(lit.Elts) > 0
+}
+
+// R3-001: every key the terminal command looks up exists in both catalogues,
+// so no label ever falls back to the generic unknown-code text.
+func TestCatalogueCoversEveryKeyTheCommandLooksUp(t *testing.T) {
+	keys := commandTextKeysUsed(t)
+	for key := range keys {
+		for _, lang := range languages {
+			got := terminal.CommandText(lang, key)
+			if strings.TrimSpace(got) == "" {
+				t.Errorf("CommandText(%s, %q) is empty", lang, key)
+			}
+			if strings.Contains(got, "`"+key+"`") {
+				t.Errorf("CommandText(%s, %q) fell back to the generic text: %q", lang, key, got)
+			}
+		}
+	}
+}

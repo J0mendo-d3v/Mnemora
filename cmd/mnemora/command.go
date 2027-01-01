@@ -101,6 +101,21 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
+// boolFlag reads a boolean flag: bare --flag means true, and an attached
+// --flag=value is parsed rather than ignored, so --confirm=false disables the
+// confirmation and --help=false does not print the help. Any other attached
+// value is invalid_input naming the flag.
+func boolFlag(name, value string, hasValue bool) (bool, error) {
+	if !hasValue {
+		return true, nil
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, domain.NewError(domain.CodeInvalidInput, name, nil)
+	}
+	return parsed, nil
+}
+
 // parseArgs reads flags and positional words from args. A flag that is not a
 // known boolean flag must be followed by a value; --flag=value is accepted too.
 func parseArgs(args []string) (options, []string, error) {
@@ -122,10 +137,18 @@ func parseArgs(args []string) (options, []string, error) {
 		}
 		switch name {
 		case "help", "h":
-			opts.help = true
+			flag, err := boolFlag(name, value, hasValue)
+			if err != nil {
+				return opts, nil, err
+			}
+			opts.help = flag
 			continue
 		case "confirm":
-			opts.confirm = true
+			flag, err := boolFlag(name, value, hasValue)
+			if err != nil {
+				return opts, nil, err
+			}
+			opts.confirm = flag
 			continue
 		}
 		if !hasValue {
@@ -159,8 +182,10 @@ func parseArgs(args []string) (options, []string, error) {
 		case "resolution":
 			opts.resolution = value
 		case "expected-version":
+			// An explicitly given expected_version must name a version: 0 is
+			// rejected instead of being replaced by an inferred version.
 			n, err := strconv.Atoi(value)
-			if err != nil || n < 0 {
+			if err != nil || n < 1 {
 				return opts, nil, domain.NewError(domain.CodeInvalidInput, "expected_version", nil)
 			}
 			opts.expected = n
@@ -284,6 +309,23 @@ func (u *ui) idempotencyKey(opts options, action string) string {
 	if opts.idempotencyKey != "" {
 		return opts.idempotencyKey
 	}
+	return freshKey(action)
+}
+
+// resolveIdempotencyKey derives the key of one resolve. A key the caller gave
+// is scoped to the case (base key plus the case id), so a batch of cases never
+// reuses the same key and hits idempotency_conflict, while a retried resolve
+// of the same case with the same base key repeats the very same key and gets
+// the original result back (§15). Without a caller key each resolve gets a
+// fresh one.
+func (u *ui) resolveIdempotencyKey(opts options, caseID domain.ID) string {
+	if opts.idempotencyKey != "" {
+		return opts.idempotencyKey + ":" + string(caseID)
+	}
+	return freshKey("resolve")
+}
+
+func freshKey(action string) string {
 	buf := make([]byte, 8)
 	if _, err := rand.Read(buf); err != nil {
 		return fmt.Sprintf("%s-%d", action, time.Now().UTC().UnixNano())
@@ -356,6 +398,7 @@ func (u *ui) runPending(ctx context.Context, client *app.TrustedClientEntry, opt
 		return 0
 	}
 	u.raw(u.text("pending_heading"))
+	failed := false
 	for _, open := range res.Cases {
 		caseCopy := open
 		u.renderCase(caseCopy)
@@ -370,13 +413,19 @@ func (u *ui) runPending(ctx context.Context, client *app.TrustedClientEntry, opt
 		if !target.IsEmpty() {
 			value, err := client.Get(ctx, app.GetRequest{Actor: actor, MemoryID: target})
 			if err != nil {
-				return u.fail(err)
+				// A case whose memory cannot be read fails on its own: report
+				// the failure and keep offering the remaining cases.
+				u.fail(err)
+				failed = true
+				continue
 			}
 			got = &value
 			u.renderApproval(caseCopy, value)
 		}
 		if err := confirmationRefusal(opts, caseCopy.Kind); err != nil {
-			return u.fail(err)
+			u.fail(err)
+			failed = true
+			continue
 		}
 		answer := normalizeAnswer(u.question(u.text("prompt_confirm")))
 		if answer == "" {
@@ -386,6 +435,14 @@ func (u *ui) runPending(ctx context.Context, client *app.TrustedClientEntry, opt
 		reason := opts.reason
 		switch answer {
 		case "yes":
+			// §5, §15: approving a case needs the version the case proposed
+			// for; a case that names none is refused with its reason instead
+			// of sending expected_version 0 to the core.
+			if caseCopy.ProposedForVersion == 0 {
+				fmt.Fprintf(u.err, "%s: %s\n", u.text("error_prefix"), u.text("refusal_no_proposed_version"))
+				failed = true
+				continue
+			}
 			resolution = domain.CaseResolutionApproved
 			if reason == "" {
 				reason = u.text("default_reason_approved")
@@ -402,13 +459,20 @@ func (u *ui) runPending(ctx context.Context, client *app.TrustedClientEntry, opt
 		if got != nil {
 			current = got.Version
 		}
-		req := buildResolveRequest(actor, u.idempotencyKey(opts, "resolve"), caseCopy.CaseID,
+		req := buildResolveRequest(actor, u.resolveIdempotencyKey(opts, caseCopy.CaseID), caseCopy.CaseID,
 			resolution, reason, 0, &caseCopy, current)
 		resolved, err := client.Resolve(ctx, req)
 		if err != nil {
-			return u.fail(err)
+			// One refused resolve does not abort the batch: report it and keep
+			// processing the remaining cases.
+			u.fail(err)
+			failed = true
+			continue
 		}
 		u.renderResolved(resolved)
+	}
+	if failed {
+		return 1
 	}
 	return 0
 }
@@ -448,8 +512,10 @@ func (u *ui) runResolve(ctx context.Context, client *app.TrustedClientEntry, opt
 		}
 	}
 	// A case that is not listed as open is still passed to the core, which
-	// answers the case state itself; no version is invented here.
-	req := buildResolveRequest(actor, u.idempotencyKey(opts, "resolve"), caseID,
+	// answers the case state itself; no version is invented here. opts.expected
+	// is 0 only when the caller gave no --expected-version: parseArgs refuses
+	// an explicit 0.
+	req := buildResolveRequest(actor, u.resolveIdempotencyKey(opts, caseID), caseID,
 		resolution, opts.reason, opts.expected, open, 0)
 	resolved, err := client.Resolve(ctx, req)
 	if err != nil {

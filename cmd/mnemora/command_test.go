@@ -755,3 +755,267 @@ func TestRejectSendsExpectedVersionSoStaleCaseIsRefused(t *testing.T) {
 }
 
 func ptrString(v string) *string { return &v }
+
+// R1-001: a boolean flag that carries an attached value parses it instead of
+// ignoring it: --confirm=false disables confirmation, --confirm=true enables
+// it and --help=false does not short-circuit the command. An attached value
+// that is not a boolean is invalid_input.
+func TestBooleanFlagsParseAttachedValues(t *testing.T) {
+	f := newFixture(t)
+	originURL := "https://github.com/org/shared.git"
+	repo := f.repo("repo", originURL)
+	f.saveAgent(app.SaveRequest{
+		IdempotencyKey:  "bool-flag-seed",
+		Content:         "El motor es SQLite.",
+		Source:          "agent",
+		Scope:           domain.ScopeProject,
+		Path:            repo,
+		MemoryType:      domain.MemoryTypeSemantic,
+		RetrievalCue:    "cue",
+		Relevance:       "rel",
+		EpistemicStatus: domain.EpistemicObservation,
+	})
+	clone := filepath.Join(f.base, "clone")
+	runGit(t, f.base, "clone", "-q", repo, clone)
+	runGit(t, clone, "remote", "set-url", "origin", originURL)
+
+	// --confirm=false does not ask or confirm the link.
+	code, out, errOut := f.runCommand("", "status", "--path", clone, "--confirm=false")
+	if code != 0 {
+		t.Fatalf("status --confirm=false exit = %d, stderr %q, stdout %q", code, errOut, out)
+	}
+	if strings.Contains(out, terminal.CommandText(terminal.Spanish, "prompt_confirm_link")) {
+		t.Errorf("--confirm=false asked for confirmation:\n%s", out)
+	}
+	seen, err := f.trusted.Status(context.Background(), app.StatusRequest{Actor: f.personActor(), Path: clone})
+	if err != nil {
+		t.Fatalf("trusted Status(clone) = %v", err)
+	}
+	if seen.Project == nil || seen.Project.State != app.ProjectStatePossibleMatch {
+		t.Errorf("clone status after --confirm=false = %+v, want possible_match", seen.Project)
+	}
+
+	// --confirm=true asks and confirms the link.
+	code, out, errOut = f.runCommand("s\n", "status", "--path", clone, "--confirm=true")
+	if code != 0 {
+		t.Fatalf("status --confirm=true exit = %d, stderr %q, stdout %q", code, errOut, out)
+	}
+	if !strings.Contains(out, terminal.CommandText(terminal.Spanish, "prompt_confirm_link")) {
+		t.Errorf("--confirm=true did not ask for confirmation:\n%s", out)
+	}
+	if !strings.Contains(out, terminal.CommandText(terminal.Spanish, "link_confirmed")) {
+		t.Errorf("--confirm=true did not confirm the link:\n%s", out)
+	}
+	seen, err = f.trusted.Status(context.Background(), app.StatusRequest{Actor: f.personActor(), Path: clone})
+	if err != nil {
+		t.Fatalf("trusted Status(clone) = %v", err)
+	}
+	if seen.Project == nil || seen.Project.State != app.ProjectStateLinked {
+		t.Errorf("clone status after --confirm=true = %+v, want linked", seen.Project)
+	}
+
+	// --help=false runs the command instead of printing the help.
+	f2 := newFixture(t)
+	code, out, errOut = f2.runCommand("", "--help=false", "pending")
+	if code != 0 {
+		t.Fatalf("--help=false pending exit = %d, stderr %q, stdout %q", code, errOut, out)
+	}
+	if strings.Contains(out, terminal.CommandText(terminal.Spanish, "help_usage")) {
+		t.Errorf("--help=false printed the help:\n%s", out)
+	}
+	if !strings.Contains(out, terminal.CommandText(terminal.Spanish, "pending_empty")) {
+		t.Errorf("--help=false pending did not run the command:\n%s", out)
+	}
+
+	// An attached value that is not a boolean is invalid_input.
+	code, out, errOut = f2.runCommand("", "pending", "--confirm=maybe")
+	if code == 0 {
+		t.Fatalf("--confirm=maybe exit = 0, want failure; stdout %q stderr %q", out, errOut)
+	}
+	if !strings.Contains(errOut, terminal.ErrorText(terminal.Spanish, "invalid_input")) {
+		t.Errorf("--confirm=maybe stderr %q does not report invalid_input", errOut)
+	}
+}
+
+// R3-002: an explicit --expected-version 0 is invalid_input, never silently
+// replaced by the version the case proposes for; the case stays open.
+func TestExplicitExpectedVersionZeroIsRejected(t *testing.T) {
+	f := newFixture(t)
+	saved := f.saveDecision("Decidimos usar SQLite como motor.", f.folder("notes"))
+	caseID := saved.PendingCaseID
+
+	code, out, errOut := f.runCommand("",
+		"resolve", "--case", string(caseID),
+		"--resolution", "rejected", "--reason", "no procede",
+		"--expected-version", "0",
+	)
+	if code == 0 {
+		t.Fatalf("resolve --expected-version 0 exit = 0, want failure; stdout %q stderr %q", out, errOut)
+	}
+	if !strings.Contains(errOut, terminal.ErrorText(terminal.Spanish, "invalid_input")) {
+		t.Errorf("stderr %q does not report invalid_input", errOut)
+	}
+	if status, _ := caseStatus(t, f.dbPath, caseID); status != "open" {
+		t.Errorf("case status = %q, want open", status)
+	}
+	got := f.get(saved.MemoryID)
+	if got.DecisionConfirmation != domain.DecisionPending {
+		t.Errorf("decision confirmation = %q, want pending: nothing was written", got.DecisionConfirmation)
+	}
+}
+
+// R3-003: when the first case of a pending batch fails to resolve, the loop
+// reports that failure and keeps processing the remaining cases.
+func TestPendingContinuesAfterOneCaseFails(t *testing.T) {
+	f := newFixture(t)
+	folder := f.folder("notes")
+	stale := f.saveAgent(app.SaveRequest{
+		IdempotencyKey:  "r3-003-first",
+		Content:         "El zafiro de base de datos usa SQLite.",
+		Source:          "agent",
+		Scope:           domain.ScopeProject,
+		Path:            folder,
+		MemoryType:      domain.MemoryTypeSemantic,
+		RetrievalCue:    "cue",
+		Relevance:       "rel",
+		EpistemicStatus: domain.EpistemicObservation,
+	})
+	if _, err := f.agent.Update(context.Background(), app.UpdateRequest{
+		Actor: f.agentActor(), IdempotencyKey: "r3-003-propose",
+		MemoryID: stale.MemoryID, ExpectedVersion: 1, Scope: scopePtr(domain.ScopeGlobal),
+	}); err != nil {
+		t.Fatalf("agent Update(global) = %v", err)
+	}
+	// The memory moves to version 2 while the proposal keeps naming version 1,
+	// so resolving that case hits version_conflict.
+	if _, err := f.agent.Update(context.Background(), app.UpdateRequest{
+		Actor: f.agentActor(), IdempotencyKey: "r3-003-move",
+		MemoryID: stale.MemoryID, ExpectedVersion: 1,
+		Content: ptrString("El zafiro de base de datos usa SQLite en WAL."),
+	}); err != nil {
+		t.Fatalf("agent Update(content) = %v", err)
+	}
+	second := f.saveDecision("Decidimos usar WAL como motor.", folder)
+	open := f.pendingCases(stale.ProjectID)
+	if len(open) != 2 {
+		t.Fatalf("pending = %+v, want two approval cases", open)
+	}
+	if open[0].CauseCode != domain.CaseCauseGlobalScope || open[0].ProposedForVersion != 1 {
+		t.Fatalf("first case = %+v, want the stale global_scope case proposed for version 1", open[0])
+	}
+	if open[1].CaseID != second.PendingCaseID {
+		t.Fatalf("second case = %q, want the unconfirmed decision case %q", open[1].CaseID, second.PendingCaseID)
+	}
+	staleCaseID := open[0].CaseID
+
+	code, out, errOut := f.runCommand("s\ns\n", "pending")
+	if code == 0 {
+		t.Fatalf("pending with one failing case exit = 0, want failure; stdout %q stderr %q", out, errOut)
+	}
+	if !strings.Contains(errOut, terminal.ErrorText(terminal.Spanish, "version_conflict")) {
+		t.Errorf("stderr %q does not report version_conflict for the stale case", errOut)
+	}
+	if status, _ := caseStatus(t, f.dbPath, staleCaseID); status != "open" {
+		t.Errorf("stale case status = %q, want open after the refused resolve", status)
+	}
+	if status, resolution := caseStatus(t, f.dbPath, second.PendingCaseID); status != "closed" || resolution != "approved" {
+		t.Errorf("second case = %s/%s, want closed/approved: the loop kept processing it", status, resolution)
+	}
+	if got := f.get(second.MemoryID); got.DecisionConfirmation != domain.DecisionConfirmed {
+		t.Errorf("second memory confirmation = %q, want confirmed", got.DecisionConfirmation)
+	}
+	if !strings.Contains(out, terminal.CommandText(terminal.Spanish, "case_closed")) {
+		t.Errorf("stdout %q does not report the second case closed", out)
+	}
+}
+
+// R3-004: approving a case that does not name a proposed version is refused
+// with the reason shown, nothing is sent to the core, and the case stays open.
+func TestPendingRefusesApprovalWithoutProposedVersion(t *testing.T) {
+	f := newFixture(t)
+	folder := f.folder("notes")
+	saved := f.saveAgent(app.SaveRequest{
+		IdempotencyKey:  "r3-004-seed",
+		Content:         "El zafiro de base de datos usa SQLite.",
+		Source:          "agent",
+		Scope:           domain.ScopeProject,
+		Path:            folder,
+		MemoryType:      domain.MemoryTypeSemantic,
+		RetrievalCue:    "cue",
+		Relevance:       "rel",
+		EpistemicStatus: domain.EpistemicObservation,
+	})
+	caseID := domain.ID("approval-without-version")
+	if err := f.store.WithinTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		return tx.InsertCase(ctx, port.CaseRecord{
+			ID: caseID, Version: 1,
+			Actor:     domain.Actor{Kind: domain.ActorMnemora, DeviceID: "mnemora"},
+			CreatedAt: time.Now().UTC(),
+			Kind:      domain.CaseKindApproval, CauseCode: domain.CaseCauseGlobalScope,
+			ProjectID: saved.ProjectID, MemoryID: saved.MemoryID,
+			Status: domain.CaseStatusOpen,
+		})
+	}); err != nil {
+		t.Fatalf("seed approval case without proposed version: %v", err)
+	}
+
+	code, out, errOut := f.runCommand("s\n", "pending")
+	if code == 0 {
+		t.Fatalf("approve without proposed version exit = 0, want failure; stdout %q stderr %q", out, errOut)
+	}
+	reason := terminal.CommandText(terminal.Spanish, "refusal_no_proposed_version")
+	if !strings.Contains(errOut, reason) {
+		t.Errorf("stderr %q does not show the refusal reason %q", errOut, reason)
+	}
+	if status, _ := caseStatus(t, f.dbPath, caseID); status != "open" {
+		t.Errorf("case status = %q, want open", status)
+	}
+	if got := f.get(saved.MemoryID); got.Scope != domain.ScopeProject {
+		t.Errorf("memory scope = %q, want project: nothing was applied", got.Scope)
+	}
+}
+
+// R4-001: a user-passed --idempotency-key is the base of a distinct key per
+// case, so a two-case batch resolves both cases, and a retried resolve repeats
+// the same derived key and returns the original result (§15).
+func TestPendingBatchUsesDistinctIdempotencyKeyPerCase(t *testing.T) {
+	f := newFixture(t)
+	folder := f.folder("notes")
+	first := f.saveDecision("Usamos SQLite como motor de base.", folder)
+	second := f.saveDecision("Usamos WAL para escribir el diario.", folder)
+	open := f.pendingCases(first.ProjectID)
+	if len(open) != 2 {
+		t.Fatalf("pending = %+v, want two unconfirmed decision cases", open)
+	}
+
+	code, out, errOut := f.runCommand("s\ns\n", "pending",
+		"--idempotency-key", "batch-key", "--reason", "apruebo el lote")
+	if code != 0 {
+		t.Fatalf("pending batch exit = %d, stderr %q, stdout %q", code, errOut, out)
+	}
+	for _, caseID := range []domain.ID{first.PendingCaseID, second.PendingCaseID} {
+		if status, resolution := caseStatus(t, f.dbPath, caseID); status != "closed" || resolution != "approved" {
+			t.Errorf("case %q = %s/%s, want closed/approved", caseID, status, resolution)
+		}
+	}
+	if got := f.get(first.MemoryID); got.DecisionConfirmation != domain.DecisionConfirmed {
+		t.Errorf("first memory confirmation = %q, want confirmed", got.DecisionConfirmation)
+	}
+	if got := f.get(second.MemoryID); got.DecisionConfirmation != domain.DecisionConfirmed {
+		t.Errorf("second memory confirmation = %q, want confirmed", got.DecisionConfirmation)
+	}
+
+	// Retrying the same resolve with the same base key repeats the derived key
+	// and returns the original result instead of failing on the closed case.
+	code, out, errOut = f.runCommand("",
+		"resolve", "--case", string(first.PendingCaseID),
+		"--resolution", "approved", "--reason", "apruebo el lote",
+		"--expected-version", "1", "--idempotency-key", "batch-key",
+	)
+	if code != 0 {
+		t.Fatalf("retried resolve exit = %d, stderr %q, stdout %q", code, errOut, out)
+	}
+	if !strings.Contains(out, terminal.CommandText(terminal.Spanish, "case_closed")) {
+		t.Errorf("retried resolve output %q does not report the original closure", out)
+	}
+}
