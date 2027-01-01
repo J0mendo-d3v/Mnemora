@@ -214,6 +214,66 @@ func TestDeleteMemoryUnknownAndRollback(t *testing.T) {
 	}
 }
 
+// An open replacement case of another memory proposing this one refuses the
+// deletion with invalid_input on open_cases and leaves the memory intact.
+func TestDeleteMemoryRefusesReplacementCaseNaming(t *testing.T) {
+	store, _ := newStore(t)
+	at := fixedTime()
+	seedTwoVersionMemory(t, store, "memory-1", at)
+	seedProjectMemory(t, store, "p1", "memory-2", domain.MemoryTypeSemantic,
+		domain.StatusActive, domain.DecisionNotApplicable, at)
+	inTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+		return tx.InsertCase(ctx, port.CaseRecord{
+			ID: "case-replacement", Version: 1, Actor: actorAgent(), CreatedAt: at,
+			Kind: domain.CaseKindApproval, CauseCode: domain.CaseCauseVoluntaryProposal,
+			ProjectID: "p1", MemoryID: "memory-2",
+			ProposedChange:      "replacement_memory_id=memory-1\nreplacement_memory_type=semantic",
+			ProposedFields:      []string{"replacement"},
+			ProposedForMemoryID: "memory-2", ProposedForVersion: 1,
+			Status: domain.CaseStatusOpen,
+		})
+	})
+	err := store.WithinTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		return tx.DeleteMemory(ctx, "memory-1")
+	})
+	wantCode(t, err, domain.CodeInvalidInput, "open_cases")
+	if got := countRows(t, store, "SELECT count(*) FROM memories WHERE id = 'memory-1'"); got != 1 {
+		t.Errorf("memory-1 rows after a refused deletion = %d, want 1", got)
+	}
+	if got := countRows(t, store, "SELECT count(*) FROM metadata WHERE key = 'deletion_authorization'"); got != 0 {
+		t.Errorf("authorisation key after a refused deletion = %d, want 0", got)
+	}
+}
+
+// A failure inside the deletion window rolls back every row and leaves no
+// authorisation key behind.
+func TestDeleteMemoryRollsBackInsideDeletionWindow(t *testing.T) {
+	store, _ := newStore(t)
+	at := fixedTime()
+	seedTwoVersionMemory(t, store, "memory-1", at)
+	if _, err := store.write.ExecContext(context.Background(), `CREATE TRIGGER fail_versions
+		BEFORE DELETE ON memory_versions BEGIN SELECT RAISE(ABORT, 'blocked versions'); END`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	before := dumpMemoryRows(t, store, "memory-1")
+	beforeSearch := countRows(t, store, "SELECT count(*) FROM memory_search WHERE memory_id = 'memory-1'")
+	err := store.WithinTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+		return tx.DeleteMemory(ctx, "memory-1")
+	})
+	if err == nil || !strings.Contains(err.Error(), "blocked versions") {
+		t.Fatalf("DeleteMemory with a failing trigger = %v, want the trigger abort", err)
+	}
+	if after := dumpMemoryRows(t, store, "memory-1"); after != before {
+		t.Errorf("rows changed after a rolled back deletion:\nbefore: %s\nafter:  %s", before, after)
+	}
+	if got := countRows(t, store, "SELECT count(*) FROM memory_search WHERE memory_id = 'memory-1'"); got != beforeSearch {
+		t.Errorf("memory_search rows after rollback = %d, want %d", got, beforeSearch)
+	}
+	if got := countRows(t, store, "SELECT count(*) FROM metadata WHERE key = 'deletion_authorization'"); got != 0 {
+		t.Errorf("authorisation key after a rolled back deletion = %d, want 0", got)
+	}
+}
+
 // DeletionMark round trips through the database, and FindDeletionMark answers
 // not_found for a memory that was never deleted.
 func TestDeletionMarkRoundTrip(t *testing.T) {
@@ -444,6 +504,63 @@ func TestRedactIdempotencyFor(t *testing.T) {
 	}
 	if fieldPayload["memory"] != nil || fieldPayload["other"] != "kept" {
 		t.Errorf("field result after redaction = %s, want memory null and other kept", field.Result)
+	}
+
+	// A bare string equal to the id inside a nested array is dropped and the
+	// rest of the result with its fingerprint is kept; an id the removal cannot
+	// reach, or invalid JSON naming the id, reduces the whole key; invalid JSON
+	// without the id stays byte-equal.
+	extra := []port.IdempotencyRecord{
+		{Key: "nested-array", Operation: "save", Fingerprint: "fp-array",
+			Result: []byte(`{"MemoryID":"m2","Info":{"ids":["memory-1","memory-3"],"Cue":"text"}}`), CreatedAt: at},
+		{Key: "object-key", Operation: "save", Fingerprint: "fp-key",
+			Result: []byte(`{"memory-1":{"note":"x"},"kept":true}`), CreatedAt: at},
+		{Key: "unreachable", Operation: "save", Fingerprint: "fp-unreachable",
+			Result: []byte(`{"items":[{"memory-1":{"nested":true}}],"kept":true}`), CreatedAt: at},
+		{Key: "invalid-json-id", Operation: "save", Fingerprint: "fp-invalid",
+			Result: []byte(`{"broken":"memory-1"`), CreatedAt: at},
+		{Key: "invalid-json-other", Operation: "save", Fingerprint: "fp-invalid-other",
+			Result: []byte(`{"broken":"other"`), CreatedAt: at},
+	}
+	inTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+		for i := range extra {
+			if err := tx.InsertIdempotencyKey(ctx, extra[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	inTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+		return tx.RedactIdempotencyFor(ctx, "memory-1", nil)
+	})
+	array := check("nested-array")
+	if array.Fingerprint != "fp-array" {
+		t.Errorf("nested array fingerprint = %q, want kept", array.Fingerprint)
+	}
+	var arrayPayload struct {
+		MemoryID string `json:"MemoryID"`
+		Info     struct {
+			IDs []string `json:"ids"`
+			Cue string   `json:"Cue"`
+		} `json:"Info"`
+	}
+	if err := json.Unmarshal(array.Result, &arrayPayload); err != nil {
+		t.Fatalf("decode nested array result %q: %v", array.Result, err)
+	}
+	if arrayPayload.MemoryID != "m2" || len(arrayPayload.Info.IDs) != 1 ||
+		arrayPayload.Info.IDs[0] != "memory-3" || arrayPayload.Info.Cue != "text" {
+		t.Errorf("nested array result after redaction = %s", array.Result)
+	}
+	for _, key := range []string{"object-key", "unreachable", "invalid-json-id"} {
+		reducedRow := check(key)
+		if reducedRow.Fingerprint != "" || len(reducedRow.Result) != 0 {
+			t.Errorf("%s after redaction = %+v, want reduced", key, reducedRow)
+		}
+	}
+	invalidOther := check("invalid-json-other")
+	if invalidOther.Fingerprint != "fp-invalid-other" ||
+		string(invalidOther.Result) != string(extra[4].Result) {
+		t.Errorf("invalid JSON without the id changed: %+v", invalidOther)
 	}
 }
 

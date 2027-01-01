@@ -52,6 +52,13 @@ func (t *msTx) DeleteMemory(ctx context.Context, id domain.ID) error {
 	} else if !domain.IsCode(err, domain.CodeNotFound) {
 		return err
 	}
+	replacementCases, err := t.ReplacementCasesNaming(ctx, id)
+	if err != nil {
+		return err
+	}
+	if len(replacementCases) > 0 {
+		return domain.NewError(domain.CodeInvalidInput, "open_cases", nil)
+	}
 
 	return t.withDeletionWindow(ctx, func() error {
 		// Entities linked only to this memory: candidate set before the
@@ -220,6 +227,9 @@ func redactResult(result []byte, id string, related map[string]bool) (reduced bo
 	decoder.UseNumber()
 	var value any
 	if err := decoder.Decode(&value); err != nil {
+		if strings.Contains(string(result), id) {
+			return true, nil, true
+		}
 		return false, nil, false
 	}
 	if namesDirectly(value, id, related) {
@@ -229,8 +239,8 @@ func redactResult(result []byte, id string, related map[string]bool) (reduced bo
 		return false, nil, false
 	}
 	filtered, removed := dropNestedObjects(value, id)
-	if !removed {
-		return false, nil, false
+	if !removed || containsString(filtered, id) {
+		return true, nil, true
 	}
 	encoded, err := json.Marshal(filtered)
 	if err != nil {
@@ -263,14 +273,15 @@ func namesDirectly(value any, id string, related map[string]bool) bool {
 	return false
 }
 
-// containsString reports whether any string nested anywhere equals id.
+// containsString reports whether any string nested anywhere, as a value or an
+// object key, equals id.
 func containsString(value any, id string) bool {
 	switch typed := value.(type) {
 	case string:
 		return typed == id
 	case map[string]any:
-		for _, child := range typed {
-			if containsString(child, id) {
+		for key, child := range typed {
+			if key == id || containsString(child, id) {
 				return true
 			}
 		}
@@ -286,7 +297,8 @@ func containsString(value any, id string) bool {
 
 // dropNestedObjects walks a parsed JSON value and removes the nested objects
 // that name the memory directly: an element of an array is dropped, a field
-// of an object becomes null. Everything else is kept as it was.
+// of an object becomes null. A bare string equal to id is also dropped from
+// an array. Everything else is kept as it was.
 func dropNestedObjects(value any, id string) (any, bool) {
 	removed := false
 	switch typed := value.(type) {
@@ -306,6 +318,10 @@ func dropNestedObjects(value any, id string) (any, bool) {
 	case []any:
 		out := make([]any, 0, len(typed))
 		for _, child := range typed {
+			if text, ok := child.(string); ok && text == id {
+				removed = true
+				continue
+			}
 			if isNestedMatch(child, id) {
 				removed = true
 				continue
