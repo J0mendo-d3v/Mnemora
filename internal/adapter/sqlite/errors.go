@@ -36,7 +36,9 @@ type constraintFailure struct {
 // indexFields names the input a unique expression index refers to, because
 // SQLite reports the index name instead of its columns for those.
 var indexFields = map[string]string{
-	"entities_identity": "entity",
+	"entities_identity":        "entity",
+	"pending_cases_open_cause": "cause_code",
+	"pending_cases_open_pair":  "memory_id",
 }
 
 // classifyConstraint reads a SQLITE_CONSTRAINT error. The driver prefixes the

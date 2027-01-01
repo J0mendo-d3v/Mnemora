@@ -83,6 +83,35 @@ func (fakeTx) PutConfirmation(context.Context, ConfirmationRecord) error { retur
 func (fakeTx) ConfirmationsOfProjectLink(context.Context, domain.ID) ([]ConfirmationRecord, error) {
 	return nil, nil
 }
+func (fakeTx) VersionConfirmed(context.Context, domain.ID, int) (bool, error) {
+	return false, nil
+}
+
+// pending cases, relations and evidence
+func (fakeTx) InsertCase(context.Context, CaseRecord) error { return nil }
+func (fakeTx) GetCase(context.Context, domain.ID, domain.ID) (CaseRecord, error) {
+	return CaseRecord{}, domain.ErrNotFound
+}
+func (fakeTx) ListOpenCases(context.Context, domain.ID, domain.CaseKind) ([]CaseRecord, error) {
+	return nil, nil
+}
+func (fakeTx) FindOpenCaseByCause(context.Context, domain.ID, domain.CaseCause, domain.ID) (CaseRecord, error) {
+	return CaseRecord{}, domain.ErrNotFound
+}
+func (fakeTx) FindOpenCaseByPair(context.Context, domain.ID, domain.ID, domain.ID) (CaseRecord, error) {
+	return CaseRecord{}, domain.ErrNotFound
+}
+func (fakeTx) CloseCase(context.Context, CaseClosure) (CaseRecord, error) {
+	return CaseRecord{}, nil
+}
+func (fakeTx) InsertRelation(context.Context, RelationRecord) error { return nil }
+func (fakeTx) ListRelations(context.Context, domain.ID, domain.ID) ([]RelationRecord, error) {
+	return nil, nil
+}
+func (fakeTx) InsertEvidence(context.Context, EvidenceRecord) error { return nil }
+func (fakeTx) ListEvidence(context.Context, domain.ID, domain.ID) ([]EvidenceRecord, error) {
+	return nil, nil
+}
 
 // idempotency
 func (fakeTx) FindIdempotencyKey(context.Context, string) (IdempotencyRecord, error) {

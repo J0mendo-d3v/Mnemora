@@ -17,6 +17,7 @@ import (
 
 	driversqlite "modernc.org/sqlite"
 
+	"github.com/J0mendo-d3v/Mnemora/internal/adapter/system"
 	"github.com/J0mendo-d3v/Mnemora/internal/domain"
 	"github.com/J0mendo-d3v/Mnemora/internal/port"
 )
@@ -24,8 +25,9 @@ import (
 // SchemaVersion is the newest schema this adapter opens, migrates to and
 // reports to status (§3). A file that declares a newer one is refused.
 // Version 1 is E1; version 2 adds the normalised content and the text index
-// of E2 (§11, §12).
-const SchemaVersion = 2
+// of E2 (§11, §12); version 3 adds pending_cases, relations and evidence and
+// the approval cases of the decisions E1 and E2 stored (E3, §3, §5, §6).
+const SchemaVersion = 3
 
 // applicationID marks a Mnemora database so a foreign SQLite file is refused
 // instead of initialised over. "MNMR".
@@ -34,8 +36,19 @@ const applicationID = 0x4D4E4D52
 // Options are the explicit settings of an open store. BusyTimeout is how long
 // a connection waits for another writer's lock before failing; zero would make
 // concurrent writers fail at once, so the caller must choose one.
+//
+// Clock and IDs are optional sources for the rows a migration writes itself.
+// The v3 migration opens the approval case of each decision stored before E3
+// (D-E3-1), and those rows need a date and an id. When the caller injects
+// them (the composition already owns a Clock and an IDGenerator), the
+// migration uses them; when they are absent, Open falls back to the system UTC
+// clock and the local UUIDv7 generator of internal/adapter/system, which are
+// the same implementation the stage-1 composition uses, so an injected source
+// is always preferred and a nil one never makes Open fail.
 type Options struct {
 	BusyTimeout time.Duration
+	Clock       port.Clock
+	IDs         port.IDGenerator
 }
 
 // Store is the SQLite implementation of port.MemoryStore. Writes use one pool
@@ -104,7 +117,8 @@ func Open(ctx context.Context, path string, opts Options) (*Store, error) {
 	}
 	writeDB.SetMaxIdleConns(4)
 	if !clean {
-		if err := migrate(ctx, writeDB, opts.BusyTimeout); err != nil {
+		clock, ids := migrationSources(opts)
+		if err := migrate(ctx, writeDB, opts.BusyTimeout, clock, ids); err != nil {
 			_ = writeDB.Close()
 			return nil, err
 		}
@@ -214,6 +228,24 @@ type probeState struct {
 	err                   error
 }
 
+// probeHookKey carries a test-only seam in the context of one probe call: the
+// hook runs right after the probe reads application_id and before it reads
+// sqlite_schema. It is per-call instead of a package variable, so parallel
+// tests cannot race on it.
+type probeHookKey struct{}
+
+// withAfterProbeApplicationID returns a context whose probe calls fn once,
+// right after reading application_id.
+func withAfterProbeApplicationID(ctx context.Context, fn func()) context.Context {
+	return context.WithValue(ctx, probeHookKey{}, fn)
+}
+
+func afterProbeApplicationID(ctx context.Context) {
+	if fn, ok := ctx.Value(probeHookKey{}).(func()); ok {
+		fn()
+	}
+}
+
 // probeFile reads a file without changing it: a read-only connection, and
 // immutable only when neither -wal nor -shm exists. With a WAL or its -shm,
 // SQLite needs the shared-memory index and an immutable read would be unsafe
@@ -246,10 +278,21 @@ func probeFile(ctx context.Context, path string, busy time.Duration) (probeState
 	if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&applicationIDValue); err != nil {
 		return probeState{}, corruptOrWrap("probe "+path, err)
 	}
+	afterProbeApplicationID(ctx)
 	var objects int
 	if err := db.QueryRowContext(ctx,
 		"SELECT count(*) FROM sqlite_schema WHERE type IN ('table', 'index', 'view', 'trigger')").Scan(&objects); err != nil {
 		return probeState{}, corruptOrWrap("probe "+path, err)
+	}
+	if objects > 0 && applicationIDValue == 0 {
+		// The two reads are separate snapshots: another process opening the
+		// same path may have committed its first migration (which sets
+		// application_id, the schema and metadata in one transaction) between
+		// them. Re-read application_id once; a genuinely foreign database
+		// still reports 0 and is refused below.
+		if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&applicationIDValue); err != nil {
+			return probeState{}, corruptOrWrap("probe "+path, err)
+		}
 	}
 	if objects == 0 {
 		if applicationIDValue == 0 {
@@ -294,7 +337,9 @@ func probeFile(ctx context.Context, path string, busy time.Duration) (probeState
 }
 
 // probeDeletionAuthorisation reports whether the metadata holds the deletion
-// authorisation key, read from the same read-only snapshot as the probe.
+// authorisation key. It runs as its own read-only statement, not in a shared
+// snapshot with the rest of the probe; a stale answer only makes Open run the
+// idempotent cleanup transaction again.
 func probeDeletionAuthorisation(ctx context.Context, db *sql.DB) (bool, error) {
 	var value string
 	err := db.QueryRowContext(ctx, "SELECT value FROM metadata WHERE key = ?", deletionAuthorizationKey).Scan(&value)
@@ -319,13 +364,29 @@ func quickCheck(ctx context.Context, db *sql.DB) (string, error) {
 	return check, nil
 }
 
+// migrationSources returns the clock and id generator a migration writes its
+// own rows with: the injected ones when present, otherwise the system clock
+// and the local UUIDv7 generator (the same implementations the composition
+// injects). An absent source never fails Open; a supplied one is always used.
+func migrationSources(opts Options) (port.Clock, port.IDGenerator) {
+	clock := opts.Clock
+	if clock == nil {
+		clock = system.NewClock()
+	}
+	ids := opts.IDs
+	if ids == nil {
+		ids = system.NewIDGenerator()
+	}
+	return clock, ids
+}
+
 // migrate brings a database to SchemaVersion. The current version is read
 // inside the migration's write transaction, not from the earlier probe: when
 // several processes open a new path at once, the first one creates the schema
 // and commits, and the others see the committed version and do nothing. The
 // whole change, including metadata and application_id, runs in one
 // transaction, so a failure leaves the file as it was (§3).
-func migrate(ctx context.Context, db *sql.DB, busy time.Duration) error {
+func migrate(ctx context.Context, db *sql.DB, busy time.Duration, clock port.Clock, ids port.IDGenerator) error {
 	tx, err := beginWriteTx(ctx, db, busy)
 	if err != nil {
 		return err
@@ -347,7 +408,8 @@ func migrate(ctx context.Context, db *sql.DB, busy time.Duration) error {
 		return nil
 	}
 	// A brand-new or version 0 file needs the whole E1 schema first; a file
-	// created by E1 already has it and only receives what E2 adds.
+	// created by E1 already has it and only receives what E2 adds; a file
+	// created by E1 or E2 receives what E3 adds.
 	if version == 0 {
 		for _, statement := range schemaV1 {
 			if _, err := tx.ExecContext(ctx, statement); err != nil {
@@ -356,9 +418,17 @@ func migrate(ctx context.Context, db *sql.DB, busy time.Duration) error {
 			}
 		}
 	}
-	if err := applyE2Schema(ctx, tx); err != nil {
-		_ = tx.Rollback()
-		return err
+	if version < 2 {
+		if err := applyE2Schema(ctx, tx); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	if version < 3 {
+		if err := applyE3Schema(ctx, tx, clock, ids); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO metadata (key, value) VALUES ('schema_version', ?)

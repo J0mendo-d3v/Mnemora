@@ -278,7 +278,8 @@ Nunca se mezclan: `status` dice el ciclo de vida, `epistemic_status` cuánto res
 
 *(propuesta)*
 
-- Se ejecuta antes de cualquier escritura sobre todo campo de texto libre: `content`, `retrieval_cue`, `relevance`, `source`, extracto y comando de evidencia, nombres y alias de entidades, `scope_component`, `topic_key`, `proposed_change`, resultado guardado de idempotencia, registros, índice de texto y los nombres o rutas de proyecto que aparezcan en registros.
+- Se ejecuta antes de cualquier escritura sobre todo campo de texto libre: `content`, `retrieval_cue`, `relevance`, `source`, extracto y comando de evidencia, nombres y alias de entidades, `scope_component`, `topic_key`, `proposed_change`, resultado guardado de idempotencia, registros e índice de texto.
+- **Decisión confirmada** *(2026-12-30)*. La ruta resuelta, el common dir de Git, el remoto normalizado y la ruta del worktree no se enmascaran ni se marcan: si el filtro de secretos encuentra un secreto en alguno, `save` con esa ruta, `status` con ella y `confirm_project_link` se rechazan con `invalid_input` en `path` y los marcadores en `secret_markers` de los datos, nunca el valor, y no escriben nada (§8).
 - Un secreto detectado se sustituye por una marca tipada `[secret:<kind>]`; los tipos iniciales son `api_key`, `token`, `private_key`, `password` y `connection_string`.
 - La respuesta informa `{field, kind}` y nunca el valor; los registros tampoco guardan el valor.
 - **Decisión confirmada.** Se reemplaza el secreto detectado y se conserva el resto. La memoria se rechaza con `secret_rejected` solo si tras filtrar no queda nada útil.
@@ -484,7 +485,7 @@ Pruebas de comportamiento a través de los casos de uso, con estado observable y
 | T14 | C7 | Secreto en `content` | Marcado `[secret:<kind>]`; respuesta informa campo y tipo; valor ausente en `get` y registros |
 | T14b | C7, C12 | Secreto en `content` y búsqueda | El valor del secreto no aparece en `search` |
 | T15 | C7 | Secreto en `retrieval_cue`, `relevance`, `source`, `scope_component`, entidad o alias | Igual que T14 en cada campo |
-| T16 | C7 | Secreto en ruta de proyecto mostrada en registros | El registro informa campo y tipo y guarda la marca; no el valor |
+| T16 | C7 | Secreto en ruta de proyecto | `save` con esa ruta, `status` con ella y `confirm_project_link` se rechazan con `invalid_input` en `path` y los marcadores en `secret_markers` de los datos, nunca el valor; nada escrito |
 | T16b | C7 | Secreto en extracto o comando de evidencia, o en carga de caso pendiente | La evidencia o el caso guardan la marca; la respuesta informa campo y tipo |
 | T17 | C7 | `content` contiene solo un secreto | `secret_rejected`; nada escrito |
 | T18 | §9.2 (confirmada), C6 | `verified_fact` con evidencia `url` o `report` | Guardada `observation`; respuesta con `epistemic_status_lowered` |
@@ -548,7 +549,7 @@ Pruebas de comportamiento a través de los casos de uso, con estado observable y
 | T64 | C5 | Propuesta de reemplazo pendiente de aprobación | Fuera de `search` por omisión; con `include_proposals` aparece etiquetada `pending_approval` y con `proposal_for_memory_id`; `get` y `pending` la muestran como propuesta no aprobada |
 | T65 | C5 | Aprobación y rechazo de una propuesta de reemplazo | Aprobada: candidata `approved` confirmada y vieja `superseded`; rechazada: `proposal_state='rejected'`, nunca vigente y fuera de `search` por omisión |
 | T66 | C15 | `save` sin `confidence` con `entities` y `evidence` vacíos | `status='active'`, `missing_fields=[]`; `empty_fields=['entities','evidence']` informado; sin caso `incomplete_memory` |
-| T67 | C7 | Secreto en `source` de una memoria y en nombre de proyecto mostrado en registros | Marcado `[secret:<kind>]` en el campo; el registro informa campo y tipo y no guarda el valor |
+| T67 | C7 | Secreto en `source` de una memoria y en ruta de proyecto | Marcado `[secret:<kind>]` en el campo; el registro informa campo y tipo y no guarda el valor. En la ruta del proyecto, `save` con esa ruta, `status` con ella y `confirm_project_link` se rechazan con `invalid_input` en `path` y los marcadores en `secret_markers` de los datos, nunca el valor; nada escrito |
 | T68 | C14 | Tras `delete`, búsqueda de un texto único de la memoria en el archivo SQLite y en `-wal` y `-shm` | Cero coincidencias |
 | T69 | C14 | Limpieza física no completable en el primer intento | `delete` devuelve `physical_cleanup='incomplete'`, datos lógicos eliminados; `status` con `cleanup: true` la completa |
 | T70 | C5, C13 | Caso `approval` abierto y una escritura posterior | El caso `approval` nunca se cierra solo |

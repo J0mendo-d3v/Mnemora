@@ -316,12 +316,17 @@ func TestT5SaveWithoutConfidenceReportsEmptyEntitiesAndEvidence(t *testing.T) {
 		t.Errorf("idempotency_keys = %d, want 1", n)
 	}
 
-	// confidence invalid is invalid_input naming confidence.
+	// confidence invalid is invalid_input naming confidence and leaves the store
+	// unchanged: no memory and no idempotency key are written.
+	countsBefore := tableCounts(t, h.dbPath)
 	bad := domain.Confidence("very high")
 	req = completeSave("t66-bad-confidence", "contenido valido", folder)
 	req.Confidence = &bad
 	_, err = h.agentSave(t, req)
 	requireCode(t, err, domain.CodeInvalidInput, "confidence")
+	if after := tableCounts(t, h.dbPath); !reflect.DeepEqual(after, countsBefore) {
+		t.Errorf("invalid confidence wrote to the store: %v -> %v", countsBefore, after)
+	}
 }
 
 // T103: save without valid_from uses created_at; valid_until must be after it
@@ -798,15 +803,23 @@ func TestT5SaveDecisionConfirmation(t *testing.T) {
 	if got := h.get(t, res.MemoryID); got.DecisionConfirmation != domain.DecisionPending {
 		t.Errorf("get DecisionConfirmation = %q, want pending", got.DecisionConfirmation)
 	}
-	// No case rows exist in E1 (D2): the pending confirmation waits without a
-	// case until E3 opens the cases of the decisions already stored (D5).
+	// E3 creates the pending_cases table, but no use case opens a case yet in
+	// this slice: saving a decision still leaves the table empty until E3T3
+	// opens the cases of the decisions stored before it.
 	db := openRawDB(t, h.dbPath)
 	var count int
 	if err := db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name = 'pending_cases'").Scan(&count); err != nil {
 		t.Fatalf("read schema: %v", err)
 	}
-	if count != 0 {
-		t.Error("E1 created a pending_cases table")
+	if count != 1 {
+		t.Error("the pending_cases table is missing from the E3 schema")
+	}
+	var cases int
+	if err := db.QueryRow("SELECT count(*) FROM pending_cases").Scan(&cases); err != nil {
+		t.Fatalf("count pending_cases: %v", err)
+	}
+	if cases != 0 {
+		t.Errorf("pending_cases rows after save = %d, want 0: no use case opens cases yet", cases)
 	}
 
 	other := completeSave("dec-2", "Usamos FTS5 para buscar.", folder)
@@ -827,6 +840,26 @@ func TestT5SaveDecisionConfirmation(t *testing.T) {
 	}
 	if pres.DecisionConfirmation != domain.DecisionPending {
 		t.Errorf("trusted DecisionConfirmation = %q, want pending in E1", pres.DecisionConfirmation)
+	}
+	// The stored memory itself carries the decision and its pending
+	// confirmation, with the person recorded as the actor of version 1.
+	personGot := h.get(t, pres.MemoryID)
+	if personGot.MemoryType != domain.MemoryTypeDecision {
+		t.Errorf("get MemoryType = %q, want decision", personGot.MemoryType)
+	}
+	if personGot.DecisionConfirmation != domain.DecisionPending {
+		t.Errorf("get DecisionConfirmation = %q, want pending", personGot.DecisionConfirmation)
+	}
+	if personGot.Content != personDecision.Content {
+		t.Errorf("get Content = %q, want %q", personGot.Content, personDecision.Content)
+	}
+	if personGot.ProvenanceLevel != domain.ProvenanceDeclared || personGot.Authority != domain.AuthorityAgentDeclared {
+		t.Errorf("get provenance/authority = %q/%q, want declared/agent_declared", personGot.ProvenanceLevel, personGot.Authority)
+	}
+	if hist := h.history(t, pres.MemoryID); len(hist.Versions) != 1 ||
+		hist.Versions[0].ActorKind != domain.ActorPerson || hist.Versions[0].PersonID != "person-1" ||
+		hist.Versions[0].AgentID != "" || hist.Versions[0].DeviceID != "device-1" {
+		t.Errorf("trusted decision history = %+v, want one version recorded for the person", hist.Versions)
 	}
 }
 

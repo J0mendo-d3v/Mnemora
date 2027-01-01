@@ -467,9 +467,10 @@ func TestRefusesForeignAndCorruptFilesWithoutOverwriting(t *testing.T) {
 	}
 }
 
-// The E2 schema adds one virtual table; the count below covers it because it
-// must stay exactly the tables E1 and E2 need, with no table of a later slice.
-func TestSchemaTablesAreStrictAndOnlyE1TablesExist(t *testing.T) {
+// The E2 schema adds one virtual table and E3 adds the three tables of §3; the
+// count below covers them because it must stay exactly the tables E1, E2 and
+// E3 need, with no table of a later slice.
+func TestSchemaTablesAreStrictAndOnlyE1ToE3TablesExist(t *testing.T) {
 	store, _ := newStore(t)
 	rows, err := store.write.QueryContext(context.Background(), "PRAGMA table_list")
 	if err != nil {
@@ -499,6 +500,7 @@ func TestSchemaTablesAreStrictAndOnlyE1TablesExist(t *testing.T) {
 		"metadata": true, "projects": true, "project_locations": true,
 		"memories": true, "memory_versions": true, "entities": true,
 		"memory_entities": true, "user_confirmations": true, "idempotency_keys": true,
+		"pending_cases": true, "relations": true, "evidence": true,
 	}
 	if len(tables) != len(want) {
 		t.Errorf("tables = %v, want %v", tables, want)
@@ -1107,4 +1109,86 @@ func TestOpenTakesNoWriteLockWhenNothingToDo(t *testing.T) {
 	}
 	// Concurrent creation keeps working: the other writer's transaction is
 	// still in flight and commits after release.
+}
+
+// Risk 4, deterministic: a full Open of the same path commits between the
+// probe's application_id read and its sqlite_schema read. The probe must see
+// one consistent database, not application_id 0 with tables present.
+func TestProbeSeesOneSnapshotWhenAnotherOpenCommitsDuringIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mnemora.db")
+	// An interrupted creation: a valid SQLite file with an empty schema and
+	// application_id 0, which the probe classifies as empty.
+	raw := rawOpen(t, path, url.Values{"_pragma": {"journal_mode(WAL)"}})
+	if err := raw.Ping(); err != nil {
+		t.Fatalf("ping empty sqlite: %v", err)
+	}
+	// Keep the WAL and its -shm present so the probe reads the live database
+	// instead of an immutable snapshot of the main file.
+	keeper := rawOpen(t, path, url.Values{"_pragma": {"journal_mode(WAL)", "busy_timeout(1000)"}})
+	if err := keeper.Ping(); err != nil {
+		t.Fatalf("ping keeper sqlite: %v", err)
+	}
+	if _, statErr := os.Stat(path + "-shm"); statErr != nil {
+		t.Fatalf("test setup: no -shm while a connection holds the database: %v", statErr)
+	}
+
+	type openResult struct {
+		store *Store
+		err   error
+	}
+	results := make(chan openResult, 1)
+	var opened *Store
+	var openErr error
+	timedOut := false
+	hooked := false
+	ctx := withAfterProbeApplicationID(context.Background(), func() {
+		if hooked {
+			return
+		}
+		hooked = true
+		go func() {
+			store, err := Open(context.Background(), path, testOptions())
+			results <- openResult{store: store, err: err}
+		}()
+		// Wait until the other Open has committed its schema (or given up),
+		// so the next probe statement runs after that commit, with no sleep.
+		select {
+		case result := <-results:
+			opened, openErr = result.store, result.err
+		case <-time.After(5 * time.Second):
+			// Fail cleanly: the concurrent Open may still be running, so its
+			// result is drained and closed by a helper instead of being read
+			// here, where nothing races on opened/openErr and no nil store is
+			// closed.
+			timedOut = true
+			go func() {
+				if result := <-results; result.store != nil {
+					_ = result.store.Close()
+				}
+			}()
+		}
+	})
+
+	probed, err := probeFile(ctx, path, 2*time.Second)
+	if !hooked {
+		t.Fatal("test setup: the probe seam was never called")
+	}
+	if timedOut {
+		t.Fatal("the concurrent Open did not finish in time")
+	}
+	if openErr != nil {
+		t.Fatalf("concurrent Open = %v", openErr)
+	}
+	if err := opened.Close(); err != nil {
+		t.Errorf("close concurrent store: %v", err)
+	}
+	if err != nil {
+		t.Fatalf("probeFile while another Open committed during it = %v", err)
+	}
+	if probed.kind != probeReady {
+		t.Fatalf("probe while another Open committed during it = kind %v, err %v; want probeReady", probed.kind, probed.err)
+	}
+	if probed.schemaVersion != SchemaVersion {
+		t.Errorf("probe schema_version = %d, want %d", probed.schemaVersion, SchemaVersion)
+	}
 }

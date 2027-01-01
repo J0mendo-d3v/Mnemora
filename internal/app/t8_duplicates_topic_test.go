@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/J0mendo-d3v/Mnemora/internal/domain"
 	"github.com/J0mendo-d3v/Mnemora/internal/port"
@@ -69,6 +70,68 @@ func TestT33SaveExactDuplicateAnswersDuplicateOfAndWritesNoMemory(t *testing.T) 
 	}
 	if retry.DuplicateOf != first.MemoryID || !retry.MemoryID.IsEmpty() {
 		t.Errorf("retry = %+v, want the same duplicate_of and no memory", retry)
+	}
+}
+
+// T57: content equal to that of an expired memory of the same project is not
+// an exact duplicate: no duplicate_of, a new memory with a new id is stored,
+// and the expired memory is left untouched.
+func TestT57SaveIsNotDuplicateOfAnExpiredMemory(t *testing.T) {
+	h := newT5(t)
+	folder := h.folder(t, "notes")
+	// The clock injected for the first save sits before its valid_until; the
+	// real clock of h sits after it, so the memory is expired by valid_until.
+	now := time.Now().UTC()
+	validFrom := now.Add(-2 * time.Hour)
+	validUntil := now.Add(-time.Hour)
+	clock := &fixedSearchClock{now: validFrom}
+	deps := h.deps
+	deps.Clock = clock
+	entryBefore := NewAgentEntry(deps)
+	req := completeSave("t57-expired", "El motor de base de datos usa SQLite.", folder)
+	req.Actor = agentActor()
+	req.ValidUntil = &validUntil
+	expired, err := entryBefore.Save(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Save expired = %v", err)
+	}
+	if expired.MemoryID.IsEmpty() || !expired.DuplicateOf.IsEmpty() {
+		t.Fatalf("expired save = %+v, want a stored memory", expired)
+	}
+	before := h.get(t, expired.MemoryID)
+	if before.ValidUntil == nil || !before.ValidUntil.Equal(validUntil) {
+		t.Fatalf("expired memory ValidUntil = %v, want %v", before.ValidUntil, validUntil)
+	}
+
+	res, err := h.agentSave(t, completeSave("t57-new", "  el MOTOR de base de datos usa sqlite. ", folder))
+	if err != nil {
+		t.Fatalf("Save equal content = %v", err)
+	}
+	if !res.DuplicateOf.IsEmpty() {
+		t.Errorf("DuplicateOf = %q, want none: an expired memory is not a duplicate", res.DuplicateOf)
+	}
+	if res.MemoryID.IsEmpty() || res.MemoryID == expired.MemoryID {
+		t.Fatalf("MemoryID = %q, want a new id different from the expired %q", res.MemoryID, expired.MemoryID)
+	}
+	if res.ProjectID != expired.ProjectID {
+		t.Errorf("ProjectID = %q, want the same project %q", res.ProjectID, expired.ProjectID)
+	}
+	if res.Version != 1 || res.Status != domain.StatusActive {
+		t.Errorf("new save = version %d status %q, want version 1 active", res.Version, res.Status)
+	}
+	fresh := h.get(t, res.MemoryID)
+	if fresh.Content != "  el MOTOR de base de datos usa sqlite. " {
+		t.Errorf("new memory Content = %q, want the given content", fresh.Content)
+	}
+	if after := h.get(t, expired.MemoryID); !reflect.DeepEqual(after, before) {
+		t.Errorf("the expired memory changed: %+v -> %+v", before, after)
+	}
+	db := openRawDB(t, h.dbPath)
+	if got := countRows(t, db, "memories"); got != 2 {
+		t.Errorf("memories = %d, want 2: the expired memory and the new one", got)
+	}
+	if got := countRows(t, db, "memory_versions"); got != 2 {
+		t.Errorf("memory_versions = %d, want 2, one per memory", got)
 	}
 }
 
@@ -178,6 +241,15 @@ func TestT34CandidatesStayInProjectOrGlobal(t *testing.T) {
 	ids := candidateIDs(res.Candidates)
 	if len(ids) != 1 || ids[0] != globalID {
 		t.Errorf("Candidates = %v, want [%s]: the global memory only", ids, globalID)
+	}
+	// The other project's memory is kept and the save adds exactly one memory:
+	// candidates never merge or copy across projects.
+	db := openRawDB(t, h.dbPath)
+	if got := countRows(t, db, "memories"); got != 3 {
+		t.Errorf("memories = %d, want 3: the other project's, the global and the new one", got)
+	}
+	if got := countRows(t, db, "memory_versions"); got != 3 {
+		t.Errorf("memory_versions = %d, want 3, one per memory", got)
 	}
 }
 
@@ -595,6 +667,18 @@ func TestUpdateThatMakesAMemoryExactDuplicateSurfacesDuplicateOf(t *testing.T) {
 	}
 	if !plain.DuplicateOf.IsEmpty() {
 		t.Errorf("DuplicateOf = %q, want none when the update cannot create a duplicate", plain.DuplicateOf)
+	}
+	if plain.UnchangedVersion || plain.Version != 3 {
+		t.Errorf("plain update = %+v, want a new version 3", plain)
+	}
+	if !reflect.DeepEqual(plain.ChangedFields, []string{"relevance"}) {
+		t.Errorf("plain update ChangedFields = %#v, want [relevance]", plain.ChangedFields)
+	}
+	if hist := h.history(t, second.MemoryID); len(hist.Versions) != 3 || hist.Versions[2].Number != 3 {
+		t.Errorf("history versions = %d, want 3 with version 3 newest", len(hist.Versions))
+	}
+	if got := h.get(t, second.MemoryID); got.Version != 3 || got.Relevance != "otra relevancia" {
+		t.Errorf("get = version %d relevance %q, want version 3 with the updated relevance", got.Version, got.Relevance)
 	}
 }
 
