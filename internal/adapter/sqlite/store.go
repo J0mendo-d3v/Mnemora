@@ -128,6 +128,12 @@ func Open(ctx context.Context, path string, opts Options) (*Store, error) {
 		}
 	}
 
+	// A pending cleanup left by a crash or a busy checkpoint is retried once
+	// on the write pool. A busy or failing retry never prevents opening and
+	// leaves the flag for status with cleanup (§14, E5T4).
+	retryCleanupOnOpen(ctx, &Store{write: writeDB, path: absolute}, exists && probed.kind == probeReady &&
+		probed.cleanupPending && probed.schemaVersion == SchemaVersion)
+
 	readDB, err := sql.Open("sqlite", storeDSN(absolute, opts.BusyTimeout, true))
 	if err != nil {
 		_ = writeDB.Close()
@@ -225,6 +231,7 @@ type probeState struct {
 	// schemaVersion is the stored schema_version of a ready file.
 	schemaVersion         int
 	deletionAuthorisation bool
+	cleanupPending        bool
 	err                   error
 }
 
@@ -333,7 +340,11 @@ func probeFile(ctx context.Context, path string, busy time.Duration) (probeState
 	if err != nil {
 		return probeState{kind: probeCorrupt, err: corruptOrWrap("probe "+path, err)}, nil
 	}
-	return probeState{kind: probeReady, schemaVersion: version, deletionAuthorisation: authorised}, nil
+	cleanup, err := probeCleanupPending(ctx, db)
+	if err != nil {
+		return probeState{kind: probeCorrupt, err: corruptOrWrap("probe "+path, err)}, nil
+	}
+	return probeState{kind: probeReady, schemaVersion: version, deletionAuthorisation: authorised, cleanupPending: cleanup}, nil
 }
 
 // probeDeletionAuthorisation reports whether the metadata holds the deletion
@@ -350,6 +361,20 @@ func probeDeletionAuthorisation(ctx context.Context, db *sql.DB) (bool, error) {
 		return false, err
 	}
 	return value == deletionAuthorizationValue, nil
+}
+
+// probeCleanupPending reports whether the metadata holds the cleanup_pending
+// flag, so Open retries a cleanup a previous process could not finish (§14).
+func probeCleanupPending(ctx context.Context, db *sql.DB) (bool, error) {
+	var value string
+	err := db.QueryRowContext(ctx, "SELECT value FROM metadata WHERE key = ?", cleanupPendingKey).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // quickCheck runs PRAGMA quick_check and returns "ok" or the first problem it

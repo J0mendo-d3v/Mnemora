@@ -216,8 +216,12 @@ func TestStatusRejectsOutOfScopeInputs(t *testing.T) {
 	if !errors.As(err, &e) || e.Data["available"] != false {
 		t.Errorf("curate error data = %+v, want available=false", e)
 	}
+	// E5T4 (D-E5-14, T84b): cleanup belongs to a person through the trusted
+	// entry, so an agent gets forbidden instead of the E4 invalid_input that
+	// refused the option as unavailable; the refusal comes before any input
+	// validation (no idempotency key here on purpose).
 	_, err = h.agent.Status(ctx, StatusRequest{Actor: agentActor(), Cleanup: true})
-	requireCode(t, err, domain.CodeInvalidInput, "cleanup")
+	requireCode(t, err, domain.CodeForbidden, "cleanup")
 	_, err = h.agent.Status(ctx, StatusRequest{Actor: agentActor(), IdempotencyKey: "key-without-confirm"})
 	requireCode(t, err, domain.CodeInvalidInput, "idempotency_key")
 }
