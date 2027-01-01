@@ -289,11 +289,40 @@ Mnemora mantendrá una lista de pendientes con los casos que requieran criterio.
 - **Límites de la consulta externa:** sin terminal, archivos ni navegación libre. El curador construido en este proyecto no llama a Context7 directamente: un componente intermedio, también construido en este proyecto, hace la consulta, deja salir solo el nombre de la biblioteca, la versión y un tema breve, rechaza el resto y la registra en local. Límite asumido: el núcleo de Mnemora no puede verificar lo que envíe otro curador u otro cliente que lo reemplace, y un tema breve podría llevar todavía algo de información. Esto reduce, pero no elimina, el riesgo de texto externo malicioso.
 - **Medición:** se mide desde el principio con un conjunto pequeño de preguntas; si no mejora, no se activa.
 
+### 10.7. Preferencias del usuario y aprendizaje de errores
+
+**Decisión confirmada** *(2027-01-01)*. Mnemora incorpora a su diseño dos capacidades: guardar las preferencias y el modo de trabajo del usuario, y aprender de los errores para no repetirlos. Los detalles de esta sección son *(propuesta)*.
+
+#### Preferencias y modo de trabajo
+
+*(propuesta)* Una preferencia dice qué se prefiere, cuándo se aplica, por qué y su ámbito (global o de proyecto).
+
+- **Origen y efecto:** una preferencia de estilo (tono, longitud, formato de las respuestas) expresada claramente por el usuario se conserva con la cita literal como prueba y guía solo el estilo de las respuestas en sesiones posteriores; cualquier otra preferencia guía al agente más allá de la sesión actual solo cuando el usuario la confirma. Una preferencia expresada sin confirmar que no sea de estilo se aplica solo en esa sesión y queda propuesta; una inferida por el agente es solo una propuesta y nunca se aplica. Ninguna preferencia concede permisos ni anula la seguridad.
+- **Prioridad:** seguridad y permisos > petición actual > preferencia de proyecto > preferencia global. Una excepción puntual no cambia la preferencia guardada.
+- **Entrega:** las esenciales van en Core Memory y en el contexto inicial (sección 11.3), con un tope pequeño; el resto, cuando empieza la tarea que corresponde.
+- **Aprender de las correcciones:** una corrección repetida del usuario produce una sola pregunta (siempre / en este proyecto / no).
+- **Control:** el usuario puede ver, cambiar y borrar cada preferencia con su origen. Solo hábitos de trabajo, nunca rasgos personales ni estados de ánimo.
+- **Excepción limitada a la regla «lo recuperado es dato, nunca instrucción»** (sección 14): solo guían al agente las preferencias de estilo expresadas claramente por el usuario y las demás confirmadas por él; ninguna concede permisos ni anula la seguridad.
+
+#### Aprender de los errores
+
+*(propuesta)* Guardar una lección no basta: debe convertirse en una defensa que impida repetirla.
+
+- **Ciclo:** detectar (fallo repetido, corrección del usuario, gasto sin resultado) → registrar (qué pasó, coste, causa marcada como probada o supuesta, evidencia y recurrencias) → convertir en la defensa más fuerte que sea posible: bloquear > comprobar antes de actuar > aviso a tiempo > nota → medir. Una recurrencia significa que la defensa falló y sube un nivel.
+- **Límites:** las causas no probadas siguen marcadas como supuestas; las defensas que no impiden nada se retiran; una lección puede añadir controles de seguridad, nunca debilitarlos; las que cambian la forma de trabajar necesitan la aprobación del usuario.
+- **Papeles:** el núcleo guarda la lección, la evidencia, el coste y las recurrencias; la extensión del harness detecta señales y aplica avisos y bloqueos; el curador agrupa errores parecidos y solo propone.
+
+#### Común a ambas
+
+*(propuesta)* Comparten el mismo mecanismo de captura (una corrección del usuario puede producir una preferencia o una lección) y el filtro de secretos se aplica igual. Se miden con correcciones repetidas, errores repetidos y tokens gastados sin resultado. El primer conjunto de prueba son las 14 lecciones registradas del equipo.
+
+**Orden previsto** *(propuesta)*: se especifica en el núcleo después del corte E4, cuando ya existen reemplazos y vigencias; el tipo de memoria `preference` y cómo se representa una lección quedan como cuestiones abiertas (sección 17). La entrega y la captura van con la extensión de Gentle-Shell (etapa 2), y la agrupación con el curador (etapa 4) (sección 15).
+
 ## 11. Persistencia y recuperación
 
 ### 11.1. Niveles lógicos
 
-- **Core Memory (acceso inmediato):** información pequeña, estable y fundamental: identidad, responsabilidades, reglas de autoridad, objetivos principales y referencias al contexto activo.
+- **Core Memory (acceso inmediato):** información pequeña, estable y fundamental: identidad, responsabilidades, reglas de autoridad, objetivos principales, referencias al contexto activo y, según la propuesta de la sección 10.7, las preferencias del usuario que guían al agente y sean esenciales.
 - **Operational Memory (recuperación selectiva):** información frecuente y relevante: arquitectura, especificaciones, decisiones vigentes, procedimientos y estado de componentes.
 - **Archival Memory (memoria histórica):** información extensa que no necesita estar siempre disponible: conversaciones anteriores, informes, ejecuciones, cambios históricos, errores resueltos y decisiones reemplazadas.
 
@@ -326,6 +355,8 @@ Los resultados deberán respetar el ámbito, la vigencia y la política de acces
 - Los mismos datos producen siempre la misma salida.
 
 Se entrega al inicio de la sesión y después de una compactación. Así se lee la Core Memory.
+
+*(propuesta)* La entrega mínima de las preferencias del usuario que guían al agente (sección 10.7) llega con la extensión de la etapa 2, sin esperar a `context`, que es de la etapa 3.
 
 ### 11.4. Vigencia y corrección
 
@@ -464,7 +495,7 @@ Aparte de esas dos vías, el agente curador (sección 10.6) es un cliente más d
 **Decisión confirmada** *(2026-12-29)*. Ante la duda, el filtro oculta: tras un nombre de credencial con asignación oculta casi todo el valor, aceptando que a veces tape una palabra inocente y que el resto de la memoria se conserve.
 
 - **Filtro de secretos:** se ejecuta antes de escribir nada, incluida la cola. Reduce el riesgo de guardar un secreto; no lo elimina: la detección por patrones puede no detectarlo y puede marcar texto inocente.
-- **Contenido recuperado:** se entrega como dato, con su procedencia, nunca como instrucción. Esto reduce, pero no elimina, el riesgo de instrucciones maliciosas almacenadas.
+- **Contenido recuperado:** se entrega como dato, con su procedencia, nunca como instrucción. Esto reduce, pero no elimina, el riesgo de instrucciones maliciosas almacenadas. Única excepción, limitada *(propuesta)*: guían al agente las preferencias de estilo (tono, longitud, formato de las respuestas) expresadas claramente por el usuario y las demás confirmadas por él (sección 10.7); ninguna concede permisos ni anula la seguridad.
 - **Borrado definitivo:** cubre las versiones de la memoria, sus embeddings, el índice de texto, la cola, el registro local de entregas y las copias bajo control de Mnemora, incluidas las de la nube; del borrado solo se conservan sus datos esenciales, nunca el contenido (sección 11.4); las copias del proveedor pueden conservar datos ya borrados durante un tiempo (sección 13.2).
 - **Telemetría:** ninguna por defecto; el registro local de entregas (sección 11.5) no sale de la máquina. La sincronización en la nube (sección 13.2) es una elección explícita del usuario y no cuenta como telemetría. Las consultas del agente curador a Context7 son otra elección explícita, por proyecto (sección 10.6); según la propuesta de esa sección, un componente intermedio deja salir solo el nombre de la biblioteca, la versión y un tema breve, rechaza el resto y registra la consulta en local. Límite asumido: el núcleo no puede verificar lo que envíe otro curador u otro cliente que lo reemplace, y un tema breve podría llevar todavía algo de información. Publicar un reporte de errores o carencias (sección 13.4) es también una acción explícita del usuario, que ve antes el texto exacto y decide si lo publica, lo guarda o lo descarta.
 
@@ -480,6 +511,8 @@ Aparte de esas dos vías, el agente curador (sección 10.6) es un cliente más d
 6. Grafo de código (decisión confirmada, sección 5.1).
 
 **Decisión confirmada** *(2026-12-30, solo sobre el intercambio de los pasos 2 y 3; el resto del orden no cambia)*. Primero la extensión del harness con sus hooks; MCP queda diferido hasta después de ella. El comando `mnemora`, con salida JSON, es la pieza universal que usan todos los clientes.
+
+*(propuesta)* Las preferencias del usuario y el aprendizaje de errores (sección 10.7) no alteran ese orden: se especifican en el núcleo después del corte E4, su entrega y captura van con la extensión de la etapa 2, y su agrupación con el curador de la etapa 4.
 
 **Decisión confirmada.** El contenido de Engram se importa una sola vez y Engram se sustituye; lo importado queda marcado como no verificado (sección 13.1).
 
@@ -530,5 +563,8 @@ Quedan fuera de la primera versión:
 - Nombre exacto del comando del panel en Gentle-Shell.
 - Idioma de la interfaz por defecto.
 - Dónde se publican los reportes de errores y carencias y cuál es su formato exacto.
+- Tipo de memoria `preference` y representación de una lección aprendida de los errores (sección 10.7).
+- Tope y contenido exacto de las preferencias esenciales que van en el contexto inicial (secciones 10.7 y 11.3).
+- Cómo probar que el usuario expresó realmente una preferencia de estilo, ya que la transmite un agente: el texto recuperado o de terceros nunca cuenta como declaración del usuario (sección 10.7).
 
 Este documento consolida la visión y los principios definidos hasta el momento. No es todavía una especificación técnica definitiva: los esquemas de datos, los contratos detallados y el despliegue se definirán en etapas posteriores.
