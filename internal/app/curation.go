@@ -39,9 +39,11 @@ func mnemoraCoreActor() domain.Actor {
 // takes it out of it. It is idempotent: at most one open case per cause and
 // subject, opened with the memory's missing expected fields and closed by the
 // core with cause_gone when the cause disappears or the memory stops being in
-// force. Duplicate detection itself belongs to E6T4; here its open cases are
-// only closed when the memory leaves force. pending never calls it; expiry by
-// time alone writes nothing because it never runs without a write.
+// force. It also opens and closes broken_reference and entity_missing for the
+// written memory, reusing curateBrokenReference and curateEntityMissing, so
+// the writes and status with curate share one set of rules. pending never
+// calls it; expiry by time alone writes nothing because it never runs without
+// a write.
 func (d Dependencies) curateMechanical(ctx context.Context, tx port.MemoryTx, memoryID domain.ID, now time.Time) error {
 	if memoryID.IsEmpty() {
 		return nil
@@ -106,30 +108,37 @@ func (d Dependencies) curateMechanical(ctx context.Context, tx port.MemoryTx, me
 	}
 
 	if inForce {
-		return d.curateDuplicate(ctx, tx, record, version, now)
-	}
-	// The memory stopped being in force: every open mechanical duplicate case
-	// naming it, in either side of the unordered pair, closes with cause_gone.
-	cases, err := tx.CasesOfMemory(ctx, record.ID)
-	if err != nil {
-		return err
-	}
-	for _, c := range cases {
-		if c.Status != domain.CaseStatusOpen || c.Kind != domain.CaseKindMechanical ||
-			c.CauseCode != domain.CaseCauseDuplicate {
-			continue
-		}
-		if _, err := tx.CloseCase(ctx, port.CaseClosure{
-			CaseID:           c.ID,
-			Resolution:       domain.CaseResolutionCauseGone,
-			ResolutionReason: mechanicalLeftForce,
-			Actor:            mnemoraCoreActor(),
-			ResolvedAt:       now,
-		}); err != nil {
+		if err := d.curateDuplicate(ctx, tx, record, version, now); err != nil {
 			return err
 		}
+	} else {
+		// The memory stopped being in force: every open mechanical duplicate
+		// case naming it, in either side of the unordered pair, closes with
+		// cause_gone.
+		cases, err := tx.CasesOfMemory(ctx, record.ID)
+		if err != nil {
+			return err
+		}
+		for _, c := range cases {
+			if c.Status != domain.CaseStatusOpen || c.Kind != domain.CaseKindMechanical ||
+				c.CauseCode != domain.CaseCauseDuplicate {
+				continue
+			}
+			if _, err := tx.CloseCase(ctx, port.CaseClosure{
+				CaseID:           c.ID,
+				Resolution:       domain.CaseResolutionCauseGone,
+				ResolutionReason: mechanicalLeftForce,
+				Actor:            mnemoraCoreActor(),
+				ResolvedAt:       now,
+			}); err != nil {
+				return err
+			}
+		}
 	}
-	return nil
+	if err := d.curateBrokenReference(ctx, tx, record, now); err != nil {
+		return err
+	}
+	return d.curateEntityMissing(ctx, tx, record, now)
 }
 
 // curateDuplicate is the duplicate detection of §13 over an in-force memory:

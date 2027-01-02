@@ -142,8 +142,8 @@ func (d Dependencies) statusCurate(ctx context.Context, req StatusRequest, resul
 
 // curateMemoryPass runs the curation of one memory over its full mechanical
 // state (§13): the expiry reflection and the full mechanical pass, which reuses
-// curateMechanical for incomplete_memory and duplicate, opens and closes the
-// broken_reference and entity_missing cases, and never deletes a memory.
+// curateMechanical for incomplete_memory, duplicate, broken_reference and
+// entity_missing, and never deletes a memory.
 func (d Dependencies) curateMemoryPass(ctx context.Context, tx port.MemoryTx, memoryID domain.ID, now time.Time) error {
 	record, err := tx.CurrentMemory(ctx, memoryID)
 	if err != nil {
@@ -167,13 +167,7 @@ func (d Dependencies) curateMemoryPass(ctx context.Context, tx port.MemoryTx, me
 		}
 		record = updated
 	}
-	if err := d.curateMechanical(ctx, tx, memoryID, now); err != nil {
-		return err
-	}
-	if err := d.curateBrokenReference(ctx, tx, record, now); err != nil {
-		return err
-	}
-	return d.curateEntityMissing(ctx, tx, record, now)
+	return d.curateMechanical(ctx, tx, memoryID, now)
 }
 
 // brokenReferenceState reports the broken references of one memory (§13,
