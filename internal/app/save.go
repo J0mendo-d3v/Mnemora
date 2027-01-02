@@ -409,6 +409,11 @@ func (d Dependencies) applySave(
 				return SaveResult{}, err
 			}
 		}
+		// §13, D-E6-5: this write touched the existing memory, so its mechanical
+		// cases are curated now.
+		if err := d.curateMechanical(ctx, tx, duplicateOf, now); err != nil {
+			return SaveResult{}, err
+		}
 		// The answer describes the refusal only: the existing memory is never
 		// revealed beyond its id, and no field of a memory that was not
 		// created is reported.
@@ -571,6 +576,12 @@ func (d Dependencies) applySave(
 	}
 	candidates, err := d.similarCandidates(ctx, tx, projectID, effectiveScope, version.Content(), now, memoryID)
 	if err != nil {
+		return SaveResult{}, err
+	}
+
+	// §13: the mechanical curation of the memory the write leaves in force runs
+	// at the end of the same transaction (T12c, T70b).
+	if err := d.curateMechanical(ctx, tx, memoryID, now); err != nil {
 		return SaveResult{}, err
 	}
 

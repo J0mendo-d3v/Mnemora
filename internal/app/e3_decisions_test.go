@@ -174,8 +174,11 @@ func TestT147PreliminaryDecisionOpensCaseWhenCompleted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Pending = %v", err)
 	}
-	if len(pending.Cases) != 0 {
-		t.Errorf("Pending = %+v, want no case for a preliminary decision", pending.Cases)
+	// The only open case of a preliminary decision is the mechanical
+	// incomplete_memory case of §13; no approval case is opened until complete.
+	if len(pending.Cases) != 1 || pending.Cases[0].Kind != domain.CaseKindMechanical ||
+		pending.Cases[0].CauseCode != domain.CaseCauseIncompleteMemory {
+		t.Errorf("Pending = %+v, want only the mechanical incomplete_memory case", pending.Cases)
 	}
 
 	res, err := h.agentUpdate(t, UpdateRequest{

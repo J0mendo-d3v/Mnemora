@@ -601,6 +601,11 @@ func (d Dependencies) applyUpdate(
 		}
 		effective, reevaluatedLowered := effectiveEpistemicStatus(current.EpistemicStatus(), records, current.VersionNumber(), baseDir, known)
 		completeness := domain.EvaluateCompletenessWithEvidence(current, hasEvidenceAtVersion(records, current.VersionNumber()))
+		// §13, D-E6-5: this write touched the memory, so its mechanical cases
+		// are curated even when no version was created.
+		if err := d.curateMechanical(ctx, tx, req.MemoryID, now); err != nil {
+			return UpdateResult{}, err
+		}
 		return UpdateResult{
 			MemoryID:               req.MemoryID,
 			Version:                current.VersionNumber(),
@@ -742,6 +747,10 @@ func (d Dependencies) applyUpdate(
 	pendingCaseID, err := d.openDecisionCase(ctx, tx, req.MemoryID, caseProjectID(record),
 		newVersion.VersionNumber(), completeness.Status, decisionConfirmation, req.Actor, now)
 	if err != nil {
+		return UpdateResult{}, err
+	}
+	// §13: the mechanical curation of the memory this write leaves in force.
+	if err := d.curateMechanical(ctx, tx, req.MemoryID, now); err != nil {
 		return UpdateResult{}, err
 	}
 

@@ -238,6 +238,14 @@ func (d Dependencies) applyResolve(
 	if err != nil {
 		return ResolveResult{}, err
 	}
+	// §13: this write touched the memories the case names, so their mechanical
+	// cases are curated in the same transaction (idempotent with the curation
+	// the applied replacement or restoration already ran).
+	for _, memoryID := range []domain.ID{result.MemoryID, record.MemoryID} {
+		if err := d.curateMechanical(ctx, tx, memoryID, now); err != nil {
+			return ResolveResult{}, err
+		}
+	}
 	result.ResolvedAt = now
 	result.Resolution = closed.Resolution
 	result.ResolutionReason = closed.ResolutionReason

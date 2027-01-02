@@ -305,7 +305,9 @@ func (d Dependencies) applyAnnulledPredecessor(
 			return err
 		}
 	}
-	return nil
+	// §13: voiding a scheduled replacement puts the previous memory back in
+	// force, so its mechanical curation runs in this same write.
+	return d.curateMechanical(ctx, tx, updated.ID, now)
 }
 
 // applySuccessionPredecessor opens one succession case on the previous memory

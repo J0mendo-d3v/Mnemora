@@ -46,11 +46,14 @@ func TestE3T5bPreliminaryDecisionIsNeverConfirmedByTrustedWrite(t *testing.T) {
 			t.Errorf("get = provenance %q authority %q, want declared/agent_declared",
 				got.ProvenanceLevel, got.Authority)
 		}
-		if len(got.OpenCases) != 0 {
-			t.Errorf("get OpenCases = %+v, want none for a preliminary decision", got.OpenCases)
+		// The preliminary memory carries only its mechanical incomplete_memory
+		// case (§13): never an approval unconfirmed_decision case.
+		if len(got.OpenCases) != 1 || got.OpenCases[0].CauseCode != domain.CaseCauseIncompleteMemory ||
+			got.OpenCases[0].Kind != domain.CaseKindMechanical {
+			t.Errorf("get OpenCases = %+v, want only the mechanical incomplete_memory case", got.OpenCases)
 		}
-		if total, open := caseCounts(t, h.dbPath); total != 0 || open != 0 {
-			t.Errorf("pending_cases = %d total / %d open, want none", total, open)
+		if total, open := caseCounts(t, h.dbPath); total != 1 || open != 1 {
+			t.Errorf("pending_cases = %d total / %d open, want only the mechanical incomplete_memory case", total, open)
 		}
 	})
 
@@ -85,8 +88,8 @@ func TestE3T5bPreliminaryDecisionIsNeverConfirmedByTrustedWrite(t *testing.T) {
 			t.Errorf("get = provenance %q authority %q, want selected/user_confirmed from the stored origin",
 				got.ProvenanceLevel, got.Authority)
 		}
-		if total, open := caseCounts(t, h.dbPath); total != 0 || open != 0 {
-			t.Errorf("pending_cases = %d total / %d open, want none", total, open)
+		if total, open := caseCounts(t, h.dbPath); total != 1 || open != 1 {
+			t.Errorf("pending_cases = %d total / %d open, want only the mechanical incomplete_memory case", total, open)
 		}
 	})
 

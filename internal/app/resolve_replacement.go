@@ -190,6 +190,8 @@ func (d Dependencies) resolveReplacementProposal(
 	if err != nil {
 		return ResolveResult{}, err
 	}
+	// §13: the confirmed memory left force through closeReplacedMemory, which
+	// curated it; the candidate's own curation ran on its new version.
 	result.MemoryID = candidate.ID
 	result.ReplacementID = candidate.ID
 	result.ValidUntil = &until
@@ -410,6 +412,11 @@ func (d Dependencies) insertApprovedCandidateVersion(
 	}
 	if err := d.confirmNewVersion(ctx, tx, candidate.ID, created.VersionNumber(), created,
 		candidate.Scope, actor, now); err != nil {
+		return domain.MemoryVersion{}, err
+	}
+	// §13: approving a replacement candidate and restoring a memory both leave
+	// this memory in force, so its mechanical curation runs here.
+	if err := d.curateMechanical(ctx, tx, candidate.ID, now); err != nil {
 		return domain.MemoryVersion{}, err
 	}
 	return created, nil

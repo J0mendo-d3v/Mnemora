@@ -333,6 +333,14 @@ func (d Dependencies) applySupersede(
 	if err != nil {
 		return SupersedeResult{}, err
 	}
+	// §13: a new replacement memory is in force from its start in this write,
+	// so its mechanical curation runs here; the replaced memory was curated by
+	// closeReplacedMemory when it left force.
+	if !useExisting {
+		if err := d.curateMechanical(ctx, tx, newID, now); err != nil {
+			return SupersedeResult{}, err
+		}
+	}
 
 	return SupersedeResult{
 		MemoryID:      newID,
@@ -699,6 +707,11 @@ func (d Dependencies) closeReplacedMemory(
 	// its other open cases stay open.
 	if err := d.absorbCaseWithReason(ctx, tx, caseProjectID(old), old.ID,
 		domain.CaseCauseUnconfirmedDecision, "superseded", now); err != nil {
+		return "", time.Time{}, err
+	}
+	// §13, D-E6-5: the replaced memory stopped being in force, so its open
+	// mechanical incomplete_memory and duplicate cases close with cause_gone.
+	if err := d.curateMechanical(ctx, tx, old.ID, now); err != nil {
 		return "", time.Time{}, err
 	}
 	return relationID, until, nil
