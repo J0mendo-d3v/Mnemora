@@ -378,7 +378,7 @@ func proposalColumns(record port.MemoryRecord) (proposalValues, error) {
 const versionColumns = `id, version, actor_kind, person_id, agent_id, device_id, created_at,
 	memory_id, version_number, content, source, memory_type, scope_component, topic_key,
 	provenance_level, epistemic_status, retrieval_cue, relevance, confidence,
-	valid_from, valid_until, dirty`
+	valid_from, valid_until, dirty, "commit"`
 
 func (t *msTx) CurrentVersion(ctx context.Context, memoryID domain.ID) (domain.MemoryVersion, error) {
 	var current int
@@ -452,13 +452,14 @@ func scanVersion(row rowScanner) (domain.MemoryVersion, error) {
 		scopeComponent, topicKey                  sql.NullString
 		retrievalCue, relevance, confidence       sql.NullString
 		dirty                                     sql.NullInt64
+		commit                                    sql.NullString
 		version, versionNumber                    int
 	)
 	if err := row.Scan(
 		&id, &version, &actorKind, &personID, &agentID, &deviceID, &createdAt,
 		&memoryID, &versionNumber, &content, &source, &memoryType, &scopeComponent, &topicKey,
 		&provenance, &epistemicStatus, &retrievalCue, &relevance, &confidence,
-		&validFrom, &validUntil, &dirty,
+		&validFrom, &validUntil, &dirty, &commit,
 	); err != nil {
 		return domain.MemoryVersion{}, err
 	}
@@ -514,6 +515,7 @@ func scanVersion(row rowScanner) (domain.MemoryVersion, error) {
 		ValidFrom:       from,
 		ValidUntil:      until,
 		Dirty:           dirtyPtr,
+		Commit:          stringFromNullable(commit),
 	}
 	versionValue, err := domain.NewVersion(in)
 	if err != nil {
@@ -565,7 +567,7 @@ func (t *msTx) InsertVersion(ctx context.Context, version domain.MemoryVersion) 
 		}
 	}
 	_, err = t.exec(ctx, `INSERT INTO memory_versions (`+versionColumns+`, normalized_content)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		string(version.ID()), version.Version(), string(actor.Kind),
 		nullableID(actor.PersonID), nullableID(actor.AgentID), string(actor.DeviceID), createdAt,
 		string(version.MemoryID()), version.VersionNumber(), version.Content(), version.Source(),
@@ -573,7 +575,8 @@ func (t *msTx) InsertVersion(ctx context.Context, version domain.MemoryVersion) 
 		nullableString(version.TopicKey()), string(version.ProvenanceLevel()),
 		nullableString(string(version.EpistemicStatus())), nullableString(version.RetrievalCue()),
 		nullableString(version.Relevance()), confidence,
-		validFrom, validUntil, dirty, domain.NormalizeContent(version.Content()))
+		validFrom, validUntil, dirty, nullableString(version.Commit()),
+		domain.NormalizeContent(version.Content()))
 	if err != nil {
 		return err
 	}

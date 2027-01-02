@@ -120,6 +120,46 @@ func (i *Inspector) RemoteHint(ctx context.Context, path string) (string, error)
 	return normalizeRemote(raw)
 }
 
+// HeadCommit returns the commit at HEAD of the worktree containing path (§9).
+// A repository with no commit yet (unborn HEAD) has no commit: an empty string
+// without error. A folder that is not inside a Git worktree is not_found.
+func (i *Inspector) HeadCommit(ctx context.Context, path string) (string, error) {
+	dir, err := resolvePath(path)
+	if err != nil {
+		return "", err
+	}
+	stdout, stderr, err := i.run(ctx, dir, "rev-parse", "--verify", "--quiet", "HEAD")
+	if err != nil {
+		var exit *exec.ExitError
+		// Exit 1 with no stderr is an unborn branch: no commit yet. Inside a
+		// worktree only; a folder outside one exits 128 with the discovery
+		// message, which classify maps to not_found.
+		if errors.As(err, &exit) && exit.ExitCode() == 1 && strings.TrimSpace(stderr) == "" {
+			if _, rootErr := i.WorktreeRoot(ctx, dir); rootErr != nil {
+				return "", rootErr
+			}
+			return "", nil
+		}
+		return "", i.classify(dir, stderr, err)
+	}
+	return strings.TrimSpace(stdout), nil
+}
+
+// WorktreeDirty reports whether the worktree containing path has uncommitted
+// changes, tracked or untracked (§9). A folder that is not inside a Git
+// worktree is not_found.
+func (i *Inspector) WorktreeDirty(ctx context.Context, path string) (bool, error) {
+	dir, err := resolvePath(path)
+	if err != nil {
+		return false, err
+	}
+	stdout, stderr, err := i.run(ctx, dir, "status", "--porcelain", "--untracked-files=normal")
+	if err != nil {
+		return false, i.classify(dir, stderr, err)
+	}
+	return strings.TrimSpace(stdout) != "", nil
+}
+
 // configGet reads a single local key. Git exits 1 with no output when the key
 // is absent, which is not an error here.
 func (i *Inspector) configGet(ctx context.Context, dir string, key string) (string, error) {

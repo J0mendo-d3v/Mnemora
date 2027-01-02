@@ -128,6 +128,12 @@ func (fakeTx) InsertEvidence(context.Context, EvidenceRecord) error { return nil
 func (fakeTx) ListEvidence(context.Context, domain.ID, domain.ID) ([]EvidenceRecord, error) {
 	return nil, nil
 }
+func (fakeTx) InsertCodeStateFiles(context.Context, domain.ID, []CodeStateFileRecord) error {
+	return nil
+}
+func (fakeTx) ListCodeStateFiles(context.Context, domain.ID) ([]CodeStateFileRecord, error) {
+	return nil, nil
+}
 
 // idempotency
 func (fakeTx) FindIdempotencyKey(context.Context, string) (IdempotencyRecord, error) {
@@ -155,7 +161,9 @@ func (fakeInspector) WorktreeRoot(context.Context, string) (string, error) { ret
 func (fakeInspector) MainWorktreeRoot(context.Context, string) (string, error) {
 	return "", nil
 }
-func (fakeInspector) RemoteHint(context.Context, string) (string, error) { return "", nil }
+func (fakeInspector) RemoteHint(context.Context, string) (string, error)  { return "", nil }
+func (fakeInspector) HeadCommit(context.Context, string) (string, error)  { return "", nil }
+func (fakeInspector) WorktreeDirty(context.Context, string) (bool, error) { return false, nil }
 
 // search
 func (fakeTx) ExactDuplicate(context.Context, DuplicateQuery) (domain.ID, bool, error) {
