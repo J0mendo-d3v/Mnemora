@@ -41,7 +41,7 @@ func (h *t5) scheduledReplacement(t *testing.T, key string, memoryID domain.ID, 
 // openSuccessionCases lists the open succession cases of one memory.
 func (h *t5) openSuccessionCases(t *testing.T, memoryID domain.ID) []PendingCase {
 	t.Helper()
-	res, err := h.agentPending(t, PendingRequest{ProjectID: domain.ID("")})
+	res, err := h.trustedPending(t, PendingRequest{ProjectID: domain.ID("")})
 	if err != nil {
 		t.Fatalf("Pending = %v", err)
 	}

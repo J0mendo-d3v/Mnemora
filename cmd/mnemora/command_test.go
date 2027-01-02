@@ -1019,3 +1019,68 @@ func TestPendingBatchUsesDistinctIdempotencyKeyPerCase(t *testing.T) {
 		t.Errorf("retried resolve output %q does not report the original closure", out)
 	}
 }
+
+// T186 (§15, §16, S5, S6, D-E6-1): pending with no --project lists the open
+// cases of every project for a person, an agent called without --project gets
+// invalid_input, and nothing is written.
+func TestPendingCommandWithoutProjectByActor(t *testing.T) {
+	f := newFixture(t)
+	first := f.saveDecision("Usamos SQLite como motor de base.", f.folder("one"))
+	second := f.saveDecision("Usamos WAL para escribir el diario.", f.folder("two"))
+	countCases := func() int {
+		db, err := sql.Open("sqlite", "file:"+f.dbPath+"?mode=ro&_busy_timeout=5000")
+		if err != nil {
+			t.Fatalf("open raw db: %v", err)
+		}
+		defer func() { _ = db.Close() }()
+		var n int
+		if err := db.QueryRow("SELECT count(*) FROM pending_cases").Scan(&n); err != nil {
+			t.Fatalf("count pending_cases: %v", err)
+		}
+		return n
+	}
+	before := countCases()
+
+	// A person without --project sees both projects' cases.
+	code, out, errOut := f.runCommand("", "pending")
+	if code != 0 {
+		t.Fatalf("pending as person exit = %d, stderr %q, stdout %q", code, errOut, out)
+	}
+	for _, want := range []string{string(first.PendingCaseID), string(second.PendingCaseID)} {
+		if !strings.Contains(out, want) {
+			t.Errorf("pending output does not list case %q:\n%s", want, out)
+		}
+	}
+	if errors := errOut; errors != "" {
+		t.Errorf("pending as person wrote stderr: %q", errors)
+	}
+
+	// An agent without --project is refused with invalid_input.
+	code, out, errOut = f.runCommand("", "--actor-kind", "agent", "pending")
+	if code != 1 {
+		t.Fatalf("pending as agent without project exit = %d, want 1; stdout %q stderr %q", code, out, errOut)
+	}
+	if !strings.Contains(errOut, "[invalid_input]") ||
+		!strings.Contains(errOut, terminal.ErrorText(terminal.Spanish, "invalid_input")) {
+		t.Errorf("stderr %q does not carry the translated invalid_input text", errOut)
+	}
+	if strings.Contains(out, string(first.PendingCaseID)) || strings.Contains(out, string(second.PendingCaseID)) {
+		t.Errorf("agent without project saw cases in stdout:\n%s", out)
+	}
+
+	// The --project filter still narrows the list for a person.
+	code, out, errOut = f.runCommand("", "pending", "--project", string(first.ProjectID))
+	if code != 0 {
+		t.Fatalf("pending with project exit = %d, stderr %q, stdout %q", code, errOut, out)
+	}
+	if !strings.Contains(out, string(first.PendingCaseID)) || strings.Contains(out, string(second.PendingCaseID)) {
+		t.Errorf("pending with project %q output:\n%s", first.ProjectID, out)
+	}
+
+	if after := countCases(); after != before {
+		t.Errorf("pending wrote pending_cases: %d -> %d", before, after)
+	}
+	if status, _ := caseStatus(t, f.dbPath, first.PendingCaseID); status != "open" {
+		t.Errorf("case %q status = %q, want open", first.PendingCaseID, status)
+	}
+}
