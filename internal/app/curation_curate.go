@@ -30,7 +30,9 @@ type SignalMemory struct {
 }
 
 // SharedTopicKey is one topic_key carried by several in-force memories of the
-// same project or global (§11.1, §13).
+// same project, or by several global ones (§11.1, §13). A project's memories
+// and the global ones never group together, and two projects never share a
+// group.
 type SharedTopicKey struct {
 	TopicKey  string
 	MemoryIDs []domain.ID
@@ -341,11 +343,16 @@ func (d Dependencies) curateEntityMissing(ctx context.Context, tx port.MemoryTx,
 
 // collectSignals builds the signal list of §13 (D-E6-7): each in-force memory
 // appears once with its reasons (isolated, empty entities, empty evidence),
-// the shared topic keys are listed per key, and every list returns at most
-// SignalListLimit entries in a stable order with the complete total.
+// the shared topic keys are listed per key and per scope group (the memories
+// of one project, or the global ones, never mixing projects or a project with
+// the globals), and every list returns at most SignalListLimit entries in a
+// stable order with the complete total.
 func (d Dependencies) collectSignals(ctx context.Context, tx port.MemoryTx, memoryIDs []domain.ID, now time.Time) (*Signals, error) {
 	signals := &Signals{Memories: []SignalMemory{}, SharedTopicKeys: []SharedTopicKey{}}
-	sharedTopics := map[string][]domain.ID{}
+	// sharedTopics groups the in-force memories carrying a topic key by their
+	// scope group: a project id for a project memory, empty for the global
+	// ones, so no two projects and no project and globals ever share an entry.
+	sharedTopics := map[string]map[string][]domain.ID{}
 	for _, memoryID := range memoryIDs {
 		record, err := tx.CurrentMemory(ctx, memoryID)
 		if err != nil {
@@ -380,14 +387,24 @@ func (d Dependencies) collectSignals(ctx context.Context, tx port.MemoryTx, memo
 		if len(entities) == 0 {
 			reasons = append(reasons, SignalEmptyEntities)
 		}
-		if !hasEvidenceAtVersion(evidence, record.CurrentVersion) {
+		// §13: evidence is a property of the memory, not only of its current
+		// version: a memory that keeps evidence rows from an earlier version is
+		// not reported with empty evidence.
+		if len(evidence) == 0 {
 			reasons = append(reasons, SignalEmptyEvidence)
 		}
 		if len(reasons) > 0 {
 			signals.Memories = append(signals.Memories, SignalMemory{MemoryID: record.ID, Reasons: reasons})
 		}
 		if key := version.TopicKey(); key != "" {
-			sharedTopics[key] = append(sharedTopics[key], record.ID)
+			group := string(record.ProjectID)
+			if record.Scope == domain.ScopeGlobal {
+				group = ""
+			}
+			if sharedTopics[group] == nil {
+				sharedTopics[group] = map[string][]domain.ID{}
+			}
+			sharedTopics[group][key] = append(sharedTopics[group][key], record.ID)
 		}
 	}
 	sort.Slice(signals.Memories, func(i, j int) bool {
@@ -397,22 +414,33 @@ func (d Dependencies) collectSignals(ctx context.Context, tx port.MemoryTx, memo
 	if len(signals.Memories) > SignalListLimit {
 		signals.Memories = signals.Memories[:SignalListLimit]
 	}
-	keys := make([]string, 0, len(sharedTopics))
-	for key, ids := range sharedTopics {
-		if len(ids) < 2 {
-			continue
+	type sharedGroup struct {
+		key   string
+		group string
+	}
+	groups := make([]sharedGroup, 0, len(sharedTopics))
+	for group, byKey := range sharedTopics {
+		for key, ids := range byKey {
+			if len(ids) < 2 {
+				continue
+			}
+			groups = append(groups, sharedGroup{key: key, group: group})
 		}
-		keys = append(keys, key)
 	}
-	sort.Strings(keys)
-	signals.TotalSharedTopicKeys = len(keys)
-	if len(keys) > SignalListLimit {
-		keys = keys[:SignalListLimit]
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].key != groups[j].key {
+			return groups[i].key < groups[j].key
+		}
+		return groups[i].group < groups[j].group
+	})
+	signals.TotalSharedTopicKeys = len(groups)
+	if len(groups) > SignalListLimit {
+		groups = groups[:SignalListLimit]
 	}
-	for _, key := range keys {
-		ids := append([]domain.ID(nil), sharedTopics[key]...)
+	for _, entry := range groups {
+		ids := append([]domain.ID(nil), sharedTopics[entry.group][entry.key]...)
 		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-		signals.SharedTopicKeys = append(signals.SharedTopicKeys, SharedTopicKey{TopicKey: key, MemoryIDs: ids})
+		signals.SharedTopicKeys = append(signals.SharedTopicKeys, SharedTopicKey{TopicKey: entry.key, MemoryIDs: ids})
 	}
 	return signals, nil
 }
