@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/J0mendo-d3v/Mnemora/internal/domain"
 	"github.com/J0mendo-d3v/Mnemora/internal/port"
 )
 
@@ -132,14 +133,25 @@ func TestT200MigratesV4ToV5KeepingRowsAndRebuildingIndex(t *testing.T) {
 	}
 	openBefore := countRows(t, store, "SELECT count(*) FROM pending_cases")
 	err = insertDuplicate("case-dup-reversed", "decision-active", "note-1")
-	if err == nil || !strings.Contains(err.Error(), "pending_cases_open_pair") {
-		t.Errorf("reverse-order duplicate insert = %v, want pending_cases_open_pair refusal", err)
+	if err == nil || !strings.Contains(err.Error(), "constraint: second_memory_id") {
+		t.Errorf("reverse-order duplicate insert = %v, want constraint: second_memory_id", err)
 	}
 	if got := countRows(t, store, "SELECT count(*) FROM pending_cases"); got != openBefore {
 		t.Errorf("pending_cases rows after refused reverse pair = %d, want %d", got, openBefore)
 	}
 	if err := insertDuplicate("case-dup-2", "note-1", "decision-preliminary"); err != nil {
 		t.Errorf("insert duplicate case sharing a memory = %v, want success", err)
+	}
+	// A new duplicate case cannot share the pair with an open contradiction.
+	if _, err := store.write.ExecContext(context.Background(),
+		`INSERT INTO pending_cases(id, version, actor_kind, agent_id, device_id, created_at,
+			kind, cause_code, project_id, memory_id, second_memory_id, reason, status)
+			VALUES('case-contra-pair', 1, 'agent', 'agent-1', 'device-1', '2026-01-02T03:04:05.000000000Z',
+				'contradiction', 'contradiction', 'p1', 'decision-global', 'decision-confirmed', 'se contradicen', 'open')`); err != nil {
+		t.Fatalf("insert contradiction case: %v", err)
+	}
+	if err := insertDuplicate("case-dup-vs-contradiction", "decision-confirmed", "decision-global"); err == nil {
+		t.Error("duplicate case sharing a pair with an open contradiction was accepted")
 	}
 	for _, tc := range []struct {
 		name, memoryID, secondMemoryID string
@@ -282,5 +294,102 @@ func TestCodeStateFilesAreImmutableAndDeleteRequiresWindow(t *testing.T) {
 	}
 	if got := countRows(t, store, "SELECT count(*) FROM code_state_files"); got != 0 {
 		t.Errorf("code_state_files rows after authorised delete = %d, want 0", got)
+	}
+}
+
+// T200 (§3): v4 may hold duplicate cases with no, self or reversed pair; v5
+// migrates them unchanged, rules new rows only, keeps them readable/closable.
+func TestT200MigratesV4WithLegacyUnpairedAndReversedDuplicates(t *testing.T) {
+	legacy := []struct{ id, memoryID, second string }{
+		{"case-legacy-unpaired", "note-1", ""},
+		{"case-legacy-self", "decision-confirmed", "decision-confirmed"},
+		{"case-legacy-pair-a", "decision-active", "decision-preliminary"},
+		{"case-legacy-pair-b", "decision-preliminary", "decision-active"},
+	}
+	rawDup := `INSERT INTO pending_cases(id, version, actor_kind, device_id, created_at,
+		kind, cause_code, project_id, memory_id, second_memory_id, status)
+		VALUES(?, 1, 'mnemora', 'mnemora', '2026-01-02T03:04:05.000000000Z',
+			'mechanical', 'duplicate', 'p1', ?, NULLIF(?, ''), 'open')` // shared by legacy and raw-insert cases
+	path := filepath.Join(t.TempDir(), "mnemora.db")
+	buildV4File(t, path)
+	raw := rawOpen(t, path, url.Values{"_pragma": {"busy_timeout(1000)"}})
+	for _, c := range legacy {
+		execRaw(t, raw, rawDup, c.id, c.memoryID, c.second)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatalf("close v4 file: %v", err)
+	}
+	before := rawDump(t, path)["pending_cases"]
+	store := openStoreAt(t, path, testOptions())
+
+	var version string
+	if err := store.write.QueryRowContext(context.Background(),
+		"SELECT value FROM metadata WHERE key = 'schema_version'").Scan(&version); err != nil {
+		t.Fatalf("read schema_version: %v", err)
+	}
+	if version != "5" {
+		t.Fatalf("schema_version = %q, want 5", version)
+	}
+	if after := storeDump(t, store)["pending_cases"]; !reflect.DeepEqual(before, after) {
+		t.Errorf("rows changed during migration:\nbefore: %v\nafter:  %v", before, after)
+	}
+	getCase := func(id string) port.CaseRecord {
+		var got port.CaseRecord
+		inReadTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+			var err error
+			got, err = tx.GetCase(ctx, domain.ID(id), "")
+			return err
+		})
+		return got
+	}
+	for _, c := range legacy {
+		if got := getCase(c.id); got.Status != domain.CaseStatusOpen ||
+			got.CauseCode != domain.CaseCauseDuplicate {
+			t.Errorf("legacy case %s = %+v, want open duplicate", c.id, got)
+		}
+	}
+	// New invalid duplicate cases are refused by the port and by the database.
+	for i, tc := range []struct{ memoryID, second string }{
+		{"decision-global", ""},
+		{"decision-global", "decision-global"},
+		{"decision-preliminary", "decision-active"},
+	} {
+		id := domain.ID("case-new-" + string(rune('a'+i)))
+		err := store.WithinTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+			return tx.InsertCase(ctx, port.CaseRecord{
+				ID: id, Version: 1,
+				Actor: domain.Actor{Kind: domain.ActorMnemora, DeviceID: "mnemora"}, CreatedAt: fixedTime(),
+				Kind: domain.CaseKindMechanical, CauseCode: domain.CaseCauseDuplicate,
+				ProjectID: "p1", MemoryID: domain.ID(tc.memoryID),
+				SecondMemoryID: domain.ID(tc.second), Status: domain.CaseStatusOpen,
+			})
+		})
+		if !domain.IsCode(err, domain.CodeInvalidInput) {
+			t.Errorf("new duplicate case %+v = %v, want invalid_input", tc, err)
+		}
+		if _, err := store.write.ExecContext(context.Background(), rawDup,
+			"raw-"+string(rune('a'+i)), tc.memoryID, tc.second); err == nil {
+			t.Errorf("raw duplicate insert %+v succeeded, want refusal", tc)
+		}
+	}
+	if after := storeDump(t, store)["pending_cases"]; !reflect.DeepEqual(before, after) {
+		t.Errorf("refused inserts changed rows:\nbefore: %v\nafter:  %v", before, after)
+	}
+	// Every legacy row closes: cause_gone, or memory_deleted with no reason.
+	for i, c := range legacy {
+		resolution, reason := domain.CaseResolutionCauseGone, "the legacy cause is gone"
+		if i == 1 {
+			resolution, reason = domain.CaseResolutionMemoryDeleted, ""
+		}
+		inTx(t, store, func(ctx context.Context, tx port.MemoryTx) error {
+			_, err := tx.CloseCase(ctx, port.CaseClosure{
+				CaseID: domain.ID(c.id), Resolution: resolution, ResolutionReason: reason,
+				Actor: actorPerson(), ResolvedAt: fixedTime().Add(time.Hour),
+			})
+			return err
+		})
+		if got := getCase(c.id); got.Status != domain.CaseStatusClosed {
+			t.Errorf("legacy case %s after closing = %q, want closed", c.id, got.Status)
+		}
 	}
 }

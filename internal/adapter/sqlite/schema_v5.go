@@ -70,11 +70,11 @@ var schemaV5 = []string{
 		CONSTRAINT ck_memory_id CHECK (
 			kind NOT IN ('approval', 'succession') OR memory_id IS NOT NULL
 		),
-		-- A contradiction and the mechanical duplicate case name two distinct
-		-- memories: the pair is mandatory in both (§3, §13).
+		-- A contradiction names two distinct memories. The mechanical duplicate
+		-- pair is enforced for new rows by a trigger below, never against the
+		-- legacy rows a valid v4 file may hold (§13, D-E6-4).
 		CONSTRAINT ck_second_memory_id CHECK (
-			(kind <> 'contradiction' AND NOT (kind = 'mechanical' AND cause_code = 'duplicate')) OR
-			(memory_id IS NOT NULL AND second_memory_id IS NOT NULL AND memory_id <> second_memory_id)
+			kind <> 'contradiction' OR (memory_id IS NOT NULL AND second_memory_id IS NOT NULL AND memory_id <> second_memory_id)
 		),
 		-- A contradiction carries the reason the client declared, except when
 		-- the case is closed: deletion blanks the text of a closed case only
@@ -156,12 +156,12 @@ var schemaV5 = []string{
 	`CREATE UNIQUE INDEX pending_cases_open_cause ON pending_cases(kind, cause_code, memory_id)
 		WHERE status = 'open' AND kind <> 'contradiction'
 			AND NOT (kind = 'mechanical' AND cause_code = 'duplicate')`,
-	// In contradiction and in the mechanical duplicate case, at most one open
-	// case per unordered pair.
+	// In contradiction, at most one open case per unordered pair. The
+	// mechanical duplicate case gets the same rule from an insert trigger
+	// below, so a legacy v4 file with reversed open duplicate rows migrates.
 	`CREATE UNIQUE INDEX pending_cases_open_pair ON pending_cases(
 		min(memory_id, second_memory_id), max(memory_id, second_memory_id))
-		WHERE status = 'open'
-			AND (kind = 'contradiction' OR (kind = 'mechanical' AND cause_code = 'duplicate'))`,
+		WHERE status = 'open' AND kind = 'contradiction'`,
 	`CREATE INDEX pending_cases_open_project ON pending_cases(project_id, created_at)
 		WHERE status = 'open'`,
 	`CREATE INDEX pending_cases_memory ON pending_cases(memory_id)`,
@@ -267,6 +267,39 @@ var schemaV5 = []string{
 			AND (NEW.resolution_reason IS NULL OR trim(NEW.resolution_reason) = '')
 		BEGIN
 			SELECT RAISE(ABORT, 'check: ck_resolution_reason');
+		END`,
+
+	// A mechanical duplicate case names a mandatory distinct pair of memories
+	// for every new row (§3, §13). The rule is a trigger, not a table CHECK,
+	// so the unpaired rows a valid v4 file may hold are copied untouched.
+	`CREATE TRIGGER pending_cases_duplicate_pair_insert
+		BEFORE INSERT ON pending_cases
+		WHEN NEW.kind = 'mechanical' AND NEW.cause_code = 'duplicate'
+			AND (NEW.memory_id IS NULL OR NEW.second_memory_id IS NULL
+				OR NEW.memory_id = NEW.second_memory_id)
+		BEGIN
+			SELECT RAISE(ABORT, 'check: ck_second_memory_id');
+		END`,
+
+	// At most one open mechanical duplicate case per unordered pair, and never
+	// one sharing the pair with another open case of the pair (§3, §13, D-E6-4):
+	// a new duplicate case collides with an open contradiction or duplicate
+	// that shares the pair, in either order. A legacy duplicate with no pair or
+	// a self pair shares no pair with anyone, so it never blocks a new row.
+	// The rule is an insert trigger, so legacy v4 rows stay as they are.
+	`CREATE TRIGGER pending_cases_duplicate_unique_insert
+		BEFORE INSERT ON pending_cases
+		WHEN NEW.kind = 'mechanical' AND NEW.cause_code = 'duplicate' AND NEW.status = 'open'
+			AND NEW.memory_id IS NOT NULL AND NEW.second_memory_id IS NOT NULL
+			AND EXISTS (
+				SELECT 1 FROM pending_cases
+				WHERE status = 'open'
+					AND (kind = 'contradiction' OR (kind = 'mechanical' AND cause_code = 'duplicate'))
+					AND ((memory_id = NEW.memory_id AND second_memory_id = NEW.second_memory_id)
+						OR (memory_id = NEW.second_memory_id AND second_memory_id = NEW.memory_id))
+			)
+		BEGIN
+			SELECT RAISE(ABORT, 'constraint: second_memory_id');
 		END`,
 
 	// --- memory_versions: the informative commit of the version ---

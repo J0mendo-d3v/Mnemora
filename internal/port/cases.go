@@ -73,14 +73,20 @@ func (r CaseRecord) Validate() error {
 		return domain.NewError(domain.CodeInvalidInput, "project_id", nil)
 	}
 	if r.Kind == domain.CaseKindContradiction || (r.Kind == domain.CaseKindMechanical && r.CauseCode == domain.CaseCauseDuplicate) {
-		if r.MemoryID.IsEmpty() {
-			return domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
-		}
-		if r.SecondMemoryID.IsEmpty() {
-			return domain.NewError(domain.CodeInvalidInput, "second_memory_id", nil)
-		}
-		if r.SecondMemoryID == r.MemoryID {
-			return domain.NewError(domain.CodeInvalidInput, "second_memory_id", nil)
+		// The mandatory pair of the mechanical duplicate case is a rule for
+		// new rows, in the schema and here: a valid v4 file may hold unpaired
+		// legacy rows, which stay readable and closable and are never
+		// rewritten (§13, D-E6-4).
+		if r.Kind == domain.CaseKindContradiction || r.Status == domain.CaseStatusOpen {
+			if r.MemoryID.IsEmpty() {
+				return domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
+			}
+			if r.SecondMemoryID.IsEmpty() {
+				return domain.NewError(domain.CodeInvalidInput, "second_memory_id", nil)
+			}
+			if r.SecondMemoryID == r.MemoryID {
+				return domain.NewError(domain.CodeInvalidInput, "second_memory_id", nil)
+			}
 		}
 	}
 	if r.Kind == domain.CaseKindContradiction {
