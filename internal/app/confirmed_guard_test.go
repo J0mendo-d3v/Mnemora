@@ -205,7 +205,7 @@ func TestT166NoAgentOperationChangesAConfirmedDecision(t *testing.T) {
 		{"project_id", func(r *UpdateRequest, s setup) { r.ProjectID = s.decision.ProjectID }},
 		{"topic_key", func(r *UpdateRequest, s setup) { r.TopicKey = ptr("t166/clave") }},
 		{"authority", func(r *UpdateRequest, s setup) { r.Authority = "user_confirmed" }},
-		{"code_state", func(r *UpdateRequest, s setup) { r.CodeState = "dirty" }},
+		{"code_state", func(r *UpdateRequest, s setup) { r.CodeState = []CodeStateInput{{FilePath: "dirty"}} }},
 		{"evidence", func(r *UpdateRequest, s setup) {
 			r.Evidence = []EvidenceInput{reportEvidence("informe que apoya la decision")}
 		}},

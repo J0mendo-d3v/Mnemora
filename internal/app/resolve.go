@@ -89,12 +89,24 @@ func (d Dependencies) resolve(ctx context.Context, req ResolveRequest) (ResolveR
 	}
 	filtered.ResolutionReason = reason
 
+	// §9: an approval that inserts a version records the commit and dirty flag
+	// of the memory's worktree, computed before the write transaction opens so
+	// no transaction waits on Git. An idempotent replay answers the stored
+	// result without recomputing it.
+	codeState := codeStateWrite{}
+	if !d.hasStoredIdempotencyAnswer(ctx, req.IdempotencyKey) {
+		codeState, err = d.resolveCodeState(ctx, req.CaseID)
+		if err != nil {
+			return ResolveResult{}, err
+		}
+	}
+
 	fingerprintRequest := filtered
 	fingerprintRequest.Actor = req.Actor
 
 	result, err := withIdempotency(ctx, d, "resolve", req.IdempotencyKey, fingerprintRequest,
 		func(ctx context.Context, tx port.MemoryTx) (ResolveResult, error) {
-			return d.applyResolve(ctx, tx, fingerprintRequest, markers)
+			return d.applyResolve(ctx, tx, fingerprintRequest, markers, codeState)
 		})
 	if err != nil {
 		return ResolveResult{}, err
@@ -127,6 +139,7 @@ func (d Dependencies) applyResolve(
 	tx port.MemoryTx,
 	req ResolveRequest,
 	markers []secretfilter.Marker,
+	codeState codeStateWrite,
 ) (ResolveResult, error) {
 	record, err := tx.GetCase(ctx, req.CaseID, "")
 	if err != nil {
@@ -147,7 +160,7 @@ func (d Dependencies) applyResolve(
 		return ResolveResult{}, domain.NewError(domain.CodeForbidden, "case_id", nil)
 	}
 	if record.Kind == domain.CaseKindSuccession {
-		return d.applyResolveSuccession(ctx, tx, record, req, markers)
+		return d.applyResolveSuccession(ctx, tx, record, req, markers, codeState)
 	}
 	if record.Kind != domain.CaseKindApproval {
 		// Only approval and contradiction cases are resolvable in this slice
@@ -202,7 +215,7 @@ func (d Dependencies) applyResolve(
 	// ["replacement"] (§5). Approving applies the replacement; rejecting leaves
 	// the confirmed memory intact.
 	if isReplacementProposalCase(record) {
-		result, err = d.resolveReplacementProposal(ctx, tx, record, req, memory, version, now, result)
+		result, err = d.resolveReplacementProposal(ctx, tx, record, req, memory, version, now, result, codeState)
 		if err != nil {
 			return ResolveResult{}, err
 		}
@@ -211,7 +224,7 @@ func (d Dependencies) applyResolve(
 		case domain.CaseCauseConfirmedDecisionChange:
 			// §5: approving a proposed change applies exactly the proposed
 			// values as a new selected version under the expected_version check.
-			result, err = d.resolveConfirmedDecisionChange(ctx, tx, record, req, memory, version, now, result)
+			result, err = d.resolveConfirmedDecisionChange(ctx, tx, record, req, memory, version, now, result, codeState)
 			if err != nil {
 				return ResolveResult{}, err
 			}
@@ -322,4 +335,68 @@ func (d Dependencies) applyResolveContradiction(
 		SecondMemoryID:   record.SecondMemoryID,
 		SecretMarkers:    markers,
 	}, nil
+}
+
+// resolveCodeState computes the informative commit and dirty flag of the
+// memory whose approval or restoration may insert a version (§9), outside the
+// write transaction. A case or memory that cannot be read here is decided by
+// the transaction, so absence returns the empty state.
+func (d Dependencies) resolveCodeState(ctx context.Context, caseID domain.ID) (codeStateWrite, error) {
+	if caseID.IsEmpty() {
+		return codeStateWrite{}, nil
+	}
+	var memoryID domain.ID
+	var inputs []CodeStateInput
+	hasInputs := false
+	err := d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
+		record, err := tx.GetCase(ctx, caseID, "")
+		if err != nil {
+			return nil
+		}
+		switch {
+		case record.Kind == domain.CaseKindSuccession:
+			memoryID = record.MemoryID
+		case isReplacementProposalCase(record):
+			// The new version is inserted on the proposed replacement.
+			replacementID, _ := replacementProposalTarget(record)
+			memoryID = replacementID
+		case record.Kind == domain.CaseKindApproval && record.CauseCode == domain.CaseCauseConfirmedDecisionChange:
+			memoryID = record.MemoryID
+			// A proposal that carries code_state names the paths of the new
+			// version: their fingerprints are computed here, outside the
+			// transaction, from the proposal paths and never from a client
+			// fingerprint (§9, T197).
+			for _, field := range record.ProposedFields {
+				if field != "code_state" {
+					continue
+				}
+				decoded, decodeErr := decodeProposedChange(record.ProposedChange)
+				if decodeErr != nil {
+					return nil
+				}
+				raw, ok := decoded["code_state"]
+				if !ok {
+					return nil
+				}
+				paths, pathsErr := codeStateProposalPaths(raw)
+				if pathsErr != nil {
+					return nil
+				}
+				inputs = paths
+				hasInputs = true
+			}
+		}
+		return nil
+	})
+	if err != nil || memoryID.IsEmpty() {
+		return codeStateWrite{}, nil
+	}
+	worktree, ok := d.worktreePathOutsideTx(ctx, memoryID)
+	if !ok {
+		return codeStateWrite{}, nil
+	}
+	if !hasInputs {
+		inputs = nil
+	}
+	return d.prepareCodeState(ctx, worktree, inputs)
 }

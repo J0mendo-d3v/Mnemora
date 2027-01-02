@@ -55,7 +55,7 @@ type UpdateRequest struct {
 	// Inputs of later slices: any value is rejected naming the field and
 	// saying it is not available yet (D1).
 	Authority     string
-	CodeState     string
+	CodeState     []CodeStateInput
 	Evidence      []EvidenceInput
 	Relationships []RelationshipInput
 }
@@ -130,12 +130,27 @@ func (d Dependencies) update(ctx context.Context, req UpdateRequest, trusted boo
 		return UpdateResult{}, err
 	}
 
+	// §9: the code state of the version this update may create is computed
+	// before the write transaction opens, against the memory's worktree; an
+	// idempotent replay answers the stored result without recomputing it.
+	codeState := codeStateWrite{}
+	if !d.hasStoredIdempotencyAnswer(ctx, req.IdempotencyKey) {
+		// A memory that cannot be read here is decided by the transaction:
+		// computing against an unknown worktree would report the wrong field.
+		if worktree, ok := d.worktreePathOutsideTx(ctx, req.MemoryID); ok {
+			codeState, err = d.prepareCodeState(ctx, worktree, filtered.CodeState)
+			if err != nil {
+				return UpdateResult{}, err
+			}
+		}
+	}
+
 	fingerprintRequest := filtered
 	fingerprintRequest.Actor = req.Actor
 
 	return withIdempotency(ctx, d, "update", req.IdempotencyKey, fingerprintRequest,
 		func(ctx context.Context, tx port.MemoryTx) (UpdateResult, error) {
-			return d.applyUpdate(ctx, tx, fingerprintRequest, req.IdempotencyKey, trusted, markers, evidence, flags, existingFlags)
+			return d.applyUpdate(ctx, tx, fingerprintRequest, req.IdempotencyKey, trusted, markers, evidence, flags, existingFlags, codeState)
 		})
 }
 
@@ -144,9 +159,6 @@ func (d Dependencies) update(ctx context.Context, req UpdateRequest, trusted boo
 // authority as input (§5). Provenance is checked inside the transaction like
 // in save.
 func checkUpdateOutOfScope(req UpdateRequest, trusted bool) error {
-	if err := domain.AdmitAbsent("code_state", req.CodeState); err != nil {
-		return err
-	}
 	if len(req.Relationships) > 0 {
 		return domain.NewError(domain.CodeInvalidInput, "relationships", map[string]any{"available": false})
 	}
@@ -280,6 +292,7 @@ func (d Dependencies) applyUpdate(
 	evidence []evidenceRow,
 	evidenceFlags []bool,
 	existingFlags map[domain.ID]bool,
+	codeState codeStateWrite,
 ) (UpdateResult, error) {
 	// The idempotency key is free text too (§7); checked inside the
 	// transaction so a retry of a stored key answers the same as the first call.
@@ -325,6 +338,21 @@ func (d Dependencies) applyUpdate(
 	currentEntities, err := tx.EntitiesOfVersion(ctx, req.MemoryID, record.CurrentVersion)
 	if err != nil {
 		return UpdateResult{}, err
+	}
+	// §9, D-E6-11: an update without code_state keeps the files and
+	// fingerprints of the previous version unchanged; with code_state they are
+	// replaced by the freshly computed ones.
+	currentRecords, err := tx.ListCodeStateFiles(ctx, current.ID())
+	if err != nil {
+		return UpdateResult{}, err
+	}
+	currentCodeState := carryOverCodeState(currentRecords)
+	nextCodeState := currentCodeState
+	if req.CodeState != nil {
+		nextCodeState = codeState.Files
+		if nextCodeState == nil {
+			nextCodeState = []CodeStateFile{}
+		}
 	}
 
 	now := d.now()
@@ -430,7 +458,7 @@ func (d Dependencies) applyUpdate(
 			proposedEntities = append(proposedEntities, candidate)
 		}
 	}
-	proposals, err := d.updateProposalChanges(ctx, tx, req, record, current, next, proposedEntities)
+	proposals, err := d.updateProposalChanges(ctx, tx, req, record, current, next, proposedEntities, currentCodeState, nextCodeState)
 	if err != nil {
 		return UpdateResult{}, err
 	}
@@ -485,6 +513,8 @@ func (d Dependencies) applyUpdate(
 			Confidence:      next.confidence,
 			ValidFrom:       next.validFrom,
 			ValidUntil:      next.validUntil,
+			Dirty:           codeState.Dirty,
+			Commit:          codeState.Commit,
 			Entities:        nextEntities,
 		})
 	}
@@ -509,7 +539,7 @@ func (d Dependencies) applyUpdate(
 		newProvenance = domain.ProvenanceDeclared
 		origin := current.ProvenanceLevel()
 		if (origin == domain.ProvenanceCited || origin == domain.ProvenanceSelected) &&
-			keyOnlyChange(current, currentEntities, next, nextEntities) {
+			keyOnlyChange(current, currentEntities, next, nextEntities, sameCodeStateFiles(currentCodeState, nextCodeState)) {
 			confirmed, err := isConfirmedDecision(ctx, tx, current)
 			if err != nil {
 				return UpdateResult{}, err
@@ -535,7 +565,8 @@ func (d Dependencies) applyUpdate(
 	// the same. The duplicate condition of §11 appears only by an update that
 	// changes the content, the type or the component, so an unchanged version
 	// never surfaces one (§13).
-	if sameVersion(current, candidate) && sameEntitySet(currentEntities, nextEntities) {
+	if sameVersion(current, candidate) && sameEntitySet(currentEntities, nextEntities) &&
+		sameCodeStateFiles(currentCodeState, nextCodeState) {
 		// Nothing changed: no version is created. §3, §6: adding or correcting
 		// evidence creates no version and never changes provenance_level or
 		// raises authority, so an evidence-only trusted update writes no
@@ -695,6 +726,11 @@ func (d Dependencies) applyUpdate(
 	if err := tx.InsertVersion(ctx, newVersion); err != nil {
 		return UpdateResult{}, err
 	}
+	// §3, §9: the code_state_files rows of the new version are written in the
+	// same transaction that inserted it.
+	if err := d.insertCodeStateFiles(ctx, tx, newVersion.ID(), nextCodeState); err != nil {
+		return UpdateResult{}, err
+	}
 	for _, entity := range nextEntities {
 		if err := tx.LinkEntity(ctx, port.MemoryEntityLink{
 			MemoryID:      req.MemoryID,
@@ -793,7 +829,10 @@ type nextVersionFields struct {
 
 // keyOnlyChange reports whether the only versioned change the update makes is
 // topic_key and/or scope_component, with the entity set untouched (§5).
-func keyOnlyChange(current domain.MemoryVersion, currentEntities []domain.Entity, next nextVersionFields, nextEntities []domain.Entity) bool {
+func keyOnlyChange(current domain.MemoryVersion, currentEntities []domain.Entity, next nextVersionFields, nextEntities []domain.Entity, sameCodeState bool) bool {
+	if !sameCodeState {
+		return false
+	}
 	if next.content != current.Content() ||
 		next.source != current.Source() ||
 		next.memoryType != current.MemoryType() ||

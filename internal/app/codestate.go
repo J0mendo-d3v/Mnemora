@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/J0mendo-d3v/Mnemora/internal/domain"
+	"github.com/J0mendo-d3v/Mnemora/internal/port"
 )
 
 // CodeStateInput is one relevant file a write names for the code state (§9).
@@ -147,4 +148,140 @@ func (d Dependencies) worktreeState(ctx context.Context, worktreePath string) (s
 		return "", nil, err
 	}
 	return commit, &dirty, nil
+}
+
+// codeStateWrite is the code state a write computed before its transaction
+// opens (§9): the informative commit and uncommitted-changes flag of the
+// version, and the files to record. Files nil means the write carries no
+// code_state and the previous version's rows are carried over; a non-nil
+// slice (even empty) replaces them with the freshly computed ones.
+type codeStateWrite struct {
+	Files  []CodeStateFile
+	Commit string
+	Dirty  *bool
+}
+
+// prepareCodeState computes the code state files a write names against the
+// worktree and reads the informative commit and dirty flag (§9). It runs
+// outside the write transaction, so no transaction waits on the file system or
+// Git. A nil inputs slice is an absent code_state: no files are computed.
+func (d Dependencies) prepareCodeState(ctx context.Context, worktreePath string, inputs []CodeStateInput) (codeStateWrite, error) {
+	var out codeStateWrite
+	if inputs != nil {
+		files, err := d.computeCodeState(worktreePath, inputs)
+		if err != nil {
+			return codeStateWrite{}, err
+		}
+		if files == nil {
+			files = []CodeStateFile{}
+		}
+		out.Files = files
+	}
+	commit, dirty, err := d.worktreeState(ctx, worktreePath)
+	if err != nil {
+		return codeStateWrite{}, err
+	}
+	out.Commit = commit
+	out.Dirty = dirty
+	return out, nil
+}
+
+// insertCodeStateFiles stores the computed files as rows of the immutable
+// version just inserted (§3, §9), inside the caller's write transaction.
+func (d Dependencies) insertCodeStateFiles(
+	ctx context.Context,
+	tx port.MemoryTx,
+	versionID domain.ID,
+	files []CodeStateFile,
+) error {
+	records := make([]port.CodeStateFileRecord, 0, len(files))
+	for _, file := range files {
+		records = append(records, port.CodeStateFileRecord{
+			MemoryVersionID: versionID,
+			FilePath:        file.FilePath,
+			Fingerprint:     file.Fingerprint,
+		})
+	}
+	return tx.InsertCodeStateFiles(ctx, versionID, records)
+}
+
+// copyCodeStateFiles copies every code_state_files row of one immutable
+// version onto another inside the caller's transaction, so an update without
+// code_state and an approval that derives a version keep their files and
+// fingerprints unchanged (§9, D-E6-11).
+func (d Dependencies) copyCodeStateFiles(ctx context.Context, tx port.MemoryTx, fromVersionID, toVersionID domain.ID) error {
+	records, err := tx.ListCodeStateFiles(ctx, fromVersionID)
+	if err != nil {
+		return err
+	}
+	return d.insertCodeStateFiles(ctx, tx, toVersionID, carryOverCodeState(records))
+}
+
+// carryOverCodeState converts the rows of the previous version into the files
+// an update without code_state keeps unchanged (§9, D-E6-11).
+func carryOverCodeState(records []port.CodeStateFileRecord) []CodeStateFile {
+	out := make([]CodeStateFile, 0, len(records))
+	for _, record := range records {
+		out = append(out, CodeStateFile{FilePath: record.FilePath, Fingerprint: record.Fingerprint})
+	}
+	return out
+}
+
+// sameCodeStateFiles reports whether two sets of files carry the same paths
+// and fingerprints, whatever their order.
+func sameCodeStateFiles(a, b []CodeStateFile) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	index := make(map[string]string, len(a))
+	for _, file := range a {
+		index[file.FilePath] = file.Fingerprint
+	}
+	for _, file := range b {
+		fingerprint, ok := index[file.FilePath]
+		if !ok || fingerprint != file.Fingerprint {
+			return false
+		}
+	}
+	return true
+}
+
+// hasStoredIdempotencyAnswer reports whether key already has a stored answer
+// (§3, §15). It runs before the code state is computed outside the write
+// transaction, so an idempotent replay answers the stored result without
+// recomputing file fingerprints or Git state (T198, §9).
+func (d Dependencies) hasStoredIdempotencyAnswer(ctx context.Context, key string) bool {
+	if strings.TrimSpace(key) == "" {
+		return false
+	}
+	found := false
+	err := d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
+		if _, err := tx.FindIdempotencyKey(ctx, key); err == nil {
+			found = true
+		}
+		return nil
+	})
+	return err == nil && found
+}
+
+// worktreePathOutsideTx reads the worktree_path of a memory before the write
+// transaction opens (§9). It reports false when the memory cannot be read, so
+// the write transaction itself produces the refusal over fresh reads.
+func (d Dependencies) worktreePathOutsideTx(ctx context.Context, memoryID domain.ID) (string, bool) {
+	if memoryID.IsEmpty() {
+		return "", false
+	}
+	var path string
+	err := d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
+		record, err := tx.CurrentMemory(ctx, memoryID)
+		if err != nil {
+			return err
+		}
+		path = record.WorktreePath
+		return nil
+	})
+	if err != nil {
+		return "", false
+	}
+	return path, true
 }

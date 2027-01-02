@@ -55,7 +55,7 @@ type SaveRequest struct {
 	// Inputs of later slices: any non-empty value is rejected naming the
 	// field and saying it is not available yet (D1).
 	Authority     string
-	CodeState     string
+	CodeState     []CodeStateInput
 	Evidence      []EvidenceInput
 	Relationships []RelationshipInput
 }
@@ -152,12 +152,27 @@ func (d Dependencies) save(ctx context.Context, req SaveRequest, trusted bool) (
 	base := saveEvidenceBase(resolved)
 	flags := verifiableFlags(evidence, base)
 
+	// §9: the code state a save records is computed before the write
+	// transaction opens, against the worktree the memory will carry. An
+	// idempotent replay answers the stored result without recomputing it.
+	codeState := codeStateWrite{}
+	if !d.hasStoredIdempotencyAnswer(ctx, req.IdempotencyKey) {
+		worktree := ""
+		if resolvedReady {
+			worktree = resolved.Worktree
+		}
+		codeState, err = d.prepareCodeState(ctx, worktree, filtered.CodeState)
+		if err != nil {
+			return SaveResult{}, err
+		}
+	}
+
 	fingerprintRequest := filtered
 	fingerprintRequest.Actor = req.Actor
 
 	result, err := withIdempotency(ctx, d, "save", req.IdempotencyKey, fingerprintRequest,
 		func(ctx context.Context, tx port.MemoryTx) (SaveResult, error) {
-			return d.applySave(ctx, tx, fingerprintRequest, req.IdempotencyKey, trusted, resolved, resolvedReady, pathGone, markers, evidence, flags, base)
+			return d.applySave(ctx, tx, fingerprintRequest, req.IdempotencyKey, trusted, resolved, resolvedReady, pathGone, markers, evidence, flags, base, codeState)
 		})
 	if err != nil {
 		return SaveResult{}, err
@@ -168,9 +183,6 @@ func (d Dependencies) save(ctx context.Context, req SaveRequest, trusted bool) (
 // checkSaveLaterInputs refuses every input of a later slice, naming the field
 // and saying it is not available yet (D1).
 func checkSaveLaterInputs(req SaveRequest) error {
-	if err := domain.AdmitAbsent("code_state", req.CodeState); err != nil {
-		return err
-	}
 	if err := checkRelationshipsShape(req.Relationships); err != nil {
 		return err
 	}
@@ -322,6 +334,7 @@ func (d Dependencies) applySave(
 	evidence []evidenceRow,
 	evidenceFlags []bool,
 	evidenceBase string,
+	codeState codeStateWrite,
 ) (SaveResult, error) {
 	// The idempotency key is free text too (§7): a secret in it makes the
 	// request invalid_input and the key is not stored. It is checked inside
@@ -463,6 +476,8 @@ func (d Dependencies) applySave(
 		Confidence:      req.Confidence,
 		ValidFrom:       validFrom,
 		ValidUntil:      validUntil,
+		Dirty:           codeState.Dirty,
+		Commit:          codeState.Commit,
 		Entities:        entities,
 	})
 	if err != nil {
@@ -513,6 +528,11 @@ func (d Dependencies) applySave(
 		return SaveResult{}, err
 	}
 	if err := tx.InsertVersion(ctx, version); err != nil {
+		return SaveResult{}, err
+	}
+	// §3, §9: the code_state_files rows of the version are written in the same
+	// transaction that inserted it.
+	if err := d.insertCodeStateFiles(ctx, tx, version.ID(), codeState.Files); err != nil {
 		return SaveResult{}, err
 	}
 	if scopeConfirmed || contentConfirmed {
