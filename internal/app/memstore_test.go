@@ -304,6 +304,12 @@ func (m *memTx) InsertEvidence(context.Context, port.EvidenceRecord) error { ret
 func (m *memTx) ListEvidence(context.Context, domain.ID, domain.ID) ([]port.EvidenceRecord, error) {
 	return nil, nil
 }
+func (m *memTx) InsertCodeStateFiles(context.Context, domain.ID, []port.CodeStateFileRecord) error {
+	return nil
+}
+func (m *memTx) ListCodeStateFiles(context.Context, domain.ID) ([]port.CodeStateFileRecord, error) {
+	return nil, nil
+}
 func (m *memTx) TraverseRelations(context.Context, port.TraverseQuery) (port.TraverseResult, error) {
 	return port.TraverseResult{}, domain.ErrNotFound
 }

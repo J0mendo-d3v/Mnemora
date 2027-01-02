@@ -46,6 +46,7 @@ type MemoryTx interface {
 	CaseRepository
 	RelationRepository
 	EvidenceRepository
+	CodeStateRepository
 	CleanupRepository
 	DeletionRepository
 }
@@ -557,8 +558,9 @@ type SecretDetector interface {
 }
 
 // RepositoryInspector reads Git facts for a path. It never mutates the
-// repository. Only the facts E1 needs are here; commits, uncommitted changes
-// and file fingerprints belong to the code state slice (E6).
+// repository. It covers project identity (§8) and the informative commit and
+// uncommitted-changes flag of the code state (§9); file fingerprints are
+// computed by the core without Git.
 type RepositoryInspector interface {
 	// CommonDir returns the absolute Git common directory of the repository
 	// containing path, or code NotFound when the path is not a repository.
@@ -575,4 +577,12 @@ type RepositoryInspector interface {
 	// so credentials a URL may carry never appear in the hint, and it is only
 	// an indication, never an identity (§8).
 	RemoteHint(ctx context.Context, path string) (string, error)
+	// HeadCommit returns the commit at HEAD of the worktree containing path,
+	// or an empty string when the repository has no commit yet; a folder that
+	// is not inside a Git worktree is code NotFound (§9).
+	HeadCommit(ctx context.Context, path string) (string, error)
+	// WorktreeDirty reports whether the worktree containing path has
+	// uncommitted changes, tracked or untracked; a folder that is not inside a
+	// Git worktree is code NotFound (§9).
+	WorktreeDirty(ctx context.Context, path string) (bool, error)
 }

@@ -325,3 +325,22 @@ func TestVersionDerivedValues(t *testing.T) {
 		t.Errorf("Authority(true) = %q, want %q", got, AuthorityUserConfirmed)
 	}
 }
+
+// §9, §3: commit is an optional informative part of a version: whitespace
+// counts as absent and a stored commit is returned trimmed and copy-safe.
+func TestVersionCommitIsOptionalAndTrimmed(t *testing.T) {
+	withCommit := validVersion(func(in *VersionInput) { in.Commit = "  abc123def  " })
+	if got := withCommit.Commit(); got != "abc123def" {
+		t.Errorf("Commit() = %q, want %q", got, "abc123def")
+	}
+	blank := validVersion(func(in *VersionInput) { in.Commit = "   " })
+	if got := blank.Commit(); got != "" {
+		t.Errorf("Commit() for blank input = %q, want empty", got)
+	}
+	if got := validVersion(nil).Commit(); got != "" {
+		t.Errorf("Commit() without input = %q, want empty", got)
+	}
+	if err := withCommit.Validate(); err != nil {
+		t.Errorf("Validate() with commit = %v, want nil", err)
+	}
+}

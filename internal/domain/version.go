@@ -53,6 +53,7 @@ type VersionInput struct {
 	ValidFrom       time.Time
 	ValidUntil      *time.Time
 	Dirty           *bool
+	Commit          string
 	Entities        []Entity
 	Evidence        []Evidence
 }
@@ -80,6 +81,7 @@ type MemoryVersion struct {
 	validFrom       time.Time
 	validUntil      *time.Time
 	dirty           *bool
+	commit          string
 	entities        []Entity
 	evidence        []Evidence
 }
@@ -188,6 +190,7 @@ func NewVersion(in VersionInput) (MemoryVersion, error) {
 		validFrom:       validFrom,
 		validUntil:      validUntil,
 		dirty:           dirty,
+		commit:          strings.TrimSpace(in.Commit),
 	}
 	if len(in.Entities) > 0 {
 		v.entities = make([]Entity, len(in.Entities))
@@ -305,6 +308,10 @@ func (v MemoryVersion) Dirty() *bool {
 	d := *v.dirty
 	return &d
 }
+
+// Commit is the informative commit of the code a version was written against
+// (§3, §9): empty when the folder has no Git or no commit yet.
+func (v MemoryVersion) Commit() string { return v.commit }
 
 // Entities returns a fresh slice; mutating it does not change the version.
 func (v MemoryVersion) Entities() []Entity {
