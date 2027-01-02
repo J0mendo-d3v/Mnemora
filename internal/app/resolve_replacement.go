@@ -39,6 +39,7 @@ func (d Dependencies) resolveReplacementProposal(
 	oldVersion domain.MemoryVersion,
 	now time.Time,
 	result ResolveResult,
+	codeState codeStateWrite,
 ) (ResolveResult, error) {
 	replacementID, proposedVersion := replacementProposalTarget(record)
 	if replacementID.IsEmpty() || proposedVersion < 1 {
@@ -130,7 +131,7 @@ func (d Dependencies) resolveReplacementProposal(
 			replacementStart = explicit
 		}
 		if _, err := d.insertApprovedCandidateVersion(ctx, tx, candidate, candidateVersion, replacementStart,
-			candidateVersion.ValidUntil(), domain.ProposalApproved, req.Actor, now); err != nil {
+			candidateVersion.ValidUntil(), domain.ProposalApproved, req.Actor, now, codeState); err != nil {
 			return ResolveResult{}, err
 		}
 	} else {
@@ -190,6 +191,8 @@ func (d Dependencies) resolveReplacementProposal(
 	if err != nil {
 		return ResolveResult{}, err
 	}
+	// §13: the confirmed memory left force through closeReplacedMemory, which
+	// curated it; the candidate's own curation ran on its new version.
 	result.MemoryID = candidate.ID
 	result.ReplacementID = candidate.ID
 	result.ValidUntil = &until
@@ -308,6 +311,7 @@ func (d Dependencies) insertApprovedCandidateVersion(
 	proposalState domain.ProposalState,
 	actor domain.Actor,
 	now time.Time,
+	codeState codeStateWrite,
 ) (domain.MemoryVersion, error) {
 	entities, err := tx.EntitiesOfVersion(ctx, candidate.ID, candidateVersion.VersionNumber())
 	if err != nil {
@@ -332,11 +336,18 @@ func (d Dependencies) insertApprovedCandidateVersion(
 		Confidence:      candidateVersion.Confidence(),
 		ValidFrom:       start,
 		ValidUntil:      validUntil,
+		Dirty:           codeState.Dirty,
+		Commit:          codeState.Commit,
 	})
 	if err != nil {
 		return domain.MemoryVersion{}, err
 	}
 	if err := tx.InsertVersion(ctx, created); err != nil {
+		return domain.MemoryVersion{}, err
+	}
+	// §9: the new version keeps the files and fingerprints of the version it
+	// derives from, without touching the immutable rows of that version.
+	if err := d.copyCodeStateFiles(ctx, tx, candidateVersion.ID(), created.ID()); err != nil {
 		return domain.MemoryVersion{}, err
 	}
 	for _, entity := range entities {
@@ -410,6 +421,11 @@ func (d Dependencies) insertApprovedCandidateVersion(
 	}
 	if err := d.confirmNewVersion(ctx, tx, candidate.ID, created.VersionNumber(), created,
 		candidate.Scope, actor, now); err != nil {
+		return domain.MemoryVersion{}, err
+	}
+	// §13: approving a replacement candidate and restoring a memory both leave
+	// this memory in force, so its mechanical curation runs here.
+	if err := d.curateMechanical(ctx, tx, candidate.ID, now); err != nil {
 		return domain.MemoryVersion{}, err
 	}
 	return created, nil

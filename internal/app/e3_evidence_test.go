@@ -738,16 +738,10 @@ func TestE3EvidenceNeverCreatesVersionOrChangesAuthority(t *testing.T) {
 }
 
 // D1/D-E3-7: inputs of later slices stay refused with invalid_input naming the
-// field (S5, S7). Relationships are admitted by save since E3T7; update still
-// refuses them, and code_state is still a later-slice input everywhere.
+// field (S5, S7). Relationships are admitted by save since E3T7 and code_state
+// since E6T7 (§9); update still refuses relationships.
 func TestE3EvidenceLaterSliceInputsStayRefused(t *testing.T) {
 	h := newT5(t)
-	folder := h.folder(t, "notes")
-	req := completeSave("later-save", "El motor de base de datos es SQLite.", folder)
-	req.CodeState = "main.go"
-	_, err := h.agentSave(t, req)
-	requireCode(t, err, domain.CodeInvalidInput, "code_state")
-
 	saved := h.saveOne(t, "later-upd", "El motor de base de datos es SQLite.")
 	upd := UpdateRequest{
 		IdempotencyKey:  "later-upd-1",
@@ -755,7 +749,7 @@ func TestE3EvidenceLaterSliceInputsStayRefused(t *testing.T) {
 		ExpectedVersion: 1,
 		Relationships:   []RelationshipInput{{Type: "relates_to", ToMemoryID: "m-1"}},
 	}
-	_, err = h.agentUpdate(t, upd)
+	_, err := h.agentUpdate(t, upd)
 	requireCode(t, err, domain.CodeInvalidInput, "relationships")
 }
 

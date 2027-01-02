@@ -36,6 +36,9 @@ func (fakeTx) CurrentMemory(context.Context, domain.ID) (MemoryRecord, error) {
 }
 func (fakeTx) PutMemory(context.Context, MemoryRecord) error    { return nil }
 func (fakeTx) UpdateMemory(context.Context, MemoryRecord) error { return nil }
+func (fakeTx) ListCurationMemories(context.Context, domain.ID, bool) ([]domain.ID, error) {
+	return nil, nil
+}
 func (fakeTx) CurrentVersion(context.Context, domain.ID) (domain.MemoryVersion, error) {
 	return domain.MemoryVersion{}, domain.ErrNotFound
 }
@@ -57,6 +60,9 @@ func (fakeTx) InsertEntity(context.Context, domain.Entity) (domain.Entity, error
 func (fakeTx) LinkEntity(context.Context, MemoryEntityLink) error { return nil }
 func (fakeTx) EntitiesOfVersion(context.Context, domain.ID, int) ([]domain.Entity, error) {
 	return nil, nil
+}
+func (fakeTx) HasMissingEntityLink(context.Context, domain.ID) (bool, error) {
+	return false, nil
 }
 
 // projects
@@ -128,6 +134,12 @@ func (fakeTx) InsertEvidence(context.Context, EvidenceRecord) error { return nil
 func (fakeTx) ListEvidence(context.Context, domain.ID, domain.ID) ([]EvidenceRecord, error) {
 	return nil, nil
 }
+func (fakeTx) InsertCodeStateFiles(context.Context, domain.ID, []CodeStateFileRecord) error {
+	return nil
+}
+func (fakeTx) ListCodeStateFiles(context.Context, domain.ID) ([]CodeStateFileRecord, error) {
+	return nil, nil
+}
 
 // idempotency
 func (fakeTx) FindIdempotencyKey(context.Context, string) (IdempotencyRecord, error) {
@@ -155,11 +167,16 @@ func (fakeInspector) WorktreeRoot(context.Context, string) (string, error) { ret
 func (fakeInspector) MainWorktreeRoot(context.Context, string) (string, error) {
 	return "", nil
 }
-func (fakeInspector) RemoteHint(context.Context, string) (string, error) { return "", nil }
+func (fakeInspector) RemoteHint(context.Context, string) (string, error)  { return "", nil }
+func (fakeInspector) HeadCommit(context.Context, string) (string, error)  { return "", nil }
+func (fakeInspector) WorktreeDirty(context.Context, string) (bool, error) { return false, nil }
 
 // search
 func (fakeTx) ExactDuplicate(context.Context, DuplicateQuery) (domain.ID, bool, error) {
 	return "", false, nil
+}
+func (fakeTx) ExactDuplicates(context.Context, DuplicateQuery) ([]domain.ID, error) {
+	return nil, nil
 }
 func (fakeTx) TopicMatches(context.Context, TopicQuery) ([]BriefEntry, error) { return nil, nil }
 func (fakeTx) SearchText(context.Context, TextQuery) ([]BriefEntry, error)    { return nil, nil }

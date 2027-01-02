@@ -32,25 +32,36 @@ func inForceCondition(alias string) string {
 // an update never matches its own still-current version. It never reads, let
 // alone returns, a memory of another project.
 func (t *msTx) ExactDuplicate(ctx context.Context, query port.DuplicateQuery) (domain.ID, bool, error) {
+	ids, err := t.ExactDuplicates(ctx, query)
+	if err != nil || len(ids) == 0 {
+		return "", false, err
+	}
+	return ids[0], true, nil
+}
+
+// ExactDuplicates returns every currently valid exact duplicate of the query
+// ordered by memory id. It is the single implementation of the criterion
+// ExactDuplicate applies, so both lookups can never diverge (§11, §13).
+func (t *msTx) ExactDuplicates(ctx context.Context, query port.DuplicateQuery) ([]domain.ID, error) {
 	if !query.Scope.Valid() {
-		return "", false, domain.NewError(domain.CodeInvalidInput, "scope", nil)
+		return nil, domain.NewError(domain.CodeInvalidInput, "scope", nil)
 	}
 	if query.MemoryType != "" && !query.MemoryType.Valid() {
-		return "", false, domain.NewError(domain.CodeInvalidInput, "memory_type", nil)
+		return nil, domain.NewError(domain.CodeInvalidInput, "memory_type", nil)
 	}
 	if query.Scope == domain.ScopeProject && query.ProjectID.IsEmpty() {
-		return "", false, domain.NewError(domain.CodeInvalidInput, "project_id", nil)
+		return nil, domain.NewError(domain.CodeInvalidInput, "project_id", nil)
 	}
 	if query.At.IsZero() {
-		return "", false, domain.NewError(domain.CodeInvalidInput, "at", nil)
+		return nil, domain.NewError(domain.CodeInvalidInput, "at", nil)
 	}
 	at, err := formatTime(query.At, "at")
 	if err != nil {
-		return "", false, err
+		return nil, err
 	}
 	normalized := domain.NormalizeContent(query.Content)
 	if normalized == "" {
-		return "", false, nil
+		return make([]domain.ID, 0), nil
 	}
 
 	where := []string{
@@ -86,22 +97,23 @@ func (t *msTx) ExactDuplicate(ctx context.Context, query port.DuplicateQuery) (d
 	rows, err := t.query(ctx, `SELECT m.id FROM memories m
 		JOIN memory_versions v ON v.memory_id = m.id
 		WHERE `+strings.Join(where, " AND ")+`
-		ORDER BY m.id ASC LIMIT 1`, args...)
+		ORDER BY m.id ASC`, args...)
 	if err != nil {
-		return "", false, err
+		return nil, err
 	}
 	defer rows.Close()
-	if !rows.Next() {
-		if err := rows.Err(); err != nil {
-			return "", false, fmt.Errorf("sqlite: find exact duplicate: %w", err)
+	out := make([]domain.ID, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("sqlite: scan exact duplicate: %w", err)
 		}
-		return "", false, nil
+		out = append(out, domain.ID(id))
 	}
-	var id string
-	if err := rows.Scan(&id); err != nil {
-		return "", false, fmt.Errorf("sqlite: scan exact duplicate: %w", err)
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: find exact duplicate: %w", err)
 	}
-	return domain.ID(id), true, nil
+	return out, nil
 }
 
 // TopicMatches returns the memories valid at the query instant that share the

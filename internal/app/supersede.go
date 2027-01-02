@@ -40,7 +40,7 @@ type SupersedeRequest struct {
 	// Inputs of later slices: any value is rejected naming the field (D1).
 	ProposeOnly   bool
 	Authority     string
-	CodeState     string
+	CodeState     []CodeStateInput
 	Relationships []RelationshipInput
 }
 
@@ -104,12 +104,34 @@ func (d Dependencies) supersede(ctx context.Context, req SupersedeRequest, trust
 		return SupersedeResult{}, err
 	}
 
+	// §9: the code state a supersede records on the replacement version is
+	// computed before the write transaction opens, against the worktree the
+	// new memory inherits from the replaced one; an idempotent replay answers
+	// the stored result without recomputing it.
+	codeState := codeStateWrite{}
+	if !d.hasStoredIdempotencyAnswer(ctx, req.IdempotencyKey) {
+		// A memory that cannot be read here is decided by the transaction for
+		// the other fields; a supersede that carries code_state cannot compute
+		// it, so it surfaces the read error and writes nothing (§9).
+		worktree, readErr := d.worktreePathOutsideTxErr(ctx, req.MemoryID)
+		if readErr != nil {
+			if filtered.CodeState != nil {
+				return SupersedeResult{}, readErr
+			}
+		} else {
+			codeState, err = d.prepareCodeState(ctx, worktree, filtered.CodeState)
+			if err != nil {
+				return SupersedeResult{}, err
+			}
+		}
+	}
+
 	fingerprintRequest := filtered
 	fingerprintRequest.Actor = req.Actor
 
 	return withIdempotency(ctx, d, "supersede", req.IdempotencyKey, fingerprintRequest,
 		func(ctx context.Context, tx port.MemoryTx) (SupersedeResult, error) {
-			return d.applySupersede(ctx, tx, fingerprintRequest, req.IdempotencyKey, trusted, markers, evidence, flags)
+			return d.applySupersede(ctx, tx, fingerprintRequest, req.IdempotencyKey, trusted, markers, evidence, flags, codeState)
 		})
 }
 
@@ -117,9 +139,6 @@ func (d Dependencies) supersede(ctx context.Context, req SupersedeRequest, trust
 func checkSupersedeOutOfScope(req SupersedeRequest) error {
 	if req.ProposeOnly {
 		return domain.NewError(domain.CodeInvalidInput, "propose_only", map[string]any{"available": false})
-	}
-	if err := domain.AdmitAbsent("code_state", req.CodeState); err != nil {
-		return err
 	}
 	if len(req.Relationships) > 0 {
 		return domain.NewError(domain.CodeInvalidInput, "relationships", map[string]any{"available": false})
@@ -145,6 +164,7 @@ func (d Dependencies) filterSupersede(req SupersedeRequest) (SupersedeRequest, [
 		TopicKey:       req.TopicKey,
 		Entities:       req.Entities,
 		Evidence:       req.Evidence,
+		CodeState:      req.CodeState,
 	}
 	filtered, markers, err := d.filterSave(save)
 	if err != nil {
@@ -159,6 +179,7 @@ func (d Dependencies) filterSupersede(req SupersedeRequest) (SupersedeRequest, [
 	out.TopicKey = filtered.TopicKey
 	out.Entities = filtered.Entities
 	out.Evidence = filtered.Evidence
+	out.CodeState = filtered.CodeState
 	return out, markers, nil
 }
 
@@ -202,6 +223,7 @@ func (d Dependencies) applySupersede(
 	markers []secretfilter.Marker,
 	evidence []evidenceRow,
 	evidenceFlags []bool,
+	codeState codeStateWrite,
 ) (SupersedeResult, error) {
 	if len(d.Detector.Find(idempotencyKey)) > 0 {
 		return SupersedeResult{}, domain.NewError(domain.CodeInvalidInput, "idempotency_key", nil)
@@ -245,7 +267,7 @@ func (d Dependencies) applySupersede(
 			// candidate would do so, so it stays forbidden on scope.
 			return SupersedeResult{}, domain.NewError(domain.CodeForbidden, "scope", nil)
 		}
-		return d.applySupersedeProposal(ctx, tx, req, old, oldVersion, markers, evidence, evidenceFlags, now)
+		return d.applySupersedeProposal(ctx, tx, req, old, oldVersion, markers, evidence, evidenceFlags, codeState, now)
 	}
 	// §3: a replaced memory has at most one vigente supersedes relation.
 	relations, err := tx.ListRelations(ctx, old.ID, visibilityProject(old))
@@ -306,7 +328,7 @@ func (d Dependencies) applySupersede(
 	if !useExisting {
 		newID = d.IDs.NewID()
 		created, version, entities, err := d.prepareReplacementMemory(ctx, tx, req, old, oldVersion, newID,
-			newValidFrom, provenance, trusted, evidence, evidenceFlags, now)
+			newValidFrom, provenance, trusted, evidence, evidenceFlags, codeState, now)
 		if err != nil {
 			return SupersedeResult{}, err
 		}
@@ -314,6 +336,11 @@ func (d Dependencies) applySupersede(
 			return SupersedeResult{}, err
 		}
 		if err := tx.InsertVersion(ctx, version); err != nil {
+			return SupersedeResult{}, err
+		}
+		// §3, §9: the code_state_files rows of the new version are written in
+		// the same transaction that inserted it.
+		if err := d.insertCodeStateFiles(ctx, tx, version.ID(), codeState.Files); err != nil {
 			return SupersedeResult{}, err
 		}
 		if err := d.storeReplacementExtras(ctx, tx, req, created, version, entities, provenance, trusted, evidence, now); err != nil {
@@ -332,6 +359,14 @@ func (d Dependencies) applySupersede(
 	relationID, until, err := d.closeReplacedMemory(ctx, tx, old, newID, newValidFrom, req.Actor, now)
 	if err != nil {
 		return SupersedeResult{}, err
+	}
+	// §13: a new replacement memory is in force from its start in this write,
+	// so its mechanical curation runs here; the replaced memory was curated by
+	// closeReplacedMemory when it left force.
+	if !useExisting {
+		if err := d.curateMechanical(ctx, tx, newID, now); err != nil {
+			return SupersedeResult{}, err
+		}
 	}
 
 	return SupersedeResult{
@@ -365,6 +400,7 @@ func (d Dependencies) applySupersedeProposal(
 	markers []secretfilter.Marker,
 	evidence []evidenceRow,
 	evidenceFlags []bool,
+	codeState codeStateWrite,
 	now time.Time,
 ) (SupersedeResult, error) {
 	// §5: a second proposal of the same cause on the same memory writes
@@ -417,7 +453,7 @@ func (d Dependencies) applySupersedeProposal(
 			return SupersedeResult{}, err
 		}
 		created, version, entities, err := d.prepareReplacementMemory(ctx, tx, req, old, oldVersion, candidateID,
-			newValidFrom, provenance, false, evidence, evidenceFlags, now)
+			newValidFrom, provenance, false, evidence, evidenceFlags, codeState, now)
 		if err != nil {
 			return SupersedeResult{}, err
 		}
@@ -430,6 +466,10 @@ func (d Dependencies) applySupersedeProposal(
 			return SupersedeResult{}, err
 		}
 		if err := tx.InsertVersion(ctx, version); err != nil {
+			return SupersedeResult{}, err
+		}
+		// §3, §9: the candidate version records the code state of the write.
+		if err := d.insertCodeStateFiles(ctx, tx, version.ID(), codeState.Files); err != nil {
 			return SupersedeResult{}, err
 		}
 		if err := d.storeReplacementExtras(ctx, tx, req, created, version, entities, provenance, false, evidence, now); err != nil {
@@ -483,6 +523,7 @@ func (d Dependencies) prepareReplacementMemory(
 	trusted bool,
 	evidence []evidenceRow,
 	evidenceFlags []bool,
+	codeState codeStateWrite,
 	now time.Time,
 ) (port.MemoryRecord, domain.MemoryVersion, []domain.Entity, error) {
 	memoryType := domain.MemoryType(strings.TrimSpace(string(req.MemoryType)))
@@ -519,6 +560,8 @@ func (d Dependencies) prepareReplacementMemory(
 		Confidence:      req.Confidence,
 		ValidFrom:       validFrom,
 		ValidUntil:      validUntil,
+		Dirty:           codeState.Dirty,
+		Commit:          codeState.Commit,
 		Entities:        entities,
 	})
 	if err != nil {
@@ -699,6 +742,11 @@ func (d Dependencies) closeReplacedMemory(
 	// its other open cases stay open.
 	if err := d.absorbCaseWithReason(ctx, tx, caseProjectID(old), old.ID,
 		domain.CaseCauseUnconfirmedDecision, "superseded", now); err != nil {
+		return "", time.Time{}, err
+	}
+	// §13, D-E6-5: the replaced memory stopped being in force, so its open
+	// mechanical incomplete_memory and duplicate cases close with cause_gone.
+	if err := d.curateMechanical(ctx, tx, old.ID, now); err != nil {
 		return "", time.Time{}, err
 	}
 	return relationID, until, nil

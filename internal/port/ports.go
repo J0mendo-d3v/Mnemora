@@ -46,6 +46,7 @@ type MemoryTx interface {
 	CaseRepository
 	RelationRepository
 	EvidenceRepository
+	CodeStateRepository
 	CleanupRepository
 	DeletionRepository
 }
@@ -87,6 +88,11 @@ type MemoryRepository interface {
 	// mutable column of the record is written, the §5 proposal columns
 	// included, so a caller must carry them forward from CurrentMemory.
 	UpdateMemory(ctx context.Context, record MemoryRecord) error
+	// ListCurationMemories returns the ids of the memories mechanical curation
+	// covers (§13), ordered by id: every memory when projectID is empty and
+	// globalsOnly is false, the memories of projectID plus the global ones when
+	// projectID is set, and only the global memories when globalsOnly is true.
+	ListCurationMemories(ctx context.Context, projectID domain.ID, globalsOnly bool) ([]domain.ID, error)
 }
 
 // MemoryRecord is the mutable row `memories` of §3. TopicKey is the
@@ -169,6 +175,11 @@ type EntityRepository interface {
 	// id, project and creation instant. It returns an empty slice for a
 	// version with no entities.
 	EntitiesOfVersion(ctx context.Context, memoryID domain.ID, versionNumber int) ([]domain.Entity, error)
+	// HasMissingEntityLink reports whether any memory_entities row of the
+	// memory links an entity id that does not exist (§13). EntitiesOfVersion
+	// inner-joins entities, so a broken link is invisible there and needs this
+	// direct probe.
+	HasMissingEntityLink(ctx context.Context, memoryID domain.ID) (bool, error)
 }
 
 // MemoryEntityLink is one `memory_entities` row of §3: an entity belonging to
@@ -500,6 +511,11 @@ type SearchRepository interface {
 	// and the global memories, and a global lookup sees the global memories
 	// only.
 	ExactDuplicate(ctx context.Context, query DuplicateQuery) (memoryID domain.ID, ok bool, err error)
+	// ExactDuplicates returns the ids of every currently valid memory that is
+	// an exact duplicate of the query (§11, §13), ordered by memory id, with
+	// the same criterion ExactDuplicate applies. It returns an empty slice
+	// when there is none.
+	ExactDuplicates(ctx context.Context, query DuplicateQuery) ([]domain.ID, error)
 	// TopicMatches returns the brief entries of the currently valid memories
 	// that share the normalised topic_key of the query within the same project
 	// plus the global ones (§11.1). It returns an empty slice when the key is
@@ -557,8 +573,9 @@ type SecretDetector interface {
 }
 
 // RepositoryInspector reads Git facts for a path. It never mutates the
-// repository. Only the facts E1 needs are here; commits, uncommitted changes
-// and file fingerprints belong to the code state slice (E6).
+// repository. It covers project identity (§8) and the informative commit and
+// uncommitted-changes flag of the code state (§9); file fingerprints are
+// computed by the core without Git.
 type RepositoryInspector interface {
 	// CommonDir returns the absolute Git common directory of the repository
 	// containing path, or code NotFound when the path is not a repository.
@@ -575,4 +592,12 @@ type RepositoryInspector interface {
 	// so credentials a URL may carry never appear in the hint, and it is only
 	// an indication, never an identity (§8).
 	RemoteHint(ctx context.Context, path string) (string, error)
+	// HeadCommit returns the commit at HEAD of the worktree containing path,
+	// or an empty string when the repository has no commit yet; a folder that
+	// is not inside a Git worktree is code NotFound (§9).
+	HeadCommit(ctx context.Context, path string) (string, error)
+	// WorktreeDirty reports whether the worktree containing path has
+	// uncommitted changes, tracked or untracked; a folder that is not inside a
+	// Git worktree is code NotFound (§9).
+	WorktreeDirty(ctx context.Context, path string) (bool, error)
 }

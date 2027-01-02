@@ -341,3 +341,33 @@ func TestEvidenceRecordValidate(t *testing.T) {
 		})
 	}
 }
+
+// §3: a code_state_files row names its immutable version, a relative file path
+// and the fingerprint Mnemora computed; every part is required and the path
+// and fingerprint are trimmed-non-empty.
+func TestCodeStateFileRecordValidate(t *testing.T) {
+	valid := CodeStateFileRecord{
+		MemoryVersionID: "version-1",
+		FilePath:        "internal/app/evidence.go",
+		Fingerprint:     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("Validate(valid) = %v, want nil", err)
+	}
+	cases := []struct {
+		name      string
+		mutate    func(*CodeStateFileRecord)
+		wantField string
+	}{
+		{"empty version id", func(r *CodeStateFileRecord) { r.MemoryVersionID = "" }, "memory_version_id"},
+		{"blank file path", func(r *CodeStateFileRecord) { r.FilePath = " \t " }, "file_path"},
+		{"blank fingerprint", func(r *CodeStateFileRecord) { r.Fingerprint = "  " }, "fingerprint"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			record := valid
+			tc.mutate(&record)
+			wantInvalidInput(t, record.Validate(), tc.wantField)
+		})
+	}
+}

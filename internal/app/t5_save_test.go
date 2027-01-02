@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -165,33 +164,9 @@ func TestT5SaveRejectsAuthorityAsInput(t *testing.T) {
 func TestT5SaveRejectsLaterSliceInputsNamingTheField(t *testing.T) {
 	h := newT5(t)
 	folder := h.folder(t, "notes")
-	cases := []struct {
-		name  string
-		shape func(*SaveRequest)
-		field string
-	}{
-		{"code_state", func(r *SaveRequest) { r.CodeState = "main.go" }, "code_state"},
-		{"code_state_subscript", func(r *SaveRequest) { r.CodeState = "a main.go" }, "code_state"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			req := completeSave("later-"+tc.name, "contenido valido", folder)
-			tc.shape(&req)
-			_, err := h.agentSave(t, req)
-			requireCode(t, err, domain.CodeInvalidInput, tc.field)
-			var de *domain.Error
-			if !errors.As(err, &de) {
-				t.Fatalf("err = %v, want *domain.Error", err)
-			}
-			if de.Data["available"] != false {
-				t.Errorf("error data = %+v, want available=false", de.Data)
-			}
-
-			// A trusted client is refused exactly the same way in E1.
-			_, err = h.trustedSave(t, req)
-			requireCode(t, err, domain.CodeInvalidInput, tc.field)
-		})
-	}
+	// code_state is admitted since E6T7 (§9): it is no longer a later-slice
+	// input refused with available=false; its file paths are validated by
+	// T196 instead (see TestE6T196CodeStateRejectsEveryInvalidPath).
 	// An agent asking global scope proposes the move and keeps the memory in
 	// its project (E3T4, T07). Since E3T5 the trusted client saves directly in
 	// global scope with its own confirm_global (T08); that path is covered by

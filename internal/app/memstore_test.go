@@ -94,6 +94,9 @@ func (m *memTx) PutMemory(context.Context, port.MemoryRecord) error { return nil
 func (m *memTx) UpdateMemory(context.Context, port.MemoryRecord) error {
 	return nil
 }
+func (m *memTx) ListCurationMemories(context.Context, domain.ID, bool) ([]domain.ID, error) {
+	return nil, nil
+}
 func (m *memTx) CurrentVersion(context.Context, domain.ID) (domain.MemoryVersion, error) {
 	return domain.MemoryVersion{}, domain.ErrNotFound
 }
@@ -114,6 +117,9 @@ func (m *memTx) InsertEntity(_ context.Context, entity domain.Entity) (domain.En
 func (m *memTx) LinkEntity(context.Context, port.MemoryEntityLink) error { return nil }
 func (m *memTx) EntitiesOfVersion(context.Context, domain.ID, int) ([]domain.Entity, error) {
 	return nil, nil
+}
+func (m *memTx) HasMissingEntityLink(context.Context, domain.ID) (bool, error) {
+	return false, nil
 }
 
 func (m *memTx) InsertProject(_ context.Context, project port.ProjectRecord, first port.ProjectLocationRecord) (port.ProjectRecord, port.ProjectLocationRecord, error) {
@@ -304,6 +310,12 @@ func (m *memTx) InsertEvidence(context.Context, port.EvidenceRecord) error { ret
 func (m *memTx) ListEvidence(context.Context, domain.ID, domain.ID) ([]port.EvidenceRecord, error) {
 	return nil, nil
 }
+func (m *memTx) InsertCodeStateFiles(context.Context, domain.ID, []port.CodeStateFileRecord) error {
+	return nil
+}
+func (m *memTx) ListCodeStateFiles(context.Context, domain.ID) ([]port.CodeStateFileRecord, error) {
+	return nil, nil
+}
 func (m *memTx) TraverseRelations(context.Context, port.TraverseQuery) (port.TraverseResult, error) {
 	return port.TraverseResult{}, domain.ErrNotFound
 }
@@ -346,6 +358,9 @@ func (m *memTx) ReplaceIdempotencyResult(_ context.Context, key string, result [
 // in-memory store keeps just enough of it to satisfy the port.
 func (m *memTx) ExactDuplicate(context.Context, port.DuplicateQuery) (domain.ID, bool, error) {
 	return "", false, nil
+}
+func (m *memTx) ExactDuplicates(context.Context, port.DuplicateQuery) ([]domain.ID, error) {
+	return nil, nil
 }
 func (m *memTx) TopicMatches(context.Context, port.TopicQuery) ([]port.BriefEntry, error) {
 	return nil, nil

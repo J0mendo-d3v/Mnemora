@@ -252,7 +252,7 @@ Mnemora mantendrá una lista de pendientes con los casos que requieran criterio.
 
 **Decisión confirmada.** La curación mecánica, sin modelo generativo, detecta memorias aisladas y enlaces rotos, y cierra los casos pendientes que ya quedaron resueltos.
 
-*(propuesta)* Además, detecta entidades citadas que no existen y mantiene como máximo un caso abierto por causa. Un caso mecánico se cierra solo cuando desaparece su causa; los casos que requieren criterio nunca se cierran automáticamente, salvo dos excepciones que dejan registro: cuando un caso de reemplazo absorbe el de confirmación y cuando el usuario borra la memoria. Una memoria aislada es una señal, no un error.
+*(propuesta)* Además, detecta entidades citadas que no existen y mantiene como máximo un caso abierto por causa; los duplicados exactos son la excepción: un caso por par sin orden de memorias. Un caso mecánico se cierra solo cuando desaparece su causa; los casos que requieren criterio nunca se cierran automáticamente, salvo dos excepciones que dejan registro: cuando un caso de reemplazo absorbe el de confirmación y cuando el usuario borra la memoria. Una memoria aislada es una señal, no un error.
 
 **Decisión confirmada.** La curación conservará el historial: la memoria reemplazada se marca y se enlaza con la nueva mediante la relación `supersedes`, en lugar de borrarse. El borrado definitivo solo se realiza a petición del usuario (secciones 11.4, 12 y 14).
 

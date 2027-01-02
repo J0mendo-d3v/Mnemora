@@ -409,6 +409,12 @@ func buildResolveRequest(
 // proposed content next to the current one with its provenance and evidence
 // before asking for interactive confirmation (§16).
 func (u *ui) runPending(ctx context.Context, client *app.TrustedClientEntry, opts options) int {
+	// A person may list every project when no project is given; an agent
+	// called from this command needs project_id and gets invalid_input on it
+	// otherwise (§15, §16, D-E6-1).
+	if opts.actorKind == "agent" && strings.TrimSpace(opts.project) == "" {
+		return u.fail(domain.NewError(domain.CodeInvalidInput, "project_id", nil))
+	}
 	actor := u.personActor(opts)
 	res, err := client.Pending(ctx, app.PendingRequest{
 		Actor:     actor,

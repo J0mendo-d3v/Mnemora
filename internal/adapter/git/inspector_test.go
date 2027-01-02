@@ -610,3 +610,81 @@ func TestSubmoduleReturnsWorkingFolderAndOwnCommonDir(t *testing.T) {
 		t.Errorf("RemoteHint = %q, want normalised hint of the submodule origin", hint)
 	}
 }
+
+// §9: the informative commit and the uncommitted-changes flag are read through
+// the inspector from the worktree; a folder that is not a repository is
+// not_found, and a repository with no commit yet has no commit.
+func TestHeadCommitAndWorktreeDirty(t *testing.T) {
+	base := t.TempDir()
+	repo := initRepo(t, filepath.Join(base, "repo"))
+	inspector := newTestInspector(t)
+	ctx := context.Background()
+	wantHead := runGit(t, repo, "rev-parse", "HEAD")
+
+	commit, err := inspector.HeadCommit(ctx, repo)
+	if err != nil {
+		t.Fatalf("HeadCommit = %v", err)
+	}
+	if commit != wantHead {
+		t.Errorf("HeadCommit = %q, want %q", commit, wantHead)
+	}
+	dirty, err := inspector.WorktreeDirty(ctx, repo)
+	if err != nil {
+		t.Fatalf("WorktreeDirty(clean) = %v", err)
+	}
+	if dirty {
+		t.Error("WorktreeDirty(clean) = true, want false")
+	}
+
+	if err := os.WriteFile(filepath.Join(repo, "file.txt"), []byte("changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dirty, err = inspector.WorktreeDirty(ctx, repo)
+	if err != nil {
+		t.Fatalf("WorktreeDirty(modified) = %v", err)
+	}
+	if !dirty {
+		t.Error("WorktreeDirty(modified) = false, want true")
+	}
+
+	if err := os.WriteFile(filepath.Join(repo, "new.txt"), []byte("new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dirty, err = inspector.WorktreeDirty(ctx, repo)
+	if err != nil || !dirty {
+		t.Errorf("WorktreeDirty(untracked) = %v, %v, want true", dirty, err)
+	}
+
+	// A worktree of the repository reads its own HEAD and its own status.
+	worktree := filepath.Join(base, "worktree")
+	runGit(t, repo, "worktree", "add", "-q", worktree, "-b", "other")
+	wtCommit, err := inspector.HeadCommit(ctx, worktree)
+	if err != nil {
+		t.Fatalf("HeadCommit(worktree) = %v", err)
+	}
+	if wtCommit != wantHead {
+		t.Errorf("HeadCommit(worktree) = %q, want %q", wtCommit, wantHead)
+	}
+
+	plain := t.TempDir()
+	if _, err := inspector.HeadCommit(ctx, plain); !domain.IsCode(err, domain.CodeNotFound) {
+		t.Errorf("HeadCommit(plain) = %v, want not_found", err)
+	}
+	if _, err := inspector.WorktreeDirty(ctx, plain); !domain.IsCode(err, domain.CodeNotFound) {
+		t.Errorf("WorktreeDirty(plain) = %v, want not_found", err)
+	}
+
+	// An empty repository has a worktree root but no commit yet.
+	fresh := filepath.Join(base, "fresh")
+	if err := os.MkdirAll(fresh, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, fresh, "init", "-q", "-b", "main")
+	commit, err = inspector.HeadCommit(ctx, fresh)
+	if err != nil {
+		t.Fatalf("HeadCommit(unborn) = %v", err)
+	}
+	if commit != "" {
+		t.Errorf("HeadCommit(unborn) = %q, want no commit", commit)
+	}
+}

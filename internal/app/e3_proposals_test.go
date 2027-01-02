@@ -826,8 +826,35 @@ func TestT101ApproveGlobalScopeReportsExistingGlobalDuplicateAndNeverMerges(t *t
 			after.Scope, after.ProjectID, after.OriginProjectID, saved.ProjectID)
 	}
 	existingAfter := h.get(t, existing)
-	if !reflect.DeepEqual(existingAfter, existingBefore) {
+	// Every other field of the existing global duplicate is unchanged: content,
+	// versions, scope, authority, confirmations and evidence stay exactly as
+	// they were, never merged or rewritten.
+	beforeOther, afterOther := existingBefore, existingAfter
+	beforeOther.OpenCases, afterOther.OpenCases = nil, nil
+	if !reflect.DeepEqual(afterOther, beforeOther) {
 		t.Errorf("existing global duplicate changed:\n before %+v\n after  %+v", existingBefore, existingAfter)
+	}
+	// Its open cases differ exactly by the one mechanical duplicate case between
+	// the two global memories that the curation after the approval opened
+	// (§13, T101b).
+	if len(existingBefore.OpenCases) != 0 {
+		t.Errorf("existing global duplicate OpenCases before approval = %+v, want none", existingBefore.OpenCases)
+	}
+	if len(existingAfter.OpenCases) != 1 {
+		t.Fatalf("existing global duplicate OpenCases after approval = %+v, want exactly the open duplicate case", existingAfter.OpenCases)
+	}
+	dupCase := existingAfter.OpenCases[0]
+	if dupCase.Kind != domain.CaseKindMechanical || dupCase.CauseCode != domain.CaseCauseDuplicate ||
+		dupCase.Status != domain.CaseStatusOpen {
+		t.Errorf("open case of the existing global duplicate = %+v, want an open mechanical duplicate case", dupCase)
+	}
+	if !((dupCase.MemoryID == existing && dupCase.SecondMemoryID == saved.MemoryID) ||
+		(dupCase.MemoryID == saved.MemoryID && dupCase.SecondMemoryID == existing)) {
+		t.Errorf("duplicate case pair = (%q, %q), want the two global memories %q and %q in either order",
+			dupCase.MemoryID, dupCase.SecondMemoryID, existing, saved.MemoryID)
+	}
+	if !dupCase.ProjectID.IsEmpty() {
+		t.Errorf("duplicate case ProjectID = %q, want empty for two global memories", dupCase.ProjectID)
 	}
 	if n := countRows(t, openRawDB(t, h.dbPath), "memories"); n != 2 {
 		t.Errorf("memories = %d, want 2: the duplicate is reported, never merged", n)

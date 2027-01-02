@@ -28,8 +28,10 @@ import (
 // of E2 (§11, §12); version 3 adds pending_cases, relations and evidence and
 // the approval cases of the decisions E1 and E2 stored (E3, §3, §5, §6);
 // version 4 adds the immutable deletion marks registry and lets a memory be
-// deleted while a case or a proposal still names it (E5, §3, §14).
-const SchemaVersion = 4
+// deleted while a case or a proposal still names it (E5, §3, §14); version 5
+// adds code_state_files, the informative commit on memory_versions and the
+// mechanical duplicate case as one open case per unordered pair (E6, §3, §9).
+const SchemaVersion = 5
 
 // applicationID marks a Mnemora database so a foreign SQLite file is refused
 // instead of initialised over. "MNMR".
@@ -512,6 +514,18 @@ func migrateOn(ctx context.Context, conn *sql.Conn, busy time.Duration, clock po
 		// while the tables that named a memory are recreated, and the whole
 		// database is checked again before the transaction commits.
 		if err := applyV4Schema(ctx, tx); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		if err := checkForeignKeys(ctx, tx); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	if version < 5 {
+		// The v5 rebuild of pending_cases runs with foreign keys off and the
+		// whole database is checked again before the transaction commits.
+		if err := applyV5Schema(ctx, tx); err != nil {
 			_ = tx.Rollback()
 			return err
 		}

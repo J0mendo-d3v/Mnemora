@@ -929,8 +929,11 @@ func TestE3TrustedUpdateCompletingPreliminaryDecisionConfirmsNewVersion(t *testi
 	if len(got.OpenCases) != 0 {
 		t.Errorf("get OpenCases = %+v, want none", got.OpenCases)
 	}
-	if total, open := caseCounts(t, h.dbPath); total != 0 || open != 0 {
-		t.Errorf("pending_cases = %d total / %d open, want none", total, open)
+	// The incomplete_memory case of the preliminary memory closed with
+	// cause_gone on completion; no approval case was opened for the confirmed
+	// version.
+	if total, open := caseCounts(t, h.dbPath); total != 1 || open != 0 {
+		t.Errorf("pending_cases = %d total / %d open, want the closed incomplete_memory case only", total, open)
 	}
 	rows := confirmationsOf(t, h.dbPath, saved.MemoryID)
 	if len(rows) != 1 || rows[0].Action != port.ActionApproveDecision || rows[0].MemoryVersion != 2 {

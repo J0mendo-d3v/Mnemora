@@ -66,8 +66,8 @@ type StatusRequest struct {
 	ConfirmProjectLink *ConfirmProjectLinkRequest
 	// IdempotencyKey is required when confirming.
 	IdempotencyKey string
-	// Curate and Cleanup belong to later slices: a true value is rejected with
-	// invalid_input naming the field (D1).
+	// Curate runs the mechanical curation of §13 and returns its open cases
+	// and signals; Cleanup runs the physical cleanup of §14.
 	Curate  bool
 	Cleanup bool
 }
@@ -100,6 +100,12 @@ type StatusResult struct {
 	SchemaVersion    int
 	Capabilities     []string
 	Project          *ProjectResult
+	// Cases are the open cases of the curated scope, present only when status
+	// was asked to curate (§15).
+	Cases []PendingCase
+	// Signals are the mechanical curation signals of the curated scope, present
+	// only when status was asked to curate (§13).
+	Signals *Signals
 	// Cleanup is present only when status was asked to clean up (§15): the
 	// physical cleanup result, complete or incomplete.
 	Cleanup port.PhysicalCleanupResult
@@ -115,21 +121,22 @@ func (d Dependencies) status(ctx context.Context, req StatusRequest, trusted boo
 		return StatusResult{}, domain.NewError(domain.CodeForbidden, "cleanup", nil)
 	}
 	// Cleanup is its own request: it cannot be combined with confirming a
-	// link or asking about a path (R1-001).
-	if req.Cleanup && (req.ConfirmProjectLink != nil || strings.TrimSpace(req.Path) != "") {
+	// link, asking about a path or curating (R1-001, §15).
+	if req.Cleanup && (req.ConfirmProjectLink != nil || strings.TrimSpace(req.Path) != "" || req.Curate) {
 		return StatusResult{}, domain.NewError(domain.CodeInvalidInput, "cleanup", nil)
 	}
 	if err := req.Actor.Validate(); err != nil {
 		return StatusResult{}, err
-	}
-	if req.Curate {
-		return StatusResult{}, domain.NewError(domain.CodeInvalidInput, "curate", map[string]any{"available": false})
 	}
 
 	result := StatusResult{
 		InterfaceVersion: InterfaceVersion,
 		SchemaVersion:    d.SchemaVersion,
 		Capabilities:     append([]string(nil), Capabilities...),
+	}
+
+	if req.Curate {
+		return d.statusCurate(ctx, req, result)
 	}
 
 	if req.Cleanup {
@@ -277,6 +284,12 @@ func (d Dependencies) statusCleanup(ctx context.Context, req StatusRequest) (por
 // rows only grow and the old folder still names the project (D9).
 func (d Dependencies) resolvePath(ctx context.Context, tx port.MemoryTx, path string) (*ProjectResult, error) {
 	resolved, err := d.inspect(ctx, path)
+	return d.resolvePathResolved(ctx, tx, path, resolved, err)
+}
+
+// resolvePathResolved answers linked, new or possible_match from an already
+// inspected folder, so a write transaction never waits on Git for the path.
+func (d Dependencies) resolvePathResolved(ctx context.Context, tx port.MemoryTx, path string, resolved ResolvedPath, err error) (*ProjectResult, error) {
 	if err != nil {
 		if !domain.IsCode(err, domain.CodeNotFound) {
 			return nil, err

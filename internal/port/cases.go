@@ -68,20 +68,31 @@ func (r CaseRecord) Validate() error {
 	if r.MemoryID.IsEmpty() && (r.Kind == domain.CaseKindApproval || r.Kind == domain.CaseKindSuccession) {
 		return domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
 	}
-	if r.ProjectID.IsEmpty() && r.Kind == domain.CaseKindMechanical {
-		// A mechanical case belongs to the project whose memory it curates.
+	if r.ProjectID.IsEmpty() && r.Kind == domain.CaseKindMechanical &&
+		r.CauseCode != domain.CaseCauseDuplicate {
+		// A mechanical case belongs to the project whose memory it curates. The
+		// duplicate case between two global memories belongs to no project and
+		// is listed in every project (§13, §15, D-E6-2).
 		return domain.NewError(domain.CodeInvalidInput, "project_id", nil)
 	}
+	if r.Kind == domain.CaseKindContradiction || (r.Kind == domain.CaseKindMechanical && r.CauseCode == domain.CaseCauseDuplicate) {
+		// The mandatory pair of the mechanical duplicate case is a rule for
+		// new rows, in the schema and here: a valid v4 file may hold unpaired
+		// legacy rows, which stay readable and closable and are never
+		// rewritten (§13, D-E6-4).
+		if r.Kind == domain.CaseKindContradiction || r.Status == domain.CaseStatusOpen {
+			if r.MemoryID.IsEmpty() {
+				return domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
+			}
+			if r.SecondMemoryID.IsEmpty() {
+				return domain.NewError(domain.CodeInvalidInput, "second_memory_id", nil)
+			}
+			if r.SecondMemoryID == r.MemoryID {
+				return domain.NewError(domain.CodeInvalidInput, "second_memory_id", nil)
+			}
+		}
+	}
 	if r.Kind == domain.CaseKindContradiction {
-		if r.MemoryID.IsEmpty() {
-			return domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
-		}
-		if r.SecondMemoryID.IsEmpty() {
-			return domain.NewError(domain.CodeInvalidInput, "second_memory_id", nil)
-		}
-		if r.SecondMemoryID == r.MemoryID {
-			return domain.NewError(domain.CodeInvalidInput, "second_memory_id", nil)
-		}
 		// A contradiction needs the reason the client declared, except when it
 		// is closed by deletion: memory_deleted clears the reason and keeps
 		// only ids, dates, kind, cause_code and actor (§14), as the schema does.
@@ -488,4 +499,44 @@ type EvidenceRepository interface {
 	// memory must be of that project or global, so another project's evidence
 	// is never returned. An empty projectID sees only a global memory.
 	ListEvidence(ctx context.Context, memoryID, projectID domain.ID) ([]EvidenceRecord, error)
+}
+
+// CodeStateFileRecord is one `code_state_files` row of §3: the fingerprint
+// Mnemora computed for one relevant file of an immutable version (§9). The
+// file path is relative to the worktree of the memory and already passed the
+// secret filter.
+type CodeStateFileRecord struct {
+	MemoryVersionID domain.ID
+	FilePath        string
+	Fingerprint     string
+}
+
+// Validate checks the invariants of a code_state_files row: it names its
+// version, a file path and a fingerprint, each non-blank.
+func (r CodeStateFileRecord) Validate() error {
+	if r.MemoryVersionID.IsEmpty() {
+		return domain.NewError(domain.CodeInvalidInput, "memory_version_id", nil)
+	}
+	if strings.TrimSpace(r.FilePath) == "" {
+		return domain.NewError(domain.CodeInvalidInput, "file_path", nil)
+	}
+	if strings.TrimSpace(r.Fingerprint) == "" {
+		return domain.NewError(domain.CodeInvalidInput, "fingerprint", nil)
+	}
+	return nil
+}
+
+// CodeStateRepository writes and reads the code state per file of a version
+// (§3, §9). Rows are append-only with their immutable version and follow it
+// when a memory is deleted (§14).
+type CodeStateRepository interface {
+	// InsertCodeStateFiles stores the code state files of one immutable
+	// version, identified by versionID. Every record must name that version
+	// and pass Validate, and the version must exist; a second row for the same
+	// path fails with code InvalidInput. Nothing is stored when any row fails.
+	InsertCodeStateFiles(ctx context.Context, versionID domain.ID, files []CodeStateFileRecord) error
+	// ListCodeStateFiles returns the code state files of the version ordered
+	// by file path ascending. It returns an empty slice for a version with no
+	// rows or an unknown version id.
+	ListCodeStateFiles(ctx context.Context, versionID domain.ID) ([]CodeStateFileRecord, error)
 }

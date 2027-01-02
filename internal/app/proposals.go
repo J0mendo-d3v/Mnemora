@@ -131,6 +131,7 @@ func protectedDecisionChange(
 	next nextVersionFields,
 	nextEntities []domain.Entity,
 	nextEntitiesGiven bool,
+	currentCodeState, nextCodeState []CodeStateFile,
 ) proposalChange {
 	values := map[string]any{}
 	add := func(name string, value any) {
@@ -183,6 +184,15 @@ func protectedDecisionChange(
 	}
 	if next.scopeComponent != current.ScopeComponent() {
 		add("scope_component", next.scopeComponent)
+	}
+	// §9: code_state carries the file paths of the new version; the proposal
+	// stores the paths the agent named, never a fingerprint.
+	if !sameCodeStateFiles(currentCodeState, nextCodeState) {
+		paths := make([]string, 0, len(nextCodeState))
+		for _, file := range nextCodeState {
+			paths = append(paths, file.FilePath)
+		}
+		add("code_state", paths)
 	}
 	if len(values) == 0 {
 		return proposalChange{}
@@ -244,6 +254,7 @@ func (d Dependencies) updateProposalChanges(
 	current domain.MemoryVersion,
 	next nextVersionFields,
 	nextEntities []domain.Entity,
+	currentCodeState, nextCodeState []CodeStateFile,
 ) ([]proposalChange, error) {
 	if req.Actor.Kind != domain.ActorAgent {
 		return nil, nil
@@ -265,7 +276,8 @@ func (d Dependencies) updateProposalChanges(
 		if err != nil {
 			return nil, err
 		}
-		if change := protectedDecisionChange(current, currentEntities, next, nextEntities, req.Entities != nil); len(change.Fields) > 0 {
+		if change := protectedDecisionChange(current, currentEntities, next, nextEntities, req.Entities != nil,
+			currentCodeState, nextCodeState); len(change.Fields) > 0 {
 			changes = append(changes, change)
 		}
 	}
@@ -338,8 +350,22 @@ func unappliedOrdinaryFields(
 	return out
 }
 
+// codeStateProposalPaths reads the proposed code_state file paths of a case: an
+// array of plain relative paths, never a fingerprint (T197, §9).
+func codeStateProposalPaths(raw json.RawMessage) ([]CodeStateInput, error) {
+	var paths []string
+	if err := json.Unmarshal(raw, &paths); err != nil {
+		return nil, domain.NewError(domain.CodeInvalidInput, "code_state", nil)
+	}
+	inputs := make([]CodeStateInput, 0, len(paths))
+	for _, path := range paths {
+		inputs = append(inputs, CodeStateInput{FilePath: path})
+	}
+	return inputs, nil
+}
+
 var proposalFieldOrder = []string{
-	"scope", "memory_type", "valid_from", "valid_until", "epistemic_status", "topic_key", "scope_component",
+	"scope", "memory_type", "valid_from", "valid_until", "epistemic_status", "topic_key", "scope_component", "code_state",
 }
 
 // normalizeProposalFields drops repetitions and orders the proposed field
@@ -390,6 +416,7 @@ func (d Dependencies) resolveConfirmedDecisionChange(
 	version domain.MemoryVersion,
 	now time.Time,
 	result ResolveResult,
+	codeState codeStateWrite,
 ) (ResolveResult, error) {
 	if req.Resolution == domain.CaseResolutionApproved {
 		if req.ExpectedVersion < 1 {
@@ -414,7 +441,7 @@ func (d Dependencies) resolveConfirmedDecisionChange(
 		if err != nil {
 			return ResolveResult{}, err
 		}
-		applied, err := d.applyUpdate(ctx, tx, updateReq, updateReq.IdempotencyKey, true, nil, nil, nil, nil)
+		applied, err := d.applyUpdate(ctx, tx, updateReq, updateReq.IdempotencyKey, true, nil, nil, nil, nil, codeState)
 		if err != nil {
 			return ResolveResult{}, err
 		}
@@ -455,7 +482,7 @@ var confirmedDecisionChangeFields = map[string]bool{
 	"content": true, "source": true, "retrieval_cue": true, "relevance": true,
 	"confidence": true, "entities": true, "memory_type": true,
 	"valid_from": true, "valid_until": true, "epistemic_status": true,
-	"topic_key": true, "scope_component": true,
+	"topic_key": true, "scope_component": true, "code_state": true,
 }
 
 // decodeProposedChange decodes the JSON object of a confirmed decision change
@@ -608,6 +635,12 @@ func (d Dependencies) proposedChangeUpdateRequest(
 				entities = append(entities, EntityInput{Name: input.Name, Kind: input.Kind})
 			}
 			req.Entities = &entities
+		case "code_state":
+			inputs, err := codeStateProposalPaths(raw)
+			if err != nil {
+				return UpdateRequest{}, err
+			}
+			req.CodeState = inputs
 		}
 	}
 	return req, nil

@@ -1259,7 +1259,7 @@ func TestT107ContradictionBetweenProjectAndGlobalBelongsToProject(t *testing.T) 
 	if globalCaseProject != nil {
 		t.Errorf("global-global case project = %q, want none", *globalCaseProject)
 	}
-	all, err := h.agentPending(t, PendingRequest{})
+	all, err := h.trustedPending(t, PendingRequest{})
 	if err != nil {
 		t.Fatalf("Pending all = %v", err)
 	}

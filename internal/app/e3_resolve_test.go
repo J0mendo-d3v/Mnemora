@@ -767,8 +767,11 @@ func TestE3DecisionCaseOpeningIsAtomicWithTheMemoryWrite(t *testing.T) {
 		if got.Version != 1 || got.Status != domain.StatusPreliminary {
 			t.Errorf("memory after failed update = version %d status %q, want version 1 preliminary", got.Version, got.Status)
 		}
-		if len(got.OpenCases) != 0 {
-			t.Errorf("open cases after failed update = %+v, want none", got.OpenCases)
+		// The failed update opened no approval case: only the mechanical
+		// incomplete_memory case of the preliminary memory remains.
+		if len(got.OpenCases) != 1 || got.OpenCases[0].Kind != domain.CaseKindMechanical ||
+			got.OpenCases[0].CauseCode != domain.CaseCauseIncompleteMemory {
+			t.Errorf("open cases after failed update = %+v, want only the mechanical incomplete_memory case", got.OpenCases)
 		}
 	})
 }

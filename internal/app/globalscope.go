@@ -64,6 +64,11 @@ func (d Dependencies) promoteGlobalScope(
 	}); err != nil {
 		return "", err
 	}
+	// §13: the approved memory stays in force, so its mechanical curation runs
+	// at the end of this write.
+	if err := d.curateMechanical(ctx, tx, memory.ID, now); err != nil {
+		return "", err
+	}
 	return duplicateOf, nil
 }
 

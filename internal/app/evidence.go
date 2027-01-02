@@ -314,25 +314,8 @@ func fileMatchesExcerpt(base, path, fingerprint, excerpt string) bool {
 	if excerpt == "" {
 		return false
 	}
-	file, err := openEvidenceFile(path)
-	if err != nil {
-		return false
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	if !descriptorWithinBase(file, base, path) {
-		return false
-	}
-	if info.Size() > evidenceMaxFileBytes {
-		return false
-	}
-	// LimitReader is the second guard: a file that grows after the size check
-	// is read at most one byte past the limit and refused.
-	data, err := io.ReadAll(io.LimitReader(file, evidenceMaxFileBytes+1))
-	if err != nil || int64(len(data)) > evidenceMaxFileBytes {
+	data, ok := readEvidenceFile(base, path)
+	if !ok {
 		return false
 	}
 	sum := sha256.Sum256(data)
@@ -340,6 +323,36 @@ func fileMatchesExcerpt(base, path, fingerprint, excerpt string) bool {
 		return false
 	}
 	return strings.Contains(string(data), excerpt)
+}
+
+// readEvidenceFile is the safe read shared by the evidence check and the code
+// state fingerprints: it opens the target without following a final symlink
+// and without blocking, checks the opened descriptor is a regular file within
+// base and within the evidence size limit, and returns its bytes. The caller
+// decides what a failure means.
+func readEvidenceFile(base, path string) ([]byte, bool) {
+	file, err := openEvidenceFile(path)
+	if err != nil {
+		return nil, false
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, false
+	}
+	if !descriptorWithinBase(file, base, path) {
+		return nil, false
+	}
+	if info.Size() > evidenceMaxFileBytes {
+		return nil, false
+	}
+	// LimitReader is the second guard: a file that grows after the size check
+	// is read at most one byte past the limit and refused.
+	data, err := io.ReadAll(io.LimitReader(file, evidenceMaxFileBytes+1))
+	if err != nil || int64(len(data)) > evidenceMaxFileBytes {
+		return nil, false
+	}
+	return data, true
 }
 
 func normalizeFingerprint(value string) string {

@@ -174,8 +174,11 @@ func TestT147PreliminaryDecisionOpensCaseWhenCompleted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Pending = %v", err)
 	}
-	if len(pending.Cases) != 0 {
-		t.Errorf("Pending = %+v, want no case for a preliminary decision", pending.Cases)
+	// The only open case of a preliminary decision is the mechanical
+	// incomplete_memory case of §13; no approval case is opened until complete.
+	if len(pending.Cases) != 1 || pending.Cases[0].Kind != domain.CaseKindMechanical ||
+		pending.Cases[0].CauseCode != domain.CaseCauseIncompleteMemory {
+		t.Errorf("Pending = %+v, want only the mechanical incomplete_memory case", pending.Cases)
 	}
 
 	res, err := h.agentUpdate(t, UpdateRequest{
@@ -236,7 +239,7 @@ func TestE3PendingFiltersByProjectAndKindAndNeverCrossesProjects(t *testing.T) {
 	first := h.saveDecision(t, "pend-1", "Decidimos usar SQLite como motor.", folderOne)
 	second := h.saveDecision(t, "pend-2", "Decidimos usar Go para el nucleo.", folderTwo)
 
-	all, err := h.agentPending(t, PendingRequest{})
+	all, err := h.trustedPending(t, PendingRequest{})
 	if err != nil {
 		t.Fatalf("Pending all = %v", err)
 	}
@@ -274,14 +277,14 @@ func TestE3PendingFiltersByProjectAndKindAndNeverCrossesProjects(t *testing.T) {
 	}
 
 	// A kind filter narrows the list; a kind with no case is an empty list.
-	approvals, err := h.agentPending(t, PendingRequest{Kind: domain.CaseKindApproval})
+	approvals, err := h.trustedPending(t, PendingRequest{Kind: domain.CaseKindApproval})
 	if err != nil {
 		t.Fatalf("Pending(approval) = %v", err)
 	}
 	if len(approvals.Cases) != 2 {
 		t.Errorf("Pending(approval) = %+v, want both approval cases", approvals.Cases)
 	}
-	mechanical, err := h.agentPending(t, PendingRequest{Kind: domain.CaseKindMechanical})
+	mechanical, err := h.trustedPending(t, PendingRequest{Kind: domain.CaseKindMechanical})
 	if err != nil {
 		t.Fatalf("Pending(mechanical) = %v", err)
 	}
@@ -290,7 +293,7 @@ func TestE3PendingFiltersByProjectAndKindAndNeverCrossesProjects(t *testing.T) {
 	}
 
 	// Unknown kind is invalid_input naming the field; unknown project not_found.
-	_, err = h.agentPending(t, PendingRequest{Kind: domain.CaseKind("bogus")})
+	_, err = h.trustedPending(t, PendingRequest{Kind: domain.CaseKind("bogus")})
 	requireCode(t, err, domain.CodeInvalidInput, "kind")
 	_, err = h.agentPending(t, PendingRequest{ProjectID: "no-such-project"})
 	requireCode(t, err, domain.CodeNotFound, "project_id")

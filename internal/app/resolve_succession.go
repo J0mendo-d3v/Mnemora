@@ -26,6 +26,7 @@ func (d Dependencies) applyResolveSuccession(
 	record port.CaseRecord,
 	req ResolveRequest,
 	markers []secretfilter.Marker,
+	codeState codeStateWrite,
 ) (ResolveResult, error) {
 	if !domain.ActorMayResolveCase(record.Kind, req.Actor.Kind) {
 		return ResolveResult{}, domain.NewError(domain.CodeForbidden, "case_id", nil)
@@ -98,7 +99,7 @@ func (d Dependencies) applyResolveSuccession(
 			validUntil = &until
 		}
 		if _, err := d.insertApprovedCandidateVersion(ctx, tx, memory, version, now,
-			validUntil, memory.ProposalState, req.Actor, now); err != nil {
+			validUntil, memory.ProposalState, req.Actor, now, codeState); err != nil {
 			return ResolveResult{}, err
 		}
 		stored, err := tx.CurrentMemory(ctx, memory.ID)
