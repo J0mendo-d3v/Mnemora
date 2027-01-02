@@ -153,15 +153,14 @@ func (d Dependencies) save(ctx context.Context, req SaveRequest, trusted bool) (
 	flags := verifiableFlags(evidence, base)
 
 	// §9: the code state a save records is computed before the write
-	// transaction opens, against the worktree the memory will carry. An
-	// idempotent replay answers the stored result without recomputing it.
+	// transaction opens, against the folder the memory will carry (the same
+	// base the evidence check uses: the worktree when the folder has Git, the
+	// resolved folder otherwise, so a folder without Git still records
+	// fingerprints). An idempotent replay answers the stored result without
+	// recomputing it.
 	codeState := codeStateWrite{}
 	if !d.hasStoredIdempotencyAnswer(ctx, req.IdempotencyKey) {
-		worktree := ""
-		if resolvedReady {
-			worktree = resolved.Worktree
-		}
-		codeState, err = d.prepareCodeState(ctx, worktree, filtered.CodeState)
+		codeState, err = d.prepareCodeState(ctx, base, filtered.CodeState)
 		if err != nil {
 			return SaveResult{}, err
 		}

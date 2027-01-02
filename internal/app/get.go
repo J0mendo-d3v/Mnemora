@@ -75,6 +75,9 @@ type GetResult struct {
 	// for a deleted memory (§14). It is nil for a living memory and carries no
 	// content or version data.
 	Deleted *DeletionRecord
+	// CodeState is the file-level code state result of §9: match, changed or
+	// unchecked per relevant file, checked by fingerprint without running Git.
+	CodeState CodeStateView
 }
 
 // HistoryRequest is the input of history (§15). ProjectID is optional: it
@@ -150,6 +153,10 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 	}
 
 	var out GetResult
+	var codeStateBase string
+	var codeStateFiles []port.CodeStateFileRecord
+	var codeStateCommit string
+	var codeStateDirty *bool
 	err := d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
 		record, err := tx.CurrentMemory(ctx, req.MemoryID)
 		if err != nil {
@@ -237,6 +244,16 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 		if err != nil {
 			return err
 		}
+		// §9: the code state files and the informative commit and dirty flag of
+		// the version are read inside the read transaction; the files are
+		// checked by fingerprint after it closes, outside any transaction.
+		codeStateFiles, err = tx.ListCodeStateFiles(ctx, version.ID())
+		if err != nil {
+			return err
+		}
+		codeStateBase = baseDir
+		codeStateCommit = version.Commit()
+		codeStateDirty = version.Dirty()
 		epistemic, _ := effectiveEpistemicStatus(version.EpistemicStatus(), evidence, version.VersionNumber(), baseDir, nil)
 		completeness := domain.EvaluateCompletenessWithEvidence(version, hasEvidenceAtVersion(evidence, version.VersionNumber()))
 		out = GetResult{
@@ -283,6 +300,11 @@ func (d Dependencies) get(ctx context.Context, req GetRequest) (GetResult, error
 	})
 	if err != nil {
 		return GetResult{}, err
+	}
+	// §9: the fingerprint check runs outside the store transaction and never
+	// runs Git or returns file content.
+	if out.MemoryID != "" {
+		out.CodeState = checkCodeState(codeStateBase, codeStateFiles, codeStateCommit, codeStateDirty)
 	}
 	return out, nil
 }
