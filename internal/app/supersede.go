@@ -110,8 +110,15 @@ func (d Dependencies) supersede(ctx context.Context, req SupersedeRequest, trust
 	// the stored result without recomputing it.
 	codeState := codeStateWrite{}
 	if !d.hasStoredIdempotencyAnswer(ctx, req.IdempotencyKey) {
-		// A memory that cannot be read here is decided by the transaction.
-		if worktree, ok := d.worktreePathOutsideTx(ctx, req.MemoryID); ok {
+		// A memory that cannot be read here is decided by the transaction for
+		// the other fields; a supersede that carries code_state cannot compute
+		// it, so it surfaces the read error and writes nothing (§9).
+		worktree, readErr := d.worktreePathOutsideTxErr(ctx, req.MemoryID)
+		if readErr != nil {
+			if filtered.CodeState != nil {
+				return SupersedeResult{}, readErr
+			}
+		} else {
 			codeState, err = d.prepareCodeState(ctx, worktree, filtered.CodeState)
 			if err != nil {
 				return SupersedeResult{}, err

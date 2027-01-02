@@ -135,9 +135,15 @@ func (d Dependencies) update(ctx context.Context, req UpdateRequest, trusted boo
 	// idempotent replay answers the stored result without recomputing it.
 	codeState := codeStateWrite{}
 	if !d.hasStoredIdempotencyAnswer(ctx, req.IdempotencyKey) {
-		// A memory that cannot be read here is decided by the transaction:
-		// computing against an unknown worktree would report the wrong field.
-		if worktree, ok := d.worktreePathOutsideTx(ctx, req.MemoryID); ok {
+		// A memory that cannot be read here is decided by the transaction for
+		// the other fields; an update that carries code_state cannot compute
+		// it, so it surfaces the read error and writes nothing (§9).
+		worktree, readErr := d.worktreePathOutsideTxErr(ctx, req.MemoryID)
+		if readErr != nil {
+			if filtered.CodeState != nil {
+				return UpdateResult{}, readErr
+			}
+		} else {
 			codeState, err = d.prepareCodeState(ctx, worktree, filtered.CodeState)
 			if err != nil {
 				return UpdateResult{}, err

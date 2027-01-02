@@ -91,10 +91,11 @@ func (d Dependencies) resolve(ctx context.Context, req ResolveRequest) (ResolveR
 
 	// §9: an approval that inserts a version records the commit and dirty flag
 	// of the memory's worktree, computed before the write transaction opens so
-	// no transaction waits on Git. An idempotent replay answers the stored
-	// result without recomputing it.
+	// no transaction waits on Git. A rejection inserts nothing, so it reads no
+	// proposed file and runs no Git command. An idempotent replay answers the
+	// stored result without recomputing either.
 	codeState := codeStateWrite{}
-	if !d.hasStoredIdempotencyAnswer(ctx, req.IdempotencyKey) {
+	if resolution == domain.CaseResolutionApproved && !d.hasStoredIdempotencyAnswer(ctx, req.IdempotencyKey) {
 		codeState, err = d.resolveCodeState(ctx, req.CaseID)
 		if err != nil {
 			return ResolveResult{}, err
