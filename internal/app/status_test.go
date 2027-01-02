@@ -207,15 +207,15 @@ func TestStatusReportsStoreSchemaVersion(t *testing.T) {
 	}
 }
 
+// TestStatusRejectsOutOfScopeInputs: curate is available since E6T5 (§13,
+// §15), so an agent without path receives invalid_input on path (D-E6-3);
+// cleanup still belongs to a person through the trusted entry, and an
+// idempotency key without confirm or cleanup is still refused.
 func TestStatusRejectsOutOfScopeInputs(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	_, err := h.agent.Status(ctx, StatusRequest{Actor: agentActor(), Curate: true})
-	requireCode(t, err, domain.CodeInvalidInput, "curate")
-	var e *domain.Error
-	if !errors.As(err, &e) || e.Data["available"] != false {
-		t.Errorf("curate error data = %+v, want available=false", e)
-	}
+	requireCode(t, err, domain.CodeInvalidInput, "path")
 	// E5T4 (D-E5-14, T84b): cleanup belongs to a person through the trusted
 	// entry, so an agent gets forbidden instead of the E4 invalid_input that
 	// refused the option as unavailable; the refusal comes before any input

@@ -288,6 +288,39 @@ func (t *msTx) UpdateMemory(ctx context.Context, record port.MemoryRecord) error
 	return nil
 }
 
+// ListCurationMemories returns the ids of the memories mechanical curation
+// covers (§13), ordered by id: every memory, the memories of one project plus
+// the global ones, or only the global memories (§13, D-E6-3). It only reads.
+func (t *msTx) ListCurationMemories(ctx context.Context, projectID domain.ID, globalsOnly bool) ([]domain.ID, error) {
+	query := `SELECT id FROM memories`
+	var args []any
+	switch {
+	case globalsOnly:
+		query += ` WHERE scope = 'global'`
+	case !projectID.IsEmpty():
+		query += ` WHERE project_id = ? OR scope = 'global'`
+		args = append(args, string(projectID))
+	}
+	query += ` ORDER BY id ASC`
+	rows, err := t.query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.ID, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("sqlite: scan curation memory: %w", err)
+		}
+		out = append(out, domain.ID(id))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: list curation memories: %w", err)
+	}
+	return out, nil
+}
+
 func validateMemoryRecord(record port.MemoryRecord) error {
 	if record.ID.IsEmpty() {
 		return domain.NewError(domain.CodeInvalidInput, "id", nil)
@@ -762,6 +795,28 @@ func (t *msTx) EntitiesOfVersion(ctx context.Context, memoryID domain.ID, versio
 		return nil, fmt.Errorf("sqlite: list entities: %w", err)
 	}
 	return out, nil
+}
+
+// MissingEntityLinkQuery reports whether any memory_entities row of the memory
+// links an entity that does not exist (§13). EntitiesOfVersion inner-joins
+// entities, so this direct probe is the only way mechanical curation sees a
+// broken entity link.
+func (t *msTx) HasMissingEntityLink(ctx context.Context, memoryID domain.ID) (bool, error) {
+	if memoryID.IsEmpty() {
+		return false, domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
+	}
+	rows, err := t.query(ctx, `SELECT 1 FROM memory_entities me
+		LEFT JOIN entities e ON e.id = me.entity_id
+		WHERE me.memory_id = ? AND e.id IS NULL LIMIT 1`, string(memoryID))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	found := rows.Next()
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("sqlite: probe missing entity link: %w", err)
+	}
+	return found, nil
 }
 
 // --- ProjectRepository ---

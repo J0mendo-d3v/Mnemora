@@ -20,6 +20,12 @@ const (
 	// mechanicalNoLongerDuplicate is the reason of a duplicate case closed
 	// because the two memories are no longer exact duplicates (§13).
 	mechanicalNoLongerDuplicate = "no_longer_duplicate"
+	// mechanicalReferenceFixed is the reason of a broken_reference case closed
+	// because the reference was corrected or removed (§13).
+	mechanicalReferenceFixed = "reference_fixed"
+	// mechanicalEntityPresent is the reason of an entity_missing case closed
+	// because the entity exists or the link was corrected (§13).
+	mechanicalEntityPresent = "entity_present"
 )
 
 // mnemoraCoreActor is the actor of every closure the core performs by itself

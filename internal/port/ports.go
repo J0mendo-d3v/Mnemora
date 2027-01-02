@@ -88,6 +88,11 @@ type MemoryRepository interface {
 	// mutable column of the record is written, the §5 proposal columns
 	// included, so a caller must carry them forward from CurrentMemory.
 	UpdateMemory(ctx context.Context, record MemoryRecord) error
+	// ListCurationMemories returns the ids of the memories mechanical curation
+	// covers (§13), ordered by id: every memory when projectID is empty and
+	// globalsOnly is false, the memories of projectID plus the global ones when
+	// projectID is set, and only the global memories when globalsOnly is true.
+	ListCurationMemories(ctx context.Context, projectID domain.ID, globalsOnly bool) ([]domain.ID, error)
 }
 
 // MemoryRecord is the mutable row `memories` of §3. TopicKey is the
@@ -170,6 +175,11 @@ type EntityRepository interface {
 	// id, project and creation instant. It returns an empty slice for a
 	// version with no entities.
 	EntitiesOfVersion(ctx context.Context, memoryID domain.ID, versionNumber int) ([]domain.Entity, error)
+	// HasMissingEntityLink reports whether any memory_entities row of the
+	// memory links an entity id that does not exist (§13). EntitiesOfVersion
+	// inner-joins entities, so a broken link is invisible there and needs this
+	// direct probe.
+	HasMissingEntityLink(ctx context.Context, memoryID domain.ID) (bool, error)
 }
 
 // MemoryEntityLink is one `memory_entities` row of §3: an entity belonging to

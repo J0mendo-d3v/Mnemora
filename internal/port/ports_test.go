@@ -36,6 +36,9 @@ func (fakeTx) CurrentMemory(context.Context, domain.ID) (MemoryRecord, error) {
 }
 func (fakeTx) PutMemory(context.Context, MemoryRecord) error    { return nil }
 func (fakeTx) UpdateMemory(context.Context, MemoryRecord) error { return nil }
+func (fakeTx) ListCurationMemories(context.Context, domain.ID, bool) ([]domain.ID, error) {
+	return nil, nil
+}
 func (fakeTx) CurrentVersion(context.Context, domain.ID) (domain.MemoryVersion, error) {
 	return domain.MemoryVersion{}, domain.ErrNotFound
 }
@@ -57,6 +60,9 @@ func (fakeTx) InsertEntity(context.Context, domain.Entity) (domain.Entity, error
 func (fakeTx) LinkEntity(context.Context, MemoryEntityLink) error { return nil }
 func (fakeTx) EntitiesOfVersion(context.Context, domain.ID, int) ([]domain.Entity, error) {
 	return nil, nil
+}
+func (fakeTx) HasMissingEntityLink(context.Context, domain.ID) (bool, error) {
+	return false, nil
 }
 
 // projects

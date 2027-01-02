@@ -94,6 +94,9 @@ func (m *memTx) PutMemory(context.Context, port.MemoryRecord) error { return nil
 func (m *memTx) UpdateMemory(context.Context, port.MemoryRecord) error {
 	return nil
 }
+func (m *memTx) ListCurationMemories(context.Context, domain.ID, bool) ([]domain.ID, error) {
+	return nil, nil
+}
 func (m *memTx) CurrentVersion(context.Context, domain.ID) (domain.MemoryVersion, error) {
 	return domain.MemoryVersion{}, domain.ErrNotFound
 }
@@ -114,6 +117,9 @@ func (m *memTx) InsertEntity(_ context.Context, entity domain.Entity) (domain.En
 func (m *memTx) LinkEntity(context.Context, port.MemoryEntityLink) error { return nil }
 func (m *memTx) EntitiesOfVersion(context.Context, domain.ID, int) ([]domain.Entity, error) {
 	return nil, nil
+}
+func (m *memTx) HasMissingEntityLink(context.Context, domain.ID) (bool, error) {
+	return false, nil
 }
 
 func (m *memTx) InsertProject(_ context.Context, project port.ProjectRecord, first port.ProjectLocationRecord) (port.ProjectRecord, port.ProjectLocationRecord, error) {
