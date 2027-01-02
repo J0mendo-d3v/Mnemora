@@ -72,16 +72,24 @@ func (r CaseRecord) Validate() error {
 		// A mechanical case belongs to the project whose memory it curates.
 		return domain.NewError(domain.CodeInvalidInput, "project_id", nil)
 	}
+	if r.Kind == domain.CaseKindContradiction || (r.Kind == domain.CaseKindMechanical && r.CauseCode == domain.CaseCauseDuplicate) {
+		// The mandatory pair of the mechanical duplicate case is a rule for
+		// new rows, in the schema and here: a valid v4 file may hold unpaired
+		// legacy rows, which stay readable and closable and are never
+		// rewritten (§13, D-E6-4).
+		if r.Kind == domain.CaseKindContradiction || r.Status == domain.CaseStatusOpen {
+			if r.MemoryID.IsEmpty() {
+				return domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
+			}
+			if r.SecondMemoryID.IsEmpty() {
+				return domain.NewError(domain.CodeInvalidInput, "second_memory_id", nil)
+			}
+			if r.SecondMemoryID == r.MemoryID {
+				return domain.NewError(domain.CodeInvalidInput, "second_memory_id", nil)
+			}
+		}
+	}
 	if r.Kind == domain.CaseKindContradiction {
-		if r.MemoryID.IsEmpty() {
-			return domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
-		}
-		if r.SecondMemoryID.IsEmpty() {
-			return domain.NewError(domain.CodeInvalidInput, "second_memory_id", nil)
-		}
-		if r.SecondMemoryID == r.MemoryID {
-			return domain.NewError(domain.CodeInvalidInput, "second_memory_id", nil)
-		}
 		// A contradiction needs the reason the client declared, except when it
 		// is closed by deletion: memory_deleted clears the reason and keeps
 		// only ids, dates, kind, cause_code and actor (§14), as the schema does.

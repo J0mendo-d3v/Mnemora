@@ -360,6 +360,9 @@ func TestT166NoAgentOperationChangesAConfirmedDecision(t *testing.T) {
 				record.SecondMemoryID = s.other.MemoryID
 				record.Reason = "se contradicen"
 			}
+			if rc.kind == domain.CaseKindMechanical && rc.cause == domain.CaseCauseDuplicate {
+				record.SecondMemoryID = s.other.MemoryID
+			}
 			if rc.kind == domain.CaseKindApproval {
 				record.ProposedForMemoryID = s.decision.MemoryID
 				record.ProposedForVersion = s.before.Version

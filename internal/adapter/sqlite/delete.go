@@ -91,6 +91,8 @@ func (t *msTx) DeleteMemory(ctx context.Context, id domain.ID) error {
 			{`DELETE FROM evidence WHERE memory_id = ?`, []any{string(id)}},
 			{`DELETE FROM relations WHERE from_memory_id = ? OR to_memory_id = ?`, []any{string(id), string(id)}},
 			{`DELETE FROM user_confirmations WHERE memory_id = ?`, []any{string(id)}},
+			{`DELETE FROM code_state_files WHERE memory_version_id IN
+				(SELECT id FROM memory_versions WHERE memory_id = ?)`, []any{string(id)}},
 			{`DELETE FROM memory_versions WHERE memory_id = ?`, []any{string(id)}},
 			{`DELETE FROM memories WHERE id = ?`, []any{string(id)}},
 		}

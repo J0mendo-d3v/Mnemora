@@ -109,8 +109,8 @@ func TestT177MigratesV3KeepingEveryRow(t *testing.T) {
 		"SELECT value FROM metadata WHERE key = 'schema_version'").Scan(&version); err != nil {
 		t.Fatalf("read schema_version: %v", err)
 	}
-	if version != "4" {
-		t.Fatalf("schema_version after migration = %q, want 4", version)
+	if version != fmt.Sprint(SchemaVersion) {
+		t.Fatalf("schema_version after migration = %q, want %d", version, SchemaVersion)
 	}
 	var marks int
 	if err := store.write.QueryRowContext(context.Background(),
@@ -126,9 +126,14 @@ func TestT177MigratesV3KeepingEveryRow(t *testing.T) {
 		t.Fatalf("table count before/after = %d/%d", len(before), len(after))
 	}
 	for _, table := range v4DumpTables {
-		if !reflect.DeepEqual(before[table], after[table]) {
+		beforeRows := before[table]
+		if table == "memory_versions" {
+			// v5 adds the informative commit column, NULL for older rows.
+			beforeRows = appendCommitColumn(beforeRows)
+		}
+		if !reflect.DeepEqual(beforeRows, after[table]) {
 			t.Errorf("table %s changed during migration:\nbefore: %v\nafter:  %v",
-				table, before[table], after[table])
+				table, beforeRows, after[table])
 		}
 	}
 }
@@ -159,11 +164,11 @@ func buildV3File(t *testing.T, path string) {
 	execRaw(t, raw, `INSERT INTO idempotency_keys(key, operation, fingerprint, result, created_at)
 		VALUES('key-1', 'save', 'fingerprint-1', X'0102', ?)`, ts)
 	execRaw(t, raw, `INSERT INTO pending_cases(id, version, actor_kind, agent_id, device_id, created_at,
-		kind, cause_code, project_id, memory_id, reason, proposed_change, status,
+		kind, cause_code, project_id, memory_id, second_memory_id, reason, proposed_change, status,
 		resolution, resolution_reason, resolved_by_actor_kind, resolved_by_person_id,
 		resolved_by_device_id, resolved_at)
 		VALUES('case-closed-1', 2, 'agent', 'agent-1', 'device-1', ?, 'mechanical', 'duplicate', 'p1',
-			'note-1', 'the duplicate reason', 'the proposed change', 'closed', 'cause_gone',
+			'note-1', 'decision-active', 'the duplicate reason', 'the proposed change', 'closed', 'cause_gone',
 			'the earlier cause is gone', 'person', 'person-1', 'device-1', ?)`, ts, ts)
 	execRaw(t, raw, `INSERT INTO pending_cases(id, version, actor_kind, person_id, device_id, created_at,
 		kind, cause_code, project_id, memory_id, status)
