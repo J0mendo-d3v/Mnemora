@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,8 +62,8 @@ func (d Dependencies) computeCodeState(worktreePath string, inputs []CodeStateIn
 				"secret_markers": markerData(result.Markers),
 			})
 		}
-		base, full, ok := resolveCodeStateFile(worktreePath, path)
-		if !ok {
+		base, full, failure := resolveCodeStateFile(worktreePath, path)
+		if failure != "" {
 			return nil, domain.NewError(domain.CodeInvalidInput, "file_path", nil)
 		}
 		data, ok := readEvidenceFile(base, full)
@@ -83,25 +85,30 @@ func (d Dependencies) computeCodeState(worktreePath string, inputs []CodeStateIn
 // following any symlink (§9): the path must be relative and stay inside the
 // resolved worktree, every intermediate component must be a real directory and
 // the final one a real regular file. It returns the resolved base and target
-// the safe read needs.
-func resolveCodeStateFile(worktreePath, filePath string) (base, full string, ok bool) {
+// the safe read needs, or the reason the file cannot be checked: a missing
+// file is file_missing, any other refusal (invalid path, symlink, non-regular
+// file) is file_unreadable.
+func resolveCodeStateFile(worktreePath, filePath string) (base, full string, failure CodeStateReason) {
 	if strings.TrimSpace(worktreePath) == "" {
-		return "", "", false
+		return "", "", CodeStateReasonNoWorktree
 	}
 	if filepath.IsAbs(filePath) {
-		return "", "", false
+		return "", "", CodeStateReasonFileUnreadable
 	}
 	clean := filepath.Clean(filePath)
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-		return "", "", false
+		return "", "", CodeStateReasonFileUnreadable
 	}
 	resolvedBase, err := filepath.EvalSymlinks(filepath.Clean(worktreePath))
 	if err != nil {
-		return "", "", false
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", "", CodeStateReasonFileMissing
+		}
+		return "", "", CodeStateReasonFileUnreadable
 	}
 	full = filepath.Join(resolvedBase, clean)
 	if !withinEvidenceBase(resolvedBase, full) {
-		return "", "", false
+		return "", "", CodeStateReasonFileUnreadable
 	}
 	part := resolvedBase
 	components := strings.Split(clean, string(filepath.Separator))
@@ -109,20 +116,23 @@ func resolveCodeStateFile(worktreePath, filePath string) (base, full string, ok 
 		part = filepath.Join(part, name)
 		info, err := os.Lstat(part)
 		if err != nil {
-			return "", "", false
+			if errors.Is(err, fs.ErrNotExist) {
+				return "", "", CodeStateReasonFileMissing
+			}
+			return "", "", CodeStateReasonFileUnreadable
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return "", "", false
+			return "", "", CodeStateReasonFileUnreadable
 		}
 		if i == len(components)-1 {
 			if !info.Mode().IsRegular() {
-				return "", "", false
+				return "", "", CodeStateReasonFileUnreadable
 			}
 		} else if !info.IsDir() {
-			return "", "", false
+			return "", "", CodeStateReasonFileMissing
 		}
 	}
-	return resolvedBase, full, true
+	return resolvedBase, full, ""
 }
 
 // worktreeState reads the informative commit and uncommitted-changes flag of
@@ -264,9 +274,134 @@ func (d Dependencies) hasStoredIdempotencyAnswer(ctx context.Context, key string
 	return err == nil && found
 }
 
-// worktreePathOutsideTxErr reads the worktree_path of a memory before the write
+// CodeStateResult is the outcome of the file check of §9: the fingerprint
+// matches, changed, or could not be checked.
+type CodeStateResult string
+
+const (
+	CodeStateMatch     CodeStateResult = "match"
+	CodeStateChanged   CodeStateResult = "changed"
+	CodeStateUnchecked CodeStateResult = "unchecked"
+)
+
+// CodeStateReason explains an unchecked result (§9): the version recorded no
+// fingerprint, the file is missing, it could not be read (unreadable, not a
+// regular file, a symlink or over the size limit), or the memory has no
+// folder to check against.
+type CodeStateReason string
+
+const (
+	CodeStateReasonNoFingerprint  CodeStateReason = "no_fingerprint"
+	CodeStateReasonFileMissing    CodeStateReason = "file_missing"
+	CodeStateReasonFileUnreadable CodeStateReason = "file_unreadable"
+	CodeStateReasonNoWorktree     CodeStateReason = "no_worktree"
+)
+
+// CodeStateFileView is one relevant file of the version as get reports it
+// (§9): the path and the result of recomputing its fingerprint. It never
+// carries file content.
+type CodeStateFileView struct {
+	FilePath   string
+	Result     CodeStateResult
+	ReasonCode CodeStateReason
+}
+
+// CodeStateView is the code state result get returns for a version (§9): the
+// overall result, its reason when unchecked, the result per file, and the
+// informative commit and uncommitted-changes flag stored at write time.
+// Any incomplete information gives unchecked, never match.
+type CodeStateView struct {
+	Result     CodeStateResult
+	ReasonCode CodeStateReason
+	Files      []CodeStateFileView
+	Commit     string
+	Dirty      *bool
+}
+
+// checkCodeState recomputes the fingerprint of every file the version recorded
+// and reports match, changed or unchecked with its reason_code (§9). It runs
+// outside the store transaction, never runs Git and never returns file
+// content. A memory with no folder to check against is unchecked/no_worktree;
+// a version that recorded no fingerprint is unchecked/no_fingerprint.
+func checkCodeState(baseDir string, files []port.CodeStateFileRecord, commit string, dirty *bool) CodeStateView {
+	view := CodeStateView{
+		Files:  make([]CodeStateFileView, 0, len(files)),
+		Commit: commit,
+		Dirty:  dirty,
+	}
+	if strings.TrimSpace(baseDir) == "" {
+		view.Result = CodeStateUnchecked
+		view.ReasonCode = CodeStateReasonNoWorktree
+		for _, file := range files {
+			view.Files = append(view.Files, CodeStateFileView{
+				FilePath:   file.FilePath,
+				Result:     CodeStateUnchecked,
+				ReasonCode: CodeStateReasonNoWorktree,
+			})
+		}
+		return view
+	}
+	if len(files) == 0 {
+		view.Result = CodeStateUnchecked
+		view.ReasonCode = CodeStateReasonNoFingerprint
+		return view
+	}
+	anyUnchecked, anyChanged := false, false
+	var firstReason CodeStateReason
+	for _, file := range files {
+		result, reason := checkCodeStateFile(baseDir, file.FilePath, file.Fingerprint)
+		view.Files = append(view.Files, CodeStateFileView{
+			FilePath:   file.FilePath,
+			Result:     result,
+			ReasonCode: reason,
+		})
+		switch result {
+		case CodeStateUnchecked:
+			if !anyUnchecked {
+				firstReason = reason
+			}
+			anyUnchecked = true
+		case CodeStateChanged:
+			anyChanged = true
+		}
+	}
+	switch {
+	case anyUnchecked:
+		view.Result = CodeStateUnchecked
+		view.ReasonCode = firstReason
+	case anyChanged:
+		view.Result = CodeStateChanged
+	default:
+		view.Result = CodeStateMatch
+	}
+	return view
+}
+
+// checkCodeStateFile checks one recorded file against the base folder without
+// following symlinks and within the evidence size limit, reusing the same
+// resolution and safe read as the write side (§9).
+func checkCodeStateFile(baseDir, filePath, fingerprint string) (CodeStateResult, CodeStateReason) {
+	base, full, failure := resolveCodeStateFile(baseDir, filePath)
+	if failure != "" {
+		return CodeStateUnchecked, failure
+	}
+	data, ok := readEvidenceFile(base, full)
+	if !ok {
+		return CodeStateUnchecked, CodeStateReasonFileUnreadable
+	}
+	sum := sha256.Sum256(data)
+	if normalizeFingerprint(fingerprint) == hex.EncodeToString(sum[:]) {
+		return CodeStateMatch, ""
+	}
+	return CodeStateChanged, ""
+}
+
+// worktreePathOutsideTxErr reads the folder of a memory before the write
 // transaction opens (§9) and returns the read error unchanged, so a write that
-// carries code_state can surface it instead of dropping the option.
+// carries code_state can surface it instead of dropping the option. The base
+// folder follows the same rule as the evidence check: the memory's
+// worktree_path, else its project location, so a folder without Git still
+// records fingerprints.
 func (d Dependencies) worktreePathOutsideTxErr(ctx context.Context, memoryID domain.ID) (string, error) {
 	if memoryID.IsEmpty() {
 		return "", domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
@@ -277,8 +412,8 @@ func (d Dependencies) worktreePathOutsideTxErr(ctx context.Context, memoryID dom
 		if err != nil {
 			return err
 		}
-		path = record.WorktreePath
-		return nil
+		path, err = memoryEvidenceBaseDir(ctx, tx, record)
+		return err
 	})
 	if err != nil {
 		return "", err
