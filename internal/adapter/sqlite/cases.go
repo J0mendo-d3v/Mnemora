@@ -259,7 +259,10 @@ func (t *msTx) ListOpenCases(ctx context.Context, projectID domain.ID, kind doma
 	where := []string{"status = 'open'"}
 	args := make([]any, 0, 2)
 	if !projectID.IsEmpty() {
-		where = append(where, "project_id = ?")
+		// A duplicate case between two global memories belongs to no project
+		// and is listed in every project without revealing its origin (§15,
+		// D-E6-2).
+		where = append(where, "(project_id = ? OR (project_id IS NULL AND kind = 'mechanical' AND cause_code = 'duplicate'))")
 		args = append(args, string(projectID))
 	}
 	if kind != "" {
