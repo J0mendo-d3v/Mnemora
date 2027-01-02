@@ -1207,3 +1207,49 @@ func TestT178TwoMemoriesDeletedTogetherLeaveNoBytes(t *testing.T) {
 		}
 	}
 }
+
+// T201 (§9, §14, S1): delete removes the code_state_files rows of every version
+// of the deleted memory, leaving the rows of another memory untouched.
+func TestT201DeleteRemovesCodeStateFilesOfTheMemory(t *testing.T) {
+	h := newT5(t)
+	folder := h.folder(t, "notes")
+	doomed := h.saveSearch(t, "t201-doomed", "El motor de base de datos es SQLite.", folder)
+	kept := h.saveSearch(t, "t201-kept", "El motor de base de datos es PostgreSQL.", folder)
+
+	doomedVersion := h.get(t, doomed.MemoryID).VersionID
+	keptVersion := h.get(t, kept.MemoryID).VersionID
+	addFiles := func(versionID domain.ID, filePath string) {
+		t.Helper()
+		db := openWriteDB(t, h.dbPath)
+		if _, err := db.Exec(`INSERT INTO code_state_files(memory_version_id, file_path, fingerprint)
+			VALUES(?, ?, ?)`, string(versionID), filePath, strings.Repeat("a", 64)); err != nil {
+			t.Fatalf("seed code_state_files for %s: %v", versionID, err)
+		}
+	}
+	addFiles(doomedVersion, "internal/main.go")
+	addFiles(doomedVersion, "internal/other.go")
+	addFiles(keptVersion, "internal/kept.go")
+
+	p := h.previewFor(t, doomed.MemoryID)
+	if _, err := h.deleteFromPreview(t, p, "t201-key", domain.ReasonNoLongerUseful); err != nil {
+		t.Fatalf("Delete = %v", err)
+	}
+
+	db := openRawDB(t, h.dbPath)
+	var doomedRows int
+	if err := db.QueryRow(`SELECT count(*) FROM code_state_files WHERE memory_version_id = ?`,
+		string(doomedVersion)).Scan(&doomedRows); err != nil {
+		t.Fatalf("count code_state_files of deleted memory: %v", err)
+	}
+	if doomedRows != 0 {
+		t.Errorf("code_state_files rows of the deleted memory = %d, want 0", doomedRows)
+	}
+	var keptRows int
+	if err := db.QueryRow(`SELECT count(*) FROM code_state_files WHERE memory_version_id = ?`,
+		string(keptVersion)).Scan(&keptRows); err != nil {
+		t.Fatalf("count code_state_files of kept memory: %v", err)
+	}
+	if keptRows != 1 {
+		t.Errorf("code_state_files rows of the kept memory = %d, want 1", keptRows)
+	}
+}

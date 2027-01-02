@@ -72,7 +72,7 @@ func (r CaseRecord) Validate() error {
 		// A mechanical case belongs to the project whose memory it curates.
 		return domain.NewError(domain.CodeInvalidInput, "project_id", nil)
 	}
-	if r.Kind == domain.CaseKindContradiction {
+	if r.Kind == domain.CaseKindContradiction || (r.Kind == domain.CaseKindMechanical && r.CauseCode == domain.CaseCauseDuplicate) {
 		if r.MemoryID.IsEmpty() {
 			return domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
 		}
@@ -82,6 +82,8 @@ func (r CaseRecord) Validate() error {
 		if r.SecondMemoryID == r.MemoryID {
 			return domain.NewError(domain.CodeInvalidInput, "second_memory_id", nil)
 		}
+	}
+	if r.Kind == domain.CaseKindContradiction {
 		// A contradiction needs the reason the client declared, except when it
 		// is closed by deletion: memory_deleted clears the reason and keeps
 		// only ids, dates, kind, cause_code and actor (§14), as the schema does.

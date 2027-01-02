@@ -501,7 +501,7 @@ func TestSchemaTablesAreStrictAndOnlyStageOneTablesExist(t *testing.T) {
 		"memories": true, "memory_versions": true, "entities": true,
 		"memory_entities": true, "user_confirmations": true, "idempotency_keys": true,
 		"pending_cases": true, "relations": true, "evidence": true,
-		"deletion_marks": true,
+		"deletion_marks": true, "code_state_files": true,
 	}
 	if len(tables) != len(want) {
 		t.Errorf("tables = %v, want %v", tables, want)
