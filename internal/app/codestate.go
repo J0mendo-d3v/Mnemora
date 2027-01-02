@@ -264,12 +264,12 @@ func (d Dependencies) hasStoredIdempotencyAnswer(ctx context.Context, key string
 	return err == nil && found
 }
 
-// worktreePathOutsideTx reads the worktree_path of a memory before the write
-// transaction opens (§9). It reports false when the memory cannot be read, so
-// the write transaction itself produces the refusal over fresh reads.
-func (d Dependencies) worktreePathOutsideTx(ctx context.Context, memoryID domain.ID) (string, bool) {
+// worktreePathOutsideTxErr reads the worktree_path of a memory before the write
+// transaction opens (§9) and returns the read error unchanged, so a write that
+// carries code_state can surface it instead of dropping the option.
+func (d Dependencies) worktreePathOutsideTxErr(ctx context.Context, memoryID domain.ID) (string, error) {
 	if memoryID.IsEmpty() {
-		return "", false
+		return "", domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
 	}
 	var path string
 	err := d.Store.WithinReadTx(ctx, func(ctx context.Context, tx port.MemoryTx) error {
@@ -281,7 +281,15 @@ func (d Dependencies) worktreePathOutsideTx(ctx context.Context, memoryID domain
 		return nil
 	})
 	if err != nil {
-		return "", false
+		return "", err
 	}
-	return path, true
+	return path, nil
+}
+
+// worktreePathOutsideTx reads the worktree_path of a memory before the write
+// transaction opens (§9). It reports false when the memory cannot be read, so
+// the write transaction itself produces the refusal over fresh reads.
+func (d Dependencies) worktreePathOutsideTx(ctx context.Context, memoryID domain.ID) (string, bool) {
+	path, err := d.worktreePathOutsideTxErr(ctx, memoryID)
+	return path, err == nil
 }
