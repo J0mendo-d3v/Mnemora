@@ -393,3 +393,43 @@ func TestT200MigratesV4WithLegacyUnpairedAndReversedDuplicates(t *testing.T) {
 		}
 	}
 }
+
+// V-001: a new open contradiction sharing the pair of an open mechanical
+// duplicate is refused in both orders with the same typed error the shared
+// unique index gave; nothing is stored.
+func TestV001ContradictionRefusedAgainstOpenDuplicateBothOrders(t *testing.T) {
+	for _, tc := range []struct{ dup, contra string }{
+		{"note-1", "decision-active"}, {"decision-active", "note-1"},
+	} {
+		store, _ := newStore(t)
+		at := fixedTime()
+		seedProjectMemory(t, store, "p1", domain.ID(tc.dup), domain.MemoryTypeSemantic,
+			domain.StatusActive, domain.DecisionNotApplicable, at)
+		seedProjectMemory(t, store, "p1", domain.ID(tc.contra), domain.MemoryTypeSemantic,
+			domain.StatusActive, domain.DecisionNotApplicable, at)
+		if _, err := store.write.ExecContext(context.Background(),
+			`INSERT INTO pending_cases(id, version, actor_kind, device_id, created_at,
+				kind, cause_code, project_id, memory_id, second_memory_id, status)
+				VALUES('case-dup', 1, 'mnemora', 'mnemora', '2026-01-02T03:04:05.000000000Z',
+					'mechanical', 'duplicate', 'p1', ?, ?, 'open')`, tc.dup, tc.contra); err != nil {
+			t.Fatalf("seed duplicate: %v", err)
+		}
+		before := storeDump(t, store)["pending_cases"]
+		var second domain.ID = domain.ID(tc.dup)
+		err := store.WithinTx(context.Background(), func(ctx context.Context, tx port.MemoryTx) error {
+			return tx.InsertCase(ctx, port.CaseRecord{
+				ID: "case-contra", Version: 1, Actor: actorAgent(), CreatedAt: fixedTime(),
+				Kind: domain.CaseKindContradiction, CauseCode: domain.CaseCauseContradiction,
+				ProjectID: "p1", MemoryID: domain.ID(tc.contra), SecondMemoryID: second,
+				Reason: "se contradicen", Status: domain.CaseStatusOpen,
+			})
+		})
+		var de *domain.Error
+		if !domain.IsCode(err, domain.CodeInvalidInput) || !asDomainError(err, &de) || de.Field != "memory_id" {
+			t.Errorf("contradiction %+v = %v, want invalid_input on memory_id (as the unique index mapped)", tc, err)
+		}
+		if after := storeDump(t, store)["pending_cases"]; !reflect.DeepEqual(before, after) {
+			t.Errorf("refused contradiction changed rows:\nbefore: %v\nafter:  %v", before, after)
+		}
+	}
+}

@@ -269,12 +269,13 @@ var schemaV5 = []string{
 			SELECT RAISE(ABORT, 'check: ck_resolution_reason');
 		END`,
 
-	// A mechanical duplicate case names a mandatory distinct pair of memories
-	// for every new row (§3, §13). The rule is a trigger, not a table CHECK,
-	// so the unpaired rows a valid v4 file may hold are copied untouched.
+	// A new open mechanical duplicate case names a mandatory distinct pair of
+	// memories (§3, §13), as port.CaseRecord.Validate requires. The rule is a
+	// trigger, not a table CHECK, so the rows a valid v4 file may hold are
+	// copied untouched.
 	`CREATE TRIGGER pending_cases_duplicate_pair_insert
 		BEFORE INSERT ON pending_cases
-		WHEN NEW.kind = 'mechanical' AND NEW.cause_code = 'duplicate'
+		WHEN NEW.kind = 'mechanical' AND NEW.cause_code = 'duplicate' AND NEW.status = 'open'
 			AND (NEW.memory_id IS NULL OR NEW.second_memory_id IS NULL
 				OR NEW.memory_id = NEW.second_memory_id)
 		BEGIN
@@ -300,6 +301,22 @@ var schemaV5 = []string{
 			)
 		BEGIN
 			SELECT RAISE(ABORT, 'constraint: second_memory_id');
+		END`,
+
+	// A new open contradiction never shares its unordered pair with an open
+	// mechanical duplicate (§3, §13): it aborts with the message the shared
+	// unique index gave, so the port error is invalid_input on memory_id.
+	`CREATE TRIGGER pending_cases_contradiction_pair_insert
+		BEFORE INSERT ON pending_cases
+		WHEN NEW.kind = 'contradiction' AND NEW.status = 'open'
+			AND EXISTS (
+				SELECT 1 FROM pending_cases
+				WHERE status = 'open' AND kind = 'mechanical' AND cause_code = 'duplicate'
+					AND ((memory_id = NEW.memory_id AND second_memory_id = NEW.second_memory_id)
+						OR (memory_id = NEW.second_memory_id AND second_memory_id = NEW.memory_id))
+			)
+		BEGIN
+			SELECT RAISE(ABORT, 'constraint: memory_id');
 		END`,
 
 	// --- memory_versions: the informative commit of the version ---
