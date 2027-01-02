@@ -68,8 +68,11 @@ func (r CaseRecord) Validate() error {
 	if r.MemoryID.IsEmpty() && (r.Kind == domain.CaseKindApproval || r.Kind == domain.CaseKindSuccession) {
 		return domain.NewError(domain.CodeInvalidInput, "memory_id", nil)
 	}
-	if r.ProjectID.IsEmpty() && r.Kind == domain.CaseKindMechanical {
-		// A mechanical case belongs to the project whose memory it curates.
+	if r.ProjectID.IsEmpty() && r.Kind == domain.CaseKindMechanical &&
+		r.CauseCode != domain.CaseCauseDuplicate {
+		// A mechanical case belongs to the project whose memory it curates. The
+		// duplicate case between two global memories belongs to no project and
+		// is listed in every project (§13, §15, D-E6-2).
 		return domain.NewError(domain.CodeInvalidInput, "project_id", nil)
 	}
 	if r.Kind == domain.CaseKindContradiction || (r.Kind == domain.CaseKindMechanical && r.CauseCode == domain.CaseCauseDuplicate) {

@@ -353,6 +353,9 @@ func (m *memTx) ReplaceIdempotencyResult(_ context.Context, key string, result [
 func (m *memTx) ExactDuplicate(context.Context, port.DuplicateQuery) (domain.ID, bool, error) {
 	return "", false, nil
 }
+func (m *memTx) ExactDuplicates(context.Context, port.DuplicateQuery) ([]domain.ID, error) {
+	return nil, nil
+}
 func (m *memTx) TopicMatches(context.Context, port.TopicQuery) ([]port.BriefEntry, error) {
 	return nil, nil
 }

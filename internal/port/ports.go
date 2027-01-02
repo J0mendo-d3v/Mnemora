@@ -501,6 +501,11 @@ type SearchRepository interface {
 	// and the global memories, and a global lookup sees the global memories
 	// only.
 	ExactDuplicate(ctx context.Context, query DuplicateQuery) (memoryID domain.ID, ok bool, err error)
+	// ExactDuplicates returns the ids of every currently valid memory that is
+	// an exact duplicate of the query (§11, §13), ordered by memory id, with
+	// the same criterion ExactDuplicate applies. It returns an empty slice
+	// when there is none.
+	ExactDuplicates(ctx context.Context, query DuplicateQuery) ([]domain.ID, error)
 	// TopicMatches returns the brief entries of the currently valid memories
 	// that share the normalised topic_key of the query within the same project
 	// plus the global ones (§11.1). It returns an empty slice when the key is
